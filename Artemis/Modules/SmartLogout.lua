@@ -14,24 +14,50 @@
 --   3. Per-account persistent encrypted session bridge
 --      (UserInterface/Artemis/artemis_session.dat + logs/ fallback,
 --      UAC VirtualStore-safe & 2-window safe).
+--   4. Idle Warning (0x53 statusCode == 7) modern popup with live
+--      60s countdown gauge, 0xB8 silent keep-alive on [Continue]/[X],
+--      1-click [Enable AFK Mode], and optional auto-response modes.
+--   5. Network Disconnect / Error (GAMESERVER_CONNECT_LOST,
+--      GAMESERVER_CONNECT_FAILED, statusCode == 9) modern modal with
+--      automatic stale-popup cleanup and 1-click Smart Reconnect
+--      ([Character Select] / [Shard Select] / [Account Select]).
 ----------------------------------------------------------------
 
 Artemis = Artemis or {}
 Artemis.SmartLogout = Artemis.SmartLogout or {}
+Artemis.SessionGuard = Artemis.SmartLogout
 
 local SL = Artemis.SmartLogout
 
 SL.WindowName            = "ArtemisSmartLogoutWindow"
+SL.IdleWarnWindowName    = "ArtemisIdleWarnWindow"
+SL.DisconnectWindowName  = "ArtemisDisconnectWindow"
 SL.SESSION_FILE          = "UserInterface/Artemis/artemis_session.dat"
 SL.SESSION_FILE_FALLBACK = "logs/artemis_session.dat"
+SL.IDLE_WARN_MODE_KEY    = "Artemis_IdleWarnMode"
+SL.DISCONNECT_STYLE_KEY  = "Artemis_DisconnectStyle"
+
 SL.AutoLogoutTarget      = nil
-SL.IsExitingGame   = false
-SL.OwnAccountKey   = ""
-SL.OwnShardId      = -1
-SL.OwnSession      = nil
-SL._LastBarKey     = nil
-SL._LastPopupSec   = nil
-SL._LastPopupMode  = nil
+SL.IsExitingGame         = false
+SL.OwnAccountKey         = ""
+SL.OwnShardId            = -1
+SL.OwnSession            = nil
+SL._LastBarKey           = nil
+SL._LastPopupSec         = nil
+SL._LastPopupMode        = nil
+
+-- Idle Warning & Network Disconnect Runtime State
+SL.IdleWarnMode          = "dialog" -- "dialog" | "auto_keepalive" | "auto_afk"
+SL.DisconnectStyle       = "artemis" -- "artemis" | "standard"
+SL.IdleWarnActive        = false
+SL.IdleWarnIsPreview     = false
+SL.IdleWarnExpireTime    = 0
+SL._LastIdleGaugeSec     = nil
+SL.LastIdleWarnTime      = -9999
+SL.LastIdleWarnClock     = ""
+SL.DisconnectReasonKind  = "lost"
+SL.DisconnectClockStr    = ""
+SL.DisconnectServerText  = ""
 
 -- Shared 16-bit XOR cipher key (paired with Login/Modules/SmartRelogin.lua)
 local SESSION_CIPHER_KEY = { 0x9B, 0x4E, 0xD7, 0x63, 0xA5, 0x2F, 0xC8, 0x81 }
@@ -140,36 +166,35 @@ end
 ----------------------------------------------------------------
 -- 2. Session Store I/O (UserInterface/Artemis/artemis_session.dat + logs/ fallback)
 ----------------------------------------------------------------
-function SL.ReadRawLinesFromStore(logName, primaryPath, fallbackPath)
+function SL.ReadLinesFromSingleFile(logName, filePath)
+	if not filePath or filePath == "" then return {} end
 	if not (TextLogCreate and TextLogLoadFromFile and TextLogGetNumEntries and TextLogGetEntry and TextLogDestroy) then
-		return {}, false
+		return {}
 	end
-
-	local function tryLoad(filePath)
-		if not filePath or filePath == "" then return {} end
-		local out = {}
-		pcall(TextLogDestroy, logName)
-		pcall(TextLogCreate, logName, 256)
-		pcall(TextLogSetEnabled, logName, true)
-		pcall(TextLogLoadFromFile, logName, filePath)
-		local okNum, count = pcall(TextLogGetNumEntries, logName)
-		if okNum and type(count) == "number" and count > 0 then
-			for i = 0, count - 1 do
-				local okEntry, _, _, textW = pcall(TextLogGetEntry, logName, i)
-				if okEntry and textW and textW ~= L"" then
-					out[#out + 1] = WStringToString(textW)
-				end
+	local out = {}
+	pcall(TextLogDestroy, logName)
+	pcall(TextLogCreate, logName, 512)
+	pcall(TextLogSetEnabled, logName, true)
+	pcall(TextLogLoadFromFile, logName, filePath)
+	local okNum, count = pcall(TextLogGetNumEntries, logName)
+	if okNum and type(count) == "number" and count > 0 then
+		for i = 0, count - 1 do
+			local okEntry, _, _, textW = pcall(TextLogGetEntry, logName, i)
+			if okEntry and textW and textW ~= L"" then
+				out[#out + 1] = WStringToString(textW)
 			end
 		end
-		pcall(TextLogDestroy, logName)
-		return out
 	end
+	pcall(TextLogDestroy, logName)
+	return out
+end
 
-	local lines = tryLoad(primaryPath)
+function SL.ReadRawLinesFromStore(logName, primaryPath, fallbackPath)
+	local lines = SL.ReadLinesFromSingleFile(logName .. "P", primaryPath)
 	if #lines > 0 then
 		return lines, false
 	end
-	local fbLines = tryLoad(fallbackPath)
+	local fbLines = SL.ReadLinesFromSingleFile(logName .. "F", fallbackPath)
 	return fbLines, (#fbLines > 0)
 end
 
@@ -182,7 +207,7 @@ function SL.WriteRawLinesToStore(logName, primaryPath, fallbackPath, lines)
 		if not filePath or filePath == "" then return end
 		local ln = logName .. suffix
 		pcall(TextLogDestroy, ln)
-		pcall(TextLogCreate, ln, 256)
+		pcall(TextLogCreate, ln, 512)
 		if TextLogSetShowTimestamp then pcall(TextLogSetShowTimestamp, ln, false) end
 		if TextLogSetShowLogName then pcall(TextLogSetShowLogName, ln, false) end
 		if TextLogSetShowFilterName then pcall(TextLogSetShowFilterName, ln, false) end
@@ -200,58 +225,99 @@ function SL.WriteRawLinesToStore(logName, primaryPath, fallbackPath, lines)
 	return true
 end
 
-function SL.LoadSessionStore()
+function SL.ParseSessionLines(rawLines)
 	local entries = {}
 	local lastMeta = { key = "", shardId = -1 }
+	local latestTs = 0
 
-	local rawLines, fromFallback = SL.ReadRawLinesFromStore(
-		"ArtemisSessReaderIG",
-		SL.SESSION_FILE,
-		SL.SESSION_FILE_FALLBACK
-	)
-
-	if #rawLines > 0 then
-		for _, rawLine in ipairs(rawLines) do
-			local markerPos = string.find(rawLine, "ASS|", 1, true)
-			if markerPos then
-				local payload = string.sub(rawLine, markerPos + 4)
-				payload = string.gsub(payload, "[\r\n%s]+$", "")
-				local fields = {}
-				for token in string.gmatch(payload, "([^|]+)") do
-					table.insert(fields, token)
-				end
-				local recType = fields[1]
-				if recType == "RESET" then
-					entries = {}
-					lastMeta = { key = "", shardId = -1 }
-				elseif recType == "LAST" then
-					lastMeta.key = SL.DecodePlainHex(fields[2])
-					lastMeta.shardId = tonumber(fields[3]) or -1
-				elseif recType == "SESS" then
-					local acctKey = SL.DecodePlainHex(fields[2])
-					local seed = tonumber(fields[3]) or 0
-					local cipherHex = fields[4] or "-"
-					local realIdHex = fields[5] or "-"
-					local nextTarget = fields[6] or "NONE"
-					local targetShardId = tonumber(fields[7]) or -1
-					local updatedAt = tonumber(fields[8]) or 0
-					if acctKey ~= "" and seed > 0 and cipherHex ~= "-" then
-						entries[acctKey] = {
-							key           = acctKey,
-							seed          = seed,
-							cipherHex     = cipherHex,
-							realIdHex     = realIdHex,
-							nextTarget    = nextTarget,
-							targetShardId = targetShardId,
-							updatedAt     = updatedAt,
-						}
+	for _, rawLine in ipairs(rawLines or {}) do
+		local markerPos = string.find(rawLine, "ASS|", 1, true)
+		if markerPos then
+			local payload = string.sub(rawLine, markerPos + 4)
+			payload = string.gsub(payload, "[\r\n%s]+$", "")
+			local fields = {}
+			for token in string.gmatch(payload, "([^|]+)") do
+				table.insert(fields, token)
+			end
+			local recType = fields[1]
+			if recType == "RESET" then
+				entries = {}
+				lastMeta = { key = "", shardId = -1 }
+				latestTs = 0
+			elseif recType == "LAST" then
+				lastMeta.key = SL.DecodePlainHex(fields[2])
+				lastMeta.shardId = tonumber(fields[3]) or -1
+			elseif recType == "SESS" then
+				local acctKey = SL.DecodePlainHex(fields[2])
+				local seed = tonumber(fields[3]) or 0
+				local cipherHex = fields[4] or "-"
+				local realIdHex = fields[5] or "-"
+				local nextTarget = fields[6] or "NONE"
+				local targetShardId = tonumber(fields[7]) or -1
+				local updatedAt = tonumber(fields[8]) or 0
+				if acctKey ~= "" and seed > 0 and cipherHex ~= "-" then
+					entries[acctKey] = {
+						key           = acctKey,
+						seed          = seed,
+						cipherHex     = cipherHex,
+						realIdHex     = realIdHex,
+						nextTarget    = nextTarget,
+						targetShardId = targetShardId,
+						updatedAt     = updatedAt,
+					}
+					if updatedAt > latestTs then
+						latestTs = updatedAt
 					end
 				end
 			end
 		end
 	end
 
-	if fromFallback and (lastMeta.key ~= "" or next(entries) ~= nil) then
+	return entries, lastMeta, latestTs
+end
+
+function SL.ReadMergedSessionFromDisk()
+	local pLines = SL.ReadLinesFromSingleFile("ArtemisSessIGLoadP", SL.SESSION_FILE)
+	local fLines = SL.ReadLinesFromSingleFile("ArtemisSessIGLoadF", SL.SESSION_FILE_FALLBACK)
+
+	local pEntries, pMeta, pTs = SL.ParseSessionLines(pLines)
+	local fEntries, fMeta, fTs = SL.ParseSessionLines(fLines)
+
+	local entries = {}
+	local differed = ((#pLines == 0 and #fLines > 0) or (#fLines == 0 and #pLines > 0))
+
+	for k, pRec in pairs(pEntries) do
+		local fRec = fEntries[k]
+		if fRec and (tonumber(fRec.updatedAt) or 0) > (tonumber(pRec.updatedAt) or 0) then
+			entries[k] = fRec
+			differed = true
+		else
+			entries[k] = pRec
+		end
+	end
+	for k, fRec in pairs(fEntries) do
+		if not entries[k] then
+			entries[k] = fRec
+			differed = true
+		end
+	end
+
+	local lastMeta = { key = "", shardId = -1 }
+	if fTs > pTs and fMeta.key ~= "" then
+		lastMeta = fMeta
+	elseif pMeta.key ~= "" then
+		lastMeta = pMeta
+	elseif fMeta.key ~= "" then
+		lastMeta = fMeta
+	end
+
+	return entries, lastMeta, differed
+end
+
+function SL.LoadSessionStore()
+	local entries, lastMeta, differed = SL.ReadMergedSessionFromDisk()
+
+	if differed and (lastMeta.key ~= "" or next(entries) ~= nil) then
 		SL.SaveSessionStore(entries, lastMeta)
 	end
 
@@ -259,37 +325,57 @@ function SL.LoadSessionStore()
 end
 
 function SL.SaveSessionStore(entries, lastMeta)
+	local diskEntries, diskMeta = SL.ReadMergedSessionFromDisk()
+	local mergedEntries = {}
+
+	for k, dRec in pairs(diskEntries) do
+		if k ~= "" then
+			mergedEntries[k] = dRec
+		end
+	end
+	if type(entries) == "table" then
+		for k, rec in pairs(entries) do
+			if type(k) == "string" and k ~= "" and type(rec) == "table" and rec.cipherHex and rec.cipherHex ~= "-" then
+				mergedEntries[k] = rec
+			end
+		end
+	end
+
+	local finalMeta = lastMeta
+	if (not finalMeta or not finalMeta.key or finalMeta.key == "")
+		and diskMeta and diskMeta.key ~= "" and next(mergedEntries) ~= nil then
+		finalMeta = diskMeta
+	end
+
 	local lines = { "ASS|RESET|1" }
 
-	if lastMeta and type(lastMeta.key) == "string" and lastMeta.key ~= "" then
+	if finalMeta and type(finalMeta.key) == "string" and finalMeta.key ~= "" then
 		lines[#lines + 1] = string.format(
 			"ASS|LAST|%s|%d",
-			SL.EncodePlainHex(lastMeta.key),
-			tonumber(lastMeta.shardId) or -1
+			SL.EncodePlainHex(finalMeta.key),
+			tonumber(finalMeta.shardId) or -1
 		)
 	end
 
-	if type(entries) == "table" then
-		local keys = {}
-		for k, rec in pairs(entries) do
-			if type(k) == "string" and k ~= "" and type(rec) == "table" and rec.cipherHex and rec.cipherHex ~= "-" then
-				table.insert(keys, k)
-			end
+	local keys = {}
+	for k, rec in pairs(mergedEntries) do
+		if type(k) == "string" and k ~= "" and type(rec) == "table" and rec.cipherHex and rec.cipherHex ~= "-" then
+			table.insert(keys, k)
 		end
-		table.sort(keys)
-		for _, k in ipairs(keys) do
-			local rec = entries[k]
-			lines[#lines + 1] = string.format(
-				"ASS|SESS|%s|%d|%s|%s|%s|%d|%d",
-				SL.EncodePlainHex(k),
-				tonumber(rec.seed) or 13579,
-				tostring(rec.cipherHex or "-"),
-				tostring(rec.realIdHex or "-"),
-				tostring(rec.nextTarget or "NONE"),
-				tonumber(rec.targetShardId) or -1,
-				tonumber(rec.updatedAt) or 0
-			)
-		end
+	end
+	table.sort(keys)
+	for _, k in ipairs(keys) do
+		local rec = mergedEntries[k]
+		lines[#lines + 1] = string.format(
+			"ASS|SESS|%s|%d|%s|%s|%s|%d|%d",
+			SL.EncodePlainHex(k),
+			tonumber(rec.seed) or 13579,
+			tostring(rec.cipherHex or "-"),
+			tostring(rec.realIdHex or "-"),
+			tostring(rec.nextTarget or "NONE"),
+			tonumber(rec.targetShardId) or -1,
+			tonumber(rec.updatedAt) or 0
+		)
 	end
 
 	return SL.WriteRawLinesToStore(
@@ -523,14 +609,15 @@ function SL.EnsureDialogCreated()
 	})
 
 	UI.CreateButton(win, win .. "BtnClose", {
-		text    = "X",
-		x       = winW - 36,
-		y       = 7,
-		width   = 24,
-		height  = 22,
-		style   = "danger",
-		tooltip = "ウィンドウを閉じます（予約中の待機は継続します）",
-		onClick = function()
+		text            = "X",
+		x               = winW - 36,
+		y               = 7,
+		width           = 24,
+		height          = 22,
+		style           = "danger",
+		acceptDragClick = true,
+		tooltip         = "ウィンドウを閉じます（予約中の待機は継続します）",
+		onClick         = function()
 			SL.CloseDialog(true)
 		end,
 	})
@@ -555,40 +642,43 @@ function SL.EnsureDialogCreated()
 	})
 
 	UI.CreateButton(win, win .. "BtnCharSelect", {
-		text    = "キャラクター変更（同シャード）",
-		x       = 16,
-		y       = 70,
-		width   = winW - 32,
-		height  = 36,
-		style   = "primary",
-		tooltip = "同じシャードのキャラクター選択画面へ直接移動します",
-		onClick = function()
+		text            = "キャラクター変更（同シャード）",
+		x               = 16,
+		y               = 70,
+		width           = winW - 32,
+		height          = 36,
+		style           = "primary",
+		acceptDragClick = true,
+		tooltip         = "同じシャードのキャラクター選択画面へ直接移動します",
+		onClick         = function()
 			SL.TriggerLogout("CHAR_SELECT")
 		end,
 	})
 
 	UI.CreateButton(win, win .. "BtnShardSelect", {
-		text    = "シャード変更（別シャードへ）",
-		x       = 16,
-		y       = 114,
-		width   = winW - 32,
-		height  = 34,
-		style   = "default",
-		tooltip = "シャード（サーバー）選択画面へ直接移動します",
-		onClick = function()
+		text            = "シャード変更（別シャードへ）",
+		x               = 16,
+		y               = 114,
+		width           = winW - 32,
+		height          = 34,
+		style           = "default",
+		acceptDragClick = true,
+		tooltip         = "シャード（サーバー）選択画面へ直接移動します",
+		onClick         = function()
 			SL.TriggerLogout("SHARD_SELECT")
 		end,
 	})
 
 	UI.CreateButton(win, win .. "BtnAccountSelect", {
-		text    = "アカウント切替（ID選択画面へ）",
-		x       = 16,
-		y       = 156,
-		width   = winW - 32,
-		height  = 34,
-		style   = "default",
-		tooltip = "アカウントID選択プルダウン画面へ戻ります",
-		onClick = function()
+		text            = "アカウント切替（ID選択画面へ）",
+		x               = 16,
+		y               = 156,
+		width           = winW - 32,
+		height          = 34,
+		style           = "default",
+		acceptDragClick = true,
+		tooltip         = "アカウントID選択プルダウン画面へ戻ります",
+		onClick         = function()
 			SL.TriggerLogout("ACCOUNT_SELECT")
 		end,
 	})
@@ -629,14 +719,15 @@ function SL.EnsureDialogCreated()
 	end
 
 	UI.CreateButton(win, win .. "BtnAutoChar", {
-		text    = "0秒になったら自動でキャラ変更（推奨）",
-		x       = 16,
-		y       = 136,
-		width   = winW - 32,
-		height  = 38,
-		style   = "success",
-		tooltip = "クールダウンが0秒になった瞬間に自動で同シャードのキャラ選択画面へ移動します（いつでも解除可）",
-		onClick = function()
+		text            = "0秒になったら自動でキャラ変更（推奨）",
+		x               = 16,
+		y               = 136,
+		width           = winW - 32,
+		height          = 38,
+		style           = "success",
+		acceptDragClick = true,
+		tooltip         = "クールダウンが0秒になった瞬間に自動で同シャードのキャラ選択画面へ移動します（いつでも解除可）",
+		onClick         = function()
 			if SL.AutoLogoutTarget == "CHAR_SELECT" then
 				SL.AutoLogoutTarget = nil
 			else
@@ -654,57 +745,61 @@ function SL.EnsureDialogCreated()
 	})
 
 	UI.CreateButton(win, win .. "BtnNowShard", {
-		text    = "今すぐシャード変更（別シャードは即入場可）",
-		x       = 16,
-		y       = 182,
-		width   = winW - 32,
-		height  = 34,
-		style   = "primary",
-		tooltip = "自宅内などキャラが5分間残留しても安全な場所から、別シャード選択画面へ今すぐ移動します",
-		onClick = function()
+		text            = "今すぐシャード変更（別シャードは即入場可）",
+		x               = 16,
+		y               = 182,
+		width           = winW - 32,
+		height          = 34,
+		style           = "primary",
+		acceptDragClick = true,
+		tooltip         = "自宅内などキャラが5分間残留しても安全な場所から、別シャード選択画面へ今すぐ移動します",
+		onClick         = function()
 			SL.TriggerLogout("SHARD_SELECT")
 		end,
 	})
 
 	local halfW = math.floor((winW - 32 - 8) / 2)
 	UI.CreateButton(win, win .. "BtnForceChar", {
-		text      = "今すぐ強制（キャラ変更）",
-		x         = 16,
-		y         = 224,
-		width     = halfW,
-		height    = 32,
-		fontScale = 0.78,
-		style     = "danger",
-		tooltip   = "5分間のワールド残留を承知の上で、今すぐキャラ選択画面へログアウトします",
-		onClick   = function()
+		text            = "今すぐ強制（キャラ変更）",
+		x               = 16,
+		y               = 224,
+		width           = halfW,
+		height          = 32,
+		fontScale       = 0.78,
+		style           = "danger",
+		acceptDragClick = true,
+		tooltip         = "5分間のワールド残留を承知の上で、今すぐキャラ選択画面へログアウトします",
+		onClick         = function()
 			SL.TriggerLogout("CHAR_SELECT")
 		end,
 	})
 
 	UI.CreateButton(win, win .. "BtnForceAcct", {
-		text      = "今すぐ強制（ID切替）",
-		x         = 16 + halfW + 8,
-		y         = 224,
-		width     = halfW,
-		height    = 32,
-		fontScale = 0.78,
-		style     = "danger",
-		tooltip   = "5分間のワールド残留を承知の上で、今すぐアカウント切替画面へログアウトします",
-		onClick   = function()
+		text            = "今すぐ強制（ID切替）",
+		x               = 16 + halfW + 8,
+		y               = 224,
+		width           = halfW,
+		height          = 32,
+		fontScale       = 0.78,
+		style           = "danger",
+		acceptDragClick = true,
+		tooltip         = "5分間のワールド残留を承知の上で、今すぐアカウント切替画面へログアウトします",
+		onClick         = function()
 			SL.TriggerLogout("ACCOUNT_SELECT")
 		end,
 	})
 
 	-- Shared Cancel Button (re-anchored per mode)
 	UI.CreateButton(win, win .. "BtnCancel", {
-		text    = "キャンセル",
-		x       = 16,
-		y       = 200,
-		width   = winW - 32,
-		height  = 30,
-		style   = "ghost",
-		tooltip = "キャンセルして閉じます（自動ログアウト予約がある場合は解除します）",
-		onClick = function()
+		text            = "キャンセル",
+		x               = 16,
+		y               = 200,
+		width           = winW - 32,
+		height          = 30,
+		style           = "ghost",
+		acceptDragClick = true,
+		tooltip         = "キャンセルして閉じます（自動ログアウト予約がある場合は解除します）",
+		onClick         = function()
 			SL.CloseDialog(false)
 		end,
 	})
@@ -794,7 +889,7 @@ function SL.RefreshDialog()
 	end
 end
 
-function SL.OpenDialog()
+function SL.OpenDialog(forceOpen)
 	if not SL.EnsureDialogCreated() then
 		-- Safe fallback if UIBuilder is unavailable
 		if BroadcastEvent and SystemData and SystemData.Events and SystemData.Events.LOG_OUT then
@@ -804,7 +899,7 @@ function SL.OpenDialog()
 	end
 
 	local win = SL.WindowName
-	if WindowGetShowing(win) then
+	if WindowGetShowing(win) and not forceOpen then
 		SL.CloseDialog(true)
 		return
 	end
@@ -813,6 +908,7 @@ function SL.OpenDialog()
 	SL._LastPopupSec  = nil
 	SL.RefreshDialog()
 	WindowSetShowing(win, true)
+	SL.BringModalToFront(win)
 end
 
 function SL.CloseDialog(keepArmedStandby)
@@ -827,9 +923,833 @@ function SL.CloseDialog(keepArmedStandby)
 end
 
 ----------------------------------------------------------------
+-- 6b. Idle Warning (statusCode == 7) & Network Disconnect Modals
+----------------------------------------------------------------
+-- Keep non-interactive hover tooltips (handleinput="false") above OVERLAY modals
+-- without touching C++-locked windows such as ContextMenu.
+local TOPMOST_TOOLTIP_WINDOWS = {
+	"DefaultTooltip",
+	"ItemProperties",
+}
+
+function SL.BringModalToFront(winName)
+	if not winName or not DoesWindowNameExist(winName) then
+		return
+	end
+	if Tooltips and Tooltips.ClearTooltip then
+		pcall(Tooltips.ClearTooltip)
+	end
+	if WindowSetLayer and Window and Window.Layers then
+		pcall(WindowSetLayer, winName, Window.Layers.OVERLAY)
+		for i = 1, #TOPMOST_TOOLTIP_WINDOWS do
+			local tipWin = TOPMOST_TOOLTIP_WINDOWS[i]
+			if DoesWindowNameExist(tipWin) then
+				pcall(WindowSetLayer, tipWin, Window.Layers.OVERLAY)
+			end
+		end
+	end
+end
+
+function SL.GetClockHMS()
+	if Interface and Interface.Clock and Interface.Clock.h then
+		return string.format(
+			"%02d:%02d:%02d",
+			tonumber(Interface.Clock.h) or 0,
+			tonumber(Interface.Clock.m) or 0,
+			tonumber(Interface.Clock.s) or 0
+		)
+	end
+	if GetClockString then
+		local ok, cs = pcall(GetClockString)
+		if ok and cs then
+			local s = (Artemis.S and Artemis.S(cs)) or tostring(cs)
+			local h, m, sec = string.match(s, "(%d+):(%d+):(%d+)")
+			if h and m and sec then
+				return string.format("%02d:%02d:%02d", tonumber(h) or 0, tonumber(m) or 0, tonumber(sec) or 0)
+			end
+		end
+	end
+	local t = math.max(0, math.floor(tonumber(Interface and Interface.TimeSinceLogin) or 0))
+	return string.format("%02d:%02d:%02d", math.floor(t / 3600) % 24, math.floor(t / 60) % 60, t % 60)
+end
+
+function SL.LoadGuardSettings()
+	if Interface and Interface.LoadString then
+		local iw = Interface.LoadString(SL.IDLE_WARN_MODE_KEY, "dialog")
+		if iw == "dialog" or iw == "auto_keepalive" or iw == "auto_afk" then
+			SL.IdleWarnMode = iw
+		else
+			SL.IdleWarnMode = "dialog"
+		end
+		local dc = Interface.LoadString(SL.DISCONNECT_STYLE_KEY, "artemis")
+		if dc == "artemis" or dc == "standard" then
+			SL.DisconnectStyle = dc
+		else
+			SL.DisconnectStyle = "artemis"
+		end
+	end
+end
+
+function SL.GetIdleWarnMode()
+	if SL.IdleWarnMode ~= "dialog" and SL.IdleWarnMode ~= "auto_keepalive" and SL.IdleWarnMode ~= "auto_afk" then
+		SL.LoadGuardSettings()
+	end
+	return SL.IdleWarnMode or "dialog"
+end
+
+function SL.SetIdleWarnMode(mode)
+	local clean = (mode == "auto_keepalive" or mode == "auto_afk") and mode or "dialog"
+	SL.IdleWarnMode = clean
+	if Interface and Interface.SaveString then
+		Interface.SaveString(SL.IDLE_WARN_MODE_KEY, clean)
+	end
+end
+
+function SL.GetDisconnectStyle()
+	if SL.DisconnectStyle ~= "artemis" and SL.DisconnectStyle ~= "standard" then
+		SL.LoadGuardSettings()
+	end
+	return SL.DisconnectStyle or "artemis"
+end
+
+function SL.SetDisconnectStyle(style)
+	local clean = (style == "standard") and "standard" or "artemis"
+	SL.DisconnectStyle = clean
+	if Interface and Interface.SaveString then
+		Interface.SaveString(SL.DISCONNECT_STYLE_KEY, clean)
+	end
+end
+
+function SL.HasSavedSession()
+	if SL.OwnSession and SL.OwnSession.cipherHex and SL.OwnSession.cipherHex ~= "-" then
+		return true
+	end
+	local entries, lastMeta = SL.LoadSessionStore()
+	local curKey = SL.ResolveCurrentWindowIdentity()
+	if curKey == "" then
+		curKey = (SL.OwnAccountKey ~= "" and SL.OwnAccountKey) or (lastMeta and lastMeta.key or "")
+	end
+	if curKey ~= "" and entries[curKey] and entries[curKey].cipherHex and entries[curKey].cipherHex ~= "-" then
+		SL.OwnSession = SL.CopyRecord(entries[curKey])
+		return true
+	end
+	return false
+end
+
+function SL.CleanupLegacyRootDialogs()
+	local maxIdx = math.max(12, tonumber(InterfaceCore and InterfaceCore.diagNum) or 0)
+	for i = 0, maxIdx do
+		local dlgName = "Root" .. tostring(i) .. "Dialog"
+		if DoesWindowNameExist(dlgName) then
+			if Interface and Interface.OnCloseCallBack then
+				Interface.OnCloseCallBack[dlgName] = nil
+			end
+			if Interface and Interface.DestroyWindowOnClose then
+				Interface.DestroyWindowOnClose[dlgName] = nil
+			end
+			pcall(DestroyWindow, dlgName)
+		end
+	end
+end
+
+function SL.SendKeepAlivePing(reasonTag)
+	-- Uses unguarded 0xB8 Character Profile Request (+ safe Profile Update)
+	-- which resets the server's idle disconnect timer with zero sound and without breaking Hiding!
+	local sent = false
+	if Artemis.AFK and Artemis.AFK.SendSilentKeepAlive then
+		pcall(Artemis.AFK.SendSilentKeepAlive, false)
+		sent = true
+	else
+		local playerId = (WindowData and WindowData.PlayerStatus and WindowData.PlayerStatus.PlayerId) or 0
+		if playerId ~= 0 and SystemData and SystemData.ActiveObject and SystemData.Events and SystemData.Events.REQUEST_OPEN_CHAR_PROFILE then
+			local prevActiveId = SystemData.ActiveObject.Id
+			SystemData.ActiveObject.Id = playerId
+			BroadcastEvent(SystemData.Events.REQUEST_OPEN_CHAR_PROFILE)
+			SystemData.ActiveObject.Id = prevActiveId
+			sent = true
+		end
+	end
+
+	if sent and WindowUtils then
+		if WindowUtils.ChatPrint and SystemData and SystemData.ChatLogFilters then
+			if reasonTag == "auto" then
+				WindowUtils.ChatPrint(
+					Artemis.W("[切断防止] サーバー無操作警告を検知 ➔ 無音Keep-Alive(0xB8)を自動送信して接続を維持しました。"),
+					SystemData.ChatLogFilters.SYSTEM
+				)
+			else
+				WindowUtils.ChatPrint(
+					Artemis.W("[切断防止] 継続応答パケット(0xB8)をサーバーへ送信し、自動切断タイマーをリセットしました。"),
+					SystemData.ChatLogFilters.SYSTEM
+				)
+			end
+		end
+		if WindowUtils.SendOverheadText and reasonTag ~= "silent" then
+			pcall(WindowUtils.SendOverheadText, Artemis.W("[切断回避 通信送信完了]"), 68, true)
+		end
+	end
+	return sent
+end
+
+function SL.EnsureIdleWarnWindowCreated()
+	local UI = Artemis.UI
+	if not UI then return false end
+	local win = SL.IdleWarnWindowName
+	if DoesWindowNameExist(win) then
+		return true
+	end
+
+	local winW = 424
+	local winH = 286
+
+	UI.CreateWindow({
+		name       = win,
+		width      = winW,
+		height     = winH,
+		point      = "center",
+		x          = 0,
+		y          = -18,
+		layer      = "overlay",
+		visible    = false,
+		movable    = true,
+		savePos    = false,
+		ignoreLock = true,
+		accent     = { r = 245, g = 158, b = 11, a = 1.0 },
+		border     = { r = 217, g = 119, b = 6, a = 0.96 },
+		onRClick   = function()
+			SL.DismissIdleWarningByUser()
+		end,
+	})
+
+	UI.CreateLabel(win, win .. "Title", {
+		text      = "⚠ 無操作による自動切断の警告",
+		x         = 14,
+		y         = 10,
+		width     = winW - 56,
+		height    = 22,
+		fontScale = 0.86,
+		wordWrap  = false,
+		color     = { r = 251, g = 191, b = 36 },
+	})
+
+	UI.CreateButton(win, win .. "BtnClose", {
+		text            = "X",
+		x               = winW - 36,
+		y               = 7,
+		width           = 24,
+		height          = 22,
+		style           = "danger",
+		acceptDragClick = true,
+		tooltip         = "警告を閉じて切断回避通信(0xB8)を送信します",
+		onClick         = function()
+			SL.DismissIdleWarningByUser()
+		end,
+	})
+
+	UI.CreateDivider(win, win .. "HeaderDiv", {
+		x      = 14,
+		y      = 34,
+		width  = winW - 28,
+		height = 1,
+		color  = { r = 146, g = 88, b = 28, a = 0.88 },
+	})
+
+	local warnCard = UI.CreateCard(win, win .. "WarnCard", {
+		x      = 14,
+		y      = 42,
+		width  = winW - 28,
+		height = 94,
+		bg     = { r = 48, g = 24, b = 12, a = 0.95 },
+		border = { r = 235, g = 145, b = 42, a = 0.95 },
+	})
+
+	UI.CreateLabel(warnCard, warnCard .. "WarnText", {
+		text      = "長時間操作がないため、このまま何もしないと約1分後にサーバーから自動切断されます。\n（下のボタンまたは [X] で閉じると通信を送信して継続します）",
+		x         = 12,
+		y         = 8,
+		width     = winW - 52,
+		height    = 48,
+		wordWrap  = true,
+		fontScale = 0.78,
+		color     = { r = 255, g = 228, b = 158 },
+	})
+
+	if UI.CreateGauge then
+		UI.CreateGauge(warnCard, warnCard .. "Gauge", {
+			x         = 12,
+			y         = 62,
+			width     = winW - 52,
+			height    = 22,
+			fillColor = { r = 245, g = 158, b = 11, a = 0.94 },
+			bg        = { r = 22, g = 12, b = 10, a = 0.92 },
+			border    = { r = 160, g = 96, b = 32, a = 0.94 },
+			leftText  = "自動切断までの猶予目安",
+			rightText = "残り 60 秒",
+		})
+	end
+
+	UI.CreateButton(win, win .. "BtnContinue", {
+		text            = "プレイを継続する（切断回避通信を送信）",
+		x               = 16,
+		y               = 146,
+		width           = winW - 32,
+		height          = 38,
+		style           = "success",
+		acceptDragClick = true,
+		tooltip         = "無音・ハイド維持のままサーバーへ応答パケット(0xB8)を即時送信し、自動切断タイマーをリセットします",
+		onClick         = function()
+			SL.CloseIdleWarning(false)
+			SL.SendKeepAlivePing("manual")
+		end,
+	})
+
+	UI.CreateButton(win, win .. "BtnEnableAFK", {
+		text            = "このままAFKモードをON（自動切断防止）",
+		x               = 16,
+		y               = 192,
+		width           = winW - 32,
+		height          = 36,
+		style           = "primary",
+		acceptDragClick = true,
+		tooltip         = "ハイド維持AFKモードを有効化し、今後も定期的にKeep-Alive通信を自動送信して切断を防ぎます",
+		onClick         = function()
+			SL.CloseIdleWarning(false)
+			if Artemis.AFK and Artemis.AFK.SetEnabled then
+				Artemis.AFK.SetEnabled(true)
+			else
+				SL.SendKeepAlivePing("manual")
+			end
+		end,
+	})
+
+	UI.CreateButton(win, win .. "BtnOpenLogout", {
+		text            = "スマートログアウト選択を開く...",
+		x               = 16,
+		y               = 236,
+		width           = winW - 32,
+		height          = 34,
+		style           = "default",
+		acceptDragClick = true,
+		tooltip         = "一度切断回避通信を送信した上で、キャラ変更・シャード変更・アカウント切替の選択画面を開きます",
+		onClick         = function()
+			local wasPreview = SL.IdleWarnIsPreview
+			SL.CloseIdleWarning(false)
+			if not wasPreview then
+				SL.SendKeepAlivePing("silent")
+			end
+			SL.OpenDialog(true)
+		end,
+	})
+
+	return true
+end
+
+function SL.RefreshIdleWarnDialog(force)
+	local UI = Artemis.UI
+	local win = SL.IdleWarnWindowName
+	if not UI or not DoesWindowNameExist(win) then return end
+
+	local now = tonumber(Interface and Interface.TimeSinceLogin) or 0
+	local remExact = math.max(0, (SL.IdleWarnExpireTime or now) - now)
+	local remSec = math.max(0, math.ceil(remExact))
+
+	if force then
+		local titleText = SL.IdleWarnIsPreview
+			and "⚠ 無操作による自動切断の警告 [プレビュー]"
+			or  "⚠ 無操作による自動切断の警告"
+		UI.SetText(win .. "Title", titleText, { r = 251, g = 191, b = 36 })
+		UI.SetText(
+			win .. "WarnCardWarnText",
+			"長時間操作がないため、このまま何もしないと約1分後にサーバーから自動切断されます。\n（下のボタンまたは [X] で閉じると通信を送信して継続します）",
+			{ r = 255, g = 228, b = 158 }
+		)
+		UI.SetButtonStyle(win .. "BtnContinue", "success", "プレイを継続する（切断回避通信を送信）")
+		UI.SetButtonStyle(win .. "BtnEnableAFK", "primary", "このままAFKモードをON（自動切断防止）")
+		UI.SetButtonStyle(win .. "BtnOpenLogout", "default", "スマートログアウト選択を開く...")
+	end
+
+	if force or SL._LastIdleGaugeSec ~= remSec then
+		SL._LastIdleGaugeSec = remSec
+		local gName = win .. "WarnCardGauge"
+		if UI.SetGauge and DoesWindowNameExist(gName) then
+			local ratio = math.max(0.0, math.min(1.0, remExact / 60.0))
+			local fillCol = (remSec <= 20)
+				and { r = 239, g = 68, b = 68, a = 0.95 }
+				or  { r = 245, g = 158, b = 11, a = 0.94 }
+			local rightTxt = (remSec > 0)
+				and string.format("残り %d 秒", remSec)
+				or  "まもなく自動切断"
+			UI.SetGauge(gName, ratio, "自動切断までの猶予目安", rightTxt, fillCol)
+		end
+	end
+end
+
+function SL.OpenIdleWarning(isPreview)
+	SL.CleanupLegacyRootDialogs()
+	if not SL.EnsureIdleWarnWindowCreated() then
+		SL.SendKeepAlivePing("auto")
+		return
+	end
+
+	local now = tonumber(Interface and Interface.TimeSinceLogin) or 0
+	SL.IdleWarnActive     = true
+	SL.IdleWarnIsPreview  = (isPreview == true)
+	SL.IdleWarnExpireTime = now + 60.0
+	SL._LastIdleGaugeSec  = nil
+	if not SL.IdleWarnIsPreview then
+		SL.LastIdleWarnTime  = now
+		SL.LastIdleWarnClock = SL.GetClockHMS()
+	end
+
+	local win = SL.IdleWarnWindowName
+	SL.RefreshIdleWarnDialog(true)
+	WindowSetShowing(win, true)
+	SL.BringModalToFront(win)
+end
+
+function SL.CloseIdleWarning(sendPing)
+	local wasActive = SL.IdleWarnActive
+	local wasPreview = SL.IdleWarnIsPreview
+	SL.IdleWarnActive    = false
+	SL.IdleWarnIsPreview = false
+	SL._LastIdleGaugeSec = nil
+
+	local win = SL.IdleWarnWindowName
+	if DoesWindowNameExist(win) then
+		WindowSetShowing(win, false)
+	end
+
+	if sendPing and wasActive and not wasPreview then
+		SL.SendKeepAlivePing("manual")
+	end
+end
+
+function SL.DismissIdleWarningByUser()
+	-- Fixing Default UI's nil-callback trap: closing via [X] or right-click
+	-- also sends 0xB8 Keep-Alive so the player is NOT silently kicked 60s later!
+	local sendPing = (not SL.IdleWarnIsPreview)
+	SL.CloseIdleWarning(sendPing)
+end
+
+function SL.EnsureDisconnectWindowCreated()
+	local UI = Artemis.UI
+	if not UI then return false end
+	local win = SL.DisconnectWindowName
+	if DoesWindowNameExist(win) then
+		return true
+	end
+
+	local winW = 424
+	local winH = 276
+
+	UI.CreateWindow({
+		name       = win,
+		width      = winW,
+		height     = winH,
+		point      = "center",
+		x          = 0,
+		y          = -16,
+		layer      = "overlay",
+		visible    = false,
+		movable    = true,
+		savePos    = false,
+		ignoreLock = true,
+		accent     = { r = 239, g = 68, b = 68, a = 1.0 },
+		border     = { r = 190, g = 52, b = 62, a = 0.96 },
+		onRClick   = function()
+			SL.ExecuteDisconnectLogout(SL.HasSavedSession() and "ACCOUNT_SELECT" or "NONE")
+		end,
+	})
+
+	UI.CreateLabel(win, win .. "Title", {
+		text      = "ネットワーク切断（接続が終了しました）",
+		x         = 14,
+		y         = 10,
+		width     = winW - 56,
+		height    = 22,
+		fontScale = 0.86,
+		wordWrap  = false,
+		color     = { r = 248, g = 113, b = 113 },
+	})
+
+	UI.CreateButton(win, win .. "BtnClose", {
+		text            = "X",
+		x               = winW - 36,
+		y               = 7,
+		width           = 24,
+		height          = 22,
+		style           = "danger",
+		acceptDragClick = true,
+		tooltip         = "ログイン（アカウントID選択）画面へ戻ります",
+		onClick         = function()
+			SL.ExecuteDisconnectLogout(SL.HasSavedSession() and "ACCOUNT_SELECT" or "NONE")
+		end,
+	})
+
+	UI.CreateDivider(win, win .. "HeaderDiv", {
+		x      = 14,
+		y      = 34,
+		width  = winW - 28,
+		height = 1,
+		color  = { r = 136, g = 46, b = 56, a = 0.88 },
+	})
+
+	local infoCard = UI.CreateCard(win, win .. "InfoCard", {
+		x      = 14,
+		y      = 42,
+		width  = winW - 28,
+		height = 84,
+		bg     = { r = 42, g = 16, b = 20, a = 0.95 },
+		border = { r = 190, g = 58, b = 68, a = 0.94 },
+	})
+
+	UI.CreateLabel(infoCard, infoCard .. "ReasonText", {
+		text      = "サーバーとの接続が切断されました。",
+		x         = 12,
+		y         = 10,
+		width     = winW - 52,
+		height    = 42,
+		wordWrap  = true,
+		fontScale = 0.80,
+		color     = { r = 254, g = 226, b = 226 },
+	})
+
+	UI.CreateLabel(infoCard, infoCard .. "MetaText", {
+		text      = "下のボタンからPW入力不要で目的の画面へ再接続できます",
+		x         = 12,
+		y         = 56,
+		width     = winW - 52,
+		height    = 20,
+		wordWrap  = false,
+		fontScale = 0.75,
+		color     = { r = 252, g = 165, b = 165 },
+	})
+
+	UI.CreateButton(win, win .. "BtnRecChar", {
+		text            = "同シャードのキャラ選択へ再接続（PW入力不要）",
+		x               = 16,
+		y               = 138,
+		width           = winW - 32,
+		height          = 38,
+		style           = "primary",
+		acceptDragClick = true,
+		tooltip         = "パスワード入力とシャード選択を自動スキップし、同じシャードのキャラクター選択画面へ直行します（前キャラ残留時も自動リトライ対応）",
+		onClick         = function()
+			if SL.HasSavedSession() then
+				SL.ExecuteDisconnectLogout("CHAR_SELECT")
+			else
+				SL.ExecuteDisconnectLogout("NONE")
+			end
+		end,
+	})
+
+	UI.CreateButton(win, win .. "BtnRecShard", {
+		text            = "シャード選択画面へ移動",
+		x               = 16,
+		y               = 184,
+		width           = winW - 32,
+		height          = 34,
+		style           = "default",
+		acceptDragClick = true,
+		tooltip         = "パスワード入力を自動スキップし、シャード（サーバー）選択画面へ移動します",
+		onClick         = function()
+			SL.ExecuteDisconnectLogout("SHARD_SELECT")
+		end,
+	})
+
+	UI.CreateButton(win, win .. "BtnRecAcct", {
+		text            = "アカウントID選択画面へ戻る",
+		x               = 16,
+		y               = 226,
+		width           = winW - 32,
+		height          = 34,
+		style           = "default",
+		acceptDragClick = true,
+		tooltip         = "最初のアカウントID選択プルダウン画面へ戻ります",
+		onClick         = function()
+			SL.ExecuteDisconnectLogout("ACCOUNT_SELECT")
+		end,
+	})
+
+	return true
+end
+
+function SL.ExecuteDisconnectLogout(targetMode)
+	local win = SL.DisconnectWindowName
+	if DoesWindowNameExist(win) then
+		WindowSetShowing(win, false)
+	end
+	SL.CloseIdleWarning(false)
+	SL.TriggerLogout(targetMode or "CHAR_SELECT")
+end
+
+function SL.RefreshDisconnectDialog()
+	local UI = Artemis.UI
+	local win = SL.DisconnectWindowName
+	if not UI or not DoesWindowNameExist(win) then return end
+
+	local hasSess = SL.HasSavedSession()
+	local kind = SL.DisconnectReasonKind or "lost"
+	local hms  = (SL.DisconnectClockStr ~= "" and SL.DisconnectClockStr) or SL.GetClockHMS()
+
+	local titleStr = "ネットワーク切断（接続が終了しました）"
+	local reasonStr = "サーバーとの接続が切断されました。"
+	if kind == "idle_lost" then
+		titleStr  = "ネットワーク切断（無操作タイムアウト）"
+		reasonStr = "無操作状態が続いたため、サーバーから自動切断されました。"
+	elseif kind == "failed" then
+		titleStr  = "ネットワークエラー（接続失敗）"
+		reasonStr = "ゲームサーバーへ接続できませんでした。しばらく待ってから再試行してください。"
+	elseif kind == "chartransfer" then
+		titleStr  = "ログアウト通知（キャラクター転送）"
+		reasonStr = "キャラクター転送プロセスの完了のため、サーバーからログアウトされました。"
+	end
+
+	UI.SetText(win .. "Title", titleStr, { r = 248, g = 113, b = 113 })
+	UI.SetText(win .. "InfoCardReasonText", reasonStr, { r = 254, g = 226, b = 226 })
+
+	local winW = 424
+	if hasSess then
+		local metaStr = string.format("検知時刻: %s  |  PW再入力不要で目的の画面へ直行できます", hms)
+		UI.SetText(win .. "InfoCardMetaText", metaStr, { r = 252, g = 165, b = 165 })
+
+		WindowSetShowing(win .. "BtnRecShard", true)
+		WindowSetShowing(win .. "BtnRecAcct", true)
+		UI.SetButtonStyle(win .. "BtnRecChar", "primary", "同シャードのキャラ選択へ再接続（PW入力不要）")
+		UI.SetButtonStyle(win .. "BtnRecShard", "default", "シャード選択画面へ移動")
+		UI.SetButtonStyle(win .. "BtnRecAcct", "default", "アカウントID選択画面へ戻る")
+		if UI.Buttons and UI.Buttons[win .. "BtnRecChar"] then
+			UI.Buttons[win .. "BtnRecChar"].tooltip = "パスワード入力とシャード選択を自動スキップし、同じシャードのキャラクター選択画面へ直行します（前キャラ残留時も自動リトライ対応）"
+		end
+
+		local winH = 276
+		WindowSetDimensions(win, winW, winH)
+		if UI.Windows[win] then
+			UI.Windows[win].width  = winW
+			UI.Windows[win].height = winH
+		end
+	else
+		local metaStr = string.format("検知時刻: %s  |  ログイン画面へ戻って再接続してください", hms)
+		UI.SetText(win .. "InfoCardMetaText", metaStr, { r = 252, g = 165, b = 165 })
+
+		WindowSetShowing(win .. "BtnRecShard", false)
+		WindowSetShowing(win .. "BtnRecAcct", false)
+		UI.SetButtonStyle(win .. "BtnRecChar", "primary", "ログイン画面へ戻る (OK)")
+		if UI.Buttons and UI.Buttons[win .. "BtnRecChar"] then
+			UI.Buttons[win .. "BtnRecChar"].tooltip = "ログイン画面（アカウント名・パスワード入力画面）へ戻ります"
+		end
+
+		local winH = 192
+		WindowSetDimensions(win, winW, winH)
+		if UI.Windows[win] then
+			UI.Windows[win].width  = winW
+			UI.Windows[win].height = winH
+		end
+	end
+end
+
+function SL.OpenDisconnectModal(kind)
+	-- 1. Always sweep stale Idle Warning / SmartLogout / legacy Root*Dialog popups so windows never stack!
+	local hadRecentIdleWarn = false
+	local now = tonumber(Interface and Interface.TimeSinceLogin) or 0
+	if SL.IdleWarnActive and not SL.IdleWarnIsPreview then
+		hadRecentIdleWarn = true
+	elseif SL.LastIdleWarnTime and (now - SL.LastIdleWarnTime) >= 0 and (now - SL.LastIdleWarnTime) <= 180 then
+		hadRecentIdleWarn = true
+	end
+
+	SL.CloseIdleWarning(false)
+	SL.CloseDialog(false)
+	SL.CleanupLegacyRootDialogs()
+
+	-- Stop AFK timer cleanly if it was active when connection dropped
+	if Artemis.AFK and Artemis.AFK.Enabled then
+		Artemis.AFK.Enabled = false
+		if Artemis.AFK.UpdateAllVisuals then
+			pcall(Artemis.AFK.UpdateAllVisuals)
+		end
+	end
+
+	-- 2. Respect user preference if explicitly set to "standard"
+	if SL.GetDisconnectStyle() == "standard" then
+		if kind == "failed" and SL._OrigHandleConnectFailed then
+			return SL._OrigHandleConnectFailed()
+		elseif kind == "chartransfer" and SL._OrigHandleLoginRejected then
+			return SL._OrigHandleLoginRejected()
+		elseif SL._OrigHandleConnectLost then
+			return SL._OrigHandleConnectLost()
+		end
+	end
+
+	-- 3. Show Artemis Modern Disconnect & Smart Reconnect Modal
+	if not SL.EnsureDisconnectWindowCreated() then
+		if BroadcastEvent and SystemData and SystemData.Events and SystemData.Events.LOG_OUT then
+			BroadcastEvent(SystemData.Events.LOG_OUT)
+		end
+		return
+	end
+
+	if kind == "lost" and hadRecentIdleWarn then
+		SL.DisconnectReasonKind = "idle_lost"
+	else
+		SL.DisconnectReasonKind = kind or "lost"
+	end
+	SL.DisconnectClockStr = SL.GetClockHMS()
+
+	local win = SL.DisconnectWindowName
+	SL.RefreshDisconnectDialog()
+	WindowSetShowing(win, true)
+	SL.BringModalToFront(win)
+end
+
+function SL.OnInGameLoginRejected()
+	local code = SystemData and SystemData.Login and tonumber(SystemData.Login.statusCode)
+	if code == 7 then
+		SL.CleanupLegacyRootDialogs()
+		local now = tonumber(Interface and Interface.TimeSinceLogin) or 0
+		SL.LastIdleWarnTime  = now
+		SL.LastIdleWarnClock = SL.GetClockHMS()
+
+		local mode = SL.GetIdleWarnMode()
+		if (Artemis.AFK and Artemis.AFK.Enabled) or mode == "auto_keepalive" then
+			SL.CloseIdleWarning(false)
+			SL.SendKeepAlivePing("auto")
+			return
+		elseif mode == "auto_afk" then
+			SL.CloseIdleWarning(false)
+			if Artemis.AFK and Artemis.AFK.SetEnabled then
+				Artemis.AFK.SetEnabled(true)
+			else
+				SL.SendKeepAlivePing("auto")
+			end
+			if WindowUtils and WindowUtils.ChatPrint and SystemData and SystemData.ChatLogFilters then
+				WindowUtils.ChatPrint(
+					Artemis.W("[切断防止] サーバー無操作警告を検知 ➔ 自動でAFKモード(自動切断防止)を有効化しました。"),
+					SystemData.ChatLogFilters.SYSTEM
+				)
+			end
+			return
+		end
+
+		SL.OpenIdleWarning(false)
+		return
+	elseif code == 9 then
+		if InterfaceCore and InterfaceCore.IsInGame == true then
+			SL.OpenDisconnectModal("chartransfer")
+			return
+		end
+	end
+
+	if SL._OrigHandleLoginRejected then
+		return SL._OrigHandleLoginRejected()
+	end
+end
+
+function SL.OnInGameConnectLost()
+	if InterfaceCore and InterfaceCore.IsInGame == true then
+		SL.OpenDisconnectModal("lost")
+		return
+	end
+	if SL._OrigHandleConnectLost then
+		return SL._OrigHandleConnectLost()
+	end
+end
+
+function SL.OnInGameConnectFailed()
+	if InterfaceCore and InterfaceCore.IsInGame == true then
+		SL.OpenDisconnectModal("failed")
+		return
+	end
+	if SL._OrigHandleConnectFailed then
+		return SL._OrigHandleConnectFailed()
+	end
+end
+
+function SL.InstallNetworkHooks()
+	if not InterfaceCore or SL._NetworkHooksInstalled then
+		return
+	end
+	SL._NetworkHooksInstalled = true
+	SL._OrigHandleLoginRejected = InterfaceCore.HandleLoginRejected
+	SL._OrigHandleConnectLost   = InterfaceCore.HandleGameserverConnectLost
+	SL._OrigHandleConnectFailed = InterfaceCore.HandleGameserverConnectFailed
+
+	InterfaceCore.HandleLoginRejected           = SL.OnInGameLoginRejected
+	InterfaceCore.HandleGameserverConnectLost   = SL.OnInGameConnectLost
+	InterfaceCore.HandleGameserverConnectFailed = SL.OnInGameConnectFailed
+end
+
+function SL.BindRootNetworkEventHandlers()
+	-- UOSA.exe caches the resolved Lua function object at WindowRegisterEventHandler("Root", ...)
+	-- registration time (before Interface.xml loads). Unregister & re-register on "Root" so C++
+	-- points directly to our hooked InterfaceCore.Handle* functions.
+	SL.InstallNetworkHooks()
+	if not (DoesWindowNameExist and DoesWindowNameExist("Root") and SystemData and SystemData.Events) then
+		return
+	end
+	local bindings = {
+		{ ev = SystemData.Events.LOGIN_REJECT,              fn = "InterfaceCore.HandleLoginRejected" },
+		{ ev = SystemData.Events.GAMESERVER_CONNECT_LOST,   fn = "InterfaceCore.HandleGameserverConnectLost" },
+		{ ev = SystemData.Events.GAMESERVER_CONNECT_FAILED, fn = "InterfaceCore.HandleGameserverConnectFailed" },
+	}
+	for i = 1, #bindings do
+		local b = bindings[i]
+		if b.ev then
+			if WindowUnregisterEventHandler then
+				pcall(WindowUnregisterEventHandler, "Root", b.ev)
+			end
+			if WindowRegisterEventHandler then
+				pcall(WindowRegisterEventHandler, "Root", b.ev, b.fn)
+			end
+		end
+	end
+end
+
+function SL.RestoreNetworkHooks()
+	if not InterfaceCore or not SL._NetworkHooksInstalled then
+		return
+	end
+	if SL._OrigHandleLoginRejected then
+		InterfaceCore.HandleLoginRejected = SL._OrigHandleLoginRejected
+	end
+	if SL._OrigHandleConnectLost then
+		InterfaceCore.HandleGameserverConnectLost = SL._OrigHandleConnectLost
+	end
+	if SL._OrigHandleConnectFailed then
+		InterfaceCore.HandleGameserverConnectFailed = SL._OrigHandleConnectFailed
+	end
+	SL._NetworkHooksInstalled = false
+end
+
+function SL.RefreshLanguageUI()
+	if DoesWindowNameExist(SL.WindowName) and WindowGetShowing(SL.WindowName) then
+		SL._LastPopupMode = nil
+		SL._LastPopupSec  = nil
+		SL.RefreshDialog()
+	end
+	if DoesWindowNameExist(SL.IdleWarnWindowName) and WindowGetShowing(SL.IdleWarnWindowName) then
+		SL.RefreshIdleWarnDialog(true)
+	end
+	if DoesWindowNameExist(SL.DisconnectWindowName) and WindowGetShowing(SL.DisconnectWindowName) then
+		SL.RefreshDisconnectDialog()
+	end
+	SL._LastBarKey = nil
+	SL.UpdateControlBarButton()
+end
+
+----------------------------------------------------------------
 -- 6. Periodic Tick (0.00ms Idle When Ready & Closed)
 ----------------------------------------------------------------
 function SL.OnTick()
+	-- Live countdown update for Idle Warning modal ONLY when open (0.00ms when closed)
+	if SL.IdleWarnActive then
+		if DoesWindowNameExist(SL.IdleWarnWindowName) and WindowGetShowing(SL.IdleWarnWindowName) then
+			SL.RefreshIdleWarnDialog(false)
+		else
+			SL.IdleWarnActive = false
+		end
+	end
+
 	local remSec = SL.GetRemainingCombatSeconds()
 
 	-- Auto-fire reserved logout the instant combat cooldown reaches 0s
@@ -870,13 +1790,21 @@ function SL.InstallExitGameHook()
 	end
 end
 
+-- Install network hooks & rebind Root event handlers immediately at script load time so even early
+-- InterfaceCore.CreatePlayInterface disconnect checks are intercepted cleanly.
+SL.BindRootNetworkEventHandlers()
+
 function SL.Initialize()
 	SL.IsExitingGame = false
 	SL._PendingLogoutCommitted = false
 	SL.AutoLogoutTarget = nil
 	SL._LastBarKey = nil
+	SL.IdleWarnActive = false
+	SL.IdleWarnIsPreview = false
 
+	SL.LoadGuardSettings()
 	SL.InstallExitGameHook()
+	SL.BindRootNetworkEventHandlers()
 
 	-- Cache this window's session record in In-Game Lua RAM (protects 2-window isolation)
 	local entries, lastMeta = SL.LoadSessionStore()
@@ -911,9 +1839,22 @@ function SL.Initialize()
 end
 
 function SL.Shutdown()
+	SL.IdleWarnActive = false
+	SL.IdleWarnIsPreview = false
+	if DoesWindowNameExist and WindowSetShowing then
+		if DoesWindowNameExist(SL.IdleWarnWindowName) then
+			WindowSetShowing(SL.IdleWarnWindowName, false)
+		end
+		if DoesWindowNameExist(SL.DisconnectWindowName) then
+			WindowSetShowing(SL.DisconnectWindowName, false)
+		end
+	end
 	if Artemis.Scheduler and Artemis.Scheduler.Unregister then
 		pcall(Artemis.Scheduler.Unregister, "SmartLogoutTick")
 	end
+
+	-- Restore InterfaceCore.Handle* before C++ resets Root for Pre-Game Login UI
+	SL.RestoreNetworkHooks()
 
 	-- If logging out via macro/disconnect (not Exit Game and not already committed by TriggerLogout),
 	-- keep this window's session cached on disk with nextTarget="NONE" so 2-window state stays intact.

@@ -483,6 +483,18 @@ function AFK.UpdateAllVisuals()
 	AFK.UpdateBannerUI()
 	AFK.UpdateHotbarSlots()
 	AFK.UpdateControlBarAndPalette()
+	if not AFK._RefreshingSettingsUI
+		and Artemis.SettingsMenu
+		and Artemis.SettingsMenu.RefreshUI
+		and DoesWindowNameExist
+		and DoesWindowNameExist("SettingsWindow")
+		and WindowGetShowing
+		and WindowGetShowing("SettingsWindow")
+	then
+		AFK._RefreshingSettingsUI = true
+		pcall(Artemis.SettingsMenu.RefreshUI)
+		AFK._RefreshingSettingsUI = false
+	end
 end
 
 ----------------------------------------------------------------
@@ -610,6 +622,18 @@ function AFK.AppendSlotContextMenu(param)
 		W("★ Keep-Alive 送信間隔 (" .. tostring(curIv) .. "秒)"),
 		0, 0, param, false, ivSub
 	)
+
+	local SL = Artemis and Artemis.SmartLogout
+	local curIwMode = (SL and SL.GetIdleWarnMode and SL.GetIdleWarnMode()) or "dialog"
+	local iwSub = {
+		{ str = W("モダン警告ダイアログを表示 (残り60秒ゲージ・推奨)"), flags = 0, returnCode = "artemis_afk_iw_dialog",         param = param, pressed = (curIwMode == "dialog") },
+		{ str = W("自動でKeep-Alive送信 (ポップアップなし・無音維持)"),  flags = 0, returnCode = "artemis_afk_iw_auto_keepalive", param = param, pressed = (curIwMode == "auto_keepalive") },
+		{ str = W("自動でAFKモードをONにする"),                          flags = 0, returnCode = "artemis_afk_iw_auto_afk",       param = param, pressed = (curIwMode == "auto_afk") },
+	}
+	ContextMenu.CreateLuaContextMenuItemWithString(
+		W("★ 無操作警告(19分)受信時の動作"),
+		0, 0, param, false, iwSub
+	)
 end
 
 function AFK.HandleContextMenuReturnCode(returnCode, param)
@@ -669,6 +693,23 @@ function AFK.HandleContextMenuReturnCode(returnCode, param)
 			if WindowUtils and WindowUtils.ChatPrint then
 				WindowUtils.ChatPrint(
 					W("[AFK設定] Keep-Alive 送信間隔: ") .. StringToWString(tostring(sec)) .. W("秒"),
+					SystemData.ChatLogFilters.SYSTEM
+				)
+			end
+		end
+	elseif string.find(returnCode, "^artemis_afk_iw_") then
+		local mode = string.sub(returnCode, 16)
+		if Artemis and Artemis.SmartLogout and Artemis.SmartLogout.SetIdleWarnMode then
+			Artemis.SmartLogout.SetIdleWarnMode(mode)
+			if WindowUtils and WindowUtils.ChatPrint then
+				local modeLabel = "モダン警告ダイアログを表示"
+				if mode == "auto_keepalive" then
+					modeLabel = "自動でKeep-Alive送信 (ポップアップなし)"
+				elseif mode == "auto_afk" then
+					modeLabel = "自動でAFKモードをON"
+				end
+				WindowUtils.ChatPrint(
+					W("[切断防止設定] 無操作警告(19分)受信時の動作: ") .. W(modeLabel),
 					SystemData.ChatLogFilters.SYSTEM
 				)
 			end

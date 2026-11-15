@@ -1754,9 +1754,58 @@ ItemProperties = ItemProperties or {}
 ItemProperties.DETAIL_SHORT = 1
 ItemProperties.DETAIL_LONG  = 2
 ItemProperties.FONT_SCALE   = 0.78
-ItemProperties.CurrentItemData = {}
-ItemProperties.TITLE_COLOR = { r = 255, g = 255, b = 255 }
-ItemProperties.BODY_COLOR  = { r = 240, g = 244, b = 248 }
+ItemProperties._WorldHoverItemData = ItemProperties._WorldHoverItemData or { itemId = 0, itemType = 0 }
+ItemProperties.CurrentItemData = ItemProperties.CurrentItemData or ItemProperties._WorldHoverItemData
+ItemProperties.TITLE_COLOR = { r = 243, g = 227, b = 49 }
+ItemProperties.BODY_COLOR  = { r = 255, g = 255, b = 255 }
+ItemProperties.HONOR_COLOR = { r = 163, g = 73, b = 164 }
+ItemProperties._LabelTextBuf  = ItemProperties._LabelTextBuf or {}
+ItemProperties._LabelColorBuf = ItemProperties._LabelColorBuf or {}
+ItemProperties._RowColorPool  = ItemProperties._RowColorPool or {}
+
+local function GetPooledRowColor(rowIdx, r, g, b)
+    local pool = ItemProperties._RowColorPool
+    local c = pool[rowIdx]
+    if not c then
+        c = { r = r, g = g, b = b }
+        pool[rowIdx] = c
+    else
+        c.r = r
+        c.g = g
+        c.b = b
+    end
+    return c
+end
+
+local function ResetCustomColorFlags()
+    local ip = WindowData and WindowData.ItemProperties
+    if not ip then
+        return
+    end
+    local ct = ip.CustomColorTitle
+    if ct then
+        ct.Enable = false
+        ct.LabelIndex = 0
+        ct.NotorietyEnable = false
+        ct.NotorietyIndex = 0
+    end
+    local cb1 = ip.CustomColorBody
+    if cb1 then
+        cb1.Enable = false
+        cb1.LabelIndex = 0
+    end
+    local cb2 = ip.CustomColorBody2
+    if cb2 then
+        cb2.Enable = false
+        cb2.LabelIndex = 0
+    end
+end
+
+function ItemProperties.ResetWindowDataProperties(id)
+    if id == 0 then
+        ResetCustomColorFlags()
+    end
+end
 ItemProperties.VirtueData = {
     [1] = { iconId = 701, nameTid = 1051005, detailTid = 1052058 }, -- Honor
     [2] = { iconId = 706, nameTid = 1051001, detailTid = 1052053 }, -- Sacrifice
@@ -1833,6 +1882,7 @@ function ItemProperties.UpdateItemPropertiesData()
         return
     end
     if WindowData.ItemProperties.CurrentHover == 0 then
+        ResetCustomColorFlags()
         if DoesWindowNameExist("ItemProperties") then
             WindowSetShowing("ItemProperties", false)
         end
@@ -1840,11 +1890,27 @@ function ItemProperties.UpdateItemPropertiesData()
     end
 
     local id = WindowData.ItemProperties.CurrentHover
-    local labelText = {}
-    local labelColors = {}
+    local curType = WindowData.ItemProperties.CurrentType
+    local curItem = ItemProperties.CurrentItemData
+    if not curItem or curItem.itemId ~= id or curItem.itemType ~= curType then
+        local worldItem = ItemProperties._WorldHoverItemData
+        worldItem.itemId = id
+        worldItem.itemType = curType
+        ItemProperties.CurrentItemData = worldItem
+    else
+        curItem.itemType = curType
+    end
+
+    local labelText = ItemProperties._LabelTextBuf
+    local labelColors = ItemProperties._LabelColorBuf
+    for k = #labelText, 1, -1 do
+        labelText[k] = nil
+    end
+    for k = #labelColors, 1, -1 do
+        labelColors[k] = nil
+    end
     local numLabels = 0
 
-    ItemProperties.CurrentItemData.itemType = WindowData.ItemProperties.CurrentType
     ItemProperties.HideAllPropsLabels()
 
     if ItemProperties.CurrentItemData.itemType == WindowData.ItemProperties.TYPE_ITEM then
@@ -1853,6 +1919,9 @@ function ItemProperties.UpdateItemPropertiesData()
             local propList = data.PropertiesList
             local propLen = table.getn(propList)
             local colorList = data.ColorList or {}
+            local customTitle = WindowData.ItemProperties.CustomColorTitle
+            local customBody  = WindowData.ItemProperties.CustomColorBody
+            local customBody2 = WindowData.ItemProperties.CustomColorBody2
 
             for i = 1, propLen do
                 local rawLine = propList[i]
@@ -1860,17 +1929,29 @@ function ItemProperties.UpdateItemPropertiesData()
                 if i == 1 then
                     numLabels = numLabels + 1
                     labelText[numLabels] = cleanLine
-                    labelColors[numLabels] = ItemProperties.TITLE_COLOR
+                    if Interface and Interface.CurrentHonor == id and id ~= 0 then
+                        labelColors[numLabels] = ItemProperties.HONOR_COLOR
+                    elseif customTitle and customTitle.Enable and i == customTitle.LabelIndex and customTitle.NotorietyEnable then
+                        local notoIdx = (tonumber(customTitle.NotorietyIndex) or 0) + 1
+                        labelColors[numLabels] = (NameColor and NameColor.TextColors and NameColor.TextColors[notoIdx]) or ItemProperties.TITLE_COLOR
+                    else
+                        labelColors[numLabels] = ItemProperties.TITLE_COLOR
+                    end
                 elseif ItemProperties.CurrentItemData.detail == nil or ItemProperties.CurrentItemData.detail == ItemProperties.DETAIL_LONG then
                     numLabels = numLabels + 1
                     labelText[numLabels] = cleanLine
                     local colorIdx = (numLabels * 4) - 3
-                    if colorList[colorIdx + 1] then
-                        labelColors[numLabels] = {
-                            r = colorList[colorIdx + 1],
-                            g = colorList[colorIdx + 2],
-                            b = colorList[colorIdx + 3]
-                        }
+                    if customBody and customBody.Enable and i == customBody.LabelIndex and customBody.Color then
+                        labelColors[numLabels] = customBody.Color
+                    elseif customBody2 and customBody2.Enable and i == customBody2.LabelIndex and customBody2.Color then
+                        labelColors[numLabels] = customBody2.Color
+                    elseif colorList[colorIdx + 1] ~= nil and colorList[colorIdx + 2] ~= nil and colorList[colorIdx + 3] ~= nil then
+                        labelColors[numLabels] = GetPooledRowColor(
+                            numLabels,
+                            colorList[colorIdx + 1],
+                            colorList[colorIdx + 2],
+                            colorList[colorIdx + 3]
+                        )
                     else
                         labelColors[numLabels] = ItemProperties.BODY_COLOR
                     end
@@ -2218,8 +2299,12 @@ function ItemProperties.ClearMouseOverItem()
     if WindowData and WindowData.ItemProperties then
         WindowData.ItemProperties.CurrentHover = 0
         WindowData.ItemProperties.CurrentType  = WindowData.ItemProperties.TYPE_NONE
+        ResetCustomColorFlags()
     end
-    ItemProperties.CurrentItemData = {}
+    local worldItem = ItemProperties._WorldHoverItemData
+    worldItem.itemId = 0
+    worldItem.itemType = 0
+    ItemProperties.CurrentItemData = worldItem
     if DoesWindowNameExist("ItemProperties") then
         WindowSetShowing("ItemProperties", false)
     end

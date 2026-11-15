@@ -1707,9 +1707,10 @@ function UI.CreateGauge(parent, name, opts)
 	WindowSetScale(name .. "RightText", sc * pScale)
 
 	local theme = (Artemis.Config and Artemis.Config.Theme) or {}
+	local initFill = opts.fillColor or opts.fill
 	UI.ApplyStyle(name .. "BG", opts.bg or theme.GaugeBG or { r = 10, g = 14, b = 20, a = 0.92 })
 	UI.ApplyStyle(name .. "Border", opts.border or theme.GaugeBorder or { r = 38, g = 48, b = 66, a = 0.95 })
-	UI.ApplyStyle(name .. "Fill", opts.fillColor or theme.HPNormal or { r = 34, g = 197, b = 94, a = 0.95 })
+	UI.ApplyStyle(name .. "Fill", initFill or theme.HPNormal or { r = 34, g = 197, b = 94, a = 0.95 })
 
 	if opts.leftText then
 		LabelSetText(name .. "LeftText", Artemis.W(opts.leftText))
@@ -1736,7 +1737,7 @@ function UI.CreateGauge(parent, name, opts)
 		height          = h,
 		hasCustomBg     = (opts.bg ~= nil),
 		hasCustomBorder = (opts.border ~= nil),
-		fillColor       = opts.fillColor,
+		fillColor       = initFill,
 		rawLeftText     = (type(opts.leftText) == "string") and opts.leftText or nil,
 		rawRightText    = (type(opts.rightText) == "string") and opts.rightText or nil,
 	}
@@ -1775,6 +1776,20 @@ function UI.UpdateGauge(name, curVal, maxVal, rightText, fillColor)
 		end
 		LabelSetText(name .. "RightText", Artemis.W(rightText))
 	end
+end
+
+function UI.SetGauge(name, ratio, leftText, rightText, fillColor)
+	local meta = UI.Gauges[name]
+	if not meta or not DoesWindowNameExist(name) then
+		return
+	end
+	if leftText ~= nil and DoesWindowNameExist(name .. "LeftText") then
+		if type(leftText) == "string" then
+			meta.rawLeftText = leftText
+		end
+		LabelSetText(name .. "LeftText", Artemis.W(leftText))
+	end
+	UI.UpdateGauge(name, tonumber(ratio) or 0, 1.0, rightText, fillColor)
 end
 
 function UI.RefreshAllLocalizedText()

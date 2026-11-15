@@ -442,7 +442,7 @@ SM.Categories = {
 		id            = "System",
 		group         = "artemis",
 		title         = "画面・ウィンドウ制御",
-		headerTitle   = "画面・ウィンドウ制御（位置ロック・スナップ・システム監視・共有テンプレート）",
+		headerTitle   = "画面・ウィンドウ制御（位置ロック・システム監視・共有テンプレ・切断防止＆再接続）",
 		isImplemented = true,
 		subTabs       = {
 			{
@@ -459,6 +459,11 @@ SM.Categories = {
 				id      = "templates",
 				title   = "画面テンプレ (共有)",
 				tooltip = "マップ・PD・バックパック・画面サイズ・各ガジェットの座標と倍率を最大3枠の共有テンプレートに保存し、別アカウントや別キャラでもワンクリックで同じ配置を再現します。",
+			},
+			{
+				id      = "session",
+				title   = "切断防止・再接続",
+				tooltip = "無操作警告（約19分）受信時の動作（モダン警告窓／自動通信維持／自動AFK）、通信切断画面からのスマート再接続、AFK切断防止の詳細を設定します。",
 			},
 		},
 	},
@@ -754,6 +759,196 @@ function SM.GetOptionsForCategory(catId)
 
 	if catId == "System" then
 		local subTab = (SM.ActiveSubTabs and SM.ActiveSubTabs.System) or "control"
+		if subTab == "session" then
+			local SL  = Artemis.SmartLogout
+			local AFK = Artemis.AFK
+
+			table.insert(list, {
+				key             = "IdleWarnMode",
+				label           = "① 無操作警告（約19分）受信時の動作",
+				shortDesc       = "残り60秒カウント警告窓 / ポップアップなし自動維持 / 自動AFK移行",
+				desc            = "約19分間操作がない際にサーバーから届く無操作警告（Packet 0x53 Reason 7）への応答方式を選択します。\n"
+					.. "・【警告窓を表示（推奨）】：残り60秒カウントダウン付きのモダン警告窓を表示します。［プレイ継続］だけでなく［X］や右クリックで閉じた際も自動で無音応答パケット(0xB8)を送信するため、『OKを押したのに1分後に切断される』標準UIの罠を完全に解消します。\n"
+					.. "・【自動通信維持】：警告を受信した瞬間にポップアップを出さず、裏でハイド維持・無音Keep-Alive(0xB8)を自動送信して接続を維持します。\n"
+					.. "・【自動AFK移行】：警告を受信した瞬間に自動的にAFKモードをONへ切り替えます。",
+				type            = "choice",
+				choices         = { "dialog", "auto_keepalive", "auto_afk" },
+				choiceBtnWidth  = 92,
+				choiceBtnGap    = 4,
+				choiceFontScale = 0.80,
+				getValue        = function()
+					return (SL and SL.GetIdleWarnMode and SL.GetIdleWarnMode()) or "dialog"
+				end,
+				setValue        = function(val)
+					if SL and SL.SetIdleWarnMode then
+						SL.SetIdleWarnMode(val)
+					end
+					if AFK and AFK.RegisterActionData then
+						AFK.RegisterActionData()
+					end
+				end,
+				formatChoice    = function(c)
+					if c == "auto_keepalive" then return "自動通信維持" end
+					if c == "auto_afk"       then return "自動AFK移行" end
+					return "警告窓を表示"
+				end,
+				formatChoiceTooltip = function(c)
+					if c == "auto_keepalive" then
+						return "【自動通信維持（ポップアップなし）】\nサーバーから無操作警告が届いた瞬間、画面を塞ぐダイアログを出さずに無音・ハイド維持のまま応答パケット(0xB8)を自動送信し、タイマーをリセットします。"
+					elseif c == "auto_afk" then
+						return "【自動AFK移行】\nサーバーから無操作警告が届いた瞬間、自動的にハイド維持AFKモードをONにして継続的な自動切断防止へ移行します。"
+					end
+					return "【警告窓を表示（初期値・推奨）】\n残り60秒のライブカウントダウンゲージ付き警告ダイアログを表示します。\n［プレイ継続］［AFKモードON］［スマートログアウト］を1クリックで選択でき、［X］や右クリックで閉じた際も必ず切断回避通信を送信します。"
+				end,
+			})
+
+			table.insert(list, {
+				key             = "DisconnectStyle",
+				label           = "② 通信切断時のダイアログ表示方式",
+				shortDesc       = "PW再入力不要のスマート再接続（キャラ選択直行）と標準画面を切替",
+				desc            = "サーバーから切断された際（無操作タイムアウト・回線瞬断・サーバー再起動等）のダイアログ表示を選択します。\n"
+					.. "・【スマート再接続（推奨）】：開いたまま残っていた無操作警告窓を自動消去して重複を防ぎ、検知時刻・切断理由とともに［同シャードのキャラ選択へ再接続（PW入力不要）］［シャード選択へ移動］［アカウントID選択へ戻る］をワンクリック実行できます。\n"
+					.. "・【オリジナル】：UO標準の『ネットワークエラー / 接続が切断されました。』ダイアログを表示します（警告窓の重複残存は自動で整理されます）。",
+				type            = "choice",
+				choices         = { "artemis", "standard" },
+				choiceBtnWidth  = 108,
+				choiceBtnGap    = 6,
+				choiceFontScale = 0.80,
+				getValue        = function()
+					return (SL and SL.GetDisconnectStyle and SL.GetDisconnectStyle()) or "artemis"
+				end,
+				setValue        = function(val)
+					if SL and SL.SetDisconnectStyle then
+						SL.SetDisconnectStyle(val)
+					end
+				end,
+				formatChoice    = function(c)
+					return (c == "standard") and "オリジナル" or "スマート再接続"
+				end,
+			})
+
+			table.insert(list, {
+				key       = "AFKEnabledNow",
+				label     = "③ ハイド維持AFKモード（自動切断防止）",
+				shortDesc = "無音通信(0xB8)でハイド・ステルスを破らず自動切断を常時防止",
+				desc      = "ONにするとハイド（Hiding / Stealth）を一切解除しない無音プロフィール通信（Packet 0xB8）を定期送信し、長時間の離席でも自動切断を防ぎます（上部コントロールバーの［AFK］ボタンや行動アイコン 5704 からも切替可能）。",
+				type      = "boolean",
+				getValue  = function()
+					return (AFK and AFK.Enabled) == true
+				end,
+				setValue  = function(val)
+					if AFK and AFK.SetEnabled then
+						AFK.SetEnabled(val == true)
+					end
+				end,
+			})
+
+			table.insert(list, {
+				key            = "AFKIntervalSec",
+				label          = "④ AFK中の Keep-Alive 自動送信間隔",
+				shortDesc      = "60秒 〜 240秒間隔（サーバー無操作閾値19分より十分短い3分が推奨）",
+				desc           = "AFKモード稼働中に無音Keep-Aliveパケット(0xB8)を自動送信する間隔を設定します。標準の180秒（3分間隔）で負荷ゼロかつ確実に切断を防止できます。",
+				type           = "number",
+				choices        = { 60, 120, 180, 240 },
+				choiceBtnWidth = 54,
+				choiceBtnGap   = 5,
+				getValue       = function()
+					local cur = tonumber(AFK and AFK.KeepAliveInterval) or 180
+					local best, bestDiff = 180, 999
+					for _, c in ipairs({ 60, 120, 180, 240 }) do
+						local d = math.abs(cur - c)
+						if d < bestDiff then
+							bestDiff = d
+							best = c
+						end
+					end
+					return best
+				end,
+				setValue       = function(val)
+					if AFK then
+						AFK.KeepAliveInterval = tonumber(val) or 180
+						AFK.KeepAliveDelta    = 0
+						if AFK.SaveSettings then AFK.SaveSettings() end
+						if AFK.RegisterActionData then AFK.RegisterActionData() end
+						if AFK.UpdateBannerUI then AFK.UpdateBannerUI() end
+					end
+				end,
+				formatChoice   = function(c)
+					return string.format("%d秒", tonumber(c) or 180)
+				end,
+			})
+
+			table.insert(list, {
+				key       = "AFKAutoHide",
+				label     = "⑤ AFK開始時の自動ハイド (Hiding) ＆ 再ハイド",
+				shortDesc = "AFK開始時および姿が現れた際に自動で Hiding スキルを実行",
+				desc      = "ONにすると、AFKモードを開始した瞬間に自動で戦闘モードを解除して Hiding スキルを実行し、万一ハイドが解けた際も定期的に再ハイドを試みます。",
+				type      = "boolean",
+				getValue  = function()
+					return (not AFK) or (AFK.AutoHide ~= false)
+				end,
+				setValue  = function(val)
+					if AFK then
+						AFK.AutoHide = (val == true)
+						if AFK.SaveSettings then AFK.SaveSettings() end
+						if AFK.RegisterActionData then AFK.RegisterActionData() end
+					end
+				end,
+			})
+
+			table.insert(list, {
+				key             = "AFKVisualMode",
+				label           = "⑥ AFK稼働バナー ＆ 自キャラ頭上タイマー表示",
+				shortDesc       = "画面上部バナーと自分だけに見える頭上 [AFK MM:SS] 表示の切替",
+				desc            = "AFKモード稼働中の視覚インジケーター（画面上部の稼働ステータスバナー、およびクライアントローカル専用の頭上経過時間表示※ハイド解除なし）の表示方法を選択します。",
+				type            = "choice",
+				choices         = { "both", "banner", "overhead", "none" },
+				choiceBtnWidth  = 66,
+				choiceBtnGap    = 4,
+				choiceFontScale = 0.80,
+				getValue        = function()
+					local b = (not AFK) or (AFK.ShowBanner ~= false)
+					local o = (not AFK) or (AFK.ShowOverhead ~= false)
+					if b and o then return "both" end
+					if b then return "banner" end
+					if o then return "overhead" end
+					return "none"
+				end,
+				setValue        = function(val)
+					if AFK then
+						AFK.ShowBanner   = (val == "both" or val == "banner")
+						AFK.ShowOverhead = (val == "both" or val == "overhead")
+						if AFK.SaveSettings then AFK.SaveSettings() end
+						if AFK.RegisterActionData then AFK.RegisterActionData() end
+						if AFK.UpdateBannerUI then AFK.UpdateBannerUI() end
+					end
+				end,
+				formatChoice    = function(c)
+					if c == "banner"   then return "バナーのみ" end
+					if c == "overhead" then return "頭上のみ" end
+					if c == "none"     then return "非表示" end
+					return "両方表示"
+				end,
+			})
+
+			table.insert(list, {
+				key         = "PreviewIdleWarn",
+				label       = "⑦ 無操作警告ダイアログのプレビュー確認",
+				shortDesc   = "19分待たずに刷新後の60秒カウントダウン警告窓をその場で確認",
+				desc        = "実際に19分間無操作で待たなくても、刷新された『無操作による自動切断の警告』モーダル（ライブ60秒カウントダウン・継続通信・AFK移行ボタン）を今すぐ画面上にプレビュー表示して動作確認できます。",
+				type        = "action",
+				actionText  = "プレビュー表示",
+				actionStyle = "primary",
+				onAction    = function()
+					if SL and SL.OpenIdleWarning then
+						SL.OpenIdleWarning(true)
+					end
+				end,
+			})
+
+			return list
+		end
+
 		if subTab == "templates" then
 			local LT = Artemis.LayoutTemplates
 			local numIcons = { "①", "②", "③" }

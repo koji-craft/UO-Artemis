@@ -211,6 +211,9 @@ function HUD.OnWarButtonMouseOverEnd()
 	if DoesWindowNameExist(win .. "Icon") then
 		WindowSetAlpha(win .. "Icon", 0.96)
 	end
+	if Tooltips and Tooltips.ClearTooltip then
+		Tooltips.ClearTooltip()
+	end
 end
 
 function HUD.BuildSettingsSubMenuItems()

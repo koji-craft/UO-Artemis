@@ -1155,9 +1155,82 @@ Loc.ExactMap = {
 	["チャージを消費して選択中のルーンへリコールします。 [現在: 移動先Wクリック時のデフォルト]"] = "Spend 1 book charge to Recall to the selected rune. [Active Default on Row Double-Click]",
 	["選択中のルーンへムーンゲートを開きます（Magery 66.0以上）。 [現在: 移動先Wクリック時のデフォルト]"] = "Open a Moongate to the selected rune (Magery 66.0+). [Active Default on Row Double-Click]",
 	["騎士道のSacred Journeyで選択中のルーンへ移動します（Chivalry 15.0以上）。 [現在: 移動先Wクリック時のデフォルト]"] = "Cast Chivalry Sacred Journey to travel to the selected rune (Chivalry 15.0+). [Active Default on Row Double-Click]",
+
+	-- Idle Disconnect Warning, Network Disconnect Smart Reconnect & Session Guard Settings
+	["画面・ウィンドウ制御（位置ロック・システム監視・共有テンプレ・切断防止＆再接続）"] = "Screen & Window Control (Position Lock, System Monitor, Shared Layouts & Session Guard)",
+	["切断防止・再接続"] = "Anti-Idle & Reconnect",
+	["無操作警告（約19分）受信時の動作（モダン警告窓／自動通信維持／自動AFK）、通信切断画面からのスマート再接続、AFK切断防止の詳細を設定します。"] = "Configure idle warning behavior (~19 min: Modern Modal / Auto Keep-Alive / Auto AFK), Smart Reconnect on disconnect, and AFK anti-idle options.",
+	["⚠ 無操作による自動切断の警告"] = "⚠ Idle Auto-Disconnect Warning",
+	["⚠ 無操作による自動切断の警告 [プレビュー]"] = "⚠ Idle Auto-Disconnect Warning [Preview]",
+	["警告を閉じて切断回避通信(0xB8)を送信します"] = "Close warning and send Keep-Alive packet (0xB8)",
+	["長時間操作がないため、このまま何もしないと約1分後にサーバーから自動切断されます。\n（下のボタンまたは [X] で閉じると通信を送信して継続します）"] = "Due to inactivity, you will be automatically disconnected in about 1 minute.\n(Click below or close with [X] to send Keep-Alive and stay connected)",
+	["自動切断までの猶予目安"] = "Estimated Time Until Disconnect",
+	["まもなく自動切断"] = "Disconnecting Soon",
+	["プレイを継続する（切断回避通信を送信）"] = "Continue Playing (Send Keep-Alive)",
+	["無音・ハイド維持のままサーバーへ応答パケット(0xB8)を即時送信し、自動切断タイマーをリセットします"] = "Immediately sends a silent, Hide-safe packet (0xB8) to reset the server idle timer",
+	["このままAFKモードをON（自動切断防止）"] = "Enable AFK Mode Now (Prevent Disconnect)",
+	["ハイド維持AFKモードを有効化し、今後も定期的にKeep-Alive通信を自動送信して切断を防ぎます"] = "Enables Hide-Safe AFK Mode to periodically send Keep-Alive packets automatically",
+	["スマートログアウト選択を開く..."] = "Open Smart Logout Options...",
+	["一度切断回避通信を送信した上で、キャラ変更・シャード変更・アカウント切替の選択画面を開きます"] = "Sends Keep-Alive once and opens Character / Shard / Account switch options",
+	["ネットワーク切断（接続が終了しました）"] = "Network Disconnected (Connection Closed)",
+	["ネットワーク切断（無操作タイムアウト）"] = "Network Disconnected (Idle Timeout)",
+	["ネットワークエラー（接続失敗）"] = "Network Error (Connection Failed)",
+	["ログアウト通知（キャラクター転送）"] = "Logout Notice (Character Transfer)",
+	["サーバーとの接続が切断されました。"] = "Your connection to the server was lost.",
+	["無操作状態が続いたため、サーバーから自動切断されました。"] = "You were automatically disconnected due to extended inactivity.",
+	["ゲームサーバーへ接続できませんでした。しばらく待ってから再試行してください。"] = "Could not connect to the game server. Please wait a moment and try again.",
+	["キャラクター転送プロセスの完了のため、サーバーからログアウトされました。"] = "Logged out from the server to complete the character transfer process.",
+	["下のボタンからPW入力不要で目的の画面へ再接続できます"] = "Reconnect directly to your destination below without re-entering password",
+	["同シャードのキャラ選択へ再接続（PW入力不要）"] = "Reconnect to Character Select (No Password)",
+	["パスワード入力とシャード選択を自動スキップし、同じシャードのキャラクター選択画面へ直行します（前キャラ残留時も自動リトライ対応）"] = "Skips password and shard screens to jump straight to Character Select on the same shard (auto-retries if character is still lingering)",
+	["シャード選択画面へ移動"] = "Go to Shard Selection",
+	["パスワード入力を自動スキップし、シャード（サーバー）選択画面へ移動します"] = "Skips password entry and proceeds to the Shard Selection screen",
+	["アカウントID選択画面へ戻る"] = "Return to Account Selection",
+	["最初のアカウントID選択プルダウン画面へ戻ります"] = "Returns to the initial Account ID selection screen",
+	["ログイン（アカウントID選択）画面へ戻ります"] = "Returns to the Login (Account ID selection) screen",
+	["ログイン画面へ戻る (OK)"] = "Return to Login Screen (OK)",
+	["ログイン画面（アカウント名・パスワード入力画面）へ戻ります"] = "Returns to the Login screen (Account Name & Password)",
+	["[切断防止] サーバー無操作警告を検知 ➔ 無音Keep-Alive(0xB8)を自動送信して接続を維持しました。"] = "[Anti-Idle] Idle warning detected ➔ Auto-sent silent Keep-Alive (0xB8) to stay connected.",
+	["[切断防止] 継続応答パケット(0xB8)をサーバーへ送信し、自動切断タイマーをリセットしました。"] = "[Anti-Idle] Sent Keep-Alive packet (0xB8) to reset the server idle disconnect timer.",
+	["[切断防止] サーバー無操作警告を検知 ➔ 自動でAFKモード(自動切断防止)を有効化しました。"] = "[Anti-Idle] Idle warning detected ➔ Automatically enabled AFK Mode (anti-disconnect).",
+	["[切断回避 通信送信完了]"] = "[Keep-Alive Sent]",
+	["無操作警告(19分)受信時の動作"] = "On Idle Warning (~19m)",
+	["モダン警告ダイアログを表示 (残り60秒ゲージ・推奨)"] = "Show Modern Warning Modal (60s Gauge, Recommended)",
+	["自動でKeep-Alive送信 (ポップアップなし・無音維持)"] = "Auto-Send Keep-Alive (No Popup, Silent)",
+	["自動でAFKモードをONにする"] = "Auto-Enable AFK Mode",
+	["モダン警告ダイアログを表示"] = "Show Modern Warning Modal",
+	["自動でKeep-Alive送信 (ポップアップなし)"] = "Auto-Send Keep-Alive (No Popup)",
+	["自動でAFKモードをON"] = "Auto-Enable AFK Mode",
+	["[切断防止設定] 無操作警告(19分)受信時の動作: "] = "[Anti-Idle] On Idle Warning (~19m): ",
+	["警告窓を表示"] = "Show Warning",
+	["自動通信維持"] = "Auto Keep-Alive",
+	["自動AFK移行"] = "Auto AFK",
+	["スマート再接続"] = "Smart Reconnect",
+	["両方表示"] = "Both",
+	["バナーのみ"] = "Banner Only",
+	["頭上のみ"] = "Overhead Only",
+	["非表示"] = "Hidden",
+	["プレビュー表示"] = "Preview Modal",
+	["① 無操作警告（約19分）受信時の動作"] = "1. Action on Idle Warning (~19 min)",
+	["残り60秒カウント警告窓 / ポップアップなし自動維持 / 自動AFK移行"] = "60s Countdown Modal / Silent Auto Keep-Alive / Auto-Enable AFK",
+	["② 通信切断時のダイアログ表示方式"] = "2. Disconnect Dialog Style",
+	["PW再入力不要のスマート再接続（キャラ選択直行）と標準画面を切替"] = "Switch between passwordless Smart Reconnect and Classic dialog",
+	["③ ハイド維持AFKモード（自動切断防止）"] = "3. Hide-Safe AFK Mode (Prevent Auto-Disconnect)",
+	["無音通信(0xB8)でハイド・ステルスを破らず自動切断を常時防止"] = "Continuously prevent idle disconnect via silent 0xB8 packets without breaking Hide",
+	["④ AFK中の Keep-Alive 自動送信間隔"] = "4. AFK Keep-Alive Interval",
+	["60秒 〜 240秒間隔（サーバー無操作閾値19分より十分短い3分が推奨）"] = "60s to 240s interval (180s / 3 min recommended vs ~19m server timeout)",
+	["⑤ AFK開始時の自動ハイド (Hiding) ＆ 再ハイド"] = "5. Auto-Hide on AFK Start & Re-Hide",
+	["AFK開始時および姿が現れた際に自動で Hiding スキルを実行"] = "Automatically use Hiding skill on AFK start and whenever revealed",
+	["⑥ AFK稼働バナー ＆ 自キャラ頭上タイマー表示"] = "6. AFK Status Banner & Local Overhead Timer",
+	["画面上部バナーと自分だけに見える頭上 [AFK MM:SS] 表示の切替"] = "Choose top AFK status banner and/or client-local overhead [AFK MM:SS] display",
+	["⑦ 無操作警告ダイアログのプレビュー確認"] = "7. Preview Idle Disconnect Warning Modal",
+	["19分待たずに刷新後の60秒カウントダウン警告窓をその場で確認"] = "Test and preview the 60s countdown Idle Warning modal immediately without waiting 19 min",
 }
 
 Loc.PatternRules = {
+	{ "^残り (%d+) 秒$", "Remaining %1s" },
+	{ "^検知時刻: (.+)  |  PW再入力不要で目的の画面へ直行できます$", "Detected: %1  |  Reconnect directly without re-entering password" },
+	{ "^検知時刻: (.+)  |  ログイン画面へ戻って再接続してください$", "Detected: %1  |  Return to Login screen to reconnect" },
 	{ "^タイムスタンプ切替 %[現在: (.+)%]$", "Toggle Timestamp [Current: %1]" },
 	{ "^フォント・文字サイズ %[現在: (.+)%]$", "Font & Text Size [Current: %1]" },
 	{ "^背景の透過度 %[現在: (%d+)%%%]$", "Background Opacity [Current: %1%%]" },
@@ -1413,13 +1486,16 @@ function Loc.ApplyLanguageChange()
 		end
 	end
 
-	-- 8. Refresh PlayerHUD, AFKManager & ChatWindow
+	-- 8. Refresh PlayerHUD, AFKManager, SmartLogout & ChatWindow
 	if Artemis.PlayerHUD and Artemis.PlayerHUD.Update then
 		pcall(Artemis.PlayerHUD.Update)
 	end
 	if Artemis.AFK and Artemis.AFK.UpdateAllVisuals then
 		pcall(Artemis.AFK.RegisterActionData)
 		pcall(Artemis.AFK.UpdateAllVisuals)
+	end
+	if Artemis.SmartLogout and Artemis.SmartLogout.RefreshLanguageUI then
+		pcall(Artemis.SmartLogout.RefreshLanguageUI)
 	end
 	if ChatWindow and ChatWindow.RefreshAllWindows then
 		pcall(ChatWindow.RefreshAllWindows, false)
