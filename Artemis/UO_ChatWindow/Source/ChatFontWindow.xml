@@ -1,0 +1,298 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Interface xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../Interface.xsd">
+    <Scripts>
+        <Script file="Source/ChatFontWindow.lua" />
+    </Scripts>
+    <Windows>
+
+        <!-- ================================================================ -->
+        <!-- 1. Artemis Flat Font Selection Row Template                      -->
+        <!-- ================================================================ -->
+        <Button name="ArtemisChatFontRowTemplate" id="1" layer="popup" handleinput="true">
+            <Size>
+                <AbsPoint x="356" y="26" />
+            </Size>
+            <EventHandlers>
+                <EventHandler event="OnMouseOver" function="ChatFontWindow.ItemMouseOver" />
+                <EventHandler event="OnMouseOverEnd" function="ChatFontWindow.ClearMouseOverItem" />
+                <EventHandler event="OnLButtonUp" function="ChatFontWindow.SetFontToSelection" />
+            </EventHandlers>
+            <Windows>
+                <FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" layer="background">
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" />
+                        <Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent" />
+                    </Anchors>
+                </FullResizeImage>
+                <FullResizeImage name="$parentBG" inherits="ArtemisSolidRectTemplate" layer="background">
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+                            <AbsPoint x="1" y="1" />
+                        </Anchor>
+                        <Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+                            <AbsPoint x="-1" y="-1" />
+                        </Anchor>
+                    </Anchors>
+                </FullResizeImage>
+                <FullResizeImage name="$parentAccent" inherits="ArtemisOverlayRectTemplate" layer="default">
+                    <Size>
+                        <AbsPoint x="3" y="24" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+                            <AbsPoint x="1" y="1" />
+                        </Anchor>
+                        <Anchor point="bottomleft" relativePoint="bottomleft" relativeTo="$parent">
+                            <AbsPoint x="1" y="-1" />
+                        </Anchor>
+                    </Anchors>
+                </FullResizeImage>
+                <Label name="$parentCheck" font="UO_DefaultText" maxchars="8" textalign="center" handleinput="false" wordwrap="false" layer="overlay">
+                    <Size>
+                        <AbsPoint x="20" y="22" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="left" relativePoint="left" relativeTo="$parent">
+                            <AbsPoint x="6" y="0" />
+                        </Anchor>
+                    </Anchors>
+                </Label>
+                <Label name="$parentLabel" font="UO_DefaultText" maxchars="128" textalign="leftcenter" handleinput="false" wordwrap="false" layer="overlay">
+                    <Size>
+                        <AbsPoint x="206" y="22" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="left" relativePoint="left" relativeTo="$parent">
+                            <AbsPoint x="28" y="0" />
+                        </Anchor>
+                    </Anchors>
+                </Label>
+                <Label name="$parentSample" font="UO_Chat_UMEGOTHIC_13pt" maxchars="64" textalign="rightcenter" handleinput="false" wordwrap="false" layer="overlay">
+                    <Size>
+                        <AbsPoint x="118" y="22" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="right" relativePoint="right" relativeTo="$parent">
+                            <AbsPoint x="-8" y="0" />
+                        </Anchor>
+                    </Anchors>
+                </Label>
+            </Windows>
+        </Button>
+
+        <!-- ================================================================ -->
+        <!-- 2. Artemis Chat Font Selection Window (Persistent Flat Dark UI)  -->
+        <!-- ================================================================ -->
+        <Window name="ChatFontWindow" movable="true" layer="secondary" popable="true" handleinput="true" savesettings="false">
+            <Size>
+                <AbsPoint x="380" y="434" />
+            </Size>
+            <Anchors>
+                <Anchor point="center" relativePoint="center" relativeTo="Root">
+                    <AbsPoint x="0" y="-20" />
+                </Anchor>
+            </Anchors>
+            <EventHandlers>
+                <EventHandler event="OnInitialize" function="ChatFontWindow.Initialize" />
+                <EventHandler event="OnShutdown" function="ChatFontWindow.Shutdown" />
+                <EventHandler event="OnShown" function="ChatFontWindow.OnShown" />
+            </EventHandlers>
+            <Windows>
+                <!-- Outer 1px Border -->
+                <FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" layer="background">
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" />
+                        <Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent" />
+                    </Anchors>
+                </FullResizeImage>
+
+                <!-- Inner Main Background -->
+                <FullResizeImage name="$parentBG" inherits="ArtemisSolidRectTemplate" layer="background">
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+                            <AbsPoint x="1" y="1" />
+                        </Anchor>
+                        <Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+                            <AbsPoint x="-1" y="-1" />
+                        </Anchor>
+                    </Anchors>
+                </FullResizeImage>
+                <FullResizeImage name="$parentBGStripe" inherits="ArtemisStripeRectTemplate" layer="background">
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBG" />
+                        <Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parentBG" />
+                    </Anchors>
+                </FullResizeImage>
+
+                <!-- Header Bar Background -->
+                <FullResizeImage name="$parentHeaderBG" inherits="ArtemisSolidRectTemplate" layer="background">
+                    <Size>
+                        <AbsPoint x="378" y="26" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+                            <AbsPoint x="1" y="1" />
+                        </Anchor>
+                        <Anchor point="topright" relativePoint="topright" relativeTo="$parent">
+                            <AbsPoint x="-1" y="1" />
+                        </Anchor>
+                    </Anchors>
+                </FullResizeImage>
+                <FullResizeImage name="$parentHeaderBGStripe" inherits="ArtemisStripeRectTemplate" layer="background">
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parentHeaderBG" />
+                        <Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parentHeaderBG" />
+                    </Anchors>
+                </FullResizeImage>
+
+                <!-- Top Cyan Accent Strip (2px) -->
+                <FullResizeImage name="$parentAccent" inherits="ArtemisOverlayRectTemplate" layer="default">
+                    <Size>
+                        <AbsPoint x="378" y="2" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+                            <AbsPoint x="1" y="1" />
+                        </Anchor>
+                        <Anchor point="topright" relativePoint="topright" relativeTo="$parent">
+                            <AbsPoint x="-1" y="1" />
+                        </Anchor>
+                    </Anchors>
+                </FullResizeImage>
+
+                <!-- Header Bottom Divider Line -->
+                <FullResizeImage name="$parentHeaderLine" inherits="ArtemisLineTemplate" layer="overlay">
+                    <Size>
+                        <AbsPoint x="378" y="1" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+                            <AbsPoint x="1" y="27" />
+                        </Anchor>
+                        <Anchor point="topright" relativePoint="topright" relativeTo="$parent">
+                            <AbsPoint x="-1" y="27" />
+                        </Anchor>
+                    </Anchors>
+                </FullResizeImage>
+
+                <!-- Header Title Label -->
+                <Label name="$parentTitleLabel" font="UO_DefaultText" maxchars="128" textalign="leftcenter" handleinput="false" wordwrap="false" layer="overlay">
+                    <Size>
+                        <AbsPoint x="330" y="20" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+                            <AbsPoint x="10" y="4" />
+                        </Anchor>
+                    </Anchors>
+                </Label>
+
+                <!-- Top-Right Close Button (X) -->
+                <Button name="$parentCloseButton" inherits="ArtemisFlatButtonTemplate" layer="popup">
+                    <Size>
+                        <AbsPoint x="22" y="18" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="topright" relativePoint="topright" relativeTo="$parent">
+                            <AbsPoint x="-5" y="5" />
+                        </Anchor>
+                    </Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnLButtonUp" function="ChatFontWindow.CloseFontWindow" />
+                        <EventHandler event="OnMouseOver" function="ChatFontWindow.OnCloseBtnMouseOver" />
+                        <EventHandler event="OnMouseOverEnd" function="ChatFontWindow.OnBtnMouseOverEnd" />
+                    </EventHandlers>
+                </Button>
+
+                <!-- Subtitle / Active Font Info Label -->
+                <Label name="$parentSubLabel" font="UO_DefaultText" maxchars="256" textalign="leftcenter" handleinput="false" wordwrap="false" layer="overlay">
+                    <Size>
+                        <AbsPoint x="356" y="18" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+                            <AbsPoint x="12" y="30" />
+                        </Anchor>
+                    </Anchors>
+                </Label>
+
+                <!-- Live Preview Box at Bottom -->
+                <FullResizeImage name="$parentPreviewBorder" inherits="ArtemisSolidRectTemplate" layer="background">
+                    <Size>
+                        <AbsPoint x="356" y="46" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+                            <AbsPoint x="12" y="346" />
+                        </Anchor>
+                    </Anchors>
+                </FullResizeImage>
+                <FullResizeImage name="$parentPreviewBG" inherits="ArtemisSolidRectTemplate" layer="background">
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parentPreviewBorder">
+                            <AbsPoint x="1" y="1" />
+                        </Anchor>
+                        <Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parentPreviewBorder">
+                            <AbsPoint x="-1" y="-1" />
+                        </Anchor>
+                    </Anchors>
+                </FullResizeImage>
+                <Label name="$parentPreviewTitle" font="UO_DefaultText" maxchars="128" textalign="leftcenter" handleinput="false" wordwrap="false" layer="overlay">
+                    <Size>
+                        <AbsPoint x="340" y="16" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parentPreviewBorder">
+                            <AbsPoint x="8" y="3" />
+                        </Anchor>
+                    </Anchors>
+                </Label>
+                <Label name="$parentPreviewSample" font="UO_Chat_UMEGOTHIC_13pt" maxchars="256" textalign="leftcenter" handleinput="false" wordwrap="false" layer="overlay">
+                    <Size>
+                        <AbsPoint x="340" y="24" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parentPreviewBorder">
+                            <AbsPoint x="8" y="19" />
+                        </Anchor>
+                    </Anchors>
+                </Label>
+
+                <!-- Bottom Left Button: Reset to Default (13pt) -->
+                <Button name="$parentDefaultButton" inherits="ArtemisFlatButtonTemplate" layer="popup">
+                    <Size>
+                        <AbsPoint x="140" y="24" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="bottomleft" relativePoint="bottomleft" relativeTo="$parent">
+                            <AbsPoint x="12" y="-9" />
+                        </Anchor>
+                    </Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnLButtonUp" function="ChatFontWindow.ResetToDefaultFont" />
+                        <EventHandler event="OnMouseOver" function="ChatFontWindow.OnDefaultBtnMouseOver" />
+                        <EventHandler event="OnMouseOverEnd" function="ChatFontWindow.OnBtnMouseOverEnd" />
+                    </EventHandlers>
+                </Button>
+
+                <!-- Bottom Right Button: Close -->
+                <Button name="$parentAcceptButton" inherits="ArtemisFlatButtonTemplate" layer="popup">
+                    <Size>
+                        <AbsPoint x="110" y="24" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+                            <AbsPoint x="-12" y="-9" />
+                        </Anchor>
+                    </Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnLButtonUp" function="ChatFontWindow.CloseFontWindow" />
+                        <EventHandler event="OnMouseOver" function="ChatFontWindow.OnAcceptBtnMouseOver" />
+                        <EventHandler event="OnMouseOverEnd" function="ChatFontWindow.OnBtnMouseOverEnd" />
+                    </EventHandlers>
+                </Button>
+            </Windows>
+        </Window>
+
+    </Windows>
+</Interface>

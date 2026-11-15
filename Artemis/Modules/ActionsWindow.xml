@@ -1,0 +1,229 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Interface xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../Interface.xsd">
+	<Windows>
+		<!-- Legacy-compatible fallback row template (kept minimal for external script safety) -->
+		<Window name="ActionItemDef" movable="false" handleinput="false">
+			<Size>
+				<AbsPoint x="274" y="46" />
+			</Size>
+			<Windows>
+				<Button name="$parentButton" inherits="ActionButtonDef">
+					<Anchors>
+						<Anchor point="left" relativePoint="left">
+							<AbsPoint x="2" y="0" />
+						</Anchor>
+					</Anchors>
+				</Button>
+				<Label name="$parentName" font="UO_DefaultText" maxchars="128" textalign="left" handleinput="false" wordwrap="false">
+					<Size>
+						<AbsPoint x="216" y="22" />
+					</Size>
+					<Anchors>
+						<Anchor point="right" relativePoint="left" relativeTo="$parentButton">
+							<AbsPoint x="8" y="0" />
+						</Anchor>
+					</Anchors>
+				</Label>
+			</Windows>
+		</Window>
+
+		<!-- ================================================================ -->
+		<!-- Artemis Pooled Action Catalog Card Template (318 x 48)           -->
+		<!-- Supports Drag-to-Hotbar/Macro, Ctrl+Click Blockbar, [+M] Append  -->
+		<!-- ================================================================ -->
+		<Button name="ArtemisActionCatalogCardTemplate" drawchildrenfirst="true" layer="popup" handleinput="true" draganddrop="true">
+			<Size>
+				<AbsPoint x="318" y="48" />
+			</Size>
+			<EventHandlers>
+				<EventHandler event="OnLButtonDown" function="ActionsWindow.OnCardLButtonDown" />
+				<EventHandler event="OnLButtonDblClk" function="ActionsWindow.OnCardLButtonDblClk" />
+				<EventHandler event="OnRButtonUp" function="ActionsWindow.OnCardRButtonUp" />
+				<EventHandler event="OnMouseOver" function="ActionsWindow.OnCardMouseOver" />
+				<EventHandler event="OnMouseOverEnd" function="ActionsWindow.OnCardMouseOverEnd" />
+				<EventHandler event="OnMouseWheel" function="ActionsWindow.OnMouseWheel" />
+			</EventHandlers>
+			<Windows>
+				<FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+						<Anchor point="bottomright" relativePoint="bottomright" />
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentBG" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="1" y="1" />
+						</Anchor>
+						<Anchor point="bottomright" relativePoint="bottomright">
+							<AbsPoint x="-1" y="-1" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentBGStripe" inherits="ArtemisStripeRectTemplate" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBG" />
+						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parentBG" />
+					</Anchors>
+				</FullResizeImage>
+
+				<!-- 38x38 Crisp Action Icon Frame (36/64 = 0.5625 exact binary scale) -->
+				<FullResizeImage name="$parentIconBorder" inherits="ArtemisSolidRectTemplate" layer="default" handleinput="false">
+					<Size>
+						<AbsPoint x="38" y="38" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="5" y="5" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentIconSlotBG" inherits="ArtemisSolidRectTemplate" layer="default" handleinput="false">
+					<Size>
+						<AbsPoint x="36" y="36" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="6" y="6" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+				<DynamicImage name="$parentSquareIconBG" texture="slot_grad_bg" texturescale="0.5625" filtering="true" layer="default" handleinput="false" popable="false">
+					<Size>
+						<AbsPoint x="36" y="36" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="6" y="6" />
+						</Anchor>
+					</Anchors>
+					<TexCoords x="0" y="0" />
+					<Color r="187" g="203" b="227" a="255" />
+				</DynamicImage>
+				<DynamicImage name="$parentSquareIcon" texturescale="0.5625" filtering="true" layer="overlay" handleinput="false" popable="false">
+					<Size>
+						<AbsPoint x="36" y="36" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="6" y="6" />
+						</Anchor>
+					</Anchors>
+				</DynamicImage>
+				<FullResizeImage name="$parentDisabledTint" inherits="ArtemisOverlayRectTemplate" layer="overlay" handleinput="false">
+					<Size>
+						<AbsPoint x="36" y="36" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="6" y="6" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+
+				<!-- Crisp TrueType Action Title (13pt) & Sub-label (11pt) -->
+				<Label name="$parentNameLbl" font="UO_Chat_UMEGOTHIC_13pt" maxchars="96" textalign="left" handleinput="false" wordwrap="false" layer="overlay">
+					<Size>
+						<AbsPoint x="218" y="20" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="49" y="6" />
+						</Anchor>
+					</Anchors>
+					<Color r="248" g="250" b="252" a="255" />
+				</Label>
+				<Label name="$parentSubLbl" font="UO_Chat_UMEGOTHIC_11pt" maxchars="96" textalign="left" handleinput="false" wordwrap="false" layer="overlay">
+					<Size>
+						<AbsPoint x="218" y="18" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="49" y="27" />
+						</Anchor>
+					</Anchors>
+					<Color r="156" g="178" b="206" a="255" />
+				</Label>
+
+				<!-- 1-Click Direct Append to MacroStudio Button (+M) -->
+				<Button name="$parentQuickMacroBtn" inherits="ArtemisFlatButtonTemplate" layer="overlay" handleinput="true">
+					<Size>
+						<AbsPoint x="38" y="24" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="273" y="12" />
+						</Anchor>
+					</Anchors>
+					<EventHandlers>
+						<EventHandler event="OnLButtonDown" function="ActionsWindow.OnCardQuickMacroDown" />
+						<EventHandler event="OnLButtonUp" function="ActionsWindow.OnCardQuickMacroClick" />
+						<EventHandler event="OnRButtonUp" function="ActionsWindow.OnCardRButtonUp" />
+						<EventHandler event="OnMouseOver" function="ActionsWindow.OnCardQuickMacroHover" />
+						<EventHandler event="OnMouseOverEnd" function="ActionsWindow.OnCardQuickMacroHoverEnd" />
+						<EventHandler event="OnMouseWheel" function="ActionsWindow.OnMouseWheel" />
+					</EventHandlers>
+				</Button>
+			</Windows>
+		</Button>
+
+		<!-- ================================================================ -->
+		<!-- Artemis Modern Actions Catalog Root Window ("ActionsWindow")     -->
+		<!-- ================================================================ -->
+		<Window name="ActionsWindow" movable="true" popable="true" handleinput="true" layer="default">
+			<Size>
+				<AbsPoint x="864" y="538" />
+			</Size>
+			<Anchors>
+				<Anchor point="topleft" relativePoint="topleft">
+					<AbsPoint x="160" y="120" />
+				</Anchor>
+			</Anchors>
+			<EventHandlers>
+				<EventHandler event="OnInitialize" function="ActionsWindow.Initialize" />
+				<EventHandler event="OnShutdown" function="ActionsWindow.Shutdown" />
+				<EventHandler event="OnShown" function="ActionsWindow.OnShown" />
+				<EventHandler event="OnHidden" function="ActionsWindow.OnHidden" />
+				<EventHandler event="OnRButtonUp" function="ActionsWindow.OnRootRButtonUp" />
+				<EventHandler event="OnMouseWheel" function="ActionsWindow.OnMouseWheel" />
+			</EventHandlers>
+			<Windows>
+				<FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+						<Anchor point="bottomright" relativePoint="bottomright" />
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentBG" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="1" y="1" />
+						</Anchor>
+						<Anchor point="bottomright" relativePoint="bottomright">
+							<AbsPoint x="-1" y="-1" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentBGStripe" inherits="ArtemisStripeRectTemplate" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBG" />
+						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parentBG" />
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentAccent" inherits="ArtemisOverlayRectTemplate" layer="default" handleinput="false">
+					<Size>
+						<AbsPoint x="10" y="2" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="1" y="1" />
+						</Anchor>
+						<Anchor point="topright" relativePoint="topright">
+							<AbsPoint x="-1" y="1" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+			</Windows>
+		</Window>
+	</Windows>
+</Interface>

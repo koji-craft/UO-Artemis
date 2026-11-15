@@ -1,0 +1,2104 @@
+<Interface xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../Interface.xsd">
+	<Scripts>
+		<Script file="Source/Login.lua" />		
+	</Scripts>
+	<Windows>
+		<Window name="ServerListItemTemplate" movable="false">
+			<Size>
+				<AbsPoint x="710" y="30" />
+			</Size>
+			<EventHandlers>
+				<EventHandler event="OnLButtonUp" function="Login.ServerSelect" />
+				<EventHandler event="OnLButtonDblClk" function="Login.LoginToSelectedSelect"/>
+			</EventHandlers>
+			<Windows>
+				<Button name="$parentFavButton" font="UO_DefaultText" textalign="center" layer="popup">
+					<Size>
+						<AbsPoint x="26" y="22" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="2" y="3" />
+						</Anchor>
+					</Anchors>
+					<TextColors>
+						<Normal r="150" g="150" b="150" a="255" />
+						<NormalHighlit r="255" g="235" b="80" a="255" />
+						<Pressed r="255" g="215" b="0" a="255" />
+						<PressedHighlit r="255" g="245" b="120" a="255" />
+						<Disabled r="92" g="92" b="92" a="255" />
+					</TextColors>
+					<EventHandlers>
+						<EventHandler event="OnLButtonUp" function="Login.OnToggleFavoriteShard" />
+						<EventHandler event="OnLButtonDblClk" function="Login.OnFavButtonDblClk" />
+						<EventHandler event="OnMouseOver" function="Login.FavButtonOnMouseOver" />
+					</EventHandlers>
+				</Button>
+				<Button name="$parentName" inherits="UO_Default_GenericTextButton" font="UO_DefaultText" textalign="left" wordwrap="false">
+					<Size>
+						<AbsPoint x="220" y="20" />
+					</Size>
+					<Anchors>
+						<Anchor point="right" relativePoint="left" relativeTo="$parentFavButton">
+							<AbsPoint x="6" y="2" />
+						</Anchor>
+					</Anchors>
+				</Button>
+				<Button name="$parentLocalTime" inherits="UO_Default_GenericTextButton" font="UO_DefaultText" textalign="left" wordwrap="false">
+					<Size>
+						<AbsPoint x="195" y="20" />
+					</Size>
+					<Anchors>
+						<Anchor point="right" relativePoint="left" relativeTo="$parentName">
+							<AbsPoint x="8" y="0" />
+						</Anchor>
+					</Anchors>
+				</Button>
+				<DynamicImage name="$parentLatency">
+					<Size>
+						<AbsPoint x="44" y="13" />
+					</Size>
+					<Anchors>
+						<Anchor point="right" relativePoint="left" relativeTo="$parentLocalTime">
+							<AbsPoint x="10" y="0" />
+						</Anchor>
+					</Anchors>
+					<EventHandlers>
+						<EventHandler event="OnMouseOver" function="Login.LatencyOnMouseOver" />
+					</EventHandlers>
+				</DynamicImage>
+				<Button name="$parentLatencyText" inherits="UO_Default_GenericTextButton" font="UO_DefaultText" textalign="left" wordwrap="false">
+					<Size>
+						<AbsPoint x="72" y="20" />
+					</Size>
+					<Anchors>
+						<Anchor point="right" relativePoint="left" relativeTo="$parentLatency">
+							<AbsPoint x="6" y="0" />
+						</Anchor>
+					</Anchors>
+					<EventHandlers>
+						<EventHandler event="OnMouseOver" function="Login.LatencyOnMouseOver" />
+					</EventHandlers>
+				</Button>
+				<Button name="$parentPopulation" inherits="UO_Default_GenericTextButton" font="UO_DefaultText" textalign="center" wordwrap="false">
+					<Size>
+						<AbsPoint x="110" y="20" />
+					</Size>
+					<Anchors>
+						<Anchor point="right" relativePoint="left" relativeTo="$parentLatencyText">
+							<AbsPoint x="8" y="0" />
+						</Anchor>
+					</Anchors>
+				</Button>
+			</Windows>
+		</Window>
+		<Window name="CharacterListItemTemplate" movable="false">
+			<Size>
+				<AbsPoint x="346" y="72" />
+			</Size>
+			<EventHandlers>
+				<EventHandler event="OnLButtonUp" function="Login.CharacterSelect" />
+				<EventHandler event="OnLButtonDblClk" function="Login.StartGameWithSelectedCharacter" />
+			</EventHandlers>
+			<Windows>
+				<Button name="$parentBackground" backgroundtexture="UO_Login" highlighttexture="UO_Login" font="UO_Subtitle_2" textalign="left" popable="false">
+					<Size>
+						<AbsPoint x="346" y="72" />
+					</Size>
+					<TextColors>
+						<Normal r="24" g="0" b="0" a="0" />
+						<NormalHighlit r="24" g="0" b="0" a="0" />
+						<Pressed r="0" g="0" b="0" a="0" />
+						<PressedHighlit r="0" g="0" b="0" a="0" />
+						<Disabled r="0" g="0" b="0" a="0" />
+					</TextColors>
+					<TexCoords>
+						<Normal x="0" y="161" />
+						<NormalHighlit x="0" y="161" />
+						<Pressed x="0" y="88" />
+						<PressedHighlit x="0" y="88" />
+						<Disabled x="0" y="161" />
+					</TexCoords>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="0" y="0" />
+						</Anchor>
+					</Anchors>
+				</Button>
+				<Window name="$parentTextWindow" movable="false">
+					<Size>
+						<AbsPoint x="278" y="44" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="70" y="11" />
+						</Anchor>
+					</Anchors>
+					<Windows>
+						<Label name="$parentName" font="UO_Subtitle_2" linespacing="20" maxchars="64" textalign="center" autoresize="false" handleinput="false" wordwrap="false">
+							<Size>
+								<AbsPoint x="278" y="44" />
+							</Size>
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft">
+									<AbsPoint x="0" y="0" />
+								</Anchor>
+							</Anchors>
+							<Color r="24" g="0" b="0" a="0" />
+						</Label>
+					</Windows>
+				</Window>
+
+			</Windows>
+		</Window>
+		<DynamicImage name="Splash" movable="false" handleinput="true" layer="popup">
+			<Size>
+				<AbsPoint x="2048" y="1024" />
+			</Size>
+			<Anchors>
+				<Anchor point="center" relativePoint="center" />
+			</Anchors>
+			<TexCoords x="0" y="0" />
+			<!--<EventHandlers>
+				<EventHandler event="OnLButtonUp" function="Login.RemoveSplash" />
+			</EventHandlers>-->
+		</DynamicImage>
+		<DynamicImage name="LoginBackground" movable="false" handleinput="false" texture="login_background1" layer="background">
+			<Size>
+				<AbsPoint x="2048" y="1024" />
+			</Size>
+			<Anchors>
+				<Anchor point="center" relativePoint="center" />
+			</Anchors>
+			<TexCoords x="0" y="0" />
+		</DynamicImage>		
+		<Button name="Login_QuitButton" inherits="UO_Login_Quit_Button">
+			<Anchors>				
+				<Anchor point="center" relativePoint="center">
+					<AbsPoint x="-600" y="50" />
+				</Anchor>
+			</Anchors>
+			<EventHandlers>
+				<EventHandler event="OnLButtonUp" function="InterfaceCore.OnExitGame" />
+			</EventHandlers>
+		</Button>
+		<Button name="CreditsButton" inherits="UO_Login_Credits_Button">
+			<Anchors>
+				<Anchor point="center" relativePoint="center">
+					<AbsPoint x="600" y="-260" />
+				</Anchor>
+			</Anchors>
+			<EventHandlers>
+				<EventHandler event="OnLButtonUp" function="Login.ShowCredits" />
+			</EventHandlers>
+		</Button>
+		<Button name="CustomUiButton" inherits="UO_Login_CustomUI_Button">
+			<Anchors>
+				<Anchor point="center" relativePoint="center">
+					<AbsPoint x="600" y="-170" />
+				</Anchor>
+			</Anchors>
+			<EventHandlers>
+				<EventHandler event="OnLButtonUp" function="Login.OpenCustomUiWindow" />
+			</EventHandlers>
+		</Button>
+		<Button name="UOComButton" inherits="UO_Login_UO_Button">
+			<Anchors>
+				<Anchor point="center" relativePoint="center">
+					<AbsPoint x="-600" y="-147" />
+				</Anchor>
+			</Anchors>
+			<EventHandlers>
+				<EventHandler event="OnLButtonUp" function="Login.OpenUOCom" />
+			</EventHandlers>
+		</Button>
+		<Button name="AccountButton" inherits="UO_Login_Account_Button">
+			<Anchors>
+				<Anchor point="center" relativePoint="center">
+					<AbsPoint x="-600" y="-369" />
+				</Anchor>
+			</Anchors>
+			<EventHandlers>
+				<EventHandler event="OnLButtonUp" function="Login.OpenAccountPage" />
+			</EventHandlers>
+		</Button>
+		<Button name="HelpButton" inherits="UO_Login_Help_Button">
+			<Anchors>
+				<Anchor point="center" relativePoint="center">
+					<AbsPoint x="600" y="-350" />
+				</Anchor>
+			</Anchors>
+			<EventHandlers>
+				<EventHandler event="OnLButtonUp" function="Login.OpenHelpPage" />
+			</EventHandlers>
+		</Button>
+		<Button name="AutoSelectShardMapLocationButton" backgroundtexture="Login_CoreTextures" highlighttexture="Login_CoreTextures">
+			<Size>
+				<AbsPoint x="24" y="33" />
+			</Size>
+			<TexCoords>
+				<Normal x="271" y="357" />
+				<NormalHighlit x="271" y="357" />
+				<Pressed x="271" y="318" />
+				<PressedHighlit x="271" y="318" />
+				<Disabled x="271" y="357" />
+			</TexCoords>
+			<EventHandlers>
+				<EventHandler event="OnLButtonUp" function="Login.AutoSelectShard_Location_OnLButtonUp" />
+				<EventHandler event="OnMouseOver" function="Login.AutoSelectShard_Location_OnMouseOver" />
+			</EventHandlers>
+		</Button>
+		<Window name="AutoSelectShardInfoTextWindow">
+			<Size>
+				<AbsPoint x="500" y="180" />
+			</Size>
+			<Anchors>
+				<Anchor point="center" relativePoint="center">
+					<AbsPoint x="0" y="0" />
+				</Anchor>
+			</Anchors>
+			<Windows>
+				<!-- Default chrome. Alter this at your own peril. -->
+				<!-- Inner Frame Boilerplate -->
+				<FullResizeImage name="$parentBackground" inherits="UO_Login_Black_Background" layer="background"
+					handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+						<Anchor point="bottomright" relativePoint="bottomright" />
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentFrame" inherits="UO_Login_Inner_Window_Frame" layer="background"
+					handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+						<Anchor point="bottomright" relativePoint="bottomright" />
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentDefaultWindowFrame" inherits="UO_Login_Outer_Window_Frame" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" >
+							<AbsPoint x="-4" y="0"/>
+						</Anchor>
+						<Anchor point="bottomright" relativePoint="bottomright" >
+							<AbsPoint x="5" y="0"/>
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+				<!-- End of Inner Frame Boilerplate -->
+				<!-- Inner Frame Boilerplate -->
+				<!-- End of default chrome boilerplate code -->
+				<Label name="$parentText" font="UO_DefaultText" maxchars="256" textalign="left" wordwrap="true">
+					<Size>
+						<AbsPoint x="460" y="60" />
+					</Size>
+					<Anchors>
+						<Anchor point="top" relativePoint="top" relativeTo="$parent">
+							<AbsPoint x="0" y="20" />
+						</Anchor>
+					</Anchors>
+					<Color r="255" g="255" b="255" a="255" />
+				</Label>
+				<Label name="$parentShardName" font="UO_DefaultText" maxchars="64" textalign="center" wordwrap="true">
+					<Size>
+						<AbsPoint x="480" y="20" />
+					</Size>
+					<Anchors>
+						<Anchor point="bottom" relativePoint="top" relativeTo="$parentText">
+							<AbsPoint x="0" y="10" />
+						</Anchor>
+					</Anchors>
+					<Color r="255" g="255" b="255" a="255" />
+				</Label>
+				<Button name="$parentOkayButton" inherits="UO_Login_GumpButton" layer="popup">
+					<Anchors>
+						<Anchor point="bottom" relativePoint="bottom">
+							<AbsPoint x="0" y="-15" />
+						</Anchor>
+					</Anchors>
+					<EventHandlers>
+						<EventHandler event="OnLButtonUp" function="Login.OnAutoSelectShardInfoTextOkay"/>
+					</EventHandlers>
+				</Button>
+			</Windows>
+		</Window>
+
+		<Window name ="LoginBuild" movable="false" layer="popup">
+			<Size>
+				<AbsPoint x="400" y="30" />
+			</Size>
+			<Anchors>
+				<Anchor point="bottomright" relativePoint="bottomright">
+					<AbsPoint x="-20" y="-20" />
+				</Anchor>
+			</Anchors>
+			<Windows>
+				<Label name="$parentVersion" font="UO_Default_Outline_Text" linespacing="20" maxchars="64" textalign="center" autoresize="true" handleinput="false" wordwrap="true">
+					<Size>
+						<AbsPoint x="400" y="30" />
+					</Size>
+					<Color r="255" g="255" b="255" a="255" />
+				</Label>
+			</Windows>
+		</Window>
+		
+		<Window name="AutoSelectShardWindow">
+			<Size>
+				<AbsPoint x="792" y="532" />
+			</Size>
+			<Anchors>
+				<Anchor point="center" relativePoint="center">
+					<AbsPoint x="0" y="0" />
+				</Anchor>
+			</Anchors>
+			<Windows>
+				<!-- Default chrome. Alter this at your own peril. -->
+				<!-- Inner Frame Boilerplate -->
+				<FullResizeImage name="$parentBackground" inherits="UO_Login_Black_Background" layer="background"
+					handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+						<Anchor point="bottomright" relativePoint="bottomright" />
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentFrame" inherits="UO_Login_Inner_Window_Frame" layer="background"
+					handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+						<Anchor point="bottomright" relativePoint="bottomright" />
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentDefaultWindowFrame" inherits="UO_Login_Outer_Window_Frame" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" >
+							<AbsPoint x="-4" y="0"/>
+						</Anchor>
+						<Anchor point="bottomright" relativePoint="bottomright" >
+							<AbsPoint x="5" y="0"/>
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+				<!-- End of Inner Frame Boilerplate -->
+				<!-- Inner Frame Boilerplate -->
+				<!-- End of default chrome boilerplate code -->
+				<Label name="$parentTitle" font="UO_Subtitle" linespacing="20" maxchars="64" textalign="center"
+							autoresize="true" handleinput="false" wordwrap="true">
+					<Size>
+						<AbsPoint x="470" y="20" />
+					</Size>
+					<Anchors>
+						<Anchor point="top" relativePoint="bottom">
+							<AbsPoint x="0" y="0" />
+						</Anchor>
+					</Anchors>
+					<Color r="255" g="255" b="255" a="255" />
+				</Label>
+				<DynamicImage name="$parentMap" texture="Shard_Selection" layer="default" handleinput="false" textureScale="0.75">
+					<Size>
+						<AbsPoint x="762" y="462" />
+					</Size>	
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="15" y="15" />
+						</Anchor>
+					</Anchors>
+					<TexCoords x="4" y="2" />
+				</DynamicImage>
+				<Button name="$parentEastCoastButton" inherits="AutoSelectShardMapLocationButton" layer="popup" id="1">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parentMap">
+							<AbsPoint x="200" y="152" />
+						</Anchor>
+					</Anchors>
+				</Button>
+				<Button name="$parentWestCoastButton" inherits="AutoSelectShardMapLocationButton" layer="popup" id="2">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parentMap">
+							<AbsPoint x="110" y="150" />
+						</Anchor>
+					</Anchors>
+				</Button>
+				<Button name="$parentJapanButton" inherits="AutoSelectShardMapLocationButton" layer="popup" id="3">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parentMap">
+							<AbsPoint x="632" y="151" />
+						</Anchor>
+					</Anchors>
+				</Button>
+				<Button name="$parentEuropeButton" inherits="AutoSelectShardMapLocationButton" layer="popup" id="4">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parentMap">
+							<AbsPoint x="360" y="125" />
+						</Anchor>
+					</Anchors>
+				</Button>
+				<Button name="$parentKoreaButton" inherits="AutoSelectShardMapLocationButton" layer="popup" id="5">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parentMap">
+							<AbsPoint x="609" y="148" />
+						</Anchor>
+					</Anchors>
+				</Button>
+				<Button name="$parentTaiwanButton" inherits="AutoSelectShardMapLocationButton" layer="popup" id="6">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parentMap">
+							<AbsPoint x="596" y="182" />
+						</Anchor>
+					</Anchors>
+				</Button>
+				<Button name="$parentAustraliaButton" inherits="AutoSelectShardMapLocationButton" layer="popup" id="7">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parentMap">
+							<AbsPoint x="620" y="310" />
+						</Anchor>
+					</Anchors>
+				</Button>
+				<Button name="$parentOkayButton" inherits="UO_Login_GumpButton" layer="popup">
+					<Anchors>
+						<Anchor point="bottom" relativePoint="bottom">
+							<AbsPoint x="-50" y="-15" />
+						</Anchor>
+					</Anchors>
+					<EventHandlers>
+						<EventHandler event="OnLButtonUp" function="Login.OnAutoSelectShardOkay"/>
+					</EventHandlers>
+				</Button>
+				<Button name="$parentCancelButton" inherits="UO_Login_GumpButton" layer="popup">
+					<Anchors>
+						<Anchor point="bottom" relativePoint="bottom">
+							<AbsPoint x="50" y="-15" />
+						</Anchor>
+					</Anchors>
+					<EventHandlers>
+						<EventHandler event="OnLButtonUp" function="Login.OnAutoSelectShardCancel"/>
+					</EventHandlers>
+				</Button>
+			</Windows>
+		</Window>
+		<!-- EULA WINDOW IS SPECIAL CASE BECUASE IT'S LARGER THAN THE REST -->
+		<Window name="EULAWindow" >
+		  <Size>
+			<AbsPoint x="690" y="566" />
+		  </Size>
+		  <Anchors>
+			<Anchor point="center" relativePoint="center">
+			  <AbsPoint x="0" y="0" />
+			</Anchor>
+		  </Anchors>
+		  <Windows>
+			<!-- Inner Frame Boilerplate -->
+			<FullResizeImage name="$parentFrame" inherits="UO_Login_Inner_Window_Frame" layer="background">
+			  <Anchors>
+				<Anchor point="topleft" relativePoint="topleft" />
+				<Anchor point="bottomright" relativePoint="bottomright" />
+			  </Anchors>
+			</FullResizeImage>
+			<!-- End of Inner Frame Boilerplate -->
+			<!-- Inner Frame Boilerplate -->
+			<FullResizeImage name="$parentBackground" inherits="UO_Login_Black_Background" layer="background">
+			  <Anchors>
+				<Anchor point="topleft" relativePoint="topleft" />
+				<Anchor point="bottomright" relativePoint="bottomright" />
+			  </Anchors>
+			</FullResizeImage>
+			<!-- End of Inner Frame Boilerplate -->
+			<ScrollWindow name="EULAWindowScrollWindow" childscrollwindow="EULAWindowContent" scrollbar="EULAWindowScrollbar" lineheight="60"  handleinput="true">
+			  <Size>
+				<AbsPoint x="690" y="450" />
+			  </Size>
+			  <Anchors>
+				<Anchor point="topleft" relativePoint="topleft">
+				  <AbsPoint x="0" y="5" />
+				</Anchor>
+			  </Anchors>
+			  <Windows>
+				<FullResizeImage name="$parent_UO_DefaultWindowFrame" inherits="UO_Login_Inner_Window_Frame">
+				  <Anchors>
+					<Anchor point="topleft" relativePoint="topleft" />
+					<Anchor point="bottomright" relativePoint="bottomright" />
+				  </Anchors>
+				</FullResizeImage>
+				<VerticalScrollbar name="EULAWindowScrollbar" inherits="StandardVertScroll" layer="popup">
+				  <Size>
+					<AbsPoint x="15" y="370"/>
+				  </Size>
+				  <Anchors>
+					<Anchor point="topright" relativePoint="topright">
+					  <AbsPoint x="0" y="0" />
+					</Anchor>
+				  </Anchors>
+				</VerticalScrollbar>
+				<!-- SCROLL CHILD -->
+				<Window name="EULAWindowContent" handleinput="true">
+				  <Anchors>
+					<Anchor point="topleft" relativePoint="topleft">
+					  <AbsPoint x="0" y="5"/>
+					</Anchor>
+				  </Anchors>
+				  <Size>
+					<AbsPoint x="670" y="390" />
+				  </Size>
+				  <Windows>
+				  	<Label name="EULAWindowTextHeader" font="UO_DefaultText" maxchars="16383" linespacing="20" textalign="left" autoresize="true" wordwrap="true" handleinput="true">
+					  <Size>
+						<AbsPoint x="650" y="0" />
+					  </Size>
+					  <Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+						  <AbsPoint x="10" y="10" />
+						</Anchor>
+					  </Anchors>
+					  <EventHandlers>
+			  			<EventHandler event="OnHyperLinkLButtonUp" function="Login.OnHyperLinkClicked" />
+		  			  </EventHandlers>					  
+					  <Color r="255" g="255" b="255" a="255" />
+					</Label>					
+				  </Windows>
+				</Window>
+				<!-- SCROLL CHILD -->
+			  </Windows>
+			</ScrollWindow>
+			<Button name="EULAWindowCheckButton" inherits="UO_Default_Check_Button" >
+			  <Anchors>
+				<Anchor point="bottomleft" relativePoint="topleft"  relativeTo="EULAWindow">
+				  <AbsPoint x="10" y="-100" />
+				</Anchor>
+			  </Anchors>
+			  <EventHandlers>
+				<EventHandler event="OnLButtonDown" function="Login.OnAccept" />
+			  </EventHandlers>
+			</Button>
+			<Label name="EULAWindowCheckButtonText" font="UO_DefaultText" maxchars="16383" linespacing="20" textalign="left" autoresize="true" handleinput="true" wordwrap="true" >
+			  <Size>
+				<AbsPoint x="650" y="0" />
+			  </Size>
+			  <Anchors>
+				<Anchor point="topright" relativePoint="topleft" relativeTo="EULAWindowCheckButton">
+				  <AbsPoint x="7" y="0" />
+				</Anchor>
+			  </Anchors>
+			  <EventHandlers>
+	  			<EventHandler event="OnHyperLinkLButtonUp" function="Login.OnHyperLinkClicked" />
+  			  </EventHandlers>
+			  <Color r="255" g="255" b="255" a="255" />
+			</Label>
+
+			<Button name="EULAWindowAgreeButton" inherits="UO_Login_Medium_Select_Button" >
+			  <Anchors>
+				<Anchor point="bottomleft" relativePoint="topleft"  relativeTo="EULAWindow">
+				  <AbsPoint x="200" y="-44" />
+				</Anchor>
+			  </Anchors>
+			  <EventHandlers>
+				<EventHandler event="OnLButtonUp" function="Login.ToggleEULAAgree" />
+			  </EventHandlers>
+			</Button>
+			<Button name="EULAWindowDisagreeButton" inherits="UO_Login_Medium_Select_Button" >
+			  <Anchors>
+				<Anchor point="topright" relativePoint="topleft" relativeTo="EULAWindowAgreeButton">
+				  <AbsPoint x="7" y="0" />
+				</Anchor>
+			  </Anchors>
+			  <EventHandlers>
+				<EventHandler event="OnLButtonUp" function="InterfaceCore.OnExitGame" />
+			  </EventHandlers>
+			</Button>
+		  </Windows>
+		</Window>
+		<!-- MAIN WINDOW STARTS HERE -->
+		<Window name="Login" movable="false">
+			<Size>
+				<!-- All following Windows match this size-->
+				<AbsPoint x="784" y="675" />
+			</Size>
+			<Anchors>
+				<Anchor point="center" relativePoint="center">
+					<AbsPoint x="0" y="50" />
+				</Anchor>
+			</Anchors>
+			<EventHandlers>
+				<EventHandler event="OnInitialize" function="Login.Initialize" />
+				<!--<EventHandler event="OnShutdown" function="Login.Shutdown" />-->
+			</EventHandlers>
+			<Windows>
+				<Window name="LoginWindow">
+					<Size>
+						<AbsPoint x="466" y="550" />
+					</Size>
+					<Anchors>
+						<Anchor point="top" relativePoint="top">
+							<AbsPoint x="0" y="200" />
+						</Anchor>
+					</Anchors>
+					<Windows>
+						<!-- Inner Frame Boilerplate -->
+						<!--<FullResizeImage name="$parentBackground" inherits="UO_Login_Black_Background" layer="background"
+							handleinput="false">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" />
+								<Anchor point="bottomright" relativePoint="bottomright" />
+							</Anchors>
+						</FullResizeImage>
+						-->
+						
+						<!-- End of Inner Frame Boilerplate -->
+						<!-- Inner Frame Boilerplate -->
+						<FullResizeImage name="$parentInnerBG" inherits="UO_Login_Black_Background" layer="background"
+							handleinput="false">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" >
+									<AbsPoint x="80" y="180"/>
+								</Anchor>
+								<Anchor point="bottomright" relativePoint="bottomright" >
+									<AbsPoint x="-80" y="-220"/>
+								</Anchor>
+							</Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="$parentInnerFrame" inherits="UO_Login_Inner_Window_Frame" layer="background"
+							handleinput="false">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" >
+									<AbsPoint x="80" y="180"/>
+								</Anchor>
+								<Anchor point="bottomright" relativePoint="bottomright" >
+									<AbsPoint x="-80" y="-220"/>
+								</Anchor>
+							</Anchors>
+						</FullResizeImage>						
+						<Window name="UsernameBG" handleinput="false">
+							<Size>
+								<AbsPoint x="200" y="30" />
+							</Size>
+							<Anchors>
+								<Anchor point="bottom" relativePoint="top" relativeTo="$parentUsernamePrompt" >
+									<AbsPoint x="0" y="6" />
+								</Anchor>
+							</Anchors>
+							<Windows>
+								<!-- Inner Frame Boilerplate -->
+								<FullResizeImage name="$parentBG" inherits="UO_Simple_Black_Background">
+									<Anchors>
+										<Anchor point="topleft" relativePoint="topleft" />
+										<Anchor point="bottomright" relativePoint="bottomright" />
+									</Anchors>
+								</FullResizeImage>
+								<FullResizeImage name="$parentFrame" inherits="UO_Login_Inner_Window_Frame">
+									<Anchors>
+										<Anchor point="topleft" relativePoint="topleft" />
+										<Anchor point="bottomright" relativePoint="bottomright" />
+									</Anchors>
+								</FullResizeImage>
+								<!-- End of Inner Frame Boilerplate -->
+							</Windows>
+						</Window>
+						<Window name="PasswordBG" handleinput="false">
+							<Size>
+								<AbsPoint x="200" y="30" />
+							</Size>
+							<Anchors>
+								<Anchor point="bottomleft" relativePoint="topleft" relativeTo="$parentPasswordPrompt" >
+									<AbsPoint x="0" y="6" />
+								</Anchor>
+							</Anchors>
+							<Windows>
+								<!-- Inner Frame Boilerplate -->
+								<FullResizeImage name="$parentBG" inherits="UO_Simple_Black_Background">
+									<Anchors>
+										<Anchor point="topleft" relativePoint="topleft" />
+										<Anchor point="bottomright" relativePoint="bottomright" />
+									</Anchors>
+								</FullResizeImage>
+								<FullResizeImage name="$parentFrame" inherits="UO_Login_Inner_Window_Frame">
+									<Anchors>
+										<Anchor point="topleft" relativePoint="topleft" />
+										<Anchor point="bottomright" relativePoint="bottomright" />
+									</Anchors>
+								</FullResizeImage>
+								<!-- End of Inner Frame Boilerplate -->
+							</Windows>
+						</Window>
+						<Label name="$parentUsernamePrompt" font="UO_DefaultText" linespacing="20" maxchars="64"
+							textalign="center" autoresize="true" handleinput="false" wordwrap="true">
+							<Size>
+								<AbsPoint x="200" y="20" />
+							</Size>
+							<Anchors>
+								<Anchor point="top" relativePoint="top" relativeTo="$parentInnerBG">
+									<AbsPoint x="0" y="16" />
+								</Anchor>
+							</Anchors>
+							<Color r="255" g="255" b="255" a="255" />
+						</Label>
+						<Label name="$parentPasswordPrompt" font="UO_DefaultText" linespacing="20" maxchars="64"
+							textalign="center" autoresize="true" handleinput="false" wordwrap="true">
+							<Size>
+								<AbsPoint x="200" y="30" />
+							</Size>
+							<Anchors>
+								<Anchor point="bottomleft" relativePoint="topleft" relativeTo="$parentUsernamePrompt">
+									<AbsPoint x="0" y="40" />
+								</Anchor>
+							</Anchors>
+							<Color r="255" g="255" b="255" a="255" />
+						</Label>
+						<EditBox name="Username" font="UO_DefaultText" taborder="1" maxchars="20" scrolling="horz"
+							input="nospaces">
+							<Size>
+								<AbsPoint x="200" y="20" />
+							</Size>
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" relativeTo="UsernameBG">
+									<AbsPoint x="10" y="5" />
+								</Anchor>
+							</Anchors>
+							<EventHandlers>
+								<EventHandler event="OnKeyEnter" function="Login.ToggleLogin" />
+							</EventHandlers>
+						</EditBox>
+						<EditBox name="Password" font="UO_DefaultText" taborder="2" maxchars="20" password="true"
+							scrolling="horz" input="nospaces">
+							<Size>
+								<AbsPoint x="200" y="20" />
+							</Size>
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" relativeTo="PasswordBG">
+									<AbsPoint x="10" y="5" />
+								</Anchor>
+							</Anchors>
+							<EventHandlers>
+								<EventHandler event="OnKeyEnter" function="Login.ToggleLogin" />
+							</EventHandlers>
+						</EditBox>
+						<Button name="$parentLoginButton" inherits="UO_Login_Login_Button">
+							<Anchors>
+								<Anchor point="bottom" relativePoint="bottom" >
+									<AbsPoint x="0" y="-160" />
+								</Anchor>
+							</Anchors>
+							<EventHandlers>
+								<EventHandler event="OnLButtonUp" function="Login.ToggleLogin" />
+							</EventHandlers>
+						</Button>
+						<Button name="$parentPreviousButton" inherits="UO_Login_SmallPreviousButton">
+							<Anchors>
+								<Anchor point="bottomleft" relativePoint="bottomleft">
+									<AbsPoint x="10" y="-175" />
+								</Anchor>
+							</Anchors>
+							<EventHandlers>
+								<EventHandler event="OnLButtonUp" function="Login.GoBackToSplash" />
+							</EventHandlers>
+						</Button>
+						<!-- Streamer Login Mode Account Slot Switcher (replaces UsernameBG/Username when StreamerMode is ON) -->
+						<Window name="LoginWindowStreamerAccountBar" layer="popup">
+							<Size>
+								<AbsPoint x="236" y="30" />
+							</Size>
+							<Anchors>
+								<Anchor point="bottom" relativePoint="top" relativeTo="$parentUsernamePrompt">
+									<AbsPoint x="0" y="6" />
+								</Anchor>
+							</Anchors>
+							<Windows>
+								<FullResizeImage name="$parentBG" inherits="UO_Simple_Black_Background">
+									<Anchors>
+										<Anchor point="topleft" relativePoint="topleft" />
+										<Anchor point="bottomright" relativePoint="bottomright" />
+									</Anchors>
+								</FullResizeImage>
+								<FullResizeImage name="$parentFrame" inherits="UO_Login_Inner_Window_Frame">
+									<Anchors>
+										<Anchor point="topleft" relativePoint="topleft" />
+										<Anchor point="bottomright" relativePoint="bottomright" />
+									</Anchors>
+								</FullResizeImage>
+								<Button name="LoginWindowStreamerPrevBtn" inherits="UO_Login_SmallPreviousButton" layer="popup">
+									<Anchors>
+										<Anchor point="topleft" relativePoint="topleft">
+											<AbsPoint x="4" y="3" />
+										</Anchor>
+									</Anchors>
+									<EventHandlers>
+										<EventHandler event="OnLButtonUp" function="Login.OnStreamerCycleAccountPrev" />
+										<EventHandler event="OnMouseOver" function="Login.OnStreamerControlMouseOver" />
+									</EventHandlers>
+								</Button>
+								<Label name="LoginWindowStreamerSlotLabel" font="UO_DefaultText" maxchars="64" textalign="center" handleinput="true" wordwrap="false">
+									<Size>
+										<AbsPoint x="164" y="22" />
+									</Size>
+									<Anchors>
+										<Anchor point="topleft" relativePoint="topleft">
+											<AbsPoint x="36" y="6" />
+										</Anchor>
+									</Anchors>
+									<Color r="120" g="255" b="160" a="255" />
+									<EventHandlers>
+										<EventHandler event="OnLButtonUp" function="Login.OnStreamerCycleAccountNext" />
+										<EventHandler event="OnMouseOver" function="Login.OnStreamerControlMouseOver" />
+									</EventHandlers>
+								</Label>
+								<Button name="LoginWindowStreamerNextBtn" inherits="UO_Login_SmallNextButton" layer="popup">
+									<Anchors>
+										<Anchor point="topleft" relativePoint="topleft">
+											<AbsPoint x="202" y="3" />
+										</Anchor>
+									</Anchors>
+									<EventHandlers>
+										<EventHandler event="OnLButtonUp" function="Login.OnStreamerCycleAccountNext" />
+										<EventHandler event="OnMouseOver" function="Login.OnStreamerControlMouseOver" />
+									</EventHandlers>
+								</Button>
+							</Windows>
+						</Window>
+					</Windows>
+				</Window>
+				
+				<Window name="ServerSelectWindow">
+					<Size>
+						<AbsPoint x="780" y="675" />
+					</Size>
+					<Anchors>
+						<Anchor point="top" relativePoint="top">
+							<AbsPoint x="0" y="2" />
+						</Anchor>
+					</Anchors>
+					<EventHandlers>
+						<EventHandler event="OnKeyEnter" function="Login.LoginToSelectedSelect" />
+					</EventHandlers>
+					<Windows>
+						<!-- Inner Frame Boilerplate -->
+						<FullResizeImage name="$parentBackground" inherits="UO_Login_Black_Background" layer="background"
+							handleinput="false">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" />
+								<Anchor point="bottomright" relativePoint="bottomright" />
+							</Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="$parentFrame" inherits="UO_Login_Inner_Window_Frame" layer="background"
+							handleinput="false">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" />
+								<Anchor point="bottomright" relativePoint="bottomright" />
+							</Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="$parent_Login_DefaultWindowFrame" inherits="UO_Login_Outer_Window_Frame" handleinput="false">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" >
+									<AbsPoint x="-4" y="0"/>
+								</Anchor>
+								<Anchor point="bottomright" relativePoint="bottomright" >
+									<AbsPoint x="5" y="0"/>
+								</Anchor>
+							</Anchors>
+						</FullResizeImage>
+						<!-- End of Inner Frame Boilerplate -->
+						<Label name="$parentTitle" font="UO_Subtitle" linespacing="20" maxchars="64" textalign="center"
+							autoresize="true" handleinput="false" wordwrap="true">
+							<Size>
+								<AbsPoint x="780" y="20" />
+							</Size>
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft">
+									<AbsPoint x="0" y="10" />
+								</Anchor>
+							</Anchors>
+							<Color r="255" g="255" b="255" a="255" />
+						</Label>
+						<Label name="$parentFavHeader" font="UO_DefaultText" linespacing="20" maxchars="16" textalign="center"
+							autoresizewidth="true" handleinput="false" wordwrap="false">
+							<Size>
+								<AbsPoint x="26" y="20" />
+							</Size>
+							<Anchors>
+								<Anchor point="bottomleft" relativePoint="topleft" relativeTo="$parentTitle">
+									<AbsPoint x="34" y="5" />
+								</Anchor>
+							</Anchors>
+							<Color r="255" g="215" b="0" a="255" />
+						</Label>
+						<Label name="$parentNameHeader" font="UO_DefaultText" linespacing="20" maxchars="64" textalign="left"
+							autoresizewidth="true" handleinput="true" wordwrap="false">
+							<Size>
+								<AbsPoint x="210" y="20" />
+							</Size>
+							<Anchors>
+								<Anchor point="bottomleft" relativePoint="topleft" relativeTo="$parentTitle">
+									<AbsPoint x="62" y="5" />
+								</Anchor>
+							</Anchors>
+							<Color r="255" g="255" b="255" a="255" />
+							<EventHandlers>
+								<EventHandler event="OnLButtonUp" function="Login.SortByShardName" />
+								<EventHandler event="OnMouseOver" function="Login.LitShardName" />
+								<EventHandler event="OnMouseOverEnd" function="Login.DimShardName" />
+							</EventHandlers>
+						</Label>
+						<Button name="$parentNameHeaderSortButton" backgroundtexture="Login_CoreTextures" highlighttexture="Login_CoreTextures" layer="popup">
+							<Size>
+								<AbsPoint x="14" y="15" />
+							</Size>
+							<Anchors>
+								<Anchor point="right" relativePoint="left" relativeTo="$parentNameHeader">
+									<AbsPoint x="5" y="-1" />
+								</Anchor>
+							</Anchors>
+							<TexCoords>
+								<Normal x="263" y="431" />
+								<NormalHighlit x="263" y="431" />
+								<Pressed x="263" y="412" />
+								<PressedHighlit x="263" y="412" />
+								<Disabled x="263" y="412" />
+							</TexCoords>
+						</Button>
+						<Label name="$parentTimeHeader" font="UO_DefaultText" linespacing="20" maxchars="64"
+							textalign="left" autoresizewidth="true" handleinput="true" wordwrap="false">
+							<Size>
+								<AbsPoint x="175" y="20" />
+							</Size>
+							<Anchors>
+								<Anchor point="bottomleft" relativePoint="topleft" relativeTo="$parentTitle">
+									<AbsPoint x="288" y="5" />
+								</Anchor>
+							</Anchors>
+							<Color r="255" g="255" b="255" a="255" />
+							<EventHandlers>
+								<EventHandler event="OnLButtonUp" function="Login.SortByTimeZone" />
+								<EventHandler event="OnMouseOver" function="Login.LitTimeHeader" />
+								<EventHandler event="OnMouseOverEnd" function="Login.DimTimeHeader" />
+							</EventHandlers>
+						</Label>
+						<Button name="$parentTimeHeaderSortButton" backgroundtexture="Login_CoreTextures" highlighttexture="Login_CoreTextures" layer="popup">
+							<Size>
+								<AbsPoint x="14" y="15" />
+							</Size>
+							<Anchors>
+								<Anchor point="right" relativePoint="left" relativeTo="$parentTimeHeader">
+									<AbsPoint x="5" y="-1" />
+								</Anchor>
+							</Anchors>
+							<TexCoords>
+								<Normal x="263" y="431" />
+								<NormalHighlit x="263" y="431" />
+								<Pressed x="263" y="412" />
+								<PressedHighlit x="263" y="412" />
+								<Disabled x="263" y="412" />
+							</TexCoords>
+						</Button>
+						<Label name="$parentLatencyHeader" font="UO_DefaultText" linespacing="20" maxchars="64"
+							textalign="left" autoresizewidth="true" handleinput="true" wordwrap="false">
+							<Size>
+								<AbsPoint x="120" y="20" />
+							</Size>
+							<Anchors>
+								<Anchor point="bottomleft" relativePoint="topleft" relativeTo="$parentTitle">
+									<AbsPoint x="493" y="5" />
+								</Anchor>
+							</Anchors>
+							<Color r="255" g="255" b="255" a="255" />
+							<EventHandlers>
+								<EventHandler event="OnLButtonUp" function="Login.SortByLatency" />
+								<EventHandler event="OnMouseOver" function="Login.LitLatency" />
+								<EventHandler event="OnMouseOverEnd" function="Login.DimLatency" />
+							</EventHandlers>
+						</Label>
+						<Button name="$parentLatencyHeaderSortButton" backgroundtexture="Login_CoreTextures" highlighttexture="Login_CoreTextures" layer="popup">
+							<Size>
+								<AbsPoint x="14" y="15" />
+							</Size>
+							<Anchors>
+								<Anchor point="right" relativePoint="left" relativeTo="$parentLatencyHeader">
+									<AbsPoint x="5" y="-1" />
+								</Anchor>
+							</Anchors>
+							<TexCoords>
+								<Normal x="263" y="431" />
+								<NormalHighlit x="263" y="431" />
+								<Pressed x="263" y="412" />
+								<PressedHighlit x="263" y="412" />
+								<Disabled x="263" y="412" />
+							</TexCoords>
+						</Button>
+						<Label name="$parentPopulationHeader" font="UO_DefaultText" linespacing="20" maxchars="64"
+							textalign="left" autoresizewidth="true" handleinput="true" wordwrap="false">
+							<Size>
+								<AbsPoint x="120" y="20" />
+							</Size>
+							<Anchors>
+								<Anchor point="bottomleft" relativePoint="topleft" relativeTo="$parentTitle">
+									<AbsPoint x="635" y="5" />
+								</Anchor>
+							</Anchors>
+							<Color r="255" g="255" b="255" a="255" />
+							<EventHandlers>
+								<EventHandler event="OnLButtonUp" function="Login.SortByPopulation" />
+								<EventHandler event="OnMouseOver" function="Login.LitPopulation" />
+								<EventHandler event="OnMouseOverEnd" function="Login.DimPopulation" />
+							</EventHandlers>
+						</Label>
+						<Button name="$parentPopulationHeaderSortButton" backgroundtexture="Login_CoreTextures" highlighttexture="Login_CoreTextures" layer="popup">
+							<Size>
+								<AbsPoint x="14" y="15" />
+							</Size>
+							<Anchors>
+								<Anchor point="right" relativePoint="left" relativeTo="$parentPopulationHeader">
+									<AbsPoint x="5" y="-1" />
+								</Anchor>
+							</Anchors>
+							<TexCoords>
+								<Normal x="263" y="431" />
+								<NormalHighlit x="263" y="431" />
+								<Pressed x="263" y="412" />
+								<PressedHighlit x="263" y="412" />
+								<Disabled x="263" y="412" />
+							</TexCoords>
+						</Button>
+						<ScrollWindow name="ServerSelectScrollWindow" childscrollwindow="ServerSelectContent" scrollbar="ServerSelectScrollbar" lineheight="60" autoHideScrollBar="true">
+							<Size>
+								<AbsPoint x="740" y="515" />
+							</Size>
+							<Anchors>
+								<Anchor point="bottomleft" relativePoint="topleft" relativeTo="$parentTitle">
+									<AbsPoint x="20" y="30" />
+								</Anchor>
+							</Anchors>
+							<Windows>
+								<FullResizeImage name="$parent_Login_DefaultWindowFrame" inherits="UO_Login_Inner_Window_Frame">
+									<Anchors>
+										<Anchor point="topleft" relativePoint="topleft" >
+											<AbsPoint x="-4" y="-4" />
+											<!-- Ajustment added so the scroll window never gets cut off. -->
+										</Anchor>
+										<Anchor point="bottomright" relativePoint="bottomright" >
+											<AbsPoint x="4" y="4" />
+											<!-- Adjustment added so the scroll window never gets cut off. -->
+										</Anchor>
+									</Anchors>
+								</FullResizeImage>
+
+								<VerticalScrollbar name="ServerSelectScrollbar" inherits="StandardVertScroll" />
+
+								<!-- SCROLL CHILD -->
+								<Window name="ServerSelectContent">
+									<Anchors>
+										<Anchor point="topleft" relativePoint="topleft">
+											<AbsPoint x="0" y="5" />
+										</Anchor>
+									</Anchors>
+									<Size>
+										<AbsPoint x="715" y="0" />
+									</Size>
+								</Window>
+								<!-- SCROLL CHILD -->
+							</Windows>
+						</ScrollWindow>
+						<!-- start select shard for player label -->
+						<Window name="$parentAutoSelectShardBG" handleinput="false">
+							<Size>
+								<AbsPoint x="200" y="30" />
+							</Size>
+							<Anchors>
+								<Anchor point="bottom" relativePoint="top" relativeTo="ServerSelectScrollWindow_Login_DefaultWindowFrame">
+									<AbsPoint x="0" y="5" />
+								</Anchor>
+							</Anchors>
+							<Windows>
+								<!-- Inner Frame Boilerplate -->
+								<FullResizeImage name="$parentBG" inherits="UO_Simple_Black_Background">
+									<Anchors>
+										<Anchor point="topleft" relativePoint="topleft" />
+										<Anchor point="bottomright" relativePoint="bottomright" />
+									</Anchors>
+								</FullResizeImage>
+								<FullResizeImage name="$parentFrame" inherits="UO_Login_Inner_Window_Frame">
+									<Anchors>
+										<Anchor point="topleft" relativePoint="topleft" />
+										<Anchor point="bottomright" relativePoint="bottomright" />
+									</Anchors>
+								</FullResizeImage>
+								<!-- End of Inner Frame Boilerplate -->
+							</Windows>
+						</Window>
+						<Label name="$parentAutoSelectShard" font="UO_DefaultText" linespacing="20" maxchars="64"
+										textalign="center" autoresize="true" handleinput="true" wordwrap="false">
+							<Size>
+								<AbsPoint x="200" y="20" />
+							</Size>
+							<Anchors>
+								<Anchor point="bottom" relativePoint="top" relativeTo="ServerSelectScrollWindow_Login_DefaultWindowFrame">
+									<AbsPoint x="0" y="10" />
+								</Anchor>
+							</Anchors>
+							<EventHandlers>
+								<EventHandler event="OnLButtonUp" function="Login.GoToAutoSelectShard" />
+								<EventHandler event="OnMouseOver" function="Login.LitAutoSelectShard" />
+								<EventHandler event="OnMouseOverEnd" function="Login.DimAutoSelectShard" />
+							</EventHandlers>
+						</Label>
+						<!-- end select shard for player label -->
+						<Button name="$parentPreviousButton" inherits="UO_Login_SmallPreviousButton" layer="popup">
+							<Anchors>
+								<Anchor point="bottomleft" relativePoint="bottomleft">
+									<AbsPoint x="10" y="-15" />
+								</Anchor>
+							</Anchors>
+							<EventHandlers>
+								<EventHandler event="OnLButtonUp" function="Login.GoBackToLogin" />
+							</EventHandlers>
+						</Button>
+						<Button name="$parentOKButton" inherits="UO_Login_GumpButton"  layer="popup">
+							<Anchors>
+								<Anchor point="bottom" relativePoint="bottom">
+									<AbsPoint x="0" y="-15" />
+								</Anchor>
+							</Anchors>
+							<EventHandlers>
+								<EventHandler event="OnLButtonUp" function="Login.LoginToSelectedSelect" />
+							</EventHandlers>
+						</Button>
+						<Button name="$parentNextButton" inherits="UO_Login_SmallNextButton">
+							<Anchors>
+								<Anchor point="bottomright" relativePoint="bottomright">
+									<AbsPoint x="-12" y="-15" />
+								</Anchor>
+							</Anchors>
+							<EventHandlers>
+								<EventHandler event="OnLButtonUp" function="Login.LoginToSelectedSelect" />
+							</EventHandlers>
+						</Button>
+					</Windows>
+				</Window>
+				
+				<Window name="CharacterSelectWindow">
+					<Size>
+						<AbsPoint x="470" y="675" />
+					</Size>
+					<EventHandlers>
+						<EventHandler event="OnKeyEnter" function="Login.StartGameWithSelectedCharacter" />
+					</EventHandlers>
+					<Anchors>
+						<Anchor point="top" relativePoint="top">
+							<AbsPoint x="0" y="2" />
+						</Anchor>
+					</Anchors>
+					<Windows>
+						<!-- Inner Frame Boilerplate -->
+						<FullResizeImage name="$parentBackground" inherits="UO_Login_Black_Background" layer="background"
+							handleinput="false">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" />
+								<Anchor point="bottomright" relativePoint="bottomright" />
+							</Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="$parentFrame" inherits="UO_Login_Inner_Window_Frame" layer="background"
+							handleinput="false">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" />
+								<Anchor point="bottomright" relativePoint="bottomright" />
+							</Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="$parent_Login_DefaultWindowFrame" inherits="UO_Login_Outer_Window_Frame" handleinput="false">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" >
+									<AbsPoint x="-4" y="0"/>
+								</Anchor>
+								<Anchor point="bottomright" relativePoint="bottomright" >
+									<AbsPoint x="5" y="0"/>
+								</Anchor>
+							</Anchors>
+						</FullResizeImage>
+						<!-- End of Inner Frame Boilerplate -->
+						<Label name="$parentTitle" font="UO_Subtitle" linespacing="20" maxchars="64" textalign="center"
+							autoresize="true" handleinput="false" wordwrap="true">
+							<Size>
+								<AbsPoint x="470" y="20" />
+							</Size>
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft">
+									<AbsPoint x="0" y="10" />
+								</Anchor>
+							</Anchors>
+							<Color r="255" g="255" b="255" a="255" />
+						</Label>
+						<ScrollWindow name="CharacterSelectScrollWindow" childscrollwindow="CharacterSelectContent" scrollbar="CharacterSelectScrollbar" lineheight="60" autoHideScrollBar="true">
+							<Size>
+								<AbsPoint x="410" y="535" />
+							</Size>
+							<Anchors>
+								<Anchor point="bottomleft" relativePoint="topleft" relativeTo="$parentTitle">
+									<AbsPoint x="30" y="5" />
+								</Anchor>
+							</Anchors>
+							<Windows>
+								<!-- Frame -->
+								<FullResizeImage name="$parent_Login_DefaultWindowFrame" inherits="UO_Login_Inner_Window_Frame">
+									<Anchors>
+										<Anchor point="topleft" relativePoint="topleft" />
+										<Anchor point="bottomright" relativePoint="bottomright" />
+									</Anchors>
+								</FullResizeImage>
+								<VerticalScrollbar name="CharacterSelectScrollbar" inherits="StandardVertScroll" layer="popup" />
+								<!-- SCROLL CHILD -->
+								<Window name="CharacterSelectContent">
+									<Anchors>
+										<Anchor point="topleft" relativePoint="topleft" />
+									</Anchors>
+									<Size>
+										<AbsPoint x="410" y="0" />
+									</Size>
+								</Window>
+								<!-- SCROLL CHILD -->
+							</Windows>
+						</ScrollWindow>
+						<Button name="$parentPlayNowButton" inherits="UO_Login_Medium_Select_Button" font="UO_Title_Large" texturescale="1.19">
+							<Size>
+								<AbsPoint x="193" y="37" />
+							</Size>
+							<Anchors>
+								<Anchor point="bottom" relativePoint="bottom" >
+									<AbsPoint x="0" y="-20" />
+								</Anchor>
+							</Anchors>
+							<TextColors>
+								<Normal r="255" g="234" b="0" a="255" />
+								<NormalHighlit r="255" g="255" b="255" a="255" />
+								<Pressed r="255" g="255" b="255" a="255" />
+								<PressedHighlit r="255" g="255" b="255" a="255" />
+								<Disabled r="255" g="255" b="255" a="255" />
+							</TextColors>
+							<TextOffset x="5" y="8" />
+							<EventHandlers>
+								<EventHandler event="OnLButtonUp" function="Login.StartGameWithSelectedCharacter" />
+								<EventHandler event="OnMouseOverEnd" function="Login.PlayNowMouseOut" />
+							</EventHandlers>
+						</Button>
+						<Button name="$parentCreateCharacterButton" inherits="UO_Login_GumpButton">
+							<Anchors>
+								<Anchor point="top" relativePoint="bottomright" relativeTo="$parentPlayNowButton">
+									<AbsPoint x="-10" y="0" />
+								</Anchor>
+							</Anchors>
+							<EventHandlers>
+								<EventHandler event="OnLButtonUp" function="Login.OpenCharacterCreation" />
+							</EventHandlers>
+						</Button>
+						<Button name="$parentDeleteCharacterButton" inherits="UO_Login_GumpButton">
+							<Anchors>
+								<Anchor point="topright" relativePoint="topleft" relativeTo="$parentCreateCharacterButton">
+									<AbsPoint x="25" y="0" />
+								</Anchor>
+							</Anchors>
+							<EventHandlers>
+								<EventHandler event="OnLButtonUp" function="Login.DeleteSelectedCharacter" />
+							</EventHandlers>
+						</Button>
+						<Button name="$parentPreviousButton" inherits="UO_Login_SmallPreviousButton">
+							<Anchors>
+								<Anchor point="bottomleft" relativePoint="bottomleft">
+									<AbsPoint x="10" y="-15" />
+								</Anchor>
+							</Anchors>
+							<EventHandlers>
+								<EventHandler event="OnLButtonUp" function="Login.GoBackToServerSelect" />
+							</EventHandlers>
+						</Button>
+						<Button name="$parentNextButton" inherits="UO_Login_SmallNextButton">
+							<Anchors>
+								<Anchor point="bottomright" relativePoint="bottomright">
+									<AbsPoint x="-12" y="-15" />
+								</Anchor>
+							</Anchors>
+							<EventHandlers>
+								<EventHandler event="OnLButtonUp" function="Login.StartGameWithSelectedCharacter" />
+							</EventHandlers>
+						</Button>
+					</Windows>
+				</Window>
+			</Windows>
+		</Window>
+
+		<Window name="CustomUiWindow" movable="true">
+			<Size>
+				<AbsPoint x="400" y="150" />
+			</Size>
+			<Anchors>
+				<Anchor point="center" relativePoint="center"/>
+			</Anchors>
+			<Windows>
+				<!-- Default chrome. Alter this at your own peril. -->
+				<Window name="$parentChrome" inherits="UO_LoginWindow">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+						<Anchor point="bottomright" relativePoint="bottomright"/>
+					</Anchors>
+				</Window>
+				<!-- End of default chrome boilerplate code -->
+				<Label name="$parentCustomSkinsLabel" inherits="ItemTitle" >
+					<Size>
+						<AbsPoint x="150" y="20" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="">
+							<AbsPoint x="20" y="70" />
+						</Anchor>
+					</Anchors>
+					<Color r="255" g="255" b="255" a="255" />
+				</Label>
+
+				<ComboBox name="$parentCustomSkinsCombo" inherits="UO_Login_ComboBox" >
+					<Anchors>
+						<Anchor point="topright" relativePoint="topleft" relativeTo="$parentCustomSkinsLabel">
+							<AbsPoint x="0" y="-8" />
+						</Anchor>
+					</Anchors>
+				</ComboBox>
+				<Button name="$parentOkayButton" inherits="UO_Login_GumpButton" >
+					<EventHandlers>
+						<EventHandler event="OnLButtonUp" function="Login.OnCustomUiOk"/>
+					</EventHandlers>
+					<Anchors>
+						<Anchor point="bottom" relativePoint="bottom" >
+							<AbsPoint x="-57" y="-10" />
+						</Anchor>
+					</Anchors>
+				</Button>
+				<Button name="$parentCancelButton" inherits="UO_Login_GumpButton" >
+					<EventHandlers>
+						<EventHandler event="OnLButtonUp" function="Login.OnCustomUiCancel"/>
+					</EventHandlers>
+					<Anchors>
+						<Anchor point="bottom" relativePoint="bottom" relativeTo="$parent">
+							<AbsPoint x="46" y="-10" />
+						</Anchor>
+					</Anchors>
+				</Button>
+			</Windows>
+		</Window>
+
+		<!-- ============================================================ -->
+		<!-- STREAMER LOGIN MODE: TOP CONTROL BAR, CONFIG & MAPPING UI    -->
+		<!-- ============================================================ -->
+		<Window name="StreamerEditBoxFieldTemplate" movable="false">
+			<Size>
+				<AbsPoint x="230" y="26" />
+			</Size>
+			<Windows>
+				<FullResizeImage name="$parentBG" inherits="UO_Simple_Black_Background">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+						<Anchor point="bottomright" relativePoint="bottomright" />
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentFrame" inherits="UO_Login_Inner_Window_Frame">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+						<Anchor point="bottomright" relativePoint="bottomright" />
+					</Anchors>
+				</FullResizeImage>
+				<EditBox name="$parentEdit" font="UO_DefaultText" maxchars="28" scrolling="horz">
+					<Size>
+						<AbsPoint x="214" y="18" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="8" y="4" />
+						</Anchor>
+					</Anchors>
+					<EventHandlers>
+						<EventHandler event="OnMouseOver" function="Login.OnStreamerControlMouseOver" />
+					</EventHandlers>
+				</EditBox>
+			</Windows>
+		</Window>
+
+		<Window name="StreamerMaskedFieldTemplate" movable="false">
+			<Size>
+				<AbsPoint x="230" y="26" />
+			</Size>
+			<Windows>
+				<FullResizeImage name="$parentBG" inherits="UO_Simple_Black_Background">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+						<Anchor point="bottomright" relativePoint="bottomright" />
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentFrame" inherits="UO_Login_Inner_Window_Frame">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+						<Anchor point="bottomright" relativePoint="bottomright" />
+					</Anchors>
+				</FullResizeImage>
+				<EditBox name="$parentEdit" font="UO_DefaultText" maxchars="32" password="true" scrolling="horz" input="nospaces">
+					<Size>
+						<AbsPoint x="214" y="18" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="8" y="4" />
+						</Anchor>
+					</Anchors>
+					<EventHandlers>
+						<EventHandler event="OnMouseOver" function="Login.OnStreamerControlMouseOver" />
+					</EventHandlers>
+				</EditBox>
+			</Windows>
+		</Window>
+
+		<!-- Top-Right Streamer Login Mode Bar -->
+		<Window name="StreamerLoginBar" movable="true" layer="popup">
+			<Size>
+				<AbsPoint x="360" y="48" />
+			</Size>
+			<Anchors>
+				<Anchor point="topright" relativePoint="topright">
+					<AbsPoint x="-24" y="18" />
+				</Anchor>
+			</Anchors>
+			<Windows>
+				<FullResizeImage name="$parentBG" inherits="UO_Login_Black_Background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+						<Anchor point="bottomright" relativePoint="bottomright" />
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentFrame" inherits="UO_Login_Inner_Window_Frame" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+						<Anchor point="bottomright" relativePoint="bottomright" />
+					</Anchors>
+				</FullResizeImage>
+				<Button name="StreamerLoginBarToggleBtn" inherits="UO_Login_Medium_Select_Button" font="UO_DefaultText" layer="popup">
+					<Size>
+						<AbsPoint x="169" y="39" />
+					</Size>
+					<Anchors>
+						<Anchor point="left" relativePoint="left">
+							<AbsPoint x="8" y="0" />
+						</Anchor>
+					</Anchors>
+					<TextOffset x="0" y="10" />
+					<EventHandlers>
+						<EventHandler event="OnLButtonUp" function="Login.OnToggleStreamerMode" />
+						<EventHandler event="OnMouseOver" function="Login.OnStreamerControlMouseOver" />
+					</EventHandlers>
+				</Button>
+				<Button name="StreamerLoginBarConfigBtn" inherits="UO_Login_Medium_Select_Button" font="UO_DefaultText" layer="popup">
+					<Size>
+						<AbsPoint x="169" y="39" />
+					</Size>
+					<Anchors>
+						<Anchor point="right" relativePoint="right">
+							<AbsPoint x="-8" y="0" />
+						</Anchor>
+					</Anchors>
+					<TextOffset x="0" y="10" />
+					<EventHandlers>
+						<EventHandler event="OnLButtonUp" function="Login.ToggleStreamerConfigWindow" />
+						<EventHandler event="OnMouseOver" function="Login.OnStreamerControlMouseOver" />
+					</EventHandlers>
+				</Button>
+			</Windows>
+		</Window>
+
+		<!-- Streamer Login Settings Window -->
+		<Window name="StreamerLoginConfigWindow" movable="true" layer="popup">
+			<Size>
+				<AbsPoint x="640" y="545" />
+			</Size>
+			<Anchors>
+				<Anchor point="center" relativePoint="center" />
+			</Anchors>
+			<Windows>
+				<FullResizeImage name="$parentBackground" inherits="UO_Login_Black_Background" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+						<Anchor point="bottomright" relativePoint="bottomright" />
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentFrame" inherits="UO_Login_Inner_Window_Frame" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+						<Anchor point="bottomright" relativePoint="bottomright" />
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentOuterFrame" inherits="UO_Login_Outer_Window_Frame" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="-4" y="0" />
+						</Anchor>
+						<Anchor point="bottomright" relativePoint="bottomright">
+							<AbsPoint x="5" y="0" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+
+				<!-- Title & Short 1-Line Description -->
+				<Label name="StreamerCfgTitle" font="UO_Subtitle" maxchars="64" textalign="center" handleinput="false">
+					<Size>
+						<AbsPoint x="590" y="24" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="25" y="10" />
+						</Anchor>
+					</Anchors>
+					<Color r="255" g="220" b="100" a="255" />
+				</Label>
+				<Label name="StreamerCfgDesc" font="UO_DefaultText" maxchars="128" textalign="center" handleinput="false">
+					<Size>
+						<AbsPoint x="590" y="20" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="25" y="36" />
+						</Anchor>
+					</Anchors>
+					<Color r="190" g="220" b="255" a="255" />
+				</Label>
+
+				<!-- Account Slot Selector Row -->
+				<Label name="StreamerCfgAcctSlotTitle" font="UO_DefaultText" maxchars="64" textalign="left" handleinput="true">
+					<Size>
+						<AbsPoint x="145" y="22" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="24" y="62" />
+						</Anchor>
+					</Anchors>
+					<Color r="255" g="235" b="130" a="255" />
+					<EventHandlers>
+						<EventHandler event="OnMouseOver" function="Login.OnStreamerControlMouseOver" />
+					</EventHandlers>
+				</Label>
+				<Button name="StreamerCfgSlotPrevBtn" inherits="UO_Login_SmallPreviousButton" layer="popup">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="175" y="59" />
+						</Anchor>
+					</Anchors>
+					<EventHandlers>
+						<EventHandler event="OnLButtonUp" function="Login.OnStreamerCfgSlotPrev" />
+						<EventHandler event="OnMouseOver" function="Login.OnStreamerControlMouseOver" />
+					</EventHandlers>
+				</Button>
+				<Label name="StreamerCfgSlotValue" font="UO_DefaultText" maxchars="64" textalign="center" handleinput="true">
+					<Size>
+						<AbsPoint x="160" y="22" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="210" y="62" />
+						</Anchor>
+					</Anchors>
+					<Color r="120" g="255" b="160" a="255" />
+					<EventHandlers>
+						<EventHandler event="OnMouseOver" function="Login.OnStreamerControlMouseOver" />
+					</EventHandlers>
+				</Label>
+				<Button name="StreamerCfgSlotNextBtn" inherits="UO_Login_SmallNextButton" layer="popup">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="375" y="59" />
+						</Anchor>
+					</Anchors>
+					<EventHandlers>
+						<EventHandler event="OnLButtonUp" function="Login.OnStreamerCfgSlotNext" />
+						<EventHandler event="OnMouseOver" function="Login.OnStreamerControlMouseOver" />
+					</EventHandlers>
+				</Button>
+				<Label name="StreamerCfgAcctStatus" font="UO_DefaultText" maxchars="64" textalign="left" handleinput="false">
+					<Size>
+						<AbsPoint x="200" y="22" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="415" y="62" />
+						</Anchor>
+					</Anchors>
+					<Color r="200" g="200" b="200" a="255" />
+				</Label>
+
+				<!-- Account Alias Row -->
+				<Label name="StreamerCfgAcctAliasLabel" font="UO_DefaultText" maxchars="64" textalign="left" handleinput="true">
+					<Size>
+						<AbsPoint x="145" y="22" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="24" y="96" />
+						</Anchor>
+					</Anchors>
+					<Color r="255" g="255" b="255" a="255" />
+					<EventHandlers>
+						<EventHandler event="OnMouseOver" function="Login.OnStreamerControlMouseOver" />
+					</EventHandlers>
+				</Label>
+				<Window name="StreamerCfgAcctAliasField" inherits="StreamerEditBoxFieldTemplate">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="175" y="92" />
+						</Anchor>
+					</Anchors>
+				</Window>
+				<Label name="StreamerCfgAcctAliasHint" font="UO_DefaultText" maxchars="64" textalign="left" handleinput="false">
+					<Size>
+						<AbsPoint x="200" y="22" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="415" y="96" />
+						</Anchor>
+					</Anchors>
+					<Color r="170" g="190" b="210" a="255" />
+				</Label>
+
+				<!-- Real Account ID Row (Masked) -->
+				<Label name="StreamerCfgAcctRealIdLabel" font="UO_DefaultText" maxchars="64" textalign="left" handleinput="true">
+					<Size>
+						<AbsPoint x="145" y="22" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="24" y="130" />
+						</Anchor>
+					</Anchors>
+					<Color r="255" g="255" b="255" a="255" />
+					<EventHandlers>
+						<EventHandler event="OnMouseOver" function="Login.OnStreamerControlMouseOver" />
+					</EventHandlers>
+				</Label>
+				<Window name="StreamerCfgAcctRealIdField" inherits="StreamerMaskedFieldTemplate">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="175" y="126" />
+						</Anchor>
+					</Anchors>
+				</Window>
+				<Label name="StreamerCfgAcctRealIdHint" font="UO_DefaultText" maxchars="64" textalign="left" handleinput="false">
+					<Size>
+						<AbsPoint x="200" y="22" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="415" y="130" />
+						</Anchor>
+					</Anchors>
+					<Color r="160" g="230" b="160" a="255" />
+				</Label>
+
+				<!-- Account Password Row (Masked) -->
+				<Label name="StreamerCfgAcctPassLabel" font="UO_DefaultText" maxchars="64" textalign="left" handleinput="true">
+					<Size>
+						<AbsPoint x="145" y="22" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="24" y="164" />
+						</Anchor>
+					</Anchors>
+					<Color r="255" g="255" b="255" a="255" />
+					<EventHandlers>
+						<EventHandler event="OnMouseOver" function="Login.OnStreamerControlMouseOver" />
+					</EventHandlers>
+				</Label>
+				<Window name="StreamerCfgAcctPassField" inherits="StreamerMaskedFieldTemplate">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="175" y="160" />
+						</Anchor>
+					</Anchors>
+				</Window>
+				<Label name="StreamerCfgAcctPassHint" font="UO_DefaultText" maxchars="64" textalign="left" handleinput="false">
+					<Size>
+						<AbsPoint x="200" y="22" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="415" y="164" />
+						</Anchor>
+					</Anchors>
+					<Color r="160" g="230" b="160" a="255" />
+				</Label>
+
+				<!-- Character Section Shard Selector -->
+				<Label name="StreamerCfgCharHeader" font="UO_DefaultText" maxchars="64" textalign="left" handleinput="true">
+					<Size>
+						<AbsPoint x="145" y="22" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="24" y="206" />
+						</Anchor>
+					</Anchors>
+					<Color r="255" g="235" b="130" a="255" />
+					<EventHandlers>
+						<EventHandler event="OnMouseOver" function="Login.OnStreamerControlMouseOver" />
+					</EventHandlers>
+				</Label>
+				<Button name="StreamerCfgShardPrevBtn" inherits="UO_Login_SmallPreviousButton" layer="popup">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="175" y="203" />
+						</Anchor>
+					</Anchors>
+					<EventHandlers>
+						<EventHandler event="OnLButtonUp" function="Login.OnStreamerCfgShardPrev" />
+						<EventHandler event="OnMouseOver" function="Login.OnStreamerControlMouseOver" />
+					</EventHandlers>
+				</Button>
+				<Label name="StreamerCfgShardValue" font="UO_DefaultText" maxchars="64" textalign="center" handleinput="true">
+					<Size>
+						<AbsPoint x="160" y="22" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="210" y="206" />
+						</Anchor>
+					</Anchors>
+					<Color r="120" g="230" b="255" a="255" />
+					<EventHandlers>
+						<EventHandler event="OnMouseOver" function="Login.OnStreamerControlMouseOver" />
+					</EventHandlers>
+				</Label>
+				<Button name="StreamerCfgShardNextBtn" inherits="UO_Login_SmallNextButton" layer="popup">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="375" y="203" />
+						</Anchor>
+					</Anchors>
+					<EventHandlers>
+						<EventHandler event="OnLButtonUp" function="Login.OnStreamerCfgShardNext" />
+						<EventHandler event="OnMouseOver" function="Login.OnStreamerControlMouseOver" />
+					</EventHandlers>
+				</Button>
+
+				<!-- 7 Character Slot Alias Rows (Slot 1..7) -->
+				<Label name="StreamerCfgCharSlot1Label" font="UO_DefaultText" maxchars="32" textalign="left" handleinput="true">
+					<Size><AbsPoint x="145" y="22" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="24" y="238" /></Anchor></Anchors>
+					<Color r="255" g="255" b="255" a="255" />
+					<EventHandlers><EventHandler event="OnMouseOver" function="Login.OnStreamerControlMouseOver" /></EventHandlers>
+				</Label>
+				<Window name="StreamerCfgCharSlot1Field" inherits="StreamerEditBoxFieldTemplate">
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="175" y="234" /></Anchor></Anchors>
+				</Window>
+				<Label name="StreamerCfgCharSlot1Hint" font="UO_DefaultText" maxchars="64" textalign="left" handleinput="false">
+					<Size><AbsPoint x="200" y="22" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="415" y="238" /></Anchor></Anchors>
+					<Color r="170" g="190" b="210" a="255" />
+				</Label>
+
+				<Label name="StreamerCfgCharSlot2Label" font="UO_DefaultText" maxchars="32" textalign="left" handleinput="true">
+					<Size><AbsPoint x="145" y="22" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="24" y="270" /></Anchor></Anchors>
+					<Color r="255" g="255" b="255" a="255" />
+					<EventHandlers><EventHandler event="OnMouseOver" function="Login.OnStreamerControlMouseOver" /></EventHandlers>
+				</Label>
+				<Window name="StreamerCfgCharSlot2Field" inherits="StreamerEditBoxFieldTemplate">
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="175" y="266" /></Anchor></Anchors>
+				</Window>
+				<Label name="StreamerCfgCharSlot2Hint" font="UO_DefaultText" maxchars="64" textalign="left" handleinput="false">
+					<Size><AbsPoint x="200" y="22" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="415" y="270" /></Anchor></Anchors>
+					<Color r="170" g="190" b="210" a="255" />
+				</Label>
+
+				<Label name="StreamerCfgCharSlot3Label" font="UO_DefaultText" maxchars="32" textalign="left" handleinput="true">
+					<Size><AbsPoint x="145" y="22" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="24" y="302" /></Anchor></Anchors>
+					<Color r="255" g="255" b="255" a="255" />
+					<EventHandlers><EventHandler event="OnMouseOver" function="Login.OnStreamerControlMouseOver" /></EventHandlers>
+				</Label>
+				<Window name="StreamerCfgCharSlot3Field" inherits="StreamerEditBoxFieldTemplate">
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="175" y="298" /></Anchor></Anchors>
+				</Window>
+				<Label name="StreamerCfgCharSlot3Hint" font="UO_DefaultText" maxchars="64" textalign="left" handleinput="false">
+					<Size><AbsPoint x="200" y="22" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="415" y="302" /></Anchor></Anchors>
+					<Color r="170" g="190" b="210" a="255" />
+				</Label>
+
+				<Label name="StreamerCfgCharSlot4Label" font="UO_DefaultText" maxchars="32" textalign="left" handleinput="true">
+					<Size><AbsPoint x="145" y="22" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="24" y="334" /></Anchor></Anchors>
+					<Color r="255" g="255" b="255" a="255" />
+					<EventHandlers><EventHandler event="OnMouseOver" function="Login.OnStreamerControlMouseOver" /></EventHandlers>
+				</Label>
+				<Window name="StreamerCfgCharSlot4Field" inherits="StreamerEditBoxFieldTemplate">
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="175" y="330" /></Anchor></Anchors>
+				</Window>
+				<Label name="StreamerCfgCharSlot4Hint" font="UO_DefaultText" maxchars="64" textalign="left" handleinput="false">
+					<Size><AbsPoint x="200" y="22" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="415" y="334" /></Anchor></Anchors>
+					<Color r="170" g="190" b="210" a="255" />
+				</Label>
+
+				<Label name="StreamerCfgCharSlot5Label" font="UO_DefaultText" maxchars="32" textalign="left" handleinput="true">
+					<Size><AbsPoint x="145" y="22" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="24" y="366" /></Anchor></Anchors>
+					<Color r="255" g="255" b="255" a="255" />
+					<EventHandlers><EventHandler event="OnMouseOver" function="Login.OnStreamerControlMouseOver" /></EventHandlers>
+				</Label>
+				<Window name="StreamerCfgCharSlot5Field" inherits="StreamerEditBoxFieldTemplate">
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="175" y="362" /></Anchor></Anchors>
+				</Window>
+				<Label name="StreamerCfgCharSlot5Hint" font="UO_DefaultText" maxchars="64" textalign="left" handleinput="false">
+					<Size><AbsPoint x="200" y="22" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="415" y="366" /></Anchor></Anchors>
+					<Color r="170" g="190" b="210" a="255" />
+				</Label>
+
+				<Label name="StreamerCfgCharSlot6Label" font="UO_DefaultText" maxchars="32" textalign="left" handleinput="true">
+					<Size><AbsPoint x="145" y="22" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="24" y="398" /></Anchor></Anchors>
+					<Color r="255" g="255" b="255" a="255" />
+					<EventHandlers><EventHandler event="OnMouseOver" function="Login.OnStreamerControlMouseOver" /></EventHandlers>
+				</Label>
+				<Window name="StreamerCfgCharSlot6Field" inherits="StreamerEditBoxFieldTemplate">
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="175" y="394" /></Anchor></Anchors>
+				</Window>
+				<Label name="StreamerCfgCharSlot6Hint" font="UO_DefaultText" maxchars="64" textalign="left" handleinput="false">
+					<Size><AbsPoint x="200" y="22" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="415" y="398" /></Anchor></Anchors>
+					<Color r="170" g="190" b="210" a="255" />
+				</Label>
+
+				<Label name="StreamerCfgCharSlot7Label" font="UO_DefaultText" maxchars="32" textalign="left" handleinput="true">
+					<Size><AbsPoint x="145" y="22" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="24" y="430" /></Anchor></Anchors>
+					<Color r="255" g="255" b="255" a="255" />
+					<EventHandlers><EventHandler event="OnMouseOver" function="Login.OnStreamerControlMouseOver" /></EventHandlers>
+				</Label>
+				<Window name="StreamerCfgCharSlot7Field" inherits="StreamerEditBoxFieldTemplate">
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="175" y="426" /></Anchor></Anchors>
+				</Window>
+				<Label name="StreamerCfgCharSlot7Hint" font="UO_DefaultText" maxchars="64" textalign="left" handleinput="false">
+					<Size><AbsPoint x="200" y="22" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="415" y="430" /></Anchor></Anchors>
+					<Color r="170" g="190" b="210" a="255" />
+				</Label>
+
+				<!-- Status Feedback Line -->
+				<Label name="StreamerCfgFeedbackLabel" font="UO_DefaultText" maxchars="128" textalign="center" handleinput="false">
+					<Size><AbsPoint x="590" y="20" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="25" y="466" /></Anchor></Anchors>
+					<Color r="120" g="255" b="160" a="255" />
+				</Label>
+
+				<!-- Bottom Action Buttons -->
+				<Button name="StreamerCfgSaveBtn" inherits="UO_Login_Medium_Select_Button" font="UO_DefaultText" layer="popup">
+					<Size><AbsPoint x="169" y="39" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="22" y="492" /></Anchor></Anchors>
+					<TextOffset x="0" y="10" />
+					<EventHandlers>
+						<EventHandler event="OnLButtonUp" function="Login.OnStreamerCfgSave" />
+						<EventHandler event="OnMouseOver" function="Login.OnStreamerControlMouseOver" />
+					</EventHandlers>
+				</Button>
+				<Button name="StreamerCfgMapBtn" inherits="UO_Login_Medium_Select_Button" font="UO_DefaultText" layer="popup">
+					<Size><AbsPoint x="169" y="39" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="210" y="492" /></Anchor></Anchors>
+					<TextOffset x="0" y="10" />
+					<EventHandlers>
+						<EventHandler event="OnLButtonUp" function="Login.ToggleStreamerMappingWindow" />
+						<EventHandler event="OnMouseOver" function="Login.OnStreamerControlMouseOver" />
+					</EventHandlers>
+				</Button>
+				<Button name="StreamerCfgClearBtn" inherits="UO_Login_GumpButton" font="UO_DefaultText" layer="popup">
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="405" y="492" /></Anchor></Anchors>
+					<TextOffset x="0" y="10" />
+					<EventHandlers>
+						<EventHandler event="OnLButtonUp" function="Login.OnStreamerCfgClearSlot" />
+						<EventHandler event="OnMouseOver" function="Login.OnStreamerControlMouseOver" />
+					</EventHandlers>
+				</Button>
+				<Button name="StreamerCfgCloseBtn" inherits="UO_Login_GumpButton" font="UO_DefaultText" layer="popup">
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="530" y="492" /></Anchor></Anchors>
+					<TextOffset x="0" y="10" />
+					<EventHandlers>
+						<EventHandler event="OnLButtonUp" function="Login.CloseStreamerConfigWindow" />
+						<EventHandler event="OnMouseOver" function="Login.OnStreamerControlMouseOver" />
+					</EventHandlers>
+				</Button>
+			</Windows>
+		</Window>
+
+		<!-- Streamer Login Mapping Confirmation Window (overlay layer so it always appears above Config window) -->
+		<Window name="StreamerLoginMappingWindow" movable="true" layer="overlay">
+			<Size>
+				<AbsPoint x="640" y="555" />
+			</Size>
+			<Anchors>
+				<Anchor point="center" relativePoint="center">
+					<AbsPoint x="24" y="12" />
+				</Anchor>
+			</Anchors>
+			<Windows>
+				<FullResizeImage name="$parentBackground" inherits="UO_Login_Black_Background" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+						<Anchor point="bottomright" relativePoint="bottomright" />
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentFrame" inherits="UO_Login_Inner_Window_Frame" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+						<Anchor point="bottomright" relativePoint="bottomright" />
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentOuterFrame" inherits="UO_Login_Outer_Window_Frame" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="-4" y="0" />
+						</Anchor>
+						<Anchor point="bottomright" relativePoint="bottomright">
+							<AbsPoint x="5" y="0" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+
+				<Label name="StreamerMapTitle" font="UO_Subtitle" maxchars="64" textalign="center" handleinput="false">
+					<Size><AbsPoint x="590" y="24" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="25" y="10" /></Anchor></Anchors>
+					<Color r="255" g="220" b="100" a="255" />
+				</Label>
+				<Label name="StreamerMapDesc" font="UO_DefaultText" maxchars="128" textalign="center" handleinput="false">
+					<Size><AbsPoint x="590" y="20" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="25" y="36" /></Anchor></Anchors>
+					<Color r="190" g="220" b="255" a="255" />
+				</Label>
+
+				<!-- Account Mapping Section Header & Reveal Toggle -->
+				<Label name="StreamerMapAcctHeader" font="UO_DefaultText" maxchars="64" textalign="left" handleinput="false">
+					<Size><AbsPoint x="380" y="22" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="24" y="60" /></Anchor></Anchors>
+					<Color r="255" g="235" b="130" a="255" />
+				</Label>
+				<Button name="StreamerMapRevealBtn" inherits="UO_Login_Medium_Select_Button" font="UO_DefaultText" layer="overlay">
+					<Size><AbsPoint x="169" y="39" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="448" y="48" /></Anchor></Anchors>
+					<TextOffset x="0" y="10" />
+					<EventHandlers>
+						<EventHandler event="OnLButtonUp" function="Login.OnToggleStreamerMapReveal" />
+						<EventHandler event="OnMouseOver" function="Login.OnStreamerControlMouseOver" />
+					</EventHandlers>
+				</Button>
+
+				<!-- 8 Account Mapping Rows -->
+				<Label name="StreamerMapAcctRow1" font="UO_DefaultText" maxchars="128" textalign="left" handleinput="true" id="1">
+					<Size><AbsPoint x="590" y="20" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="28" y="88" /></Anchor></Anchors>
+					<EventHandlers><EventHandler event="OnLButtonUp" function="Login.OnStreamerMapSelectAcct" /></EventHandlers>
+				</Label>
+				<Label name="StreamerMapAcctRow2" font="UO_DefaultText" maxchars="128" textalign="left" handleinput="true" id="2">
+					<Size><AbsPoint x="590" y="20" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="28" y="110" /></Anchor></Anchors>
+					<EventHandlers><EventHandler event="OnLButtonUp" function="Login.OnStreamerMapSelectAcct" /></EventHandlers>
+				</Label>
+				<Label name="StreamerMapAcctRow3" font="UO_DefaultText" maxchars="128" textalign="left" handleinput="true" id="3">
+					<Size><AbsPoint x="590" y="20" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="28" y="132" /></Anchor></Anchors>
+					<EventHandlers><EventHandler event="OnLButtonUp" function="Login.OnStreamerMapSelectAcct" /></EventHandlers>
+				</Label>
+				<Label name="StreamerMapAcctRow4" font="UO_DefaultText" maxchars="128" textalign="left" handleinput="true" id="4">
+					<Size><AbsPoint x="590" y="20" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="28" y="154" /></Anchor></Anchors>
+					<EventHandlers><EventHandler event="OnLButtonUp" function="Login.OnStreamerMapSelectAcct" /></EventHandlers>
+				</Label>
+				<Label name="StreamerMapAcctRow5" font="UO_DefaultText" maxchars="128" textalign="left" handleinput="true" id="5">
+					<Size><AbsPoint x="590" y="20" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="28" y="176" /></Anchor></Anchors>
+					<EventHandlers><EventHandler event="OnLButtonUp" function="Login.OnStreamerMapSelectAcct" /></EventHandlers>
+				</Label>
+				<Label name="StreamerMapAcctRow6" font="UO_DefaultText" maxchars="128" textalign="left" handleinput="true" id="6">
+					<Size><AbsPoint x="590" y="20" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="28" y="198" /></Anchor></Anchors>
+					<EventHandlers><EventHandler event="OnLButtonUp" function="Login.OnStreamerMapSelectAcct" /></EventHandlers>
+				</Label>
+				<Label name="StreamerMapAcctRow7" font="UO_DefaultText" maxchars="128" textalign="left" handleinput="true" id="7">
+					<Size><AbsPoint x="590" y="20" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="28" y="220" /></Anchor></Anchors>
+					<EventHandlers><EventHandler event="OnLButtonUp" function="Login.OnStreamerMapSelectAcct" /></EventHandlers>
+				</Label>
+				<Label name="StreamerMapAcctRow8" font="UO_DefaultText" maxchars="128" textalign="left" handleinput="true" id="8">
+					<Size><AbsPoint x="590" y="20" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="28" y="242" /></Anchor></Anchors>
+					<EventHandlers><EventHandler event="OnLButtonUp" function="Login.OnStreamerMapSelectAcct" /></EventHandlers>
+				</Label>
+
+				<!-- Character Mapping Section Header & Account/Shard Switchers -->
+				<Label name="StreamerMapCharHeader" font="UO_DefaultText" maxchars="64" textalign="left" handleinput="false">
+					<Size><AbsPoint x="200" y="22" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="24" y="276" /></Anchor></Anchors>
+					<Color r="255" g="235" b="130" a="255" />
+				</Label>
+				<Button name="StreamerMapSlotPrevBtn" inherits="UO_Login_SmallPreviousButton" layer="overlay">
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="230" y="273" /></Anchor></Anchors>
+					<EventHandlers><EventHandler event="OnLButtonUp" function="Login.OnStreamerCfgSlotPrev" /></EventHandlers>
+				</Button>
+				<Label name="StreamerMapSlotValue" font="UO_DefaultText" maxchars="32" textalign="center" handleinput="false">
+					<Size><AbsPoint x="100" y="22" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="262" y="276" /></Anchor></Anchors>
+					<Color r="120" g="255" b="160" a="255" />
+				</Label>
+				<Button name="StreamerMapSlotNextBtn" inherits="UO_Login_SmallNextButton" layer="overlay">
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="364" y="273" /></Anchor></Anchors>
+					<EventHandlers><EventHandler event="OnLButtonUp" function="Login.OnStreamerCfgSlotNext" /></EventHandlers>
+				</Button>
+				<Button name="StreamerMapShardPrevBtn" inherits="UO_Login_SmallPreviousButton" layer="overlay">
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="410" y="273" /></Anchor></Anchors>
+					<EventHandlers><EventHandler event="OnLButtonUp" function="Login.OnStreamerCfgShardPrev" /></EventHandlers>
+				</Button>
+				<Label name="StreamerMapShardValue" font="UO_DefaultText" maxchars="32" textalign="center" handleinput="false">
+					<Size><AbsPoint x="130" y="22" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="442" y="276" /></Anchor></Anchors>
+					<Color r="120" g="230" b="255" a="255" />
+				</Label>
+				<Button name="StreamerMapShardNextBtn" inherits="UO_Login_SmallNextButton" layer="overlay">
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="574" y="273" /></Anchor></Anchors>
+					<EventHandlers><EventHandler event="OnLButtonUp" function="Login.OnStreamerCfgShardNext" /></EventHandlers>
+				</Button>
+
+				<!-- 7 Character Mapping Rows -->
+				<Label name="StreamerMapCharRow1" font="UO_DefaultText" maxchars="128" textalign="left" handleinput="false">
+					<Size><AbsPoint x="590" y="20" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="28" y="308" /></Anchor></Anchors>
+				</Label>
+				<Label name="StreamerMapCharRow2" font="UO_DefaultText" maxchars="128" textalign="left" handleinput="false">
+					<Size><AbsPoint x="590" y="20" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="28" y="332" /></Anchor></Anchors>
+				</Label>
+				<Label name="StreamerMapCharRow3" font="UO_DefaultText" maxchars="128" textalign="left" handleinput="false">
+					<Size><AbsPoint x="590" y="20" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="28" y="356" /></Anchor></Anchors>
+				</Label>
+				<Label name="StreamerMapCharRow4" font="UO_DefaultText" maxchars="128" textalign="left" handleinput="false">
+					<Size><AbsPoint x="590" y="20" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="28" y="380" /></Anchor></Anchors>
+				</Label>
+				<Label name="StreamerMapCharRow5" font="UO_DefaultText" maxchars="128" textalign="left" handleinput="false">
+					<Size><AbsPoint x="590" y="20" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="28" y="404" /></Anchor></Anchors>
+				</Label>
+				<Label name="StreamerMapCharRow6" font="UO_DefaultText" maxchars="128" textalign="left" handleinput="false">
+					<Size><AbsPoint x="590" y="20" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="28" y="428" /></Anchor></Anchors>
+				</Label>
+				<Label name="StreamerMapCharRow7" font="UO_DefaultText" maxchars="128" textalign="left" handleinput="false">
+					<Size><AbsPoint x="590" y="20" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="28" y="452" /></Anchor></Anchors>
+				</Label>
+
+				<!-- Close Button -->
+				<Button name="StreamerMapCloseBtn" inherits="UO_Login_GumpButton" font="UO_DefaultText" layer="overlay">
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="278" y="502" /></Anchor></Anchors>
+					<TextOffset x="0" y="10" />
+					<EventHandlers>
+						<EventHandler event="OnLButtonUp" function="Login.CloseStreamerMappingWindow" />
+					</EventHandlers>
+				</Button>
+			</Windows>
+		</Window>
+
+	</Windows>
+</Interface>

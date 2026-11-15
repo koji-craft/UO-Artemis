@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Interface xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../Interface.xsd">
+	<Windows>
+		<Window name="DamageWindow" layer="default" handleinput="false" movable="false" popable="false" savesettings="false">
+			<Size>
+				<AbsPoint x="160" y="300" />
+			</Size>
+			<Windows>
+				<Label name="$parentShadow" sticky="false" font="UO_Overhead_Name" maxchars="64" textalign="center" autoresize="false" wordwrap="false" handleinput="false" layer="background">
+					<Size>
+						<AbsPoint x="160" y="26" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parentText">
+							<AbsPoint x="1" y="1" />
+						</Anchor>
+					</Anchors>
+					<Color r="0" g="0" b="0" a="235" />
+				</Label>
+				<Label name="$parentText" sticky="false" font="UO_Overhead_Name" maxchars="64" textalign="center" autoresize="false" wordwrap="false" handleinput="false" layer="default">
+					<Size>
+						<AbsPoint x="160" y="26" />
+					</Size>
+					<Anchors>
+						<Anchor point="bottom" relativePoint="bottom" relativeTo="$parent">
+							<AbsPoint x="0" y="36" />
+						</Anchor>
+					</Anchors>
+					<Color r="255" g="232" b="70" a="255" />
+				</Label>
+			</Windows>
+		</Window>
+	</Windows>
+</Interface>

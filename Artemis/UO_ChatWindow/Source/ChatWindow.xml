@@ -1,0 +1,952 @@
+<Interface xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../Interface.xsd">
+    <Scripts>
+        <Script file="Source/ChatWindow.lua" />
+    </Scripts>
+    <Windows>
+        <!-- Legacy frame templates kept for backwards compatibility -->
+        <FullResizeImage name="UO_FullResizeImage_ChatDefaultFrame" handleinput="false" layer="background" texture="UO_Core" frameonly="false">
+            <Sizes>
+                <TopLeft x="9" y="9" />
+                <Middle x="28" y="7" />
+                <BottomRight x="9" y="6" />
+            </Sizes>
+            <TexCoords>
+                <TopLeft x="2" y="415" />
+                <TopCenter x="11" y="415" />
+                <TopRight x="39" y="415" />
+                <MiddleLeft x="2" y="424" />
+                <MiddleCenter x="11" y="424" />
+                <MiddleRight x="39" y="424" />
+                <BottomLeft x="2" y="431" />
+                <BottomCenter x="11" y="431" />
+                <BottomRight x="39" y="431" />
+            </TexCoords>
+        </FullResizeImage>
+
+        <FullResizeImage name="UO_FullResizeImage_ChatInputDefaultFrame" handleinput="false" layer="background" texture="UO_Core" frameonly="false">
+            <Sizes>
+                <TopLeft x="9" y="9" />
+                <BottomRight x="9" y="9" />
+                <Middle x="4" y="4" />
+            </Sizes>
+            <TexCoords>
+                <TopLeft x="1" y="438" />
+                <TopCenter x="10" y="438" />
+                <TopRight x="40" y="438" />
+                <MiddleLeft x="1" y="444" />
+                <MiddleCenter x="10" y="444" />
+                <MiddleRight x="40" y="444" />
+                <BottomLeft x="1" y="448" />
+                <BottomCenter x="10" y="448" />
+                <BottomRight x="40" y="448" />
+            </TexCoords>
+        </FullResizeImage>
+
+        <Window name="UO_Window_ChatDefaultFrame" handleinput="false" layer="background">
+            <Size>
+                <AbsPoint x="156" y="102" />
+            </Size>
+            <Windows>
+                <FullResizeImage name="$parentBackground" inherits="UO_Simple_Black_Background">
+                    <Anchors>
+                        <Anchor point="topright" relativePoint="topright">
+                            <AbsPoint x="0" y="4" />
+                        </Anchor>
+                        <Anchor point="bottomleft" relativePoint="bottomleft" />
+                    </Anchors>
+                </FullResizeImage>
+                <FullResizeImage name="$parentBackgroundFrame" inherits="UO_FullResizeImage_ChatDefaultFrame">
+                    <Anchors>
+                        <Anchor point="topright" relativePoint="topright">
+                            <AbsPoint x="0" y="4" />
+                        </Anchor>
+                        <Anchor point="bottomleft" relativePoint="bottomleft" />
+                    </Anchors>
+                </FullResizeImage>
+            </Windows>
+        </Window>
+
+        <!-- ================================================================ -->
+        <!-- Artemis Pure-Lua Chat Line & Header Button Templates             -->
+        <!-- ================================================================ -->
+        <Label name="ArtemisChatLineTemplate" font="UO_Chat_UMEGOTHIC_18pt" linespacing="19" autoresize="true" wordwrap="true" maxchars="1024" textalign="left" handleinput="false" layer="default">
+            <Size>
+                <AbsPoint x="420" y="20" />
+            </Size>
+            <Color r="255" g="255" b="255" a="255" />
+        </Label>
+
+        <Button name="ArtemisChatTabButtonTemplate" layer="secondary" popable="false" handleinput="true" font="UO_DefaultText" textalign="center">
+            <Size>
+                <AbsPoint x="72" y="21" />
+            </Size>
+            <EventHandlers>
+                <EventHandler event="OnLButtonUp" function="ChatWindow.OnSelectTab" />
+                <EventHandler event="OnRButtonUp" function="ChatWindow.OnOpenChatMenu" />
+                <EventHandler event="OnMouseOver" function="ChatWindow.OnTabMouseOver" />
+                <EventHandler event="OnMouseOverEnd" function="ChatWindow.OnTabMouseOverEnd" />
+            </EventHandlers>
+            <Windows>
+                <FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" layer="background">
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" />
+                        <Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent" />
+                    </Anchors>
+                </FullResizeImage>
+                <FullResizeImage name="$parentBG" inherits="ArtemisSolidRectTemplate" layer="background">
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+                            <AbsPoint x="1" y="1" />
+                        </Anchor>
+                        <Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+                            <AbsPoint x="-1" y="-1" />
+                        </Anchor>
+                    </Anchors>
+                </FullResizeImage>
+                <FullResizeImage name="$parentAccent" inherits="ArtemisOverlayRectTemplate" layer="default">
+                    <Size>
+                        <AbsPoint x="70" y="2" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="bottomleft" relativePoint="bottomleft" relativeTo="$parent">
+                            <AbsPoint x="1" y="-1" />
+                        </Anchor>
+                        <Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+                            <AbsPoint x="-1" y="-1" />
+                        </Anchor>
+                    </Anchors>
+                </FullResizeImage>
+                <Label name="$parentLabel" font="UO_DefaultText" maxchars="64" textalign="center" handleinput="false" wordwrap="false" layer="overlay">
+                    <Size>
+                        <AbsPoint x="68" y="18" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+                            <AbsPoint x="2" y="2" />
+                        </Anchor>
+                    </Anchors>
+                    <Color r="240" g="245" b="255" a="255" />
+                </Label>
+            </Windows>
+        </Button>
+
+        <Button name="ArtemisChatHeaderBtnTemplate" layer="secondary" popable="false" handleinput="true" font="UO_DefaultText" textalign="center">
+            <Size>
+                <AbsPoint x="24" y="20" />
+            </Size>
+            <EventHandlers>
+                <EventHandler event="OnMouseOver" function="ChatWindow.OnHeaderBtnMouseOver" />
+                <EventHandler event="OnMouseOverEnd" function="ChatWindow.OnHeaderBtnMouseOverEnd" />
+            </EventHandlers>
+            <Windows>
+                <FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" layer="background">
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" />
+                        <Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent" />
+                    </Anchors>
+                </FullResizeImage>
+                <FullResizeImage name="$parentBG" inherits="ArtemisSolidRectTemplate" layer="background">
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+                            <AbsPoint x="1" y="1" />
+                        </Anchor>
+                        <Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+                            <AbsPoint x="-1" y="-1" />
+                        </Anchor>
+                    </Anchors>
+                </FullResizeImage>
+                <DynamicImage name="$parentIcon" filtering="true" texturescale="0.28125" handleinput="false" layer="overlay">
+                    <Size>
+                        <AbsPoint x="18" y="18" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="center" relativePoint="center" relativeTo="$parent">
+                            <AbsPoint x="0" y="0" />
+                        </Anchor>
+                    </Anchors>
+                    <TexCoords x="0" y="0" />
+                </DynamicImage>
+                <Label name="$parentLabel" font="UO_DefaultText" maxchars="64" textalign="center" handleinput="false" wordwrap="false" layer="overlay">
+                    <Size>
+                        <AbsPoint x="22" y="16" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+                            <AbsPoint x="1" y="2" />
+                        </Anchor>
+                    </Anchors>
+                    <Color r="240" g="245" b="255" a="255" />
+                </Label>
+            </Windows>
+        </Button>
+
+        <!-- Legacy Input Button Template (hidden compatibility stub) -->
+        <Button name="ChatWindowInputTextButton" layer="secondary" sticky="true" backgroundtexture="UO_Core" highlighttexture="UO_Core" texturescale="1.0" savesettings="false">
+            <Size>
+                <AbsPoint x="24" y="24" />
+            </Size>
+            <TexCoords>
+                <Normal x="188" y="482" />
+                <NormalHighlit x="188" y="452" />
+                <Pressed x="188" y="452" />
+                <PressedHighlit x="188" y="452" />
+            </TexCoords>
+            <EventHandlers>
+                <EventHandler event="OnLButtonUp" function="ChatWindow.OnOpenChannelMenu" />
+                <EventHandler event="OnRButtonUp" function="ChatWindow.OnOpenChatMenu" />
+                <EventHandler event="OnMouseOver" function="ChatWindow.OnInputTextButtonMouseOver" />
+            </EventHandlers>
+        </Button>
+
+        <!-- Opacity Settings Dialog -->
+        <Window name="ChatWindowSetOpacityWindow" movable="true" layer="popup" savesettings="false">
+            <Size>
+                <AbsPoint x="300" y="250" />
+            </Size>
+            <Anchors>
+                <Anchor point="center" relativePoint="center" relativeTo="Root" />
+            </Anchors>
+            <EventHandlers>
+                <EventHandler event="OnLButtonDown" function="WindowUtils.TrapClick" />
+            </EventHandlers>
+            <Windows>
+                <Window name="$parentChrome" inherits="UO_DefaultWindow">
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" />
+                        <Anchor point="bottomright" relativePoint="bottomright" />
+                    </Anchors>
+                </Window>
+                <Label name="$parentLabelMinAlpha" font="UO_DefaultText" maxchars="256" textalign="center" handleinput="false">
+                    <Size>
+                        <AbsPoint x="245" y="28" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="top" relativePoint="top">
+                            <AbsPoint x="0" y="45" />
+                        </Anchor>
+                    </Anchors>
+                </Label>
+                <SliderBar name="$parentSliderMinAlpha" inherits="UO_Default_Horizontal_SliderBar">
+                    <Size>
+                        <AbsPoint x="240" y="33" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="bottom" relativePoint="top" relativeTo="$parentLabelMinAlpha">
+                            <AbsPoint x="0" y="0" />
+                        </Anchor>
+                    </Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnSlide" function="ChatWindow.OnSlideWindowOptionsMinAlpha" />
+                    </EventHandlers>
+                </SliderBar>
+                <Label name="$parentLabelMaxAlpha" font="UO_DefaultText" maxchars="256" textalign="center" handleinput="false">
+                    <Size>
+                        <AbsPoint x="245" y="28" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="bottom" relativePoint="top" relativeTo="$parentSliderMinAlpha">
+                            <AbsPoint x="0" y="5" />
+                        </Anchor>
+                    </Anchors>
+                </Label>
+                <SliderBar name="$parentSliderMaxAlpha" inherits="UO_Default_Horizontal_SliderBar">
+                    <Size>
+                        <AbsPoint x="240" y="33" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="bottom" relativePoint="top" relativeTo="$parentLabelMaxAlpha">
+                            <AbsPoint x="0" y="0" />
+                        </Anchor>
+                    </Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnSlide" function="ChatWindow.OnSlideWindowOptionsMaxAlpha" />
+                    </EventHandlers>
+                </SliderBar>
+                <Button name="$parentOKButton" inherits="UO_Default_Medium_Select_Button">
+                    <Anchors>
+                        <Anchor point="bottom" relativePoint="top" relativeTo="$parentSliderMaxAlpha">
+                            <AbsPoint x="0" y="5" />
+                        </Anchor>
+                    </Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnLButtonUp" function="UO_DefaultWindow.CloseDialog" />
+                    </EventHandlers>
+                </Button>
+            </Windows>
+        </Window>
+
+        <!-- ================================================================ -->
+        <!-- Artemis Pure-Lua Chat Window Template                            -->
+        <!-- ================================================================ -->
+        <Window name="ChatWindowTemplate" layer="default" movable="true" savesettings="false" sticky="true">
+            <Size>
+                <AbsPoint x="500" y="225" />
+            </Size>
+            <EventHandlers>
+                <EventHandler event="OnUpdate" function="ChatWindow.OnUpdate" />
+                <EventHandler event="OnMouseOver" function="ChatWindow.OnMouseOver" />
+                <EventHandler event="OnMouseOverEnd" function="ChatWindow.OnMouseOverEnd" />
+                <EventHandler event="OnRButtonUp" function="ChatWindow.OnOpenChatMenu" />
+                <EventHandler event="OnLButtonDown" function="ChatWindow.OnWindowLButtonDown" />
+            </EventHandlers>
+            <Windows>
+                <!-- Outer Border (1px) -->
+                <FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" layer="background">
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" />
+                        <Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent" />
+                    </Anchors>
+                </FullResizeImage>
+
+                <!-- Main Body Background -->
+                <FullResizeImage name="$parentBG" inherits="ArtemisSolidRectTemplate" layer="background">
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+                            <AbsPoint x="1" y="1" />
+                        </Anchor>
+                        <Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+                            <AbsPoint x="-1" y="-1" />
+                        </Anchor>
+                    </Anchors>
+                </FullResizeImage>
+                <FullResizeImage name="$parentBGStripe" inherits="ArtemisStripeRectTemplate" layer="background">
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBG" />
+                        <Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parentBG" />
+                    </Anchors>
+                </FullResizeImage>
+
+                <!-- Compatibility alias for scripts referencing $parentBackground -->
+                <FullResizeImage name="$parentBackground" inherits="ArtemisSolidRectTemplate" layer="background">
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+                            <AbsPoint x="1" y="26" />
+                        </Anchor>
+                        <Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+                            <AbsPoint x="-1" y="-1" />
+                        </Anchor>
+                    </Anchors>
+                </FullResizeImage>
+
+                <!-- Top Header Bar Background (25px height) -->
+                <FullResizeImage name="$parentHeaderBG" inherits="ArtemisSolidRectTemplate" layer="background">
+                    <Size>
+                        <AbsPoint x="498" y="24" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+                            <AbsPoint x="1" y="1" />
+                        </Anchor>
+                        <Anchor point="topright" relativePoint="topright" relativeTo="$parent">
+                            <AbsPoint x="-1" y="1" />
+                        </Anchor>
+                    </Anchors>
+                </FullResizeImage>
+                <FullResizeImage name="$parentHeaderBGStripe" inherits="ArtemisStripeRectTemplate" layer="background">
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parentHeaderBG" />
+                        <Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parentHeaderBG" />
+                    </Anchors>
+                </FullResizeImage>
+
+                <!-- Header Bottom Divider Line (1px) -->
+                <FullResizeImage name="$parentHeaderLine" inherits="ArtemisSolidRectTemplate" layer="background">
+                    <Size>
+                        <AbsPoint x="498" y="1" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="bottomleft" relativeTo="$parentHeaderBG" />
+                        <Anchor point="topright" relativePoint="bottomright" relativeTo="$parentHeaderBG" />
+                    </Anchors>
+                </FullResizeImage>
+
+                <!-- Header Tab Buttons (1..6) -->
+                <Button name="$parentTab1" inherits="ArtemisChatTabButtonTemplate" id="1">
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+                            <AbsPoint x="3" y="3" />
+                        </Anchor>
+                    </Anchors>
+                </Button>
+                <Button name="$parentTab2" inherits="ArtemisChatTabButtonTemplate" id="2">
+                    <Anchors>
+                        <Anchor point="topright" relativePoint="topleft" relativeTo="$parentTab1">
+                            <AbsPoint x="2" y="0" />
+                        </Anchor>
+                    </Anchors>
+                </Button>
+                <Button name="$parentTab3" inherits="ArtemisChatTabButtonTemplate" id="3">
+                    <Anchors>
+                        <Anchor point="topright" relativePoint="topleft" relativeTo="$parentTab2">
+                            <AbsPoint x="2" y="0" />
+                        </Anchor>
+                    </Anchors>
+                </Button>
+                <Button name="$parentTab4" inherits="ArtemisChatTabButtonTemplate" id="4">
+                    <Anchors>
+                        <Anchor point="topright" relativePoint="topleft" relativeTo="$parentTab3">
+                            <AbsPoint x="2" y="0" />
+                        </Anchor>
+                    </Anchors>
+                </Button>
+                <Button name="$parentTab5" inherits="ArtemisChatTabButtonTemplate" id="5">
+                    <Anchors>
+                        <Anchor point="topright" relativePoint="topleft" relativeTo="$parentTab4">
+                            <AbsPoint x="2" y="0" />
+                        </Anchor>
+                    </Anchors>
+                </Button>
+                <Button name="$parentTab6" inherits="ArtemisChatTabButtonTemplate" id="6">
+                    <Anchors>
+                        <Anchor point="topright" relativePoint="topleft" relativeTo="$parentTab5">
+                            <AbsPoint x="2" y="0" />
+                        </Anchor>
+                    </Anchors>
+                </Button>
+
+                <!-- Add Tab Button (+) -->
+                <Button name="$parentBtnAddTab" inherits="ArtemisChatHeaderBtnTemplate" id="10">
+                    <Size>
+                        <AbsPoint x="20" y="20" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="topright" relativePoint="topleft" relativeTo="$parentTab2">
+                            <AbsPoint x="3" y="0" />
+                        </Anchor>
+                    </Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnLButtonUp" function="ChatWindow.OnAddTabButton" />
+                        <EventHandler event="OnMouseOver" function="ChatWindow.OnHeaderBtnMouseOver" />
+                        <EventHandler event="OnMouseOverEnd" function="ChatWindow.OnHeaderBtnMouseOverEnd" />
+                    </EventHandlers>
+                </Button>
+
+                <!-- Header Right-Side Control Buttons -->
+                <Button name="$parentBtnLock" inherits="ArtemisChatHeaderBtnTemplate" id="16">
+                    <Size>
+                        <AbsPoint x="24" y="20" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="topright" relativePoint="topright" relativeTo="$parent">
+                            <AbsPoint x="-3" y="3" />
+                        </Anchor>
+                    </Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnLButtonUp" function="ChatWindow.OnLockButtonClicked" />
+                        <EventHandler event="OnRButtonUp" function="ChatWindow.OnOpenChatMenu" />
+                        <EventHandler event="OnMouseOver" function="ChatWindow.OnHeaderBtnMouseOver" />
+                        <EventHandler event="OnMouseOverEnd" function="ChatWindow.OnHeaderBtnMouseOverEnd" />
+                    </EventHandlers>
+                </Button>
+
+                <Button name="$parentBtnSizeLock" inherits="ArtemisChatHeaderBtnTemplate" id="17">
+                    <Size>
+                        <AbsPoint x="24" y="20" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topright" relativeTo="$parentBtnLock">
+                            <AbsPoint x="-2" y="0" />
+                        </Anchor>
+                    </Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnLButtonUp" function="ChatWindow.OnSizeLockButtonClicked" />
+                        <EventHandler event="OnRButtonUp" function="ChatWindow.OnOpenChatMenu" />
+                        <EventHandler event="OnMouseOver" function="ChatWindow.OnHeaderBtnMouseOver" />
+                        <EventHandler event="OnMouseOverEnd" function="ChatWindow.OnHeaderBtnMouseOverEnd" />
+                    </EventHandlers>
+                </Button>
+
+                <Button name="$parentBtnSplit" inherits="ArtemisChatHeaderBtnTemplate" id="15">
+                    <Size>
+                        <AbsPoint x="24" y="20" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topright" relativeTo="$parentBtnSizeLock">
+                            <AbsPoint x="-2" y="0" />
+                        </Anchor>
+                    </Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnLButtonUp" function="ChatWindow.OnSplitOrMergeButton" />
+                        <EventHandler event="OnRButtonUp" function="ChatWindow.OnOpenChatMenu" />
+                        <EventHandler event="OnMouseOver" function="ChatWindow.OnHeaderBtnMouseOver" />
+                        <EventHandler event="OnMouseOverEnd" function="ChatWindow.OnHeaderBtnMouseOverEnd" />
+                    </EventHandlers>
+                </Button>
+
+                <Button name="$parentBtnFilter" inherits="ArtemisChatHeaderBtnTemplate" id="14">
+                    <Size>
+                        <AbsPoint x="24" y="20" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topright" relativeTo="$parentBtnSplit">
+                            <AbsPoint x="-2" y="0" />
+                        </Anchor>
+                    </Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnLButtonUp" function="ChatWindow.OnFilterButtonClicked" />
+                        <EventHandler event="OnRButtonUp" function="ChatWindow.OnColorButtonClicked" />
+                        <EventHandler event="OnMouseOver" function="ChatWindow.OnHeaderBtnMouseOver" />
+                        <EventHandler event="OnMouseOverEnd" function="ChatWindow.OnHeaderBtnMouseOverEnd" />
+                    </EventHandlers>
+                </Button>
+
+                <Button name="$parentBtnAlpha" inherits="ArtemisChatHeaderBtnTemplate" id="13">
+                    <Size>
+                        <AbsPoint x="24" y="20" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topright" relativeTo="$parentBtnFilter">
+                            <AbsPoint x="-2" y="0" />
+                        </Anchor>
+                    </Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnLButtonUp" function="ChatWindow.OnAlphaButtonCycle" />
+                        <EventHandler event="OnRButtonUp" function="ChatWindow.OnWindowOptionsSetAlpha" />
+                        <EventHandler event="OnMouseOver" function="ChatWindow.OnHeaderBtnMouseOver" />
+                        <EventHandler event="OnMouseOverEnd" function="ChatWindow.OnHeaderBtnMouseOverEnd" />
+                    </EventHandlers>
+                </Button>
+
+                <Button name="$parentBtnFont" inherits="ArtemisChatHeaderBtnTemplate" id="12">
+                    <Size>
+                        <AbsPoint x="24" y="20" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topright" relativeTo="$parentBtnAlpha">
+                            <AbsPoint x="-2" y="0" />
+                        </Anchor>
+                    </Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnLButtonUp" function="ChatWindow.OnFontButtonClicked" />
+                        <EventHandler event="OnRButtonUp" function="ChatWindow.OnFontSizeCycle" />
+                        <EventHandler event="OnMouseOver" function="ChatWindow.OnHeaderBtnMouseOver" />
+                        <EventHandler event="OnMouseOverEnd" function="ChatWindow.OnHeaderBtnMouseOverEnd" />
+                    </EventHandlers>
+                </Button>
+
+                <Button name="$parentBtnTS" inherits="ArtemisChatHeaderBtnTemplate" id="11">
+                    <Size>
+                        <AbsPoint x="24" y="20" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topright" relativeTo="$parentBtnFont">
+                            <AbsPoint x="-2" y="0" />
+                        </Anchor>
+                    </Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnLButtonUp" function="ChatWindow.OnTSButtonClicked" />
+                        <EventHandler event="OnRButtonUp" function="ChatWindow.OnOpenChatMenu" />
+                        <EventHandler event="OnMouseOver" function="ChatWindow.OnHeaderBtnMouseOver" />
+                        <EventHandler event="OnMouseOverEnd" function="ChatWindow.OnHeaderBtnMouseOverEnd" />
+                    </EventHandlers>
+                </Button>
+
+                <!-- Pure-Lua ScrollWindow for Chat & System Log Lines -->
+                <ScrollWindow name="$parentScroll" childscrollwindow="$parentScrollChild" scrollbar="$parentScrollbar" lineheight="18" autoHideScrollBar="true" popable="false" layer="default">
+                    <Size>
+                        <AbsPoint x="490" y="163" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+                            <AbsPoint x="6" y="28" />
+                        </Anchor>
+                    </Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnRButtonUp" function="ChatWindow.OnOpenChatMenu" />
+                        <EventHandler event="OnMouseOver" function="ChatWindow.OnMouseOver" />
+                        <EventHandler event="OnMouseOverEnd" function="ChatWindow.OnMouseOverEnd" />
+                    </EventHandlers>
+                    <Windows>
+                        <Window name="$parentScrollChild" popable="false" handleinput="false">
+                            <Size>
+                                <AbsPoint x="466" y="0" />
+                            </Size>
+                            <Anchors>
+                                <Anchor point="topleft" relativePoint="topleft" />
+                            </Anchors>
+                            <Windows>
+                                <Window name="$parentSizer" popable="false" handleinput="false">
+                                    <Size>
+                                        <AbsPoint x="1" y="10" />
+                                    </Size>
+                                    <Anchors>
+                                        <Anchor point="topleft" relativePoint="topleft" />
+                                    </Anchors>
+                                </Window>
+                            </Windows>
+                        </Window>
+
+                        <VerticalScrollbar name="$parentScrollbar" inherits="StandardVertScroll" layer="secondary">
+                            <EventHandlers>
+                                <EventHandler event="OnMouseOver" function="ChatWindow.OnMouseOver" />
+                                <EventHandler event="OnMouseOverEnd" function="ChatWindow.OnMouseOverEnd" />
+                            </EventHandlers>
+                        </VerticalScrollbar>
+                    </Windows>
+                </ScrollWindow>
+
+                <!-- Intuitive Bottom-Right Resize Grip (↘) -->
+                <Button name="$parentResizeButton" inherits="ArtemisChatHeaderBtnTemplate" layer="overlay">
+                    <Size>
+                        <AbsPoint x="16" y="16" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+                            <AbsPoint x="-2" y="-2" />
+                        </Anchor>
+                    </Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnLButtonDown" function="ChatWindow.OnResizeBegin" />
+                        <EventHandler event="OnLButtonUp" function="ChatWindow.OnResizeEnd" />
+                        <EventHandler event="OnMouseOver" function="ChatWindow.OnResizeBtnMouseOver" />
+                        <EventHandler event="OnMouseOverEnd" function="ChatWindow.OnResizeBtnMouseOverEnd" />
+                    </EventHandlers>
+                </Button>
+            </Windows>
+        </Window>
+
+        <!-- Channel Selection Popup Menu -->
+        <Button name="ChannelMenuButton" font="UO_DefaultText" textalign="left">
+            <Size>
+                <AbsPoint x="150" y="20" />
+            </Size>
+            <EventHandlers>
+                <EventHandler event="OnLButtonUp" function="ChatWindow.SwitchToSelectedChannel" />
+                <EventHandler event="OnMouseOver" function="ChatWindow.UpdateMenuSelection" />
+            </EventHandlers>
+        </Button>
+
+        <Window name="ChatChannelSelectionWindow" movable="false" layer="popup" savesettings="false">
+            <Size>
+                <AbsPoint x="200" y="205" />
+            </Size>
+            <EventHandlers>
+                <EventHandler event="OnKeyEscape" function="ChatWindow.HideChannelSelectionMenu" />
+            </EventHandlers>
+            <Windows>
+                <FullResizeImage name="$parentWindowBackground" inherits="UO_Simple_Black_Background" layer="background">
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" />
+                        <Anchor point="bottomright" relativePoint="bottomright" />
+                    </Anchors>
+                </FullResizeImage>
+                <FullResizeImage name="$parentFrame" inherits="UO_Default_Inner_Window_Frame" layer="background">
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" />
+                        <Anchor point="bottomright" relativePoint="bottomright" />
+                    </Anchors>
+                </FullResizeImage>
+                <FullResizeImage name="$parentSelection" inherits="UO_Context_Item_Selection">
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" />
+                        <Anchor point="topright" relativePoint="bottomright">
+                            <AbsPoint x="0" y="85" />
+                        </Anchor>
+                    </Anchors>
+                </FullResizeImage>
+                <ComboBox name="$parentGChatActiveFriendSelectCombo" inherits="UO_Default_ComboBox">
+                    <EventHandlers>
+                        <EventHandler event="OnSelChanged" function="ChatWindow.SwitchToGChatSelectedChannel" />
+                    </EventHandlers>
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft">
+                            <AbsPoint x="9" y="7" />
+                        </Anchor>
+                    </Anchors>
+                </ComboBox>
+                <Button name="$parentChatButton" inherits="ChannelMenuButton">
+                    <Anchors>
+                        <Anchor point="bottomleft" relativePoint="topleft" relativeTo="$parentGChatActiveFriendSelectCombo">
+                            <AbsPoint x="0" y="8" />
+                        </Anchor>
+                    </Anchors>
+                </Button>
+                <Button name="$parentYellButton" inherits="ChannelMenuButton">
+                    <Anchors>
+                        <Anchor point="bottomleft" relativePoint="topleft" relativeTo="$parentChatButton">
+                            <AbsPoint x="0" y="6" />
+                        </Anchor>
+                    </Anchors>
+                </Button>
+                <Button name="$parentAllianceButton" inherits="ChannelMenuButton">
+                    <Anchors>
+                        <Anchor point="bottomleft" relativePoint="topleft" relativeTo="$parentYellButton">
+                            <AbsPoint x="0" y="6" />
+                        </Anchor>
+                    </Anchors>
+                </Button>
+                <Button name="$parentGuildButton" inherits="ChannelMenuButton">
+                    <Anchors>
+                        <Anchor point="bottomleft" relativePoint="topleft" relativeTo="$parentAllianceButton">
+                            <AbsPoint x="0" y="6" />
+                        </Anchor>
+                    </Anchors>
+                </Button>
+                <Button name="$parentPartyButton" inherits="ChannelMenuButton">
+                    <Anchors>
+                        <Anchor point="bottomleft" relativePoint="topleft" relativeTo="$parentGuildButton">
+                            <AbsPoint x="0" y="6" />
+                        </Anchor>
+                    </Anchors>
+                </Button>
+                <Button name="$parentSayButton" inherits="ChannelMenuButton">
+                    <Anchors>
+                        <Anchor point="bottomleft" relativePoint="topleft" relativeTo="$parentPartyButton">
+                            <AbsPoint x="0" y="6" />
+                        </Anchor>
+                    </Anchors>
+                </Button>
+            </Windows>
+        </Window>
+
+        <!-- Context Menu Item Templates (kept for compatibility) -->
+        <Button name="ChatContextMenuItemWithMenu" autoresize="false">
+            <Size>
+                <AbsPoint x="245" y="28" />
+            </Size>
+            <Windows>
+                <DynamicImage name="$parentNestedMenuButton" texture="hud_image" layer="popup" popable="false" sticky="false" handleinput="false">
+                    <Size>
+                        <AbsPoint x="17" y="18" />
+                    </Size>
+                    <TexCoords x="64" y="940" />
+                    <Anchors>
+                        <Anchor point="topright" relativePoint="topright">
+                            <AbsPoint x="0" y="4" />
+                        </Anchor>
+                    </Anchors>
+                </DynamicImage>
+            </Windows>
+        </Button>
+
+        <Button name="ChatContextMenuItemCheckBox" textalign="left" autoresize="false">
+            <Size>
+                <AbsPoint x="245" y="28" />
+            </Size>
+            <Windows>
+                <Button name="$parentButton" inherits="UO_Default_Check_Button" handleinput="false">
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft">
+                            <AbsPoint x="0" y="4" />
+                        </Anchor>
+                    </Anchors>
+                </Button>
+                <Label name="$parentLabel" font="UO_DefaultText" maxchars="256" textalign="left" handleinput="false">
+                    <Size>
+                        <AbsPoint x="245" y="28" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft">
+                            <AbsPoint x="30" y="4" />
+                        </Anchor>
+                    </Anchors>
+                </Label>
+            </Windows>
+        </Button>
+
+        <Button name="ChatContextMenuItemDivider" autoresize="false">
+            <Size>
+                <AbsPoint x="245" y="8" />
+            </Size>
+            <ResizeImages>
+                <Normal def="UO_Default_Horizontal_Rule" />
+                <NormalHighlit def="UO_Default_Horizontal_Rule" />
+                <Pressed def="UO_Default_Horizontal_Rule" />
+                <PressedHighlit def="UO_Default_Horizontal_Rule" />
+                <Disabled def="UO_Default_Horizontal_Rule" />
+                <DisabledPressed def="UO_Default_Horizontal_Rule" />
+            </ResizeImages>
+        </Button>
+
+        <!-- Rename Tab Dialog -->
+        <Window name="ChatWindowRenameWindow" movable="true" layer="popup" savesettings="false">
+            <Size>
+                <AbsPoint x="380" y="150" />
+            </Size>
+            <Anchors>
+                <Anchor point="center" relativePoint="center" relativeTo="Root" />
+            </Anchors>
+            <Windows>
+                <FullResizeImage name="$parentWindowBackground" inherits="UO_Simple_Black_Background">
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" />
+                        <Anchor point="bottomright" relativePoint="bottomright" />
+                    </Anchors>
+                </FullResizeImage>
+                <FullResizeImage name="$parentFrame" inherits="UO_Default_Inner_Window_Frame">
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" />
+                        <Anchor point="bottomright" relativePoint="bottomright" />
+                    </Anchors>
+                </FullResizeImage>
+                <Label name="$parentLabel" font="UO_DefaultText" maxchars="256" textalign="center">
+                    <Size>
+                        <AbsPoint x="360" y="25" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="top" relativePoint="top">
+                            <AbsPoint x="0" y="12" />
+                        </Anchor>
+                    </Anchors>
+                </Label>
+                <EditBox name="$parentText" inherits="TextEntrySingleLineEditBox" maxchars="12" taborder="1">
+                    <Size>
+                        <AbsPoint x="280" y="34" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="bottom" relativePoint="top" relativeTo="$parentLabel">
+                            <AbsPoint x="0" y="10" />
+                        </Anchor>
+                    </Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnTextChanged" function="ChatWindow.OnRenameTextChanged" />
+                        <EventHandler event="OnKeyEnter" function="ChatWindow.OnRename" />
+                        <EventHandler event="OnKeyEscape" function="ChatWindow.OnCancelRename" />
+                    </EventHandlers>
+                </EditBox>
+                <Button name="$parentRenameButton" inherits="UO_Default_Medium_Select_Button">
+                    <Anchors>
+                        <Anchor point="bottomleft" relativePoint="topleft" relativeTo="$parentText">
+                            <AbsPoint x="-10" y="14" />
+                        </Anchor>
+                    </Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnLButtonUp" function="ChatWindow.OnRename" />
+                    </EventHandlers>
+                </Button>
+                <Button name="$parentCancelButton" inherits="UO_Default_Medium_Select_Button">
+                    <Anchors>
+                        <Anchor point="topright" relativePoint="topleft" relativeTo="$parentRenameButton">
+                            <AbsPoint x="8" y="0" />
+                        </Anchor>
+                    </Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnLButtonUp" function="ChatWindow.OnCancelRename" />
+                    </EventHandlers>
+                </Button>
+            </Windows>
+        </Window>
+
+        <!-- ================================================================ -->
+        <!-- Main Chat Window Instance ("ChatWindow")                         -->
+        <!-- ================================================================ -->
+        <Window name="ChatWindow" inherits="ChatWindowTemplate" id="1" savesettings="false">
+            <Size>
+                <AbsPoint x="500" y="225" />
+            </Size>
+            <Anchors>
+                <Anchor point="topleft" relativePoint="topleft" relativeTo="Root">
+                    <AbsPoint x="8" y="650" />
+                </Anchor>
+            </Anchors>
+            <EventHandlers>
+                <EventHandler event="OnInitialize" function="ChatWindow.Initialize" />
+                <EventHandler event="OnShutdown" function="ChatWindow.Shutdown" />
+                <EventHandler event="OnUpdate" function="ChatWindow.OnUpdate" />
+                <EventHandler event="OnMouseOver" function="ChatWindow.OnMouseOver" />
+                <EventHandler event="OnMouseOverEnd" function="ChatWindow.OnMouseOverEnd" />
+                <EventHandler event="OnRButtonUp" function="ChatWindow.OnOpenChatMenu" />
+                <EventHandler event="OnLButtonDown" function="ChatWindow.OnWindowLButtonDown" />
+            </EventHandlers>
+        </Window>
+
+        <!-- ================================================================ -->
+        <!-- Integrated Bottom Chat Input Bar ("ChatWindowContainer")         -->
+        <!-- Docked cleanly inside the bottom footer of ChatWindow            -->
+        <!-- ================================================================ -->
+        <Window name="ChatWindowContainer" layer="overlay" sticky="false" savesettings="false">
+            <Size>
+                <AbsPoint x="474" y="24" />
+            </Size>
+            <Anchors>
+                <Anchor point="bottomleft" relativePoint="bottomleft" relativeTo="ChatWindow">
+                    <AbsPoint x="4" y="-3" />
+                </Anchor>
+                <Anchor point="bottomright" relativePoint="bottomright" relativeTo="ChatWindow">
+                    <AbsPoint x="-22" y="-3" />
+                </Anchor>
+            </Anchors>
+            <Windows>
+                <FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" layer="background">
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" />
+                        <Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent" />
+                    </Anchors>
+                </FullResizeImage>
+                <FullResizeImage name="$parentBG" inherits="ArtemisSolidRectTemplate" layer="background">
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+                            <AbsPoint x="1" y="1" />
+                        </Anchor>
+                        <Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+                            <AbsPoint x="-1" y="-1" />
+                        </Anchor>
+                    </Anchors>
+                </FullResizeImage>
+                <Button name="$parentChannelBtn" inherits="ArtemisChatHeaderBtnTemplate" layer="overlay">
+                    <Size>
+                        <AbsPoint x="20" y="20" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+                            <AbsPoint x="2" y="2" />
+                        </Anchor>
+                    </Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnLButtonUp" function="ChatWindow.OnOpenChannelMenu" />
+                        <EventHandler event="OnRButtonUp" function="ChatWindow.OnCycleInputChannel" />
+                        <EventHandler event="OnMouseOver" function="ChatWindow.OnInputTextButtonMouseOver" />
+                        <EventHandler event="OnMouseOverEnd" function="ChatWindow.OnHeaderBtnMouseOverEnd" />
+                    </EventHandlers>
+                </Button>
+                <Label name="$parentChannelLabel" font="UO_DefaultText" wordwrap="false" autoresizewidth="true" maxchars="50" textalign="left" sticky="false" layer="overlay">
+                    <Size>
+                        <AbsPoint x="80" y="20" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="topright" relativePoint="topleft" relativeTo="$parentChannelBtn">
+                            <AbsPoint x="4" y="3" />
+                        </Anchor>
+                    </Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnLButtonUp" function="ChatWindow.OnOpenChannelMenu" />
+                        <EventHandler event="OnRButtonUp" function="ChatWindow.OnCycleInputChannel" />
+                        <EventHandler event="OnMouseOver" function="ChatWindow.OnInputTextButtonMouseOver" />
+                        <EventHandler event="OnMouseOverEnd" function="ChatWindow.OnHeaderBtnMouseOverEnd" />
+                    </EventHandlers>
+                </Label>
+                <EditBox name="$parentTextInput" maxchars="256" scrolling="horz" font="UO_Chat_UMEGOTHIC_15pt" history="15" layer="popup" sticky="false">
+                    <TextOffset x="2" y="2" />
+                    <Size>
+                        <AbsPoint x="320" y="22" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="topright" relativePoint="topleft" relativeTo="$parentChannelLabel">
+                            <AbsPoint x="4" y="-2" />
+                        </Anchor>
+                        <Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+                            <AbsPoint x="-3" y="-1" />
+                        </Anchor>
+                    </Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnKeyEnter" function="ChatWindow.OnKeyEnter" />
+                        <EventHandler event="OnKeyEscape" function="ChatWindow.OnKeyEscape" />
+                        <EventHandler event="OnKeyTab" function="ChatWindow.OnKeyTab" />
+                        <EventHandler event="OnTextChanged" function="ChatWindow.OnInputTextChanged" />
+                    </EventHandlers>
+                </EditBox>
+            </Windows>
+        </Window>
+
+        <Label name="ChatWindowMeasureLabelTemplate" font="UO_ChatText" wordwrap="false" autoresizewidth="true" maxchars="2048" textalign="left" handleinput="false" layer="background">
+            <Size>
+                <AbsPoint x="2000" y="34" />
+            </Size>
+            <Anchors>
+                <Anchor point="topleft" relativePoint="topleft">
+                    <AbsPoint x="-5000" y="-5000" />
+                </Anchor>
+            </Anchors>
+        </Label>
+    </Windows>
+</Interface>

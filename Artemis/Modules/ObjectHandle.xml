@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Interface xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../Interface.xsd">
+	<Windows>
+		<!-- ================================================================ -->
+		<!-- 1. World-Object Attachment Point (0-input 2x2 tracking anchor)   -->
+		<!-- ================================================================ -->
+		<Window name="ObjectHandleAnchorTemplate" movable="false" popable="false" savesettings="false" layer="background" handleinput="false">
+			<Size>
+				<AbsPoint x="2" y="2" />
+			</Size>
+		</Window>
+
+		<Label name="ObjectHandleMeasureTemplate" font="UO_Default_Outline_Text" maxchars="128" textalign="left" handleinput="false" wordwrap="false" popable="false" layer="background">
+			<Size>
+				<AbsPoint x="640" y="28" />
+			</Size>
+		</Label>
+
+		<!-- ================================================================ -->
+		<!-- 2. Artemis Pooled Object Handle Plate (Ultra-Clean 3-Node Glass) -->
+		<!--    Single-layer translucent BG + 3px left category accent +      -->
+		<!--    crisp outlined label. Zero 1px border strips = zero overhang! -->
+		<!-- ================================================================ -->
+		<Window name="ObjectHandleWindow" movable="false" popable="false" savesettings="false" layer="default" handleinput="true" draganddrop="true">
+			<Size>
+				<AbsPoint x="104" y="24" />
+			</Size>
+			<EventHandlers>
+				<EventHandler event="OnLButtonDown" function="ObjectHandleWindow.OnItemClicked" />
+				<EventHandler event="OnLButtonUp" function="ObjectHandleWindow.OnLButtonUp" />
+				<EventHandler event="OnLButtonDblClk" function="ObjectHandleWindow.OnDblClick" />
+				<EventHandler event="OnRButtonUp" function="ObjectHandleWindow.OnRButtonUp" />
+				<EventHandler event="OnMouseOver" function="ObjectHandleWindow.OnMouseOver" />
+				<EventHandler event="OnMouseOverEnd" function="ObjectHandleWindow.OnMouseOverEnd" />
+			</EventHandlers>
+			<Windows>
+				<FullResizeImage name="$parentBG" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="3" y="0" />
+						</Anchor>
+						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+							<AbsPoint x="0" y="0" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+
+				<FullResizeImage name="$parentAccent" inherits="ArtemisOverlayRectTemplate" layer="overlay" handleinput="false">
+					<Size>
+						<AbsPoint x="3" y="24" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="0" y="0" />
+						</Anchor>
+						<Anchor point="bottomleft" relativePoint="bottomleft" relativeTo="$parent">
+							<AbsPoint x="0" y="0" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+
+				<Label name="$parentName" font="UO_Default_Outline_Text" maxchars="96" textalign="center" handleinput="false" wordwrap="false" popable="false" layer="overlay">
+					<Size>
+						<AbsPoint x="96" y="20" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="5" y="2" />
+						</Anchor>
+					</Anchors>
+					<Color r="240" g="245" b="255" a="255" />
+				</Label>
+			</Windows>
+		</Window>
+	</Windows>
+</Interface>

@@ -1,0 +1,595 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Interface xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../Interface.xsd">
+	<Scripts>
+		<Script file="Modules/SmartRelogin.lua" />
+	</Scripts>
+	<Windows>
+
+		<!-- ============================================================ -->
+		<!-- Clean Dark Card Background + Inner Gold Frame Template       -->
+		<!-- (Uses UO_Simple_Black_Background so height < 90px never      -->
+		<!--  overflows below the gold frame!)                            -->
+		<!-- ============================================================ -->
+		<Window name="SmartReloginDarkCardTemplate" movable="false" handleinput="false">
+			<Size>
+				<AbsPoint x="100" y="44" />
+			</Size>
+			<Windows>
+				<FullResizeImage name="$parentBG" inherits="UO_Simple_Black_Background" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+						<Anchor point="bottomright" relativePoint="bottomright" />
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentFrame" inherits="UO_Login_Inner_Window_Frame" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+						<Anchor point="bottomright" relativePoint="bottomright" />
+					</Anchors>
+				</FullResizeImage>
+			</Windows>
+		</Window>
+
+		<!-- ============================================================ -->
+		<!-- Reusable 9-Slice Framed Button Template for Login Screens    -->
+		<!-- ============================================================ -->
+		<Window name="SmartReloginFramedBtnTemplate" movable="false" handleinput="true">
+			<Size>
+				<AbsPoint x="140" y="30" />
+			</Size>
+			<EventHandlers>
+				<EventHandler event="OnLButtonUp" function="SmartRelogin.OnFramedBtnClick" />
+				<EventHandler event="OnMouseOver" function="SmartRelogin.OnFramedBtnHover" />
+				<EventHandler event="OnMouseOverEnd" function="SmartRelogin.OnFramedBtnHoverEnd" />
+			</EventHandlers>
+			<Windows>
+				<FullResizeImage name="$parentBG" inherits="UO_Simple_Black_Background" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+						<Anchor point="bottomright" relativePoint="bottomright" />
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentFrame" inherits="UO_Login_Inner_Window_Frame" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+						<Anchor point="bottomright" relativePoint="bottomright" />
+					</Anchors>
+				</FullResizeImage>
+				<Label name="$parentLabel" font="UO_DefaultText" maxchars="96" textalign="center" handleinput="false" wordwrap="false">
+					<Size>
+						<AbsPoint x="132" y="22" />
+					</Size>
+					<Anchors>
+						<Anchor point="center" relativePoint="center">
+							<AbsPoint x="0" y="1" />
+						</Anchor>
+					</Anchors>
+					<Color r="235" g="242" b="255" a="255" />
+				</Label>
+			</Windows>
+		</Window>
+
+		<!-- Dropdown Account Row Template -->
+		<Window name="SmartReloginAcctRowTemplate" movable="false" handleinput="true">
+			<Size>
+				<AbsPoint x="364" y="28" />
+			</Size>
+			<EventHandlers>
+				<EventHandler event="OnLButtonUp" function="SmartRelogin.OnSelectDropdownRow" />
+				<EventHandler event="OnMouseOver" function="SmartRelogin.OnDropdownRowHover" />
+				<EventHandler event="OnMouseOverEnd" function="SmartRelogin.OnDropdownRowHoverEnd" />
+			</EventHandlers>
+			<Windows>
+				<FullResizeImage name="$parentBG" inherits="UO_Simple_Black_Background" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+						<Anchor point="bottomright" relativePoint="bottomright" />
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentFrame" inherits="UO_Login_Inner_Window_Frame" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+						<Anchor point="bottomright" relativePoint="bottomright" />
+					</Anchors>
+				</FullResizeImage>
+				<Label name="$parentName" font="UO_DefaultText" maxchars="96" textalign="left" handleinput="false" wordwrap="false">
+					<Size>
+						<AbsPoint x="268" y="20" />
+					</Size>
+					<Anchors>
+						<Anchor point="left" relativePoint="left">
+							<AbsPoint x="8" y="1" />
+						</Anchor>
+					</Anchors>
+					<Color r="240" g="245" b="255" a="255" />
+				</Label>
+				<Label name="$parentBadge" font="UO_DefaultText" maxchars="32" textalign="right" handleinput="false" wordwrap="false">
+					<Size>
+						<AbsPoint x="72" y="20" />
+					</Size>
+					<Anchors>
+						<Anchor point="right" relativePoint="right">
+							<AbsPoint x="-8" y="1" />
+						</Anchor>
+					</Anchors>
+					<Color r="120" g="255" b="160" a="255" />
+				</Label>
+			</Windows>
+		</Window>
+
+		<!-- ============================================================ -->
+		<!-- 1. STAGE_ACCOUNTPASSWORD: Flush Companion Account Card       -->
+		<!--    Aligned flush with LoginWindowInnerBG (y=+93..+243)       -->
+		<!--    Widened (268x150, x=+161..+429) for easy memo readability -->
+		<!-- ============================================================ -->
+		<Window name="SmartReloginAccountBar" movable="true" handleinput="true" layer="popup">
+			<Size>
+				<AbsPoint x="268" y="150" />
+			</Size>
+			<Anchors>
+				<Anchor point="center" relativePoint="center">
+					<AbsPoint x="295" y="168" />
+				</Anchor>
+			</Anchors>
+			<Windows>
+				<FullResizeImage name="$parentBG" inherits="UO_Simple_Black_Background" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+						<Anchor point="bottomright" relativePoint="bottomright" />
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentFrame" inherits="UO_Login_Inner_Window_Frame" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+						<Anchor point="bottomright" relativePoint="bottomright" />
+					</Anchors>
+				</FullResizeImage>
+
+				<!-- Row 1: Session / Header Status -->
+				<Label name="SmartReloginSessionHint" font="UO_DefaultText" maxchars="64" textalign="center" handleinput="false" wordwrap="false">
+					<Size>
+						<AbsPoint x="252" y="20" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="8" y="10" />
+						</Anchor>
+					</Anchors>
+					<Color r="120" g="255" b="170" a="255" />
+				</Label>
+
+				<!-- Row 2: Account Dropdown Trigger -->
+				<Window name="SmartReloginBtnDropdown" inherits="SmartReloginFramedBtnTemplate" layer="popup">
+					<Size>
+						<AbsPoint x="248" y="32" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="10" y="36" />
+						</Anchor>
+					</Anchors>
+				</Window>
+
+				<!-- Row 3: Memo / Sub-Hint Line -->
+				<Label name="SmartReloginSubHint" font="UO_DefaultText" maxchars="64" textalign="center" handleinput="false" wordwrap="false">
+					<Size>
+						<AbsPoint x="252" y="20" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="8" y="76" />
+						</Anchor>
+					</Anchors>
+					<Color r="185" g="205" b="228" a="255" />
+				</Label>
+
+				<!-- Row 4: Register/Memo + Delete Action Buttons -->
+				<Window name="SmartReloginBtnAddAcct" inherits="SmartReloginFramedBtnTemplate" layer="popup">
+					<Size>
+						<AbsPoint x="134" y="32" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="10" y="106" />
+						</Anchor>
+					</Anchors>
+				</Window>
+				<Window name="SmartReloginBtnDelAcct" inherits="SmartReloginFramedBtnTemplate" layer="popup">
+					<Size>
+						<AbsPoint x="106" y="32" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="152" y="106" />
+						</Anchor>
+					</Anchors>
+				</Window>
+			</Windows>
+		</Window>
+
+		<!-- Dropdown Popup List Panel (Pooled 8 Visible Rows + Paging) -->
+		<Window name="SmartReloginAccountDropdown" movable="true" handleinput="true" layer="overlay">
+			<Size>
+				<AbsPoint x="380" y="294" />
+			</Size>
+			<Anchors>
+				<Anchor point="top" relativePoint="center">
+					<AbsPoint x="239" y="163" />
+				</Anchor>
+			</Anchors>
+			<Windows>
+				<FullResizeImage name="$parentBackground" inherits="UO_Simple_Black_Background" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+						<Anchor point="bottomright" relativePoint="bottomright" />
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentFrame" inherits="UO_Login_Inner_Window_Frame" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+						<Anchor point="bottomright" relativePoint="bottomright" />
+					</Anchors>
+				</FullResizeImage>
+
+				<Label name="SmartReloginDropdownHeader" font="UO_DefaultText" maxchars="96" textalign="left" handleinput="false" wordwrap="false">
+					<Size>
+						<AbsPoint x="292" y="20" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="10" y="9" />
+						</Anchor>
+					</Anchors>
+					<Color r="255" g="220" b="100" a="255" />
+				</Label>
+
+				<Window name="SmartReloginDropdownCloseBtn" inherits="SmartReloginFramedBtnTemplate" layer="overlay">
+					<Size>
+						<AbsPoint x="66" y="24" />
+					</Size>
+					<Anchors>
+						<Anchor point="topright" relativePoint="topright">
+							<AbsPoint x="-8" y="6" />
+						</Anchor>
+					</Anchors>
+				</Window>
+
+				<Label name="SmartReloginDropdownEmpty" font="UO_DefaultText" maxchars="128" textalign="center" handleinput="false" wordwrap="true">
+					<Size>
+						<AbsPoint x="356" y="48" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="12" y="38" />
+						</Anchor>
+					</Anchors>
+					<Color r="185" g="200" b="220" a="255" />
+				</Label>
+
+				<Window name="SmartReloginAcctRow1" inherits="SmartReloginAcctRowTemplate" id="1" layer="overlay">
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="8" y="36" /></Anchor></Anchors>
+				</Window>
+				<Window name="SmartReloginAcctRow2" inherits="SmartReloginAcctRowTemplate" id="2" layer="overlay">
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="8" y="66" /></Anchor></Anchors>
+				</Window>
+				<Window name="SmartReloginAcctRow3" inherits="SmartReloginAcctRowTemplate" id="3" layer="overlay">
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="8" y="96" /></Anchor></Anchors>
+				</Window>
+				<Window name="SmartReloginAcctRow4" inherits="SmartReloginAcctRowTemplate" id="4" layer="overlay">
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="8" y="126" /></Anchor></Anchors>
+				</Window>
+				<Window name="SmartReloginAcctRow5" inherits="SmartReloginAcctRowTemplate" id="5" layer="overlay">
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="8" y="156" /></Anchor></Anchors>
+				</Window>
+				<Window name="SmartReloginAcctRow6" inherits="SmartReloginAcctRowTemplate" id="6" layer="overlay">
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="8" y="186" /></Anchor></Anchors>
+				</Window>
+				<Window name="SmartReloginAcctRow7" inherits="SmartReloginAcctRowTemplate" id="7" layer="overlay">
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="8" y="216" /></Anchor></Anchors>
+				</Window>
+				<Window name="SmartReloginAcctRow8" inherits="SmartReloginAcctRowTemplate" id="8" layer="overlay">
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="8" y="246" /></Anchor></Anchors>
+				</Window>
+
+				<Window name="SmartReloginDropdownPrevBtn" inherits="SmartReloginFramedBtnTemplate" layer="overlay">
+					<Size><AbsPoint x="88" y="26" /></Size>
+					<Anchors><Anchor point="bottomleft" relativePoint="bottomleft"><AbsPoint x="8" y="-8" /></Anchor></Anchors>
+				</Window>
+				<Label name="SmartReloginDropdownPageLabel" font="UO_DefaultText" maxchars="32" textalign="center" handleinput="false">
+					<Size><AbsPoint x="140" y="20" /></Size>
+					<Anchors><Anchor point="bottom" relativePoint="bottom"><AbsPoint x="0" y="-11" /></Anchor></Anchors>
+					<Color r="200" g="215" b="235" a="255" />
+				</Label>
+				<Window name="SmartReloginDropdownNextBtn" inherits="SmartReloginFramedBtnTemplate" layer="overlay">
+					<Size><AbsPoint x="88" y="26" /></Size>
+					<Anchors><Anchor point="bottomright" relativePoint="bottomright"><AbsPoint x="-8" y="-8" /></Anchor></Anchors>
+				</Window>
+			</Windows>
+		</Window>
+
+		<!-- Account Registration & Optional Memo Modal (Zero PW Stored) -->
+		<Window name="SmartReloginMemoModal" movable="true" handleinput="true" layer="overlay">
+			<Size>
+				<AbsPoint x="460" y="214" />
+			</Size>
+			<Anchors>
+				<Anchor point="center" relativePoint="center" />
+			</Anchors>
+			<Windows>
+				<FullResizeImage name="$parentBackground" inherits="UO_Simple_Black_Background" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+						<Anchor point="bottomright" relativePoint="bottomright" />
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentFrame" inherits="UO_Login_Inner_Window_Frame" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+						<Anchor point="bottomright" relativePoint="bottomright" />
+					</Anchors>
+				</FullResizeImage>
+
+				<Label name="SmartReloginMemoTitle" font="UO_Subtitle" maxchars="64" textalign="center" handleinput="false">
+					<Size><AbsPoint x="420" y="24" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="20" y="14" /></Anchor></Anchors>
+					<Color r="255" g="220" b="100" a="255" />
+				</Label>
+
+				<Label name="SmartReloginMemoAcctValue" font="UO_DefaultText" maxchars="96" textalign="center" handleinput="false">
+					<Size><AbsPoint x="420" y="22" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="20" y="44" /></Anchor></Anchors>
+					<Color r="135" g="235" b="255" a="255" />
+				</Label>
+
+				<Label name="SmartReloginMemoInputPrompt" font="UO_DefaultText" maxchars="96" textalign="left" handleinput="false">
+					<Size><AbsPoint x="412" y="20" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="24" y="74" /></Anchor></Anchors>
+					<Color r="230" g="235" b="245" a="255" />
+				</Label>
+
+				<Window name="SmartReloginMemoFieldBG" movable="false" handleinput="false">
+					<Size><AbsPoint x="412" y="30" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="24" y="98" /></Anchor></Anchors>
+					<Windows>
+						<FullResizeImage name="$parentBG" inherits="UO_Simple_Black_Background">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" />
+								<Anchor point="bottomright" relativePoint="bottomright" />
+							</Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="$parentFrame" inherits="UO_Login_Inner_Window_Frame">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" />
+								<Anchor point="bottomright" relativePoint="bottomright" />
+							</Anchors>
+						</FullResizeImage>
+					</Windows>
+				</Window>
+
+				<EditBox name="SmartReloginMemoEdit" font="UO_DefaultText" maxchars="20" scrolling="horz" layer="overlay">
+					<Size><AbsPoint x="396" y="20" /></Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="32" y="103" />
+						</Anchor>
+					</Anchors>
+					<EventHandlers>
+						<EventHandler event="OnKeyEnter" function="SmartRelogin.OnMemoSaveConfirm" />
+					</EventHandlers>
+				</EditBox>
+
+				<Label name="SmartReloginMemoSecurityNote" font="UO_DefaultText" maxchars="128" textalign="center" handleinput="false">
+					<Size><AbsPoint x="420" y="18" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="20" y="136" /></Anchor></Anchors>
+					<Color r="170" g="195" b="220" a="255" />
+				</Label>
+
+				<Window name="SmartReloginMemoSaveBtn" inherits="SmartReloginFramedBtnTemplate" layer="overlay">
+					<Size><AbsPoint x="194" y="32" /></Size>
+					<Anchors><Anchor point="bottomleft" relativePoint="bottomleft"><AbsPoint x="24" y="-14" /></Anchor></Anchors>
+				</Window>
+				<Window name="SmartReloginMemoCancelBtn" inherits="SmartReloginFramedBtnTemplate" layer="overlay">
+					<Size><AbsPoint x="194" y="32" /></Size>
+					<Anchors><Anchor point="bottomright" relativePoint="bottomright"><AbsPoint x="-24" y="-14" /></Anchor></Anchors>
+				</Window>
+			</Windows>
+		</Window>
+
+		<!-- ============================================================ -->
+		<!-- 2. Explicit Back Navigation & Notice Banner                  -->
+		<!-- ============================================================ -->
+		<Window name="SmartReloginServerBackBtn" inherits="SmartReloginFramedBtnTemplate" layer="popup">
+			<Size>
+				<AbsPoint x="172" y="30" />
+			</Size>
+			<Anchors>
+				<Anchor point="center" relativePoint="center">
+					<AbsPoint x="-248" y="358" />
+				</Anchor>
+			</Anchors>
+		</Window>
+
+		<Window name="SmartReloginCharToShardBtn" inherits="SmartReloginFramedBtnTemplate" layer="popup">
+			<Size>
+				<AbsPoint x="126" y="28" />
+			</Size>
+			<Anchors>
+				<Anchor point="center" relativePoint="center">
+					<AbsPoint x="-164" y="354" />
+				</Anchor>
+			</Anchors>
+		</Window>
+
+		<Window name="SmartReloginCharToAcctBtn" inherits="SmartReloginFramedBtnTemplate" layer="popup">
+			<Size>
+				<AbsPoint x="126" y="28" />
+			</Size>
+			<Anchors>
+				<Anchor point="center" relativePoint="center">
+					<AbsPoint x="-164" y="320" />
+				</Anchor>
+			</Anchors>
+		</Window>
+
+		<!-- Non-blocking Guidance Banner on CharacterSelectWindow -->
+		<Window name="SmartReloginCharNoticeBanner" movable="false" handleinput="true" layer="overlay">
+			<Size>
+				<AbsPoint x="448" y="84" />
+			</Size>
+			<Anchors>
+				<Anchor point="center" relativePoint="center">
+					<AbsPoint x="0" y="-208" />
+				</Anchor>
+			</Anchors>
+			<Windows>
+				<FullResizeImage name="$parentBackground" inherits="UO_Simple_Black_Background" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+						<Anchor point="bottomright" relativePoint="bottomright" />
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentFrame" inherits="UO_Login_Inner_Window_Frame" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+						<Anchor point="bottomright" relativePoint="bottomright" />
+					</Anchors>
+				</FullResizeImage>
+				<Label name="SmartReloginCharNoticeText" font="UO_DefaultText" maxchars="256" textalign="left" handleinput="false" wordwrap="true">
+					<Size>
+						<AbsPoint x="358" y="66" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="12" y="9" />
+						</Anchor>
+					</Anchors>
+					<Color r="255" g="225" b="135" a="255" />
+				</Label>
+				<Window name="SmartReloginCharNoticeCloseBtn" inherits="SmartReloginFramedBtnTemplate" layer="overlay">
+					<Size>
+						<AbsPoint x="64" y="28" />
+					</Size>
+					<Anchors>
+						<Anchor point="right" relativePoint="right">
+							<AbsPoint x="-10" y="0" />
+						</Anchor>
+					</Anchors>
+				</Window>
+			</Windows>
+		</Window>
+
+		<!-- ============================================================ -->
+		<!-- 3. Auto-Skip Status Overlay & Auto-Retry Polling Overlay     -->
+		<!-- ============================================================ -->
+		<Window name="SmartReloginStatusOverlay" movable="false" handleinput="true" layer="overlay">
+			<Size>
+				<AbsPoint x="520" y="156" />
+			</Size>
+			<Anchors>
+				<Anchor point="center" relativePoint="center" />
+			</Anchors>
+			<Windows>
+				<FullResizeImage name="$parentBackground" inherits="UO_Simple_Black_Background" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+						<Anchor point="bottomright" relativePoint="bottomright" />
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentFrame" inherits="UO_Login_Inner_Window_Frame" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+						<Anchor point="bottomright" relativePoint="bottomright" />
+					</Anchors>
+				</FullResizeImage>
+				<Label name="SmartReloginStatusTitle" font="UO_Subtitle" maxchars="96" textalign="center" handleinput="false">
+					<Size><AbsPoint x="480" y="26" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="20" y="20" /></Anchor></Anchors>
+					<Color r="255" g="220" b="100" a="255" />
+				</Label>
+				<Label name="SmartReloginStatusSub" font="UO_DefaultText" maxchars="128" textalign="center" handleinput="false">
+					<Size><AbsPoint x="480" y="24" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="20" y="56" /></Anchor></Anchors>
+					<Color r="190" g="225" b="255" a="255" />
+				</Label>
+				<Window name="SmartReloginStatusCancelBtn" inherits="SmartReloginFramedBtnTemplate" layer="overlay">
+					<Size><AbsPoint x="236" y="32" /></Size>
+					<Anchors><Anchor point="bottom" relativePoint="bottom"><AbsPoint x="0" y="-16" /></Anchor></Anchors>
+				</Window>
+			</Windows>
+		</Window>
+
+		<!-- Same-Shard Alt-Character Lingering Wait Auto-Retry Overlay -->
+		<Window name="SmartReloginRetryOverlay" movable="true" handleinput="true" layer="overlay">
+			<Size>
+				<AbsPoint x="600" y="220" />
+			</Size>
+			<Anchors>
+				<Anchor point="center" relativePoint="center" />
+			</Anchors>
+			<Windows>
+				<FullResizeImage name="$parentBackground" inherits="UO_Simple_Black_Background" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+						<Anchor point="bottomright" relativePoint="bottomright" />
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentFrame" inherits="UO_Login_Inner_Window_Frame" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+						<Anchor point="bottomright" relativePoint="bottomright" />
+					</Anchors>
+				</FullResizeImage>
+
+				<Label name="SmartReloginRetryTitle" font="UO_Subtitle" maxchars="96" textalign="center" handleinput="false">
+					<Size><AbsPoint x="560" y="26" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="20" y="18" /></Anchor></Anchors>
+					<Color r="255" g="220" b="100" a="255" />
+				</Label>
+
+				<Label name="SmartReloginRetryStatus" font="UO_DefaultText" maxchars="128" textalign="center" handleinput="false">
+					<Size><AbsPoint x="560" y="24" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="20" y="54" /></Anchor></Anchors>
+					<Color r="195" g="235" b="255" a="255" />
+				</Label>
+
+				<Label name="SmartReloginRetryDetail" font="UO_DefaultText" maxchars="128" textalign="center" handleinput="false">
+					<Size><AbsPoint x="560" y="22" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="20" y="84" /></Anchor></Anchors>
+					<Color r="255" g="210" b="130" a="255" />
+				</Label>
+
+				<!-- Visual Retry Progress Bar -->
+				<Window name="SmartReloginRetryBarTrack" movable="false" handleinput="false">
+					<Size><AbsPoint x="520" y="16" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="40" y="120" /></Anchor></Anchors>
+					<Windows>
+						<FullResizeImage name="$parentBG" inherits="UO_Simple_Black_Background">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" />
+								<Anchor point="bottomright" relativePoint="bottomright" />
+							</Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="SmartReloginRetryBarFill" inherits="UO_Simple_Black_Background">
+							<Size><AbsPoint x="260" y="12" /></Size>
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft"><AbsPoint x="2" y="2" /></Anchor>
+							</Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="$parentFrame" inherits="UO_Login_Inner_Window_Frame">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" />
+								<Anchor point="bottomright" relativePoint="bottomright" />
+							</Anchors>
+						</FullResizeImage>
+					</Windows>
+				</Window>
+
+				<Window name="SmartReloginRetryCancelBtn" inherits="SmartReloginFramedBtnTemplate" layer="overlay">
+					<Size><AbsPoint x="284" y="34" /></Size>
+					<Anchors><Anchor point="bottom" relativePoint="bottom"><AbsPoint x="0" y="-16" /></Anchor></Anchors>
+				</Window>
+			</Windows>
+		</Window>
+
+	</Windows>
+</Interface>

@@ -1,0 +1,132 @@
+<Interface xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../Interface.xsd">
+	<Windows>
+		<Label name="LabelTitle" font="UO_DefaultText" maxchars="128" textalign="left" autoresize="true" handleinput="false" wordwrap="true">
+			<Size>
+				<AbsPoint x="460" y="0" />
+			</Size>
+			<Color r="255" g="215" b="90" a="255" />
+		</Label>
+
+		<Label name="LabelDescription" font="UO_DefaultText" maxchars="10000" textalign="left" autoresize="true" handleinput="false" wordwrap="true">
+			<Size>
+				<AbsPoint x="480" y="0" />
+			</Size>
+			<Color r="230" g="238" b="250" a="255" />
+		</Label>
+
+		<Window name="SkillsInfo" movable="true" popable="true" layer="default">
+			<Size>
+				<AbsPoint x="412" y="440" />
+			</Size>
+			<Anchors>
+				<Anchor point="topright" relativePoint="topright">
+					<AbsPoint x="-50" y="90" />
+				</Anchor>
+			</Anchors>
+			<EventHandlers>
+				<EventHandler event="OnInitialize" function="SkillsInfo.Initialize" />
+				<EventHandler event="OnShutdown" function="SkillsInfo.Shutdown" />
+				<EventHandler event="OnRButtonUp" function="SkillsInfo.Close" />
+			</EventHandlers>
+			<Windows>
+				<FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+						<Anchor point="bottomright" relativePoint="bottomright" />
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentBG" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="1" y="1" />
+						</Anchor>
+						<Anchor point="bottomright" relativePoint="bottomright">
+							<AbsPoint x="-1" y="-1" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentHeaderBG" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+					<Size>
+						<AbsPoint x="410" y="30" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="1" y="1" />
+						</Anchor>
+						<Anchor point="topright" relativePoint="topright">
+							<AbsPoint x="-1" y="1" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentAccent" inherits="ArtemisOverlayRectTemplate" layer="overlay" handleinput="false">
+					<Size>
+						<AbsPoint x="410" y="2" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="1" y="1" />
+						</Anchor>
+						<Anchor point="topright" relativePoint="topright">
+							<AbsPoint x="-1" y="1" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+
+				<Label name="$parentTitle" font="UO_DefaultText" maxchars="128" textalign="left" handleinput="false" wordwrap="false" layer="overlay">
+					<Size>
+						<AbsPoint x="356" y="22" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="12" y="7" />
+						</Anchor>
+					</Anchors>
+					<Color r="255" g="215" b="90" a="255" />
+				</Label>
+
+				<Button name="$parentCloseBtn" inherits="ArtemisHeaderIconButtonTemplate" layer="popup">
+					<Size>
+						<AbsPoint x="24" y="20" />
+					</Size>
+					<Anchors>
+						<Anchor point="topright" relativePoint="topright">
+							<AbsPoint x="-6" y="5" />
+						</Anchor>
+					</Anchors>
+				</Button>
+
+				<ScrollWindow name="SkillInfoTextWindow" childscrollwindow="SkillInfoTextWindowScrollChild" scrollbar="SkillInfoTextWindowScrollbar" lineheight="18" autoHideScrollBar="true">
+					<Size>
+						<AbsPoint x="392" y="392" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="12" y="38" />
+						</Anchor>
+						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+							<AbsPoint x="-8" y="-10" />
+						</Anchor>
+					</Anchors>
+					<Windows>
+						<VerticalScrollbar name="$parentScrollbar" inherits="StandardVertScroll" layer="secondary" />
+						<Window name="$parentScrollChild" popable="false">
+							<Size>
+								<AbsPoint x="370" y="380" />
+							</Size>
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" />
+							</Anchors>
+							<Windows>
+								<Window name="$parentText">
+									<Size>
+										<AbsPoint x="364" y="0" />
+									</Size>
+								</Window>
+							</Windows>
+						</Window>
+					</Windows>
+				</ScrollWindow>
+			</Windows>
+		</Window>
+	</Windows>
+</Interface>

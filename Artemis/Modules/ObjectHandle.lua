@@ -1,0 +1,2563 @@
+----------------------------------------------------------------
+-- Artemis Pooled Ctrl+Shift Object Handles (v2 Optimized)
+-- File: Modules/ObjectHandle.lua
+--
+-- Overrides Source/ObjectHandle.lua (preserved untouched as Default UI baseline).
+-- Key Capabilities & Optimizations:
+--   1. Dynamic Grow-Only Handle Pool (Initial 24 slots, lazy-grows up to 150;
+--      ZERO DestroyWindow churn even in 100+ corpse Champion Spawns)
+--   2. Streamlined Hollow-Frame Single-Layer Plate + Single Outlined Font
+--      (UO_Default_Outline_Text) + Per-Slot Dirty-State Cache & Text-Width Cache
+--   3. 100% UI Theme Immunity + High-Transparency Sheer Charcoal Plate
+--      (Default 30% single-layer background alpha = 70% see-through; 100% crisp text)
+--   4. Priority & Distance Cap (Unopened Corpses & Closest Objects First)
+--   5. 2-Phase Screen-Space Overlap Cascade (Vertical unstacking of same-tile
+--      and adjacent horizontal overlaps with 100% clickability via 2x2 Anchor)
+--   6. Opened Corpse Tracking with Live "✓" Checkmark (or Auto-Hide option)
+--   7. O(1) Right-Click Session Ignore List + 1-Click Reset
+--   8. Pin Mode (Persistent Display) & Theme-Immune Floating Quick Filter Bar
+----------------------------------------------------------------
+
+ObjectHandleWindow = {}
+ObjectHandle       = {}
+
+ObjectHandleWindow.INITIAL_POOL = 24
+ObjectHandleWindow.MAX_POOL     = 150
+ObjectHandleWindow.PLATE_H      = 24
+ObjectHandleWindow.MIN_W        = 104
+ObjectHandleWindow.MAX_W        = 340
+
+ObjectHandleWindow.Active              = false
+ObjectHandleWindow.EngineHeld          = false
+ObjectHandleWindow.Pinned              = false
+ObjectHandleWindow.PoolInitialized     = false
+ObjectHandleWindow.EventsRegistered    = false
+ObjectHandleWindow.AllocatedCount      = 0
+ObjectHandleWindow.FreeSlots           = {}
+ObjectHandleWindow.SlotPool            = {}
+ObjectHandleWindow.ActiveSlots         = {}
+ObjectHandleWindow.ActiveCount         = 0
+ObjectHandleWindow.HandleMeta          = {}
+ObjectHandleWindow.hasWindow           = {}
+ObjectHandleWindow.ObjectsData         = {}
+ObjectHandleWindow.ReverseObjectLookUp = {}
+ObjectHandleWindow.LastSnapshot        = nil
+
+-- Preferences (Theme-independent field overlay defaults)
+ObjectHandleWindow.ObjectHandleScale = 0.85   -- 85%
+ObjectHandleWindow.ObjectHandleAlpha = 1.00   -- Root stays 1.0 so text never fades!
+ObjectHandleWindow.BgAlphaPct        = 30     -- 30% sheer single-layer dark glass (70% transparent!)
+ObjectHandleWindow.MaxHandles        = 64     -- Cap simultaneous handles (32..150)
+ObjectHandleWindow.CascadeEnabled    = true   -- Auto vertical unstacking
+ObjectHandleWindow.CorpseOpenedMode  = "check" -- "check" | "hide" | "normal"
+ObjectHandleWindow.EmptyContainerMode = "hide" -- "hide" | "dim" | "normal" (0 Items confirmed world containers)
+ObjectHandleWindow.ContainersOnly    = false   -- QuickBar [箱] filter mode
+ObjectHandleWindow.RightClickIgnore  = true   -- Remember R-clicked handles as ignored
+ObjectHandleWindow.QuickBarMode      = "auto" -- "auto" | "always" | "off"
+ObjectHandleWindow.QuickBarLocked    = false
+
+-- Session tracking maps (O(1) lookup, auto-pruned)
+ObjectHandleWindow.OpenedCorpses       = {}
+ObjectHandleWindow.OpenedCorpseCount   = 0
+ObjectHandleWindow.OpenedContainers    = {}
+ObjectHandleWindow.ContainerOplCache   = {}
+ObjectHandleWindow.ContainerOplCount   = 0
+ObjectHandleWindow.PendingContainerOpl = {}
+ObjectHandleWindow.PendingOplCount     = 0
+ObjectHandleWindow.PendingOplTimer     = 0
+ObjectHandleWindow.IgnoredIds          = {}
+ObjectHandleWindow.IgnoredCount        = 0
+
+-- Width & Cascade & Deferred Scavenger state
+ObjectHandleWindow.NameWidthCache     = {}
+ObjectHandleWindow.NameWidthCount     = 0
+ObjectHandleWindow.CascadePending     = false
+ObjectHandleWindow.CascadeDelayTimer  = 0
+ObjectHandleWindow.CascadeTrackTimer  = 0
+ObjectHandleWindow.LastAnchorProbeX   = -9999
+ObjectHandleWindow.LastAnchorProbeY   = -9999
+ObjectHandleWindow.PendingScavengeIds = nil
+ObjectHandleWindow.ScavengeDelayTimer = 0
+
+ObjectHandleWindow.grayColor         = { r = 172, g = 172, b = 172 }
+ObjectHandleWindow.whiteColor        = { r = 255, g = 255, b = 255 }
+ObjectHandleWindow.WindowShiftOffset = 15
+ObjectHandleWindow.mouseOverId       = 0
+ObjectHandleWindow.REFRESH_DELAY     = 0.15
+ObjectHandleWindow.RefreshTimer      = 0
+ObjectHandleWindow.CurrentFilter     = ""
+ObjectHandleWindow.ItemsOnly         = false
+ObjectHandleWindow.LostItemsOnly     = false
+ObjectHandleWindow.ForceIgnore       = nil
+ObjectHandleWindow.lastItem          = 0
+ObjectHandleWindow.cooldown          = 0
+
+ObjectHandleWindow.QuickBarName = "ArtemisObjHandleBar"
+
+ObjectHandleWindow.Notoriety = {
+	NONE         = 1,
+	INNOCENT     = 2,
+	FRIEND       = 3,
+	CANATTACK    = 4,
+	CRIMINAL     = 5,
+	ENEMY        = 6,
+	MURDERER     = 7,
+	INVULNERABLE = 8,
+}
+
+-- High-contrast fixed notoriety palette (100% immune to UI Gump Themes)
+ObjectHandleWindow.TextColors = {
+	[1] = { r = 226, g = 232, b = 240 }, -- NONE
+	[2] = { r = 98,  g = 198, b = 255 }, -- INNOCENT (Blue)
+	[3] = { r = 74,  g = 236, b = 92  }, -- FRIEND (Green)
+	[4] = { r = 208, g = 216, b = 226 }, -- CANATTACK (Grey)
+	[5] = { r = 192, g = 200, b = 212 }, -- CRIMINAL (Grey)
+	[6] = { r = 255, g = 154, b = 56  }, -- ENEMY (Orange)
+	[7] = { r = 255, g = 98,  b = 98  }, -- MURDERER (Red)
+	[8] = { r = 252, g = 212, b = 52  }, -- INVULNERABLE (Yellow)
+}
+
+-- Fixed neutral charcoal surfaces (never tinted by beige/crimson/etc. themes)
+local PLATE_BG_NORMAL   = { r = 14, g = 16, b = 20 }
+local PLATE_BG_HOVER    = { r = 34, g = 44, b = 58 }
+local BAR_BG_COLOR      = { r = 16, g = 19, b = 24, a = 0.60 }
+local BAR_BORDER_COLOR  = { r = 78, g = 90, b = 108, a = 0.80 }
+local BAR_BTN_NORMAL_BG = { r = 24, g = 29, b = 38, a = 0.68 }
+local BAR_BTN_NORMAL_BD = { r = 72, g = 84, b = 102, a = 0.82 }
+local BAR_BTN_ACTIVE_BG = { r = 22, g = 78, b = 126, a = 0.96 }
+local BAR_BTN_ACTIVE_BD = { r = 76, g = 194, b = 255, a = 1.00 }
+local BAR_BTN_PIN_BG    = { r = 116, g = 68, b = 14, a = 0.96 }
+local BAR_BTN_PIN_BD    = { r = 250, g = 192, b = 46, a = 1.00 }
+local BAR_BTN_WARN_BG   = { r = 92, g = 32, b = 42, a = 0.94 }
+local BAR_BTN_WARN_BD   = { r = 236, g = 104, b = 116, a = 0.96 }
+
+-- Reusable scratch buffers for zero-GC priority filtering & cascade sorting
+local scratchCandIdx      = {}
+local scratchCandScore    = {}
+local scratchCandCorpse   = {}
+local scratchCandLost     = {}
+local scratchCandContKind = {}
+local scratchCandContCnt  = {}
+local scratchCandContLock = {}
+local scratchOrder        = {}
+local scratchPlacedL      = {}
+local scratchPlacedR      = {}
+local scratchPlacedT      = {}
+local scratchPlacedB      = {}
+local scratchCellCounts   = {}
+
+local CORPSE_PATTERNS_W = nil
+local CHECK_PREFIX_W    = nil
+local TREASURE_SAND_W   = nil
+
+-- Ground/Town/Dungeon Container ObjectTypes (Boxes, Crates, Chests, Barrels, Baskets, Bags, Furniture Drawers)
+local CONTAINER_OBJTYPES = {
+	[2472] = true, [2473] = true, [2474] = true, [2475] = true, [2476] = true, [2477] = true,
+	[3644] = true, [3645] = true, [3646] = true, [3647] = true, [3648] = true, [3649] = true,
+	[3650] = true, [3651] = true, [3701] = true, [3702] = true, [3703] = true, [3705] = true,
+	[3706] = true, [3708] = true, [3709] = true, [3710] = true, [3711] = true, [3712] = true,
+	[4014] = true, [6464] = true, [9434] = true, [9435] = true, [9909] = true,
+	[10256] = true, [10257] = true,
+}
+for tid = 2604, 2623 do CONTAINER_OBJTYPES[tid] = true end
+for tid = 2637, 2644 do CONTAINER_OBJTYPES[tid] = true end
+for tid = 2713, 2718 do CONTAINER_OBJTYPES[tid] = true end
+
+-- Special High-Value World Containers (Treasure Hunt Chests, Publish 121 DH Hidden Chests, Dragon's Nests, Paragon, SOS)
+local SPECIAL_CHEST_KEYWORDS = {
+	"treasure chest", "paragon chest", "waterlogged", "sunken",
+	"hidden chest", "dragon's nest", "dragon nest", "umbrascale", "creature bones",
+	"stash", "supply", "cache", "hoard", "trove",
+	"宝箱", "宝の箱", "埋蔵品", "財宝", "パラゴン", "引き揚げ", "水浸し",
+	"隠し宝箱", "隠しチェスト", "竜の巣", "ドラゴンの巣", "アンブラスケイル", "クリーチャーの骨",
+}
+
+-- Standard Town/Dungeon Containers (Stealable spawn boxes, crates, barrels, baskets, chests, bags)
+local WORLD_CONTAINER_KEYWORDS = {
+	"wooden box", "metal box", "wooden chest", "metal chest", "strongbox",
+	"small crate", "medium crate", "large crate", "crate",
+	"barrel", "keg", "basket", "bushel", "hamper", "pouch", "backpack", "bag",
+	"armoire", "chest of drawers", "dresser",
+	"木箱", "金属箱", "チェスト", "小箱", "木枠箱", "クレート",
+	"樽", "小樽", "バスケット", "かご", "ポーチ", "バックパック", "袋", "タンス", "衣装戸棚",
+}
+
+local NON_CONTAINER_EXCLUDE = {
+	"barrel staves", "barrel hoops", "barrel tap", "barrel lid", "barrel sponge",
+	"potion keg", "樽の板", "樽のタガ", "樽の蓋", "樽の栓", "ポーション樽",
+}
+
+local function W(str)
+	if type(str) == "wstring" then return str end
+	if Artemis and Artemis.W then return Artemis.W(tostring(str or "")) end
+	return StringToWString(tostring(str or ""))
+end
+
+local function NowSec()
+	if Artemis and Artemis.Scheduler and tonumber(Artemis.Scheduler.TotalTime) then
+		return tonumber(Artemis.Scheduler.TotalTime)
+	end
+	if Interface and tonumber(Interface.TimeSinceLogin) then
+		return tonumber(Interface.TimeSinceLogin)
+	end
+	return 0
+end
+
+local function EnsureStaticWStrings()
+	if not CORPSE_PATTERNS_W then
+		CORPSE_PATTERNS_W = {
+			W("corpse"),
+			W("bones"),
+			W("remains"),
+			W("遺体"),
+			W("死体"),
+			W("亡骸"),
+			W("骨"),
+		}
+	end
+	if not CHECK_PREFIX_W then
+		CHECK_PREFIX_W = W("✓ ")
+	end
+	if not TREASURE_SAND_W then
+		TREASURE_SAND_W = W("Treasure Sand")
+	end
+end
+
+----------------------------------------------------------------
+-- 1. Corpse & Ignore Detection (O(1) Maps + Safe Pruning)
+----------------------------------------------------------------
+local function IsCorpseObject(objectId, nameW)
+	if WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[objectId] then
+		if WindowData.ContainerWindow[objectId].isCorpse == true then
+			return true
+		end
+	end
+	if ContainerWindow and ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[objectId] then
+		if ContainerWindow.OpenContainers[objectId].isCorpse == true then
+			return true
+		end
+	end
+	if not nameW or nameW == L"" then
+		return false
+	end
+	EnsureStaticWStrings()
+	local lowerW = wstring.lower(nameW)
+	for i = 1, #CORPSE_PATTERNS_W do
+		if wstring.find(lowerW, CORPSE_PATTERNS_W[i], 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+local function IsCorpseAlreadyOpened(objectId)
+	if not objectId or objectId == 0 then return false end
+	local exp = ObjectHandleWindow.OpenedCorpses[objectId]
+	if exp then
+		if NowSec() <= exp then
+			return true
+		end
+		ObjectHandleWindow.OpenedCorpses[objectId] = nil
+		ObjectHandleWindow.OpenedCorpseCount = math.max(0, ObjectHandleWindow.OpenedCorpseCount - 1)
+	end
+	if ContainerWindow and ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[objectId] then
+		if ContainerWindow.OpenContainers[objectId].isCorpse == true then
+			ObjectHandleWindow.OpenedCorpses[objectId] = NowSec() + 2700
+			return true
+		end
+	end
+	return false
+end
+
+local function PruneExpiredMap(mapTbl)
+	local now = NowSec()
+	local count = 0
+	for id, expAt in pairs(mapTbl) do
+		if now > (tonumber(expAt) or 0) then
+			mapTbl[id] = nil
+		else
+			count = count + 1
+		end
+	end
+	return count
+end
+
+local function IsObjectIgnored(objectId)
+	local exp = ObjectHandleWindow.IgnoredIds[objectId]
+	if exp then
+		if NowSec() <= exp then
+			return true
+		end
+		ObjectHandleWindow.IgnoredIds[objectId] = nil
+		ObjectHandleWindow.IgnoredCount = math.max(0, ObjectHandleWindow.IgnoredCount - 1)
+	end
+	local list = ContainerWindow and ContainerWindow.IgnoreItems
+	if type(list) == "table" and #list > 0 then
+		for idx = 1, #list do
+			if list[idx] and list[idx].id == objectId then
+				ObjectHandleWindow.IgnoredIds[objectId] = NowSec() + 1800
+				return true
+			end
+		end
+	end
+	return false
+end
+
+local function CheckLostItem(objectId, cachedLostTid)
+	if not cachedLostTid or cachedLostTid == L"" then
+		return false
+	end
+	if not ItemProperties or not ItemProperties.GetObjectProperties then
+		return false
+	end
+	local props = ItemProperties.GetObjectProperties(objectId, nil, "Object Handle - check lost item")
+	if type(props) ~= "table" then
+		return false
+	end
+	for idx = 1, #props do
+		if props[idx] and wstring.lower(props[idx]) == cachedLostTid then
+			return true
+		end
+	end
+	return false
+end
+
+local function SafeUnregisterPendingOpl(objectId)
+	if not objectId or objectId == 0 then return end
+	if ObjectHandleWindow.PendingContainerOpl[objectId] then
+		ObjectHandleWindow.PendingContainerOpl[objectId] = nil
+		ObjectHandleWindow.PendingOplCount = math.max(0, (ObjectHandleWindow.PendingOplCount or 1) - 1)
+		if WindowData and WindowData.ItemProperties and UnregisterWindowData then
+			local isHov = (WindowData.ItemProperties.CurrentHover == objectId) or (ObjectHandleWindow.mouseOverId == objectId)
+			if not isHov then
+				pcall(UnregisterWindowData, WindowData.ItemProperties.Type, objectId)
+			end
+		end
+	end
+end
+
+local function ClearAllPendingContainerOpl()
+	for oid, _ in pairs(ObjectHandleWindow.PendingContainerOpl) do
+		SafeUnregisterPendingOpl(oid)
+	end
+	ObjectHandleWindow.PendingContainerOpl = {}
+	ObjectHandleWindow.PendingOplCount     = 0
+end
+
+local function ClassifyWorldContainer(objectId, nameW)
+	local rawS = (nameW and nameW ~= L"") and ((Artemis and Artemis.S and Artemis.S(nameW)) or tostring(nameW)) or ""
+	local lowS = string.lower(rawS)
+
+	for i = 1, #NON_CONTAINER_EXCLUDE do
+		if string.find(lowS, NON_CONTAINER_EXCLUDE[i], 1, true) then
+			return nil
+		end
+	end
+
+	-- 1. High-value Special Containers (Treasure Chests, Publish 121 DH Hidden Chests, Dragon's Nests, Paragon, SOS)
+	for i = 1, #SPECIAL_CHEST_KEYWORDS do
+		if string.find(lowS, SPECIAL_CHEST_KEYWORDS[i], 1, true) then
+			return "special_chest"
+		end
+	end
+
+	-- 2. Inspect ObjectType if already cached in WindowData.ObjectInfo
+	local objInfo = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[objectId]
+	local objType = objInfo and tonumber(objInfo.objectType) or 0
+	if objType > 0 and objType ~= 8198 and CONTAINER_OBJTYPES[objType] then
+		return "world_container"
+	end
+
+	-- 3. Inspect ContainerWindow cache if previously opened
+	if WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[objectId] then
+		if WindowData.ContainerWindow[objectId].isCorpse ~= true then
+			return "world_container"
+		end
+	end
+
+	-- 4. Name keyword fallback for Town / Dungeon Containers
+	for i = 1, #WORLD_CONTAINER_KEYWORDS do
+		if string.find(lowS, WORLD_CONTAINER_KEYWORDS[i], 1, true) then
+			return "world_container"
+		end
+	end
+
+	return nil
+end
+
+-- Inspect OPL / live ContainerWindow for ground containers:
+-- Returns: itemCount (number or nil), isLockedOrTrapped (bool), isReady (bool)
+local function InspectGroundContainerOPL(objectId, allowAsyncRegister)
+	if not objectId or objectId == 0 then
+		return nil, false, true
+	end
+	local now = NowSec()
+
+	-- 1. Live open ContainerWindow is immediately authoritative
+	if ContainerWindow and ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[objectId]
+		and WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[objectId]
+		and WindowData.ContainerWindow[objectId].numItems ~= nil then
+		local liveCnt = tonumber(WindowData.ContainerWindow[objectId].numItems) or 0
+		ObjectHandleWindow.ContainerOplCache[objectId] = {
+			count  = liveCnt,
+			locked = false,
+			opened = true,
+			exp    = now + 60.0,
+		}
+		SafeUnregisterPendingOpl(objectId)
+		return liveCnt, false, true
+	end
+
+	-- 2. Recent TTL cache (avoids repeated RegisterWindowData on rapid Ctrl+Shift taps)
+	local cached = ObjectHandleWindow.ContainerOplCache[objectId]
+	if cached and now <= (cached.exp or 0) then
+		return cached.count, cached.locked == true, true
+	end
+
+	-- 3. Inspect WindowData.ItemProperties if present
+	if WindowData and WindowData.ItemProperties then
+		local data = WindowData.ItemProperties[objectId]
+		if data and data.PropertiesTids and #data.PropertiesTids > 0 then
+			local contCnt  = nil
+			local isLocked = false
+			local params   = data.PropertiesTidsParams
+			if params then
+				for i = 1, #params do
+					local pStr = (params[i] ~= nil) and tostring(params[i]) or ""
+					if string.sub(pStr, 1, 1) == "@" then
+						local tidNum = tonumber(string.sub(pStr, 2))
+						if tidNum == 1072241 or tidNum == 1073839 or tidNum == 1073840 or tidNum == 1073841 then
+							local rawCnt = params[i + 1]
+							if rawCnt ~= nil then
+								local numVal = tonumber(tostring(rawCnt))
+								if numVal ~= nil then
+									contCnt = numVal
+								end
+							end
+						elseif tidNum == 1042971 or tidNum == 501747 or tidNum == 1010018 then
+							isLocked = true
+						end
+					end
+				end
+			end
+
+			local propsList = data.PropertiesList
+			if propsList then
+				for i = 1, #propsList do
+					local lineW = propsList[i]
+					if lineW then
+						local lineS = string.lower((Artemis and Artemis.S and Artemis.S(lineW)) or tostring(lineW))
+						if string.find(lineS, "locked", 1, true) or string.find(lineS, "trap", 1, true)
+							or string.find(lineS, "鍵", 1, true) or string.find(lineS, "施錠", 1, true)
+							or string.find(lineS, "罠", 1, true) then
+							isLocked = true
+						end
+						if contCnt == nil then
+							local mEn = string.match(lineS, "contents:%s*(%d+)%s*/%s*%d+%s*item")
+								or string.match(lineS, "(%d+)%s*item")
+							local mJp = string.match(lineS, "中身:%s*(%d+)%s*/%s*%d+%s*個")
+								or string.match(lineS, "アイテム%s*(%d+)%s*個")
+							local nStr = mEn or mJp
+							if nStr then
+								contCnt = tonumber(nStr)
+							end
+						end
+					end
+				end
+			end
+
+			if ObjectHandleWindow.ContainerOplCount >= 320 then
+				ObjectHandleWindow.ContainerOplCache = {}
+				ObjectHandleWindow.ContainerOplCount = 0
+			end
+			if not ObjectHandleWindow.ContainerOplCache[objectId] then
+				ObjectHandleWindow.ContainerOplCount = (ObjectHandleWindow.ContainerOplCount or 0) + 1
+			end
+			ObjectHandleWindow.ContainerOplCache[objectId] = {
+				count  = contCnt,
+				locked = isLocked,
+				opened = (ObjectHandleWindow.OpenedContainers[objectId] ~= nil),
+				exp    = now + 4.0,
+			}
+			SafeUnregisterPendingOpl(objectId)
+			return contCnt, isLocked, true
+		end
+
+		-- Queue lightweight async OPL fetch (polled ~0.05s later in UpdateActive, then immediately unregistered!)
+		if allowAsyncRegister and RegisterWindowData and not ObjectHandleWindow.PendingContainerOpl[objectId] then
+			if (ObjectHandleWindow.PendingOplCount or 0) < 36 then
+				local ok = pcall(RegisterWindowData, WindowData.ItemProperties.Type, objectId)
+				if ok then
+					ObjectHandleWindow.PendingContainerOpl[objectId] = now + 0.75
+					ObjectHandleWindow.PendingOplCount = (ObjectHandleWindow.PendingOplCount or 0) + 1
+				end
+			end
+		end
+	end
+
+	-- 4. Fallback to cached WindowData.ContainerWindow if previously opened
+	if WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[objectId]
+		and WindowData.ContainerWindow[objectId].numItems ~= nil then
+		return tonumber(WindowData.ContainerWindow[objectId].numItems), false, true
+	end
+
+	return nil, false, false
+end
+
+----------------------------------------------------------------
+-- 2. Dynamic Grow-Only Slot Pool (Zero DestroyWindow Churn)
+----------------------------------------------------------------
+local function AllocateOnePoolSlot()
+	if ObjectHandleWindow.AllocatedCount >= ObjectHandleWindow.MAX_POOL then
+		return nil
+	end
+	local idx        = ObjectHandleWindow.AllocatedCount + 1
+	local winName    = "ArtemisObjHandle_" .. idx
+	local anchorName = "ArtemisObjHandleAnchor_" .. idx
+
+	if not DoesWindowNameExist(anchorName) then
+		pcall(CreateWindowFromTemplate, anchorName, "ObjectHandleAnchorTemplate", "Root")
+	end
+	if not DoesWindowNameExist(winName) then
+		pcall(CreateWindowFromTemplate, winName, "ObjectHandleWindow", "Root")
+	end
+	if not DoesWindowNameExist(winName) or not DoesWindowNameExist(anchorName) then
+		return nil
+	end
+
+	ObjectHandleWindow.AllocatedCount = idx
+	WindowSetShowing(anchorName, false)
+	WindowSetShowing(winName, false)
+	WindowSetAlpha(winName, 1.0)
+
+	local slot = {
+		slotIdx        = idx,
+		winName        = winName,
+		anchorName     = anchorName,
+		objectId       = 0,
+		isMobile       = false,
+		isCorpse       = false,
+		isOpenedCorpse = false,
+		isLost         = false,
+		contKind       = nil,
+		contItemCount  = nil,
+		contLocked     = false,
+		notoIdx        = 1,
+		rawNameW       = L"",
+		displayW       = L"",
+		plateW         = ObjectHandleWindow.MIN_W,
+		lastPlateW     = -1,
+		lastScale      = -1,
+		lastStyleKey   = "",
+		offsetX        = 0,
+		offsetY        = 0,
+		lastOffX       = 99999,
+		lastOffY       = 99999,
+		initX          = 0,
+		initY          = 0,
+	}
+	ObjectHandleWindow.SlotPool[idx] = slot
+	ObjectHandleWindow.FreeSlots[#ObjectHandleWindow.FreeSlots + 1] = idx
+	return slot
+end
+
+local MEASURE_LBL_NAME = "ArtemisObjHandleMeasure"
+
+local function EnsureMeasureLabel()
+	if not DoesWindowNameExist(MEASURE_LBL_NAME) then
+		pcall(CreateWindowFromTemplate, MEASURE_LBL_NAME, "ObjectHandleMeasureTemplate", "Root")
+		if DoesWindowNameExist(MEASURE_LBL_NAME) then
+			WindowSetScale(MEASURE_LBL_NAME, 1.0)
+			WindowSetDimensions(MEASURE_LBL_NAME, 640, 28)
+			WindowSetShowing(MEASURE_LBL_NAME, false)
+		end
+	end
+end
+
+local function EstimateWideTextWidth(dispW)
+	if not dispW or dispW == L"" then
+		return 84
+	end
+	if wstring and wstring.len and wstring.byte then
+		local n = wstring.len(dispW)
+		local px = 0
+		for i = 1, n do
+			local code = tonumber(wstring.byte(dispW, i)) or 0
+			if code <= 127 then
+				px = px + 8
+			else
+				px = px + 15
+			end
+		end
+		return math.max(64, px)
+	end
+	return 140
+end
+
+local function MeasureHandlePlateWidth(dispW)
+	local cached = ObjectHandleWindow.NameWidthCache[dispW]
+	if cached then
+		return cached
+	end
+
+	EnsureMeasureLabel()
+	local textW = 0
+	if DoesWindowNameExist(MEASURE_LBL_NAME) and LabelGetTextDimensions then
+		WindowSetShowing(MEASURE_LBL_NAME, true)
+		WindowSetScale(MEASURE_LBL_NAME, 1.0)
+		WindowSetDimensions(MEASURE_LBL_NAME, 640, 28)
+		LabelSetText(MEASURE_LBL_NAME, dispW)
+		local lx, _ = LabelGetTextDimensions(MEASURE_LBL_NAME)
+		textW = tonumber(lx) or 0
+		LabelSetText(MEASURE_LBL_NAME, L"")
+		WindowSetShowing(MEASURE_LBL_NAME, false)
+	end
+	if textW <= 2 then
+		textW = EstimateWideTextWidth(dispW)
+	end
+
+	local plateW = math.max(ObjectHandleWindow.MIN_W, math.min(ObjectHandleWindow.MAX_W, math.ceil(textW) + 26))
+	if (plateW % 2) ~= 0 then
+		plateW = plateW + 1
+	end
+
+	if ObjectHandleWindow.NameWidthCount >= 256 then
+		ObjectHandleWindow.NameWidthCache = {}
+		ObjectHandleWindow.NameWidthCount = 0
+	end
+	ObjectHandleWindow.NameWidthCache[dispW] = plateW
+	ObjectHandleWindow.NameWidthCount = ObjectHandleWindow.NameWidthCount + 1
+	return plateW
+end
+
+local function EnsurePoolWarm()
+	if ObjectHandleWindow.PoolInitialized then
+		return
+	end
+	EnsureMeasureLabel()
+	for _ = 1, ObjectHandleWindow.INITIAL_POOL do
+		AllocateOnePoolSlot()
+	end
+	ObjectHandleWindow.PoolInitialized = true
+end
+
+local function AcquireSlot()
+	EnsurePoolWarm()
+	local nFree = #ObjectHandleWindow.FreeSlots
+	if nFree == 0 then
+		AllocateOnePoolSlot()
+		nFree = #ObjectHandleWindow.FreeSlots
+	end
+	if nFree == 0 then
+		return nil
+	end
+	local idx = ObjectHandleWindow.FreeSlots[nFree]
+	ObjectHandleWindow.FreeSlots[nFree] = nil
+	return ObjectHandleWindow.SlotPool[idx]
+end
+
+----------------------------------------------------------------
+-- 3. Theme-Immune Styling & Cached Dimensions
+----------------------------------------------------------------
+local function ResolveCategoryColors(slot)
+	if slot.isMobile then
+		if Interface and slot.objectId == Interface.CurrentHonor then
+			return { r = 196, g = 114, b = 255 }, { r = 152, g = 82, b = 226 }, { r = 232, g = 188, b = 255 }, "H"
+		end
+		local notoIdx = slot.notoIdx or 1
+		local txt = ObjectHandleWindow.TextColors[notoIdx] or ObjectHandleWindow.TextColors[1]
+		return txt, txt, txt, "M" .. tostring(notoIdx)
+	elseif slot.contKind == "special_chest" then
+		if ObjectHandleWindow.OpenedContainers[slot.objectId] and ObjectHandleWindow.CorpseOpenedMode == "check" then
+			return { r = 196, g = 114, b = 255 }, { r = 142, g = 78, b = 198 }, { r = 224, g = 196, b = 255 }, "SCO"
+		end
+		return { r = 255, g = 88, b = 224 }, { r = 208, g = 68, b = 186 }, { r = 255, g = 228, b = 114 }, "SC"
+	elseif slot.isCorpse then
+		if slot.isOpenedCorpse and ObjectHandleWindow.CorpseOpenedMode == "check" then
+			return { r = 74, g = 212, b = 138 }, { r = 56, g = 136, b = 96 }, { r = 176, g = 226, b = 194 }, "CO"
+		end
+		return { r = 246, g = 186, b = 52 }, { r = 182, g = 132, b = 38 }, { r = 255, g = 230, b = 142 }, "CU"
+	elseif slot.contKind == "world_container" then
+		if slot.contItemCount == 0 and not slot.contLocked then
+			if ObjectHandleWindow.EmptyContainerMode == "dim" then
+				return { r = 74, g = 84, b = 98 }, { r = 58, g = 66, b = 78 }, { r = 118, g = 128, b = 144 }, "CE"
+			end
+			return { r = 104, g = 152, b = 188 }, { r = 78, g = 96, b = 116 }, { r = 192, g = 212, b = 228 }, "CN"
+		elseif slot.contLocked or (slot.contItemCount and slot.contItemCount >= 1) then
+			return { r = 38, g = 228, b = 255 }, { r = 28, g = 168, b = 204 }, { r = 152, g = 246, b = 255 }, "CA"
+		end
+		return { r = 82, g = 196, b = 242 }, { r = 64, g = 144, b = 188 }, { r = 205, g = 238, b = 255 }, "CP"
+	elseif slot.isLost then
+		return { r = 74, g = 232, b = 142 }, { r = 46, g = 168, b = 98 }, { r = 166, g = 252, b = 200 }, "L"
+	else
+		return { r = 114, g = 172, b = 224 }, { r = 82, g = 92, b = 108 }, { r = 238, g = 242, b = 248 }, "I"
+	end
+end
+
+local function ApplyHandleStyle(slot, isHovered, forceApply)
+	if not slot or not slot.winName or not DoesWindowNameExist(slot.winName) then
+		return
+	end
+	local accentCol, borderCol, textCol, catCode = ResolveCategoryColors(slot)
+	local alphaPct = ObjectHandleWindow.BgAlphaPct or 30
+	local styleKey = string.format("%s:%d:%d", catCode, isHovered and 1 or 0, alphaPct)
+
+	if not forceApply and slot.lastStyleKey == styleKey then
+		return
+	end
+	slot.lastStyleKey = styleKey
+
+	local win     = slot.winName
+	local baseA   = math.max(0.06, math.min(0.92, alphaPct / 100.0))
+	local bgCol   = isHovered and PLATE_BG_HOVER or PLATE_BG_NORMAL
+	if not isHovered and catCode == "SC" then
+		bgCol = { r = 28, g = 12, b = 34 }
+	end
+	local bgAlpha = isHovered and math.min(0.78, baseA + 0.22) or baseA
+	if not isHovered and catCode == "CE" then
+		bgAlpha = math.max(0.06, baseA * 0.55)
+	end
+
+	-- Hide any legacy perimeter sub-nodes if an older XML template remained cached in memory
+	if DoesWindowNameExist(win .. "BorderTop") then
+		WindowSetShowing(win .. "BorderTop", false)
+	end
+	if DoesWindowNameExist(win .. "BorderBottom") then
+		WindowSetShowing(win .. "BorderBottom", false)
+	end
+	if DoesWindowNameExist(win .. "BorderRight") then
+		WindowSetShowing(win .. "BorderRight", false)
+	end
+	if DoesWindowNameExist(win .. "Border") then
+		WindowSetShowing(win .. "Border", false)
+	end
+
+	if DoesWindowNameExist(win .. "BG") then
+		WindowSetTintColor(win .. "BG", bgCol.r, bgCol.g, bgCol.b)
+		WindowSetAlpha(win .. "BG", bgAlpha)
+	end
+	if DoesWindowNameExist(win .. "Accent") then
+		WindowSetTintColor(win .. "Accent", accentCol.r or 114, accentCol.g or 172, accentCol.b or 224)
+		local accAlpha = isHovered and 1.0 or ((catCode == "CE") and 0.45 or math.min(0.92, baseA + 0.44))
+		WindowSetAlpha(win .. "Accent", accAlpha)
+	end
+	if DoesWindowNameExist(win .. "Name") then
+		LabelSetTextColor(win .. "Name", textCol.r or 238, textCol.g or 242, textCol.b or 248)
+		WindowSetAlpha(win .. "Name", (not isHovered and catCode == "CE") and 0.62 or 1.0)
+	end
+end
+
+local function UpdateSlotTextAndWidth(slot)
+	local winName = slot.winName
+	local nameLbl = winName .. "Name"
+	EnsureStaticWStrings()
+
+	local dispW = slot.rawNameW or L""
+	if slot.isCorpse and slot.isOpenedCorpse and ObjectHandleWindow.CorpseOpenedMode == "check" then
+		dispW = CHECK_PREFIX_W .. dispW
+	elseif slot.contKind and ObjectHandleWindow.OpenedContainers[slot.objectId] and ObjectHandleWindow.CorpseOpenedMode == "check" then
+		dispW = CHECK_PREFIX_W .. dispW
+	end
+
+	if slot.contKind == "world_container" or slot.contKind == "special_chest" then
+		if slot.contLocked and (slot.contItemCount == nil or slot.contItemCount == 0) then
+			dispW = dispW .. W(" [鍵]")
+		elseif slot.contItemCount ~= nil and slot.contItemCount >= 1 then
+			dispW = dispW .. W(string.format(" [%d]", slot.contItemCount))
+		elseif slot.contKind == "world_container" and slot.contItemCount == 0 and ObjectHandleWindow.EmptyContainerMode ~= "hide" then
+			dispW = dispW .. W(" [空]")
+		end
+	end
+	slot.displayW = dispW
+
+	local plateW = MeasureHandlePlateWidth(dispW)
+	slot.plateW  = plateW
+
+	local targetSc = ObjectHandleWindow.ObjectHandleScale or 0.85
+	if slot.lastScale ~= targetSc then
+		slot.lastScale = targetSc
+		WindowSetScale(winName, targetSc)
+	end
+
+	if slot.lastPlateW ~= plateW then
+		slot.lastPlateW = plateW
+		local plateH = ObjectHandleWindow.PLATE_H
+		WindowSetDimensions(winName, plateW, plateH)
+		if DoesWindowNameExist(winName .. "BG") then
+			WindowClearAnchors(winName .. "BG")
+			WindowAddAnchor(winName .. "BG", "topleft", winName, "topleft", 3, 0)
+			WindowAddAnchor(winName .. "BG", "bottomright", winName, "bottomright", 0, 0)
+		end
+		if DoesWindowNameExist(winName .. "Accent") then
+			WindowClearAnchors(winName .. "Accent")
+			WindowAddAnchor(winName .. "Accent", "topleft", winName, "topleft", 0, 0)
+			WindowAddAnchor(winName .. "Accent", "bottomleft", winName, "bottomleft", 0, 0)
+		end
+		if DoesWindowNameExist(nameLbl) then
+			WindowClearAnchors(nameLbl)
+			WindowAddAnchor(nameLbl, "topleft", winName, "topleft", 5, 2)
+			WindowSetDimensions(nameLbl, math.max(20, plateW - 8), 20)
+		end
+	end
+
+	-- Set text AFTER resizing & scaling so UOSA's C++ textRenderer centers glyphs inside the final width
+	if DoesWindowNameExist(nameLbl) then
+		LabelSetText(nameLbl, L"")
+		LabelSetText(nameLbl, dispW)
+	end
+end
+
+local function ApplySlotAnchorOffset(slot, offX, offY, forceAnchor)
+	offX = math.floor((tonumber(offX) or 0) + 0.5)
+	offY = math.floor((tonumber(offY) or 0) + 0.5)
+	slot.offsetX = offX
+	slot.offsetY = offY
+	if not forceAnchor and slot.lastOffX == offX and slot.lastOffY == offY then
+		return
+	end
+	slot.lastOffX = offX
+	slot.lastOffY = offY
+	WindowClearAnchors(slot.winName)
+	WindowAddAnchor(slot.winName, "center", slot.anchorName, "center", offX, offY)
+end
+
+----------------------------------------------------------------
+-- 4. 2-Phase Screen-Space Overlap Cascade (Vertical Unstacking)
+----------------------------------------------------------------
+function ObjectHandleWindow.ResolveCascadeOffsets(useLiveScreenPos)
+	local n = ObjectHandleWindow.ActiveCount
+	if n <= 0 then return end
+
+	if not ObjectHandleWindow.CascadeEnabled or n == 1 then
+		for i = 1, n do
+			local s = ObjectHandleWindow.ActiveSlots[i]
+			if s then
+				ApplySlotAnchorOffset(s, 0, 0, false)
+			end
+		end
+		return
+	end
+
+	local uiScale  = (InterfaceCore and tonumber(InterfaceCore.scale) and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
+	local ohScale  = ObjectHandleWindow.ObjectHandleScale or 0.85
+	local scaleRat = ohScale / uiScale
+	local stepY    = math.max(20, math.floor((ObjectHandleWindow.PLATE_H * scaleRat) + 2 + 0.5))
+
+	for i = 1, n do
+		scratchOrder[i] = i
+		local s = ObjectHandleWindow.ActiveSlots[i]
+		local bx, by = s.initX or 0, s.initY or 0
+		if useLiveScreenPos and DoesWindowNameExist(s.anchorName) and WindowGetScreenPosition then
+			local sx, sy = WindowGetScreenPosition(s.anchorName)
+			if sx and sy and (sx ~= 0 or sy ~= 0) then
+				bx = sx / uiScale
+				by = sy / uiScale
+			end
+		end
+		s._sortX = bx
+		s._sortY = by
+	end
+	for i = n + 1, #scratchOrder do
+		scratchOrder[i] = nil
+	end
+
+	-- Sort foreground (larger Y) first; on identical Y, unopened corpses & mobiles claim offset 0 first
+	table.sort(scratchOrder, function(a, b)
+		local sa = ObjectHandleWindow.ActiveSlots[a]
+		local sb = ObjectHandleWindow.ActiveSlots[b]
+		local dy = (sa._sortY or 0) - (sb._sortY or 0)
+		if math.abs(dy) > 3 then
+			return sa._sortY > sb._sortY
+		end
+		local pa = (sa.contKind == "special_chest" and not ObjectHandleWindow.OpenedContainers[sa.objectId] and 4)
+			or (((sa.isCorpse and not sa.isOpenedCorpse) or (sa.contKind == "world_container" and (sa.contLocked or (sa.contItemCount and sa.contItemCount >= 1)))) and 3)
+			or (sa.isMobile and 2) or 1
+		local pb = (sb.contKind == "special_chest" and not ObjectHandleWindow.OpenedContainers[sb.objectId] and 4)
+			or (((sb.isCorpse and not sb.isOpenedCorpse) or (sb.contKind == "world_container" and (sb.contLocked or (sb.contItemCount and sb.contItemCount >= 1)))) and 3)
+			or (sb.isMobile and 2) or 1
+		if pa ~= pb then
+			return pa > pb
+		end
+		if math.abs((sa._sortX or 0) - (sb._sortX or 0)) > 2 then
+			return (sa._sortX or 0) < (sb._sortX or 0)
+		end
+		return (sa.objectId or 0) < (sb.objectId or 0)
+	end)
+
+	local placedCount = 0
+	for k = 1, n do
+		local s = ObjectHandleWindow.ActiveSlots[scratchOrder[k]]
+		local baseX = s._sortX or 0
+		local baseY = s._sortY or 0
+		local halfW = ((s.plateW or 140) * scaleRat) * 0.50 + 3
+		local halfH = ((ObjectHandleWindow.PLATE_H * scaleRat) + 2) * 0.50
+
+		local chosenOffX = 0
+		local chosenOffY = 0
+
+		if baseX ~= 0 or baseY ~= 0 then
+			local maxSteps = 12
+			local found = false
+			for col = 0, 2 do
+				local candOffX = (col == 0) and 0 or ((col == 1) and 92 or -92)
+				for st = 0, maxSteps - 1 do
+					local candOffY = -(st * stepY)
+					local cx = baseX + candOffX
+					local cy = baseY + candOffY
+					local l  = cx - halfW
+					local r  = cx + halfW
+					local t  = cy - halfH
+					local b  = cy + halfH
+
+					local hit = false
+					for p = 1, placedCount do
+						if r > scratchPlacedL[p] and l < scratchPlacedR[p]
+							and b > scratchPlacedT[p] and t < scratchPlacedB[p] then
+							hit = true
+							break
+						end
+					end
+					if not hit then
+						chosenOffX = candOffX
+						chosenOffY = candOffY
+						found = true
+						break
+					end
+				end
+				if found then break end
+			end
+
+			placedCount = placedCount + 1
+			scratchPlacedL[placedCount] = (baseX + chosenOffX) - halfW
+			scratchPlacedR[placedCount] = (baseX + chosenOffX) + halfW
+			scratchPlacedT[placedCount] = (baseY + chosenOffY) - halfH
+			scratchPlacedB[placedCount] = (baseY + chosenOffY) + halfH
+		end
+
+		ApplySlotAnchorOffset(s, chosenOffX, chosenOffY, false)
+	end
+end
+
+----------------------------------------------------------------
+-- 5. Theme-Immune Floating Quick Filter & Pin Mini-Bar
+----------------------------------------------------------------
+local function StyleBarButtonFixed(btnName, mode, labelText)
+	local UI = Artemis and Artemis.UI
+	if not UI or not DoesWindowNameExist(btnName) then return end
+
+	local bg = BAR_BTN_NORMAL_BG
+	local bd = BAR_BTN_NORMAL_BD
+	local tc = { r = 214, g = 224, b = 238 }
+
+	if mode == "active" then
+		bg = BAR_BTN_ACTIVE_BG
+		bd = BAR_BTN_ACTIVE_BD
+		tc = { r = 248, g = 252, b = 255 }
+	elseif mode == "pin" then
+		bg = BAR_BTN_PIN_BG
+		bd = BAR_BTN_PIN_BD
+		tc = { r = 255, g = 238, b = 178 }
+	elseif mode == "warn" then
+		bg = BAR_BTN_WARN_BG
+		bd = BAR_BTN_WARN_BD
+		tc = { r = 255, g = 220, b = 224 }
+	end
+
+	local meta = UI.Buttons and UI.Buttons[btnName]
+	if meta then
+		meta.bg              = bg
+		meta.border          = bd
+		meta.textColor       = tc
+		meta.hasCustomBg     = true
+		meta.hasCustomBorder = true
+	end
+	UI.ApplyStyle(btnName .. "BG", bg)
+	UI.ApplyStyle(btnName .. "Border", bd)
+	if DoesWindowNameExist(btnName .. "BGStripe") then
+		WindowSetShowing(btnName .. "BGStripe", false)
+	end
+	if labelText ~= nil and DoesWindowNameExist(btnName .. "Label") then
+		LabelSetText(btnName .. "Label", W(labelText))
+	end
+	if DoesWindowNameExist(btnName .. "Label") then
+		LabelSetTextColor(btnName .. "Label", tc.r, tc.g, tc.b)
+	end
+end
+
+function ObjectHandleWindow.UpdateQuickBarVisibility()
+	local bar = ObjectHandleWindow.QuickBarName
+	if not DoesWindowNameExist(bar) then
+		if ObjectHandleWindow.QuickBarMode == "off" then
+			return
+		end
+		if ObjectHandleWindow.QuickBarMode == "always" or ObjectHandleWindow.Active or ObjectHandleWindow.Pinned then
+			ObjectHandleWindow.EnsureQuickBarCreated()
+		else
+			return
+		end
+	end
+	if not DoesWindowNameExist(bar) then return end
+
+	local shouldShow = false
+	if ObjectHandleWindow.QuickBarMode == "always" then
+		shouldShow = true
+	elseif ObjectHandleWindow.QuickBarMode == "auto" then
+		shouldShow = (ObjectHandleWindow.Active == true) or (ObjectHandleWindow.Pinned == true)
+	end
+
+	if WindowGetShowing(bar) ~= shouldShow then
+		WindowSetShowing(bar, shouldShow)
+	end
+	if shouldShow then
+		ObjectHandleWindow.RefreshQuickBar()
+	end
+end
+
+function ObjectHandleWindow.RefreshQuickBar()
+	local bar = ObjectHandleWindow.QuickBarName
+	if not DoesWindowNameExist(bar) then return end
+
+	local UI = Artemis and Artemis.UI
+	if UI then
+		UI.ApplyStyle(bar .. "BG", BAR_BG_COLOR)
+		UI.ApplyStyle(bar .. "Border", BAR_BORDER_COLOR)
+		if DoesWindowNameExist(bar .. "BGStripe") then
+			WindowSetShowing(bar .. "BGStripe", false)
+		end
+		if DoesWindowNameExist(bar .. "Accent") then
+			WindowSetShowing(bar .. "Accent", false)
+		end
+		if UI.Windows and UI.Windows[bar] then
+			UI.Windows[bar].movable = (not ObjectHandleWindow.QuickBarLocked)
+		end
+		WindowSetMovable(bar, not ObjectHandleWindow.QuickBarLocked)
+	end
+
+	local flt = (SystemData and SystemData.Settings and SystemData.Settings.ObjectHandleFilter) or {}
+	local cur = (SystemData and SystemData.Settings and SystemData.Settings.GameOptions and tonumber(SystemData.Settings.GameOptions.objectHandleFilter)) or 0
+	if ObjectHandleWindow.ItemsOnly then
+		cur = (flt.eItemsOnlyFilter ~= nil) and flt.eItemsOnlyFilter or 5
+	end
+
+	local fDynamic = (flt.eDynamicFilter ~= nil)   and flt.eDynamicFilter   or 0
+	local fCorpse  = (flt.eCorpseFilter ~= nil)    and flt.eCorpseFilter    or 1
+	local fNPC     = (flt.eNPCFilter ~= nil)       and flt.eNPCFilter       or 2
+	local fMobile  = (flt.eMobileFilter ~= nil)    and flt.eMobileFilter    or 4
+	local fItems   = (flt.eItemsOnlyFilter ~= nil) and flt.eItemsOnlyFilter or 5
+	local isContOnly = (ObjectHandleWindow.ContainersOnly == true)
+
+	StyleBarButtonFixed(bar .. "BtnPin",     ObjectHandleWindow.Pinned and "pin" or "normal", ObjectHandleWindow.Pinned and "📌固定" or "固定")
+	StyleBarButtonFixed(bar .. "BtnAll",     (not isContOnly and cur == fDynamic) and "active" or "normal", "全")
+	StyleBarButtonFixed(bar .. "BtnCorpse",  (not isContOnly and cur == fCorpse)  and "active" or "normal", "死体")
+	StyleBarButtonFixed(bar .. "BtnBox",     isContOnly and "active" or "normal", "箱")
+	StyleBarButtonFixed(bar .. "BtnMobile",  (not isContOnly and cur == fMobile)  and "active" or "normal", "モバ")
+	StyleBarButtonFixed(bar .. "BtnItems",   (not isContOnly and cur == fItems)   and "active" or "normal", "物")
+	StyleBarButtonFixed(bar .. "BtnNPC",     (not isContOnly and cur == fNPC)     and "active" or "normal", "NPC")
+	StyleBarButtonFixed(bar .. "BtnCascade", ObjectHandleWindow.CascadeEnabled and "active" or "normal", "整列")
+
+	local ignCnt = ObjectHandleWindow.GetIgnoredCount()
+	local ignTxt = (ignCnt > 0) and string.format("除%d", math.min(99, ignCnt)) or "除0"
+	StyleBarButtonFixed(bar .. "BtnIgnore",  (ignCnt > 0) and "warn" or "normal", ignTxt)
+	StyleBarButtonFixed(bar .. "BtnMenu",    "normal", "≡")
+end
+
+function ObjectHandleWindow.EnsureQuickBarCreated()
+	local UI = Artemis and Artemis.UI
+	if not UI then return end
+	local bar = ObjectHandleWindow.QuickBarName
+	if DoesWindowNameExist(bar) then return end
+
+	local barW = 360
+	local barH = 26
+
+	UI.CreateWindow({
+		name       = bar,
+		width      = barW,
+		height     = barH,
+		point      = "top",
+		relativeTo = "Root",
+		x          = 0,
+		y          = 56,
+		visible    = false,
+		movable    = not ObjectHandleWindow.QuickBarLocked,
+		ignoreLock = true,
+		savePos    = true,
+		showAccent = false,
+		bg         = BAR_BG_COLOR,
+		border     = BAR_BORDER_COLOR,
+		onRClick   = function()
+			ObjectHandleWindow.OpenQuickContextMenu()
+		end,
+	})
+
+	local x = 4
+	local function AddBarBtn(suffix, w, text, tip, onClickFn)
+		local bName = bar .. suffix
+		UI.CreateButton(bar, bName, {
+			text       = text,
+			x          = x,
+			y          = 3,
+			width      = w,
+			height     = 20,
+			fontScale  = 0.72,
+			bg         = BAR_BTN_NORMAL_BG,
+			border     = BAR_BTN_NORMAL_BD,
+			hoverBg    = { r = 46, g = 58, b = 78, a = 0.96 },
+			hoverBorder = { r = 112, g = 188, b = 248, a = 1.0 },
+			textColor  = { r = 226, g = 234, b = 246 },
+			tooltip    = tip,
+			onClick    = onClickFn,
+			onRClick   = function()
+				ObjectHandleWindow.OpenQuickContextMenu()
+			end,
+		})
+		x = x + w + 2
+	end
+
+	AddBarBtn("BtnPin", 46, "固定", "【ピン留め固定表示】\nONにすると Ctrl+Shift を離しても現在のオブジェクトハンドルを画面上に維持します。", function()
+		ObjectHandleWindow.TogglePin()
+	end)
+	AddBarBtn("BtnAll", 28, "全", "対象フィルタ: すべて表示 (空箱0 Itemsは設定に応じて除外)", function()
+		ObjectHandleWindow.SetFilterPreset("all")
+	end)
+	AddBarBtn("BtnCorpse", 38, "死体", "対象フィルタ: 死体のみ表示", function()
+		ObjectHandleWindow.SetFilterPreset("corpse")
+	end)
+	AddBarBtn("BtnBox", 28, "箱", "対象フィルタ: コンテナのみ表示\n(トレハン箱・DH隠し箱・竜の巣・中身入り/鍵付き設置箱のみ抽出。空箱0 Itemsは自動除外)", function()
+		ObjectHandleWindow.SetFilterPreset("containers")
+	end)
+	AddBarBtn("BtnMobile", 38, "モバ", "対象フィルタ: モバイルのみ表示", function()
+		ObjectHandleWindow.SetFilterPreset("mobile")
+	end)
+	AddBarBtn("BtnItems", 28, "物", "対象フィルタ: 地面アイテムのみ表示", function()
+		ObjectHandleWindow.SetFilterPreset("items")
+	end)
+	AddBarBtn("BtnNPC", 36, "NPC", "対象フィルタ: NPCのみ表示", function()
+		ObjectHandleWindow.SetFilterPreset("npc")
+	end)
+	AddBarBtn("BtnCascade", 38, "整列", "【重なり自動縦ずらし】\n同じマスや横並びで重なるハンドルを自動で段違いに展開します。", function()
+		ObjectHandleWindow.SetCascadeEnabled(not ObjectHandleWindow.CascadeEnabled)
+	end)
+	AddBarBtn("BtnIgnore", 38, "除0", "【一時除外リスト解除】\n右クリックで除外したオブジェクト記憶をすべて解除して再表示します。", function()
+		ObjectHandleWindow.ClearIgnoredObjects(true)
+	end)
+	AddBarBtn("BtnMenu", 22, "≡", "オブジェクトハンドル詳細メニューを開く（右クリックでも開閉）", function()
+		ObjectHandleWindow.OpenQuickContextMenu()
+	end)
+
+	ObjectHandleWindow.RefreshQuickBar()
+end
+
+----------------------------------------------------------------
+-- 6. Settings, Quick Actions & Context Menu API
+----------------------------------------------------------------
+function ObjectHandleWindow.LoadSavedPreferences()
+	if not Interface then return end
+	if Interface.LoadNumber then
+		local sc = tonumber(Interface.LoadNumber("Artemis_ObjectHandleScalePct", 85)) or 85
+		if sc < 65 or sc > 125 then sc = 85 end
+		ObjectHandleWindow.ObjectHandleScale = sc / 100.0
+
+		local bgA = tonumber(Interface.LoadNumber("Artemis_ObjectHandleBgAlphaV2", 30)) or 30
+		if bgA < 8 or bgA > 90 then bgA = 30 end
+		ObjectHandleWindow.BgAlphaPct = bgA
+
+		local maxH = tonumber(Interface.LoadNumber("Artemis_ObjectHandleMaxCount", 64)) or 64
+		if maxH < 16 or maxH > 150 then maxH = 64 end
+		ObjectHandleWindow.MaxHandles = maxH
+	end
+	if Interface.LoadBoolean then
+		ObjectHandleWindow.CascadeEnabled   = (Interface.LoadBoolean("Artemis_ObjectHandleCascade", true) ~= false)
+		ObjectHandleWindow.RightClickIgnore = (Interface.LoadBoolean("Artemis_ObjectHandleRClickIgnore", true) ~= false)
+		ObjectHandleWindow.QuickBarLocked   = (Interface.LoadBoolean("Artemis_ObjectHandleQuickBarLock", false) == true)
+		ObjectHandleWindow.ContainersOnly   = (Interface.LoadBoolean("Artemis_ObjectHandleContOnly", false) == true)
+	end
+	if Interface.LoadString then
+		local cMode = Interface.LoadString("Artemis_ObjectHandleCorpseMode", "check")
+		if cMode == "check" or cMode == "hide" or cMode == "normal" then
+			ObjectHandleWindow.CorpseOpenedMode = cMode
+		else
+			ObjectHandleWindow.CorpseOpenedMode = "check"
+		end
+		local eMode = Interface.LoadString("Artemis_ObjectHandleEmptyBoxMode", "hide")
+		if eMode == "hide" or eMode == "dim" or eMode == "normal" then
+			ObjectHandleWindow.EmptyContainerMode = eMode
+		else
+			ObjectHandleWindow.EmptyContainerMode = "hide"
+		end
+		local bMode = Interface.LoadString("Artemis_ObjectHandleQuickBarMode", "auto")
+		if bMode == "auto" or bMode == "always" or bMode == "off" then
+			ObjectHandleWindow.QuickBarMode = bMode
+		else
+			ObjectHandleWindow.QuickBarMode = "auto"
+		end
+	end
+end
+
+function ObjectHandleWindow.SetScalePct(pct)
+	local cleanPct = math.max(65, math.min(125, math.floor((tonumber(pct) or 85) + 0.5)))
+	ObjectHandleWindow.ObjectHandleScale = cleanPct / 100.0
+	if Interface and Interface.SaveNumber then
+		Interface.SaveNumber("Artemis_ObjectHandleScalePct", cleanPct)
+	end
+	for i = 1, ObjectHandleWindow.ActiveCount do
+		local slot = ObjectHandleWindow.ActiveSlots[i]
+		if slot and DoesWindowNameExist(slot.winName) then
+			slot.lastScale = -1
+			UpdateSlotTextAndWidth(slot)
+		end
+	end
+	ObjectHandleWindow.ResolveCascadeOffsets(true)
+end
+
+function ObjectHandleWindow.GetScalePct()
+	return math.floor((tonumber(ObjectHandleWindow.ObjectHandleScale) or 0.85) * 100 + 0.5)
+end
+
+function ObjectHandleWindow.SetBgAlphaPct(pct)
+	local clean = math.max(8, math.min(90, math.floor((tonumber(pct) or 30) + 0.5)))
+	ObjectHandleWindow.BgAlphaPct = clean
+	if Interface and Interface.SaveNumber then
+		Interface.SaveNumber("Artemis_ObjectHandleBgAlphaV2", clean)
+	end
+	for i = 1, ObjectHandleWindow.ActiveCount do
+		local slot = ObjectHandleWindow.ActiveSlots[i]
+		if slot then
+			ApplyHandleStyle(slot, ObjectHandleWindow.mouseOverId == slot.objectId, true)
+		end
+	end
+end
+
+function ObjectHandleWindow.GetBgAlphaPct()
+	return tonumber(ObjectHandleWindow.BgAlphaPct) or 30
+end
+
+function ObjectHandleWindow.SetMaxHandles(cnt)
+	local clean = math.max(16, math.min(150, math.floor((tonumber(cnt) or 64) + 0.5)))
+	ObjectHandleWindow.MaxHandles = clean
+	if Interface and Interface.SaveNumber then
+		Interface.SaveNumber("Artemis_ObjectHandleMaxCount", clean)
+	end
+	if ObjectHandleWindow.Active and ObjectHandleWindow.LastSnapshot then
+		ObjectHandleWindow.RebuildFromLastSnapshot()
+	end
+end
+
+function ObjectHandleWindow.GetMaxHandles()
+	return tonumber(ObjectHandleWindow.MaxHandles) or 64
+end
+
+function ObjectHandleWindow.SetCascadeEnabled(flag)
+	ObjectHandleWindow.CascadeEnabled = (flag == true)
+	if Interface and Interface.SaveBoolean then
+		Interface.SaveBoolean("Artemis_ObjectHandleCascade", ObjectHandleWindow.CascadeEnabled)
+	end
+	ObjectHandleWindow.ResolveCascadeOffsets(true)
+	ObjectHandleWindow.RefreshQuickBar()
+end
+
+function ObjectHandleWindow.GetCascadeEnabled()
+	return ObjectHandleWindow.CascadeEnabled == true
+end
+
+function ObjectHandleWindow.SetCorpseOpenedMode(mode)
+	if mode ~= "check" and mode ~= "hide" and mode ~= "normal" then
+		mode = "check"
+	end
+	ObjectHandleWindow.CorpseOpenedMode = mode
+	if Interface and Interface.SaveString then
+		Interface.SaveString("Artemis_ObjectHandleCorpseMode", mode)
+	end
+	if ObjectHandleWindow.Active then
+		if ObjectHandleWindow.LastSnapshot then
+			ObjectHandleWindow.RebuildFromLastSnapshot()
+		else
+			for i = ObjectHandleWindow.ActiveCount, 1, -1 do
+				local slot = ObjectHandleWindow.ActiveSlots[i]
+				if slot and slot.isCorpse then
+					slot.isOpenedCorpse = IsCorpseAlreadyOpened(slot.objectId)
+					if slot.isOpenedCorpse and mode == "hide" then
+						ObjectHandle.DestroyObjectWindow(slot.objectId)
+					else
+						UpdateSlotTextAndWidth(slot)
+						ApplyHandleStyle(slot, ObjectHandleWindow.mouseOverId == slot.objectId, true)
+					end
+				end
+			end
+			ObjectHandleWindow.ResolveCascadeOffsets(true)
+		end
+	end
+end
+
+function ObjectHandleWindow.GetCorpseOpenedMode()
+	return ObjectHandleWindow.CorpseOpenedMode or "check"
+end
+
+function ObjectHandleWindow.SetEmptyContainerMode(mode)
+	if mode ~= "hide" and mode ~= "dim" and mode ~= "normal" then
+		mode = "hide"
+	end
+	ObjectHandleWindow.EmptyContainerMode = mode
+	if Interface and Interface.SaveString then
+		Interface.SaveString("Artemis_ObjectHandleEmptyBoxMode", mode)
+	end
+	if (ObjectHandleWindow.Active or ObjectHandleWindow.Pinned) and ObjectHandleWindow.LastSnapshot then
+		ObjectHandleWindow.RebuildFromLastSnapshot()
+	end
+	ObjectHandleWindow.RefreshQuickBar()
+	if Artemis and Artemis.ContainerFilter and Artemis.ContainerFilter.RefreshWindowIfOpen then
+		pcall(Artemis.ContainerFilter.RefreshWindowIfOpen)
+	end
+end
+
+function ObjectHandleWindow.GetEmptyContainerMode()
+	return ObjectHandleWindow.EmptyContainerMode or "hide"
+end
+
+function ObjectHandleWindow.NotifyContainerState(containerId, numItems, isCorpse)
+	containerId = tonumber(containerId) or 0
+	if containerId <= 0 then return end
+	local now = NowSec()
+	ObjectHandleWindow.OpenedContainers[containerId] = now + 2700
+	if isCorpse then
+		ObjectHandleWindow.MarkCorpseOpened(containerId)
+		return
+	end
+	if numItems ~= nil then
+		local cnt = tonumber(numItems) or 0
+		ObjectHandleWindow.ContainerOplCache[containerId] = {
+			count  = cnt,
+			locked = false,
+			opened = true,
+			exp    = now + 180.0,
+		}
+		local slot = ObjectHandleWindow.HandleMeta[containerId]
+		if slot and slot.contKind then
+			slot.contItemCount = cnt
+			slot.contLocked    = false
+			if cnt == 0 and ObjectHandleWindow.EmptyContainerMode == "hide" then
+				ObjectHandle.DestroyObjectWindow(containerId)
+				if ObjectHandleWindow.ActiveCount > 1 and ObjectHandleWindow.CascadeEnabled then
+					ObjectHandleWindow.ResolveCascadeOffsets(true)
+				end
+			else
+				UpdateSlotTextAndWidth(slot)
+				ApplyHandleStyle(slot, ObjectHandleWindow.mouseOverId == containerId, true)
+				if ObjectHandleWindow.ActiveCount > 1 and ObjectHandleWindow.CascadeEnabled then
+					ObjectHandleWindow.ResolveCascadeOffsets(true)
+				end
+			end
+		end
+	end
+end
+
+function ObjectHandleWindow.SetRightClickIgnore(flag)
+	ObjectHandleWindow.RightClickIgnore = (flag == true)
+	if Interface and Interface.SaveBoolean then
+		Interface.SaveBoolean("Artemis_ObjectHandleRClickIgnore", ObjectHandleWindow.RightClickIgnore)
+	end
+	ObjectHandleWindow.RefreshQuickBar()
+end
+
+function ObjectHandleWindow.GetRightClickIgnore()
+	return ObjectHandleWindow.RightClickIgnore == true
+end
+
+function ObjectHandleWindow.SetQuickBarMode(mode)
+	if mode ~= "auto" and mode ~= "always" and mode ~= "off" then
+		mode = "auto"
+	end
+	ObjectHandleWindow.QuickBarMode = mode
+	if Interface and Interface.SaveString then
+		Interface.SaveString("Artemis_ObjectHandleQuickBarMode", mode)
+	end
+	ObjectHandleWindow.UpdateQuickBarVisibility()
+end
+
+function ObjectHandleWindow.GetQuickBarMode()
+	return ObjectHandleWindow.QuickBarMode or "auto"
+end
+
+function ObjectHandleWindow.SetQuickBarLocked(flag)
+	ObjectHandleWindow.QuickBarLocked = (flag == true)
+	if Interface and Interface.SaveBoolean then
+		Interface.SaveBoolean("Artemis_ObjectHandleQuickBarLock", ObjectHandleWindow.QuickBarLocked)
+	end
+	ObjectHandleWindow.RefreshQuickBar()
+end
+
+function ObjectHandleWindow.MarkCorpseOpened(corpseId)
+	corpseId = tonumber(corpseId) or 0
+	if corpseId <= 0 then return end
+
+	if not ObjectHandleWindow.OpenedCorpses[corpseId] then
+		ObjectHandleWindow.OpenedCorpseCount = ObjectHandleWindow.OpenedCorpseCount + 1
+		if ObjectHandleWindow.OpenedCorpseCount > 220 then
+			ObjectHandleWindow.OpenedCorpseCount = PruneExpiredMap(ObjectHandleWindow.OpenedCorpses)
+		end
+	end
+	ObjectHandleWindow.OpenedCorpses[corpseId] = NowSec() + 2700
+
+	local slot = ObjectHandleWindow.HandleMeta[corpseId]
+	if slot then
+		slot.isCorpse       = true
+		slot.isOpenedCorpse = true
+		if ObjectHandleWindow.CorpseOpenedMode == "hide" then
+			ObjectHandle.DestroyObjectWindow(corpseId)
+		else
+			UpdateSlotTextAndWidth(slot)
+			ApplyHandleStyle(slot, ObjectHandleWindow.mouseOverId == corpseId, true)
+			ObjectHandleWindow.ResolveCascadeOffsets(true)
+		end
+	end
+end
+
+function ObjectHandleWindow.AddIgnoredObject(objectId)
+	objectId = tonumber(objectId) or 0
+	if objectId <= 0 then return end
+	if not ObjectHandleWindow.IgnoredIds[objectId] then
+		ObjectHandleWindow.IgnoredCount = ObjectHandleWindow.IgnoredCount + 1
+		if ObjectHandleWindow.IgnoredCount > 240 then
+			ObjectHandleWindow.IgnoredCount = PruneExpiredMap(ObjectHandleWindow.IgnoredIds)
+		end
+	end
+	ObjectHandleWindow.IgnoredIds[objectId] = NowSec() + 1800
+	ObjectHandleWindow.RefreshQuickBar()
+end
+
+function ObjectHandleWindow.GetIgnoredCount()
+	local n = PruneExpiredMap(ObjectHandleWindow.IgnoredIds)
+	ObjectHandleWindow.IgnoredCount = n
+	local cList = ContainerWindow and ContainerWindow.IgnoreItems
+	if type(cList) == "table" then
+		for i = 1, #cList do
+			local cid = cList[i] and cList[i].id
+			if cid and not ObjectHandleWindow.IgnoredIds[cid] then
+				n = n + 1
+			end
+		end
+	end
+	return n
+end
+
+function ObjectHandleWindow.ClearIgnoredObjects(rebuildNow)
+	ObjectHandleWindow.IgnoredIds   = {}
+	ObjectHandleWindow.IgnoredCount = 0
+	if ContainerWindow then
+		ContainerWindow.IgnoreItems = {}
+	end
+	ObjectHandleWindow.RefreshQuickBar()
+	if rebuildNow and (ObjectHandleWindow.Active or ObjectHandleWindow.Pinned) and ObjectHandleWindow.LastSnapshot then
+		ObjectHandleWindow.RebuildFromLastSnapshot()
+	end
+end
+
+function ObjectHandleWindow.ClearOpenedCorpses()
+	ObjectHandleWindow.OpenedCorpses     = {}
+	ObjectHandleWindow.OpenedCorpseCount = 0
+	for i = 1, ObjectHandleWindow.ActiveCount do
+		local slot = ObjectHandleWindow.ActiveSlots[i]
+		if slot and slot.isCorpse and slot.isOpenedCorpse then
+			slot.isOpenedCorpse = false
+			UpdateSlotTextAndWidth(slot)
+			ApplyHandleStyle(slot, ObjectHandleWindow.mouseOverId == slot.objectId, true)
+		end
+	end
+end
+
+function ObjectHandleWindow.TogglePin()
+	ObjectHandleWindow.Pinned = not ObjectHandleWindow.Pinned
+	if ObjectHandleWindow.Pinned then
+		if not ObjectHandleWindow.Active and ObjectHandleWindow.LastSnapshot then
+			ObjectHandleWindow.RebuildFromLastSnapshot()
+		end
+	else
+		if not ObjectHandleWindow.EngineHeld then
+			ObjectHandleWindow.ForceCloseAllHandles()
+		end
+	end
+	ObjectHandleWindow.UpdateQuickBarVisibility()
+end
+
+function ObjectHandleWindow.SetFilterPreset(presetKey)
+	local flt = (SystemData and SystemData.Settings and SystemData.Settings.ObjectHandleFilter) or {}
+	local fDynamic = (flt.eDynamicFilter ~= nil)   and flt.eDynamicFilter   or 0
+	local fCorpse  = (flt.eCorpseFilter ~= nil)    and flt.eCorpseFilter    or 1
+	local fNPC     = (flt.eNPCFilter ~= nil)       and flt.eNPCFilter       or 2
+	local fVendor  = (flt.eNPCVendorFilter ~= nil) and flt.eNPCVendorFilter or 3
+	local fMobile  = (flt.eMobileFilter ~= nil)    and flt.eMobileFilter    or 4
+	local fItems   = (flt.eItemsOnlyFilter ~= nil) and flt.eItemsOnlyFilter or 5
+	local fLost    = (flt.eLostItemsOnlyFilter ~= nil) and flt.eLostItemsOnlyFilter or 6
+
+	local targetVal  = fDynamic
+	local isContOnly = false
+	if presetKey == "containers" then
+		targetVal  = fDynamic
+		isContOnly = true
+	elseif presetKey == "corpse" then
+		targetVal = fCorpse
+	elseif presetKey == "mobile" then
+		targetVal = fMobile
+	elseif presetKey == "items" then
+		targetVal = fItems
+	elseif presetKey == "npc" then
+		targetVal = fNPC
+	elseif presetKey == "vendor" then
+		targetVal = fVendor
+	elseif presetKey == "lost" then
+		targetVal = fLost
+	elseif type(presetKey) == "number" then
+		targetVal = presetKey
+	end
+
+	ObjectHandleWindow.ContainersOnly = isContOnly
+	ObjectHandleWindow.ItemsOnly      = false
+	ObjectHandleWindow.LostItemsOnly  = false
+	if Interface and Interface.SaveBoolean then
+		Interface.SaveBoolean("Artemis_ObjectHandleContOnly", isContOnly)
+	end
+
+	if SystemData and SystemData.Settings and SystemData.Settings.GameOptions then
+		SystemData.Settings.GameOptions.objectHandleFilter = targetVal
+		if UserSettingsChanged then
+			pcall(UserSettingsChanged)
+		end
+	end
+
+	if (ObjectHandleWindow.Active or ObjectHandleWindow.Pinned) and ObjectHandleWindow.LastSnapshot then
+		ObjectHandleWindow.RebuildFromLastSnapshot()
+	end
+	ObjectHandleWindow.RefreshQuickBar()
+	if Artemis and Artemis.SettingsMenu and Artemis.SettingsMenu.RefreshUI
+		and DoesWindowNameExist("ArtemisSettingsWindow") and WindowGetShowing("ArtemisSettingsWindow") then
+		pcall(Artemis.SettingsMenu.RefreshUI)
+	end
+end
+
+function ObjectHandleWindow.CycleFilterPreset()
+	local flt = (SystemData and SystemData.Settings and SystemData.Settings.ObjectHandleFilter) or {}
+	local cur = (SystemData and SystemData.Settings and SystemData.Settings.GameOptions and tonumber(SystemData.Settings.GameOptions.objectHandleFilter)) or 0
+	local fDynamic = (flt.eDynamicFilter ~= nil)   and flt.eDynamicFilter   or 0
+	local fCorpse  = (flt.eCorpseFilter ~= nil)    and flt.eCorpseFilter    or 1
+	local fMobile  = (flt.eMobileFilter ~= nil)    and flt.eMobileFilter    or 4
+	local fItems   = (flt.eItemsOnlyFilter ~= nil) and flt.eItemsOnlyFilter or 5
+
+	local nextPreset, label = "corpse", "死体のみ"
+	if ObjectHandleWindow.ContainersOnly then
+		nextPreset, label = fItems, "アイテムのみ"
+	elseif cur == fDynamic then
+		nextPreset, label = "corpse", "死体のみ"
+	elseif cur == fCorpse then
+		nextPreset, label = "containers", "コンテナのみ (空箱除外)"
+	elseif cur == fItems then
+		nextPreset, label = fMobile, "モバイルのみ"
+	else
+		nextPreset, label = fDynamic, "すべて"
+	end
+
+	ObjectHandleWindow.SetFilterPreset(nextPreset)
+	if WindowUtils and WindowUtils.SendOverheadText then
+		pcall(WindowUtils.SendOverheadText, W("ハンドル対象: " .. label), 1152, true)
+	end
+end
+
+function ObjectHandleWindow.OpenQuickContextMenu()
+	if not ContextMenu or not ContextMenu.CreateLuaContextMenuItemWithString then
+		return
+	end
+	ContextMenu.CleanUp()
+
+	local flt = (SystemData and SystemData.Settings and SystemData.Settings.ObjectHandleFilter) or {}
+	local curFlt = (SystemData and SystemData.Settings and SystemData.Settings.GameOptions and tonumber(SystemData.Settings.GameOptions.objectHandleFilter)) or 0
+	local fDynamic = (flt.eDynamicFilter ~= nil)   and flt.eDynamicFilter   or 0
+	local fCorpse  = (flt.eCorpseFilter ~= nil)    and flt.eCorpseFilter    or 1
+	local fMobile  = (flt.eMobileFilter ~= nil)    and flt.eMobileFilter    or 4
+	local fItems   = (flt.eItemsOnlyFilter ~= nil) and flt.eItemsOnlyFilter or 5
+	local fNPC     = (flt.eNPCFilter ~= nil)       and flt.eNPCFilter       or 2
+	local isContOnly = (ObjectHandleWindow.ContainersOnly == true)
+
+	ContextMenu.CreateLuaContextMenuItemWithString(W("★ コンテナ・戦利品フィルター設定を開く..."), 0, "open_cont_flt", nil, false)
+	ContextMenu.CreateLuaContextMenuItemWithString(L"", 0, "sep0", nil, false)
+
+	ContextMenu.CreateLuaContextMenuItemWithString(W("ピン留め固定表示 (Ctrl+Shift離しても維持)"), 0, "toggle_pin", nil, ObjectHandleWindow.Pinned == true)
+	ContextMenu.CreateLuaContextMenuItemWithString(W("重なり自動縦ずらし展開 (カスケード)"), 0, "toggle_cascade", nil, ObjectHandleWindow.CascadeEnabled == true)
+	ContextMenu.CreateLuaContextMenuItemWithString(W("右クリックした対象を一時除外記憶"), 0, "toggle_rclick_ignore", nil, ObjectHandleWindow.RightClickIgnore == true)
+
+	ContextMenu.CreateLuaContextMenuItemWithString(L"", 0, "sep1", nil, false)
+
+	local filterSub = {
+		{ str = W("すべて表示"),                     flags = 0, returnCode = "flt_all",    pressed = (not isContOnly and curFlt == fDynamic) },
+		{ str = W("死体のみ"),                       flags = 0, returnCode = "flt_corpse", pressed = (not isContOnly and curFlt == fCorpse)  },
+		{ str = W("箱・コンテナのみ (宝箱/竜の巣/設置箱)"), flags = 0, returnCode = "flt_cont",   pressed = isContOnly },
+		{ str = W("モバイルのみ"),                   flags = 0, returnCode = "flt_mobile", pressed = (not isContOnly and curFlt == fMobile)  },
+		{ str = W("アイテムのみ"),                   flags = 0, returnCode = "flt_items",  pressed = (not isContOnly and curFlt == fItems)   },
+		{ str = W("NPCのみ"),                        flags = 0, returnCode = "flt_npc",    pressed = (not isContOnly and curFlt == fNPC)     },
+	}
+	ContextMenu.CreateLuaContextMenuItemWithString(W("表示対象フィルタ"), 0, "sub_flt", nil, false, filterSub)
+
+	local eMode = ObjectHandleWindow.EmptyContainerMode or "hide"
+	local emptySub = {
+		{ str = W("0 Items確定の空箱を自動非表示 (標準)"), flags = 0, returnCode = "empty_hide",   pressed = (eMode == "hide")   },
+		{ str = W("空箱を暗く減光して表示 ([空])"),        flags = 0, returnCode = "empty_dim",    pressed = (eMode == "dim")    },
+		{ str = W("通常表示 (空箱も区別しない)"),          flags = 0, returnCode = "empty_normal", pressed = (eMode == "normal") },
+	}
+	ContextMenu.CreateLuaContextMenuItemWithString(W("空箱 (0 Items) の表示"), 0, "sub_empty", nil, false, emptySub)
+
+	local cMode = ObjectHandleWindow.CorpseOpenedMode or "check"
+	local corpseSub = {
+		{ str = W("✓ チェックマークを付ける (標準)"), flags = 0, returnCode = "corpse_check",  pressed = (cMode == "check")  },
+		{ str = W("開封済みの死体を自動非表示"),      flags = 0, returnCode = "corpse_hide",   pressed = (cMode == "hide")   },
+		{ str = W("通常表示 (区別しない)"),           flags = 0, returnCode = "corpse_normal", pressed = (cMode == "normal") },
+	}
+	ContextMenu.CreateLuaContextMenuItemWithString(W("開封済み死体の表示"), 0, "sub_corpse", nil, false, corpseSub)
+
+	local curA = ObjectHandleWindow.GetBgAlphaPct()
+	local alphaSub = {
+		{ str = W("15% (極薄・文字主体)"),     flags = 0, returnCode = "alpha_15", pressed = (math.abs(curA - 15) <= 5) },
+		{ str = W("30% (標準・クリア半透明)"), flags = 0, returnCode = "alpha_30", pressed = (math.abs(curA - 30) <= 5) },
+		{ str = W("45% (半透明)"),             flags = 0, returnCode = "alpha_45", pressed = (math.abs(curA - 45) <= 5) },
+		{ str = W("65% (やや濃め)"),           flags = 0, returnCode = "alpha_65", pressed = (math.abs(curA - 65) <= 5) },
+		{ str = W("85% (濃色)"),               flags = 0, returnCode = "alpha_85", pressed = (math.abs(curA - 85) <= 5) },
+	}
+	ContextMenu.CreateLuaContextMenuItemWithString(W("ハンドル背景の不透明度"), 0, "sub_alpha", nil, false, alphaSub)
+
+	local bMode = ObjectHandleWindow.GetQuickBarMode()
+	local barSub = {
+		{ str = W("ハンドル表示に連動 (標準)"), flags = 0, returnCode = "bar_auto",   pressed = (bMode == "auto")   },
+		{ str = W("常時画面に表示"),            flags = 0, returnCode = "bar_always", pressed = (bMode == "always") },
+		{ str = W("ミニバーを非表示"),          flags = 0, returnCode = "bar_off",    pressed = (bMode == "off")    },
+	}
+	ContextMenu.CreateLuaContextMenuItemWithString(W("クイックバーの表示モード"), 0, "sub_bar", nil, false, barSub)
+
+	ContextMenu.CreateLuaContextMenuItemWithString(W("クイックバーの位置をロック"), 0, "toggle_bar_lock", nil, ObjectHandleWindow.QuickBarLocked == true)
+
+	ContextMenu.CreateLuaContextMenuItemWithString(L"", 0, "sep2", nil, false)
+	local ignCnt = ObjectHandleWindow.GetIgnoredCount()
+	ContextMenu.CreateLuaContextMenuItemWithString(W(string.format("一時除外リストを全解除 (%d件)", ignCnt)), 0, "clear_ignore", nil, false)
+	ContextMenu.CreateLuaContextMenuItemWithString(W("開封済み死体のチェック記録をリセット"), 0, "clear_corpses", nil, false)
+	ContextMenu.CreateLuaContextMenuItemWithString(W("表示中の全ハンドルを閉じる"), 0, "close_all", nil, false)
+
+	ContextMenu.ActivateLuaContextMenu(function(code)
+		if code == "open_cont_flt" then
+			if Artemis and Artemis.ContainerFilter and Artemis.ContainerFilter.ToggleWindow then
+				Artemis.ContainerFilter.ToggleWindow()
+			end
+		elseif code == "toggle_pin" then
+			ObjectHandleWindow.TogglePin()
+		elseif code == "toggle_cascade" then
+			ObjectHandleWindow.SetCascadeEnabled(not ObjectHandleWindow.CascadeEnabled)
+		elseif code == "toggle_rclick_ignore" then
+			ObjectHandleWindow.SetRightClickIgnore(not ObjectHandleWindow.RightClickIgnore)
+		elseif code == "flt_all" then
+			ObjectHandleWindow.SetFilterPreset("all")
+		elseif code == "flt_corpse" then
+			ObjectHandleWindow.SetFilterPreset("corpse")
+		elseif code == "flt_cont" then
+			ObjectHandleWindow.SetFilterPreset("containers")
+		elseif code == "flt_mobile" then
+			ObjectHandleWindow.SetFilterPreset("mobile")
+		elseif code == "flt_items" then
+			ObjectHandleWindow.SetFilterPreset("items")
+		elseif code == "flt_npc" then
+			ObjectHandleWindow.SetFilterPreset("npc")
+		elseif code == "empty_hide" then
+			ObjectHandleWindow.SetEmptyContainerMode("hide")
+		elseif code == "empty_dim" then
+			ObjectHandleWindow.SetEmptyContainerMode("dim")
+		elseif code == "empty_normal" then
+			ObjectHandleWindow.SetEmptyContainerMode("normal")
+		elseif code == "corpse_check" then
+			ObjectHandleWindow.SetCorpseOpenedMode("check")
+		elseif code == "corpse_hide" then
+			ObjectHandleWindow.SetCorpseOpenedMode("hide")
+		elseif code == "corpse_normal" then
+			ObjectHandleWindow.SetCorpseOpenedMode("normal")
+		elseif code == "alpha_15" then
+			ObjectHandleWindow.SetBgAlphaPct(15)
+		elseif code == "alpha_30" then
+			ObjectHandleWindow.SetBgAlphaPct(30)
+		elseif code == "alpha_45" then
+			ObjectHandleWindow.SetBgAlphaPct(45)
+		elseif code == "alpha_65" then
+			ObjectHandleWindow.SetBgAlphaPct(65)
+		elseif code == "alpha_85" then
+			ObjectHandleWindow.SetBgAlphaPct(85)
+		elseif code == "bar_auto" then
+			ObjectHandleWindow.SetQuickBarMode("auto")
+		elseif code == "bar_always" then
+			ObjectHandleWindow.SetQuickBarMode("always")
+		elseif code == "bar_off" then
+			ObjectHandleWindow.SetQuickBarMode("off")
+		elseif code == "toggle_bar_lock" then
+			ObjectHandleWindow.SetQuickBarLocked(not ObjectHandleWindow.QuickBarLocked)
+		elseif code == "clear_ignore" then
+			ObjectHandleWindow.ClearIgnoredObjects(true)
+		elseif code == "clear_corpses" then
+			ObjectHandleWindow.ClearOpenedCorpses()
+		elseif code == "close_all" then
+			ObjectHandleWindow.Pinned = false
+			ObjectHandleWindow.ForceCloseAllHandles()
+		end
+	end)
+end
+
+-- Intentionally theme-immune: UI Gump Themes never alter ObjectHandle colors!
+function ObjectHandleWindow.ApplyTheme()
+	if DoesWindowNameExist(ObjectHandleWindow.QuickBarName) then
+		ObjectHandleWindow.RefreshQuickBar()
+	end
+end
+
+----------------------------------------------------------------
+-- 7. Initialization & Handle Lifecycle
+----------------------------------------------------------------
+function ObjectHandleWindow.Initialize()
+	ObjectHandleWindow.LoadSavedPreferences()
+	EnsureStaticWStrings()
+	EnsurePoolWarm()
+
+	if not ObjectHandleWindow.EventsRegistered then
+		WindowRegisterEventHandler("Root", SystemData.Events.CREATE_OBJECT_HANDLES, "ObjectHandleWindow.CreateObjectHandles")
+		WindowRegisterEventHandler("Root", SystemData.Events.DESTROY_OBJECT_HANDLES, "ObjectHandleWindow.DestroyObjectHandles")
+		ObjectHandleWindow.EventsRegistered = true
+	end
+
+	-- Upgrade legacy Actions.* hooks so Hotbar/Macro actions use v2 features seamlessly
+	if Actions then
+		Actions.ObjectHandleContextMenu = ObjectHandleWindow.OpenQuickContextMenu
+		Actions.ToggleObjectHandlePin   = ObjectHandleWindow.TogglePin
+		Actions.CycleObjectHandleFilter = ObjectHandleWindow.CycleFilterPreset
+		local origClearIgnore = Actions.ClearIgnoreList
+		Actions.ClearIgnoreList = function()
+			ObjectHandleWindow.ClearIgnoredObjects(true)
+			if origClearIgnore then
+				pcall(origClearIgnore)
+			end
+		end
+	end
+
+	if ObjectHandleWindow.QuickBarMode == "always" then
+		ObjectHandleWindow.EnsureQuickBarCreated()
+		ObjectHandleWindow.UpdateQuickBarVisibility()
+	end
+end
+
+function ObjectHandleWindow.retrieveObjectsData(objectsData)
+	if not objectsData or not WindowData or not WindowData.ObjectHandle then
+		return false
+	end
+	objectsData.Names     = WindowData.ObjectHandle.Names
+	objectsData.ObjectId  = WindowData.ObjectHandle.ObjectId
+	objectsData.XPos      = WindowData.ObjectHandle.XPos
+	objectsData.YPos      = WindowData.ObjectHandle.YPos
+	objectsData.IsMobile  = WindowData.ObjectHandle.IsMobile
+	objectsData.Notoriety = WindowData.ObjectHandle.Notoriety
+	return (objectsData.ObjectId ~= nil)
+end
+
+local function SaveSnapshot(objectsData)
+	if type(objectsData) ~= "table" or type(objectsData.ObjectId) ~= "table" then
+		return
+	end
+	local n = #objectsData.ObjectId
+	if n <= 0 then return end
+	local snap = ObjectHandleWindow.LastSnapshot
+	if not snap then
+		snap = { ObjectId = {}, Names = {}, XPos = {}, YPos = {}, IsMobile = {}, Notoriety = {}, count = 0 }
+		ObjectHandleWindow.LastSnapshot = snap
+	end
+	for i = 1, n do
+		snap.ObjectId[i]  = objectsData.ObjectId[i]
+		snap.Names[i]     = objectsData.Names and objectsData.Names[i]
+		snap.XPos[i]      = objectsData.XPos and objectsData.XPos[i]
+		snap.YPos[i]      = objectsData.YPos and objectsData.YPos[i]
+		snap.IsMobile[i]  = objectsData.IsMobile and objectsData.IsMobile[i]
+		snap.Notoriety[i] = objectsData.Notoriety and objectsData.Notoriety[i]
+	end
+	for i = n + 1, snap.count do
+		snap.ObjectId[i]  = nil
+		snap.Names[i]     = nil
+		snap.XPos[i]      = nil
+		snap.YPos[i]      = nil
+		snap.IsMobile[i]  = nil
+		snap.Notoriety[i] = nil
+	end
+	snap.count = n
+end
+
+local function MatchesTextFilter(nameW, fltTokens)
+	if not fltTokens then
+		return true
+	end
+	if not nameW or nameW == L"" then
+		return false
+	end
+	local lowerName = wstring.lower(nameW)
+	for i = 1, #fltTokens do
+		if wstring.find(lowerName, fltTokens[i], 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+local function BuildTextFilterTokens()
+	local flt = ObjectHandleWindow.CurrentFilter
+	if not flt or flt == "" or flt == L"" then
+		return nil
+	end
+	local fltW = W(flt)
+	local tokens = {}
+	for token in wstring.gmatch(fltW, L"[^|]+") do
+		tokens[#tokens + 1] = wstring.lower(token)
+	end
+	return (#tokens > 0) and tokens or nil
+end
+
+local function SafeUnregisterObjectInfo(objectId)
+	if not WindowData or not WindowData.ObjectInfo then return end
+	if not ContainerWindow or not ContainerWindow.CanUnregisterObjectInfo or ContainerWindow.CanUnregisterObjectInfo(objectId) then
+		UnregisterWindowData(WindowData.ObjectInfo.Type, objectId)
+	end
+end
+
+local function SpawnSingleHandle(objectId, nameW, isMob, notoRaw, tableIdx, isCorpse, isLost, initX, initY, initOffY, contKind, contItemCount, contLocked)
+	local slot = AcquireSlot()
+	if not slot then
+		return nil
+	end
+
+	local winName    = slot.winName
+	local anchorName = slot.anchorName
+	local isOpened   = isCorpse and IsCorpseAlreadyOpened(objectId) or false
+
+	slot.objectId       = objectId
+	slot.isMobile       = (isMob == true)
+	slot.isCorpse       = (isCorpse == true)
+	slot.isOpenedCorpse = isOpened
+	slot.isLost         = (isLost == true)
+	slot.contKind       = contKind
+	slot.contItemCount  = contItemCount
+	slot.contLocked     = (contLocked == true)
+	slot.notoIdx        = (tonumber(notoRaw) or 0) + 1
+	slot.rawNameW       = nameW or L""
+	slot.initX          = tonumber(initX) or 0
+	slot.initY          = tonumber(initY) or 0
+
+	ObjectHandleWindow.HandleMeta[objectId]          = slot
+	ObjectHandleWindow.hasWindow[objectId]           = true
+	ObjectHandleWindow.ReverseObjectLookUp[objectId] = tableIdx or 1
+	ObjectHandleWindow.ActiveCount                   = ObjectHandleWindow.ActiveCount + 1
+	ObjectHandleWindow.ActiveSlots[ObjectHandleWindow.ActiveCount] = slot
+
+	WindowSetId(winName, objectId)
+	AttachWindowToWorldObject(objectId, anchorName)
+	ApplySlotAnchorOffset(slot, 0, initOffY or 0, true)
+	WindowSetShowing(anchorName, true)
+	WindowSetShowing(winName, true)
+
+	UpdateSlotTextAndWidth(slot)
+	ApplyHandleStyle(slot, false, false)
+	return slot
+end
+
+local function PopulateHandlesFromData(objectsData, queueScavenger)
+	if type(objectsData) ~= "table" or type(objectsData.ObjectId) ~= "table" or type(objectsData.Names) ~= "table" then
+		return
+	end
+
+	EnsureStaticWStrings()
+
+	local fltEnum          = SystemData and SystemData.Settings and SystemData.Settings.ObjectHandleFilter
+	local activeFilter     = SystemData and SystemData.Settings and SystemData.Settings.GameOptions and SystemData.Settings.GameOptions.objectHandleFilter
+	local isCorpseOnly     = fltEnum and activeFilter == fltEnum.eCorpseFilter
+	local isMobileOnly     = fltEnum and (activeFilter == fltEnum.eMobileFilter or activeFilter == fltEnum.eNPCFilter or activeFilter == fltEnum.eNPCVendorFilter)
+	local isItemsOnly      = ObjectHandleWindow.ItemsOnly or (fltEnum and activeFilter == fltEnum.eItemsOnlyFilter)
+	local isLostItemsOnly  = ObjectHandleWindow.LostItemsOnly or (fltEnum and activeFilter == fltEnum.eLostItemsOnlyFilter)
+	local isContainersOnly = (ObjectHandleWindow.ContainersOnly == true)
+	local emptyMode        = ObjectHandleWindow.EmptyContainerMode or "hide"
+	local playerId         = (WindowData and WindowData.PlayerStatus and WindowData.PlayerStatus.PlayerId) or 0
+	local fltTokens        = BuildTextFilterTokens()
+	local lostTidLower     = isLostItemsOnly and GetStringFromTid and wstring.lower(GetStringFromTid(1151520) or L"") or nil
+	local hideOpened       = (ObjectHandleWindow.CorpseOpenedMode == "hide")
+
+	local totalCount = #objectsData.ObjectId
+	local validCount = 0
+	local scavengeIds = (queueScavenger and Artemis and Artemis.Agents and Artemis.Agents.IsScavengerEnabled and Artemis.Agents.IsScavengerEnabled()) and {} or nil
+
+	for i = 1, totalCount do
+		local objectId = objectsData.ObjectId[i]
+		local nameW    = objectsData.Names[i]
+		local isMob    = (objectsData.IsMobile and objectsData.IsMobile[i]) == true
+
+		if objectId and objectId ~= 0 and not ObjectHandleWindow.hasWindow[objectId] then
+			if scavengeIds and not isMob then
+				scavengeIds[#scavengeIds + 1] = objectId
+			end
+
+			local skip = false
+			if objectId == playerId or not nameW or nameW == L"" or nameW == TREASURE_SAND_W then
+				skip = true
+			elseif IsValidObject and not IsValidObject(objectId) then
+				skip = true
+			elseif not isMob and DoesPlayerHaveItem and DoesPlayerHaveItem(objectId) then
+				skip = true
+			elseif IsObjectIgnored(objectId) then
+				skip = true
+			elseif fltTokens and not MatchesTextFilter(nameW, fltTokens) then
+				skip = true
+			end
+
+			local isCorpse   = false
+			local isLost     = false
+			local contKind   = nil
+			local contCnt    = nil
+			local contLocked = false
+			local oplReady   = false
+
+			if not skip then
+				if isMobileOnly and not isMob then
+					skip = true
+				elseif isContainersOnly and isMob then
+					skip = true
+				elseif not isMob then
+					-- Classify special chests (Treasure / DH Hidden / Dragon's Nest Creature Bones) BEFORE IsCorpseObject
+					contKind = ClassifyWorldContainer(objectId, nameW)
+					if contKind ~= "special_chest" then
+						isCorpse = IsCorpseObject(objectId, nameW)
+						if isCorpse then
+							contKind = nil
+						end
+					end
+
+					if isContainersOnly and contKind ~= "special_chest" and contKind ~= "world_container" then
+						skip = true
+					elseif isCorpseOnly and not isCorpse then
+						skip = true
+					elseif isItemsOnly and isCorpse then
+						skip = true
+					elseif isCorpse and hideOpened and IsCorpseAlreadyOpened(objectId) then
+						skip = true
+					end
+
+					if not skip and (contKind == "world_container" or contKind == "special_chest") then
+						contCnt, contLocked, oplReady = InspectGroundContainerOPL(objectId, true)
+						if contKind == "world_container" then
+							if oplReady and contCnt == 0 and not contLocked and emptyMode == "hide" then
+								skip = true
+							end
+						elseif contKind == "special_chest" then
+							local wasOpened = (ObjectHandleWindow.OpenedContainers[objectId] == true)
+							if wasOpened and hideOpened then
+								skip = true
+							elseif wasOpened and oplReady and contCnt == 0 and not contLocked and emptyMode == "hide" then
+								skip = true
+							end
+						end
+					end
+				elseif isCorpseOnly or isItemsOnly or isLostItemsOnly or isContainersOnly then
+					skip = true
+				end
+			end
+
+			if not skip and isLostItemsOnly then
+				isLost = CheckLostItem(objectId, lostTidLower)
+				if not isLost then
+					skip = true
+				end
+			end
+
+			if not skip then
+				validCount = validCount + 1
+				scratchCandIdx[validCount]      = i
+				scratchCandCorpse[validCount]   = isCorpse
+				scratchCandLost[validCount]     = isLost
+				scratchCandContKind[validCount] = contKind
+				scratchCandContCnt[validCount]  = contCnt
+				scratchCandContLock[validCount] = contLocked
+
+				local dist = (GetDistanceFromPlayer and tonumber(GetDistanceFromPlayer(objectId))) or 12
+				if dist < 0 then dist = 24 end
+				local prio = 1400
+				if contKind == "special_chest" then
+					prio = ObjectHandleWindow.OpenedContainers[objectId] and 950 or 3250
+				elseif isCorpse then
+					prio = IsCorpseAlreadyOpened(objectId) and 900 or 3000
+				elseif contKind == "world_container" then
+					if contLocked or (contCnt and contCnt >= 1) then
+						prio = 2750
+					elseif contCnt == 0 then
+						prio = 550
+					else
+						prio = 1650
+					end
+				elseif isLost then
+					prio = 2500
+				elseif isMob then
+					prio = 2000
+				end
+				scratchCandScore[validCount] = prio - (dist * 25)
+			else
+				SafeUnregisterPendingOpl(objectId)
+				SafeUnregisterObjectInfo(objectId)
+			end
+		end
+	end
+
+	-- Cap simultaneous active handles to MaxHandles, prioritizing closest & unopened corpses/chests
+	local maxAllowed = math.max(0, (ObjectHandleWindow.MaxHandles or 64) - ObjectHandleWindow.ActiveCount)
+	local spawnCount = math.min(validCount, maxAllowed)
+
+	for k = 1, validCount do
+		scratchOrder[k] = k
+	end
+	for k = validCount + 1, #scratchOrder do
+		scratchOrder[k] = nil
+	end
+	if validCount > spawnCount and spawnCount > 0 then
+		table.sort(scratchOrder, function(a, b)
+			return scratchCandScore[a] > scratchCandScore[b]
+		end)
+	end
+
+	-- Phase A: Immediate Frame-0 Cell Bucketing so piles never flash as 1 overlapping block
+	for k, _ in pairs(scratchCellCounts) do
+		scratchCellCounts[k] = nil
+	end
+	local uiScale  = (InterfaceCore and tonumber(InterfaceCore.scale) and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
+	local stepInit = math.max(20, math.floor((ObjectHandleWindow.PLATE_H * (ObjectHandleWindow.ObjectHandleScale / uiScale)) + 2 + 0.5))
+
+	for k = 1, spawnCount do
+		local cPos     = scratchOrder[k]
+		local i        = scratchCandIdx[cPos]
+		local objectId = objectsData.ObjectId[i]
+		local nameW    = objectsData.Names[i]
+		local isMob    = (objectsData.IsMobile and objectsData.IsMobile[i]) == true
+		local notoRaw  = (objectsData.Notoriety and objectsData.Notoriety[i]) or 0
+		local rx       = (objectsData.XPos and tonumber(objectsData.XPos[i])) or 0
+		local ry       = (objectsData.YPos and tonumber(objectsData.YPos[i])) or 0
+		local uiX      = (rx ~= 0) and (rx / uiScale) or 0
+		local uiY      = (ry ~= 0) and (ry / uiScale) or 0
+
+		local initOffY = 0
+		if ObjectHandleWindow.CascadeEnabled and (rx ~= 0 or ry ~= 0) then
+			local cellKey = math.floor(uiX / 76) * 10000 + math.floor(uiY / 22)
+			local stk     = scratchCellCounts[cellKey] or 0
+			scratchCellCounts[cellKey] = stk + 1
+			if stk > 0 then
+				initOffY = -(math.min(9, stk) * stepInit)
+			end
+		end
+
+		SpawnSingleHandle(
+			objectId, nameW, isMob, notoRaw, i,
+			scratchCandCorpse[cPos], scratchCandLost[cPos],
+			uiX, uiY, initOffY,
+			scratchCandContKind[cPos], scratchCandContCnt[cPos], scratchCandContLock[cPos]
+		)
+	end
+
+	for k = spawnCount + 1, validCount do
+		local i = scratchCandIdx[scratchOrder[k]]
+		if objectsData.ObjectId[i] then
+			SafeUnregisterPendingOpl(objectsData.ObjectId[i])
+			SafeUnregisterObjectInfo(objectsData.ObjectId[i])
+		end
+	end
+
+	-- Schedule Phase B exact screen-space AABB de-overlap 1 tick later once C++ updates anchor positions
+	if ObjectHandleWindow.ActiveCount > 1 and ObjectHandleWindow.CascadeEnabled then
+		ObjectHandleWindow.CascadePending    = true
+		ObjectHandleWindow.CascadeDelayTimer = 0.03
+	end
+
+	-- Defer Scavenger ground check by 0.05s so handle creation frame stays ultra-fast
+	if scavengeIds and #scavengeIds > 0 then
+		ObjectHandleWindow.PendingScavengeIds = scavengeIds
+		ObjectHandleWindow.ScavengeDelayTimer = 0.05
+	end
+end
+
+function ObjectHandleWindow.CreateObjectHandles()
+	ObjectHandleWindow.EngineHeld = true
+	ObjectHandleWindow.Active     = true
+
+	local objectsData = ObjectHandleWindow.ObjectsData
+	if type(objectsData) ~= "table" then
+		objectsData = {}
+		ObjectHandleWindow.ObjectsData = objectsData
+	end
+	if not ObjectHandleWindow.retrieveObjectsData(objectsData) then
+		ObjectHandleWindow.UpdateQuickBarVisibility()
+		return
+	end
+
+	SaveSnapshot(objectsData)
+	PopulateHandlesFromData(objectsData, true)
+	ObjectHandleWindow.UpdateQuickBarVisibility()
+end
+
+function ObjectHandleWindow.RebuildFromLastSnapshot()
+	local snap = ObjectHandleWindow.LastSnapshot
+	if not snap or (snap.count or 0) <= 0 then
+		return
+	end
+	local keepPin  = ObjectHandleWindow.Pinned
+	local keepHeld = ObjectHandleWindow.EngineHeld
+	ObjectHandleWindow.ForceCloseAllHandles(true)
+	ObjectHandleWindow.Pinned     = keepPin
+	ObjectHandleWindow.EngineHeld = keepHeld
+	ObjectHandleWindow.Active     = true
+	PopulateHandlesFromData(snap, false)
+	ObjectHandleWindow.UpdateQuickBarVisibility()
+end
+
+function ObjectHandleWindow.CreateSingle(objectId, name, noto, isMobile)
+	if not objectId or ObjectHandleWindow.hasWindow[objectId] then
+		return
+	end
+	local filterEnum   = SystemData and SystemData.Settings and SystemData.Settings.ObjectHandleFilter
+	local activeFilter = SystemData and SystemData.Settings and SystemData.Settings.GameOptions and SystemData.Settings.GameOptions.objectHandleFilter
+	if (ObjectHandleWindow.ItemsOnly or (filterEnum and activeFilter == filterEnum.eItemsOnlyFilter)) and isMobile then
+		return
+	end
+	if ObjectHandleWindow.ContainersOnly and isMobile then
+		return
+	end
+	local nameW      = W(name or "")
+	local isMob      = (isMobile == true)
+	local contKind   = (not isMob) and ClassifyWorldContainer(objectId, nameW) or nil
+	local isCorpse   = (not isMob and contKind ~= "special_chest") and IsCorpseObject(objectId, nameW) or false
+	if isCorpse then contKind = nil end
+
+	if ObjectHandleWindow.ContainersOnly and contKind ~= "special_chest" and contKind ~= "world_container" then
+		return
+	end
+	if isCorpse and ObjectHandleWindow.CorpseOpenedMode == "hide" and IsCorpseAlreadyOpened(objectId) then
+		return
+	end
+
+	local contCnt, contLocked, oplReady = nil, false, false
+	if contKind == "world_container" or contKind == "special_chest" then
+		contCnt, contLocked, oplReady = InspectGroundContainerOPL(objectId, true)
+		if contKind == "world_container" and oplReady and contCnt == 0 and not contLocked and ObjectHandleWindow.EmptyContainerMode == "hide" then
+			return
+		end
+	end
+
+	ObjectHandleWindow.Active = true
+	SpawnSingleHandle(objectId, nameW, isMob, noto or 0, 1, isCorpse, false, 0, 0, 0, contKind, contCnt, contLocked)
+	if ObjectHandleWindow.ActiveCount > 1 and ObjectHandleWindow.CascadeEnabled then
+		ObjectHandleWindow.CascadePending    = true
+		ObjectHandleWindow.CascadeDelayTimer = 0.03
+	end
+	ObjectHandleWindow.UpdateQuickBarVisibility()
+end
+
+local function ReleaseSlotAtIndex(activeIdx)
+	local slot = ObjectHandleWindow.ActiveSlots[activeIdx]
+	if not slot then return end
+
+	local objectId   = slot.objectId
+	local winName    = slot.winName
+	local anchorName = slot.anchorName
+
+	if DoesWindowNameExist(anchorName) then
+		pcall(DetachWindowFromWorldObject, objectId, anchorName)
+		WindowSetShowing(anchorName, false)
+	end
+	if DoesWindowNameExist(winName) then
+		WindowSetShowing(winName, false)
+		WindowSetId(winName, 0)
+	end
+
+	SafeUnregisterPendingOpl(objectId)
+	SafeUnregisterObjectInfo(objectId)
+
+	ObjectHandleWindow.HandleMeta[objectId]          = nil
+	ObjectHandleWindow.hasWindow[objectId]           = nil
+	ObjectHandleWindow.ReverseObjectLookUp[objectId] = nil
+
+	local lastIdx = ObjectHandleWindow.ActiveCount
+	if activeIdx ~= lastIdx then
+		ObjectHandleWindow.ActiveSlots[activeIdx] = ObjectHandleWindow.ActiveSlots[lastIdx]
+	end
+	ObjectHandleWindow.ActiveSlots[lastIdx] = nil
+	ObjectHandleWindow.ActiveCount = lastIdx - 1
+
+	slot.objectId      = 0
+	slot.contKind      = nil
+	slot.contItemCount = nil
+	slot.contLocked    = false
+	ObjectHandleWindow.FreeSlots[#ObjectHandleWindow.FreeSlots + 1] = slot.slotIdx
+
+	if ObjectHandleWindow.mouseOverId == objectId then
+		ObjectHandleWindow.mouseOverId = 0
+		if ItemProperties and ItemProperties.ClearMouseOverItem then
+			ItemProperties.ClearMouseOverItem()
+		end
+	end
+end
+
+function ObjectHandle.DestroyObjectWindow(objectId)
+	if not objectId or not ObjectHandleWindow.hasWindow[objectId] then
+		return
+	end
+
+	local slot = ObjectHandleWindow.HandleMeta[objectId]
+	if slot then
+		for i = 1, ObjectHandleWindow.ActiveCount do
+			if ObjectHandleWindow.ActiveSlots[i] == slot then
+				ReleaseSlotAtIndex(i)
+				return
+			end
+		end
+	end
+
+	-- Fallback safety if external caller created a legacy window name
+	local legacyWin = "ObjectHandleWindow" .. tostring(objectId)
+	if DoesWindowNameExist(legacyWin) then
+		pcall(DetachWindowFromWorldObject, objectId, legacyWin)
+		DestroyWindow(legacyWin)
+	end
+	SafeUnregisterPendingOpl(objectId)
+	ObjectHandleWindow.HandleMeta[objectId]          = nil
+	ObjectHandleWindow.hasWindow[objectId]           = nil
+	ObjectHandleWindow.ReverseObjectLookUp[objectId] = nil
+end
+
+function ObjectHandleWindow.ForceCloseAllHandles(keepQuickBarState)
+	ObjectHandleWindow.Active         = false
+	ObjectHandleWindow.CascadePending = false
+	ClearAllPendingContainerOpl()
+
+	for i = ObjectHandleWindow.ActiveCount, 1, -1 do
+		ReleaseSlotAtIndex(i)
+	end
+
+	if ObjectHandleWindow.mouseOverId ~= 0 then
+		ObjectHandleWindow.mouseOverId = 0
+		if ItemProperties and ItemProperties.ClearMouseOverItem then
+			ItemProperties.ClearMouseOverItem()
+		end
+	end
+	if not keepQuickBarState then
+		ObjectHandleWindow.UpdateQuickBarVisibility()
+	end
+end
+
+function ObjectHandleWindow.DestroyObjectHandles()
+	ObjectHandleWindow.EngineHeld = false
+
+	-- When Pin Mode is active, releasing Ctrl+Shift keeps all handles alive on screen!
+	if ObjectHandleWindow.Pinned and ObjectHandleWindow.ActiveCount > 0 then
+		ObjectHandleWindow.Active = true
+		ObjectHandleWindow.UpdateQuickBarVisibility()
+		return
+	end
+
+	ObjectHandleWindow.ForceCloseAllHandles(false)
+	if WindowData and WindowData.ObjectHandle then
+		WindowData.ObjectHandle.ObjectId = {}
+	end
+end
+
+----------------------------------------------------------------
+-- 8. Mouse Interaction Handlers
+----------------------------------------------------------------
+local function ResolveEventObjectId()
+	local active = SystemData and SystemData.ActiveWindow and SystemData.ActiveWindow.name
+	if active and DoesWindowNameExist(active) then
+		local id = WindowGetId(active)
+		if id and id ~= 0 then return id, active end
+		local parent = WindowGetParent(active)
+		if parent and DoesWindowNameExist(parent) then
+			local pid = WindowGetId(parent)
+			if pid and pid ~= 0 then return pid, parent end
+		end
+	end
+	if WindowUtils and WindowUtils.GetActiveDialog then
+		local dlg = WindowUtils.GetActiveDialog()
+		if dlg and DoesWindowNameExist(dlg) then
+			local did = WindowGetId(dlg)
+			if did and did ~= 0 then return did, dlg end
+		end
+	end
+	return nil, nil
+end
+
+function ObjectHandleWindow.OnItemClicked()
+	local objectId = ResolveEventObjectId()
+	if not objectId or objectId == 0 then return end
+
+	if WindowData and WindowData.Cursor and WindowData.Cursor.target == true then
+		HandleSingleLeftClkTarget(objectId)
+		return
+	end
+
+	if SystemData and SystemData.DragItem and SystemData.DragItem.DragType == SystemData.DragItem.TYPE_NONE then
+		local slot  = ObjectHandleWindow.HandleMeta[objectId]
+		local isMob = (slot and slot.isMobile) or (IsMobile and IsMobile(objectId) == true)
+		if not isMob then
+			DragSlotSetObjectMouseClickData(objectId, SystemData.DragSource.SOURCETYPE_OBJECT)
+		elseif HealthBarManager and HealthBarManager.OnBeginDragHealthBar then
+			HealthBarManager.OnBeginDragHealthBar(objectId)
+		end
+	end
+end
+
+function ObjectHandleWindow.OnLButtonUp(flags)
+	local objectId = ResolveEventObjectId()
+	if not objectId or objectId == 0 then return end
+
+	if SystemData and SystemData.DragItem and SystemData.DragItem.DragType == SystemData.DragItem.TYPE_ITEM then
+		DragSlotDropObjectToObject(objectId)
+		return
+	end
+
+	HandleSingleLeftClkTarget(objectId)
+
+	-- Fixed Bug: Do NOT spam RequestContextMenu on plain combat left-clicks!
+	-- Shift + Left-Click (or Shift + Right-Click) opens NPC/Mobile context menu cleanly.
+	local slot  = ObjectHandleWindow.HandleMeta[objectId]
+	local isMob = (slot and slot.isMobile) or (IsMobile and IsMobile(objectId) == true)
+	if isMob and flags == (SystemData.ButtonFlags and SystemData.ButtonFlags.SHIFT) then
+		if TargetWindow then TargetWindow.Context = nil end
+		RequestContextMenu(objectId)
+	end
+end
+
+function ObjectHandleWindow.OnDblClick()
+	local objectId = ResolveEventObjectId()
+	if not objectId or objectId == 0 then return end
+
+	if IsBanker and IsBanker(objectId) and ContextMenu and ContextMenu.RequestContextAction then
+		ContextMenu.RequestContextAction(objectId, ContextMenu.DefaultValues.OpenBankbox)
+	elseif IsOldQuestGiver and IsOldQuestGiver(objectId) and ContextMenu and ContextMenu.RequestContextAction then
+		ContextMenu.RequestContextAction(objectId, ContextMenu.DefaultValues.NPCTalk)
+	else
+		UserActionUseItem(objectId, false)
+	end
+
+	if ContainerWindow then
+		ContainerWindow.OpenedCorpse = objectId
+	end
+end
+
+function ObjectHandleWindow.OnRButtonUp(flags)
+	local objectId = ResolveEventObjectId()
+	if not objectId or objectId == 0 then return end
+
+	local slot  = ObjectHandleWindow.HandleMeta[objectId]
+	local isMob = (slot and slot.isMobile) or (IsMobile and IsMobile(objectId) == true)
+	local bf    = SystemData and SystemData.ButtonFlags
+
+	if bf and flags == bf.SHIFT and isMob then
+		if TargetWindow then TargetWindow.Context = nil end
+		RequestContextMenu(objectId)
+		return
+	end
+
+	if ObjectHandleWindow.RightClickIgnore or (bf and flags == bf.ALT) then
+		ObjectHandleWindow.AddIgnoredObject(objectId)
+	end
+
+	ObjectHandle.DestroyObjectWindow(objectId)
+	if ItemProperties and ItemProperties.ClearMouseOverItem then
+		ItemProperties.ClearMouseOverItem()
+	end
+	if ObjectHandleWindow.ActiveCount > 1 and ObjectHandleWindow.CascadeEnabled then
+		ObjectHandleWindow.ResolveCascadeOffsets(true)
+	end
+end
+
+function ObjectHandleWindow.OnClickClose()
+	ObjectHandleWindow.OnRButtonUp(0)
+end
+
+function ObjectHandleWindow.OnRClick()
+	local objectId = ResolveEventObjectId()
+	if not objectId or objectId == 0 then return end
+	local slot  = ObjectHandleWindow.HandleMeta[objectId]
+	local isMob = (slot and slot.isMobile) or (IsMobile and IsMobile(objectId) == true)
+	if isMob and (not SystemData.DragItem or SystemData.DragItem.DragType == SystemData.DragItem.TYPE_NONE) and not ObjectHandleWindow.Buy then
+		if TargetWindow then TargetWindow.Context = nil end
+		RequestContextMenu(objectId)
+	end
+end
+
+function ObjectHandleWindow.OnMouseOver()
+	local objectId, parentWin = ResolveEventObjectId()
+	if not objectId or objectId == 0 then return end
+
+	local prevId = ObjectHandleWindow.mouseOverId
+	if prevId ~= 0 and prevId ~= objectId and ObjectHandleWindow.HandleMeta[prevId] then
+		ApplyHandleStyle(ObjectHandleWindow.HandleMeta[prevId], false, false)
+	end
+
+	ObjectHandleWindow.mouseOverId = objectId
+	local slot = ObjectHandleWindow.HandleMeta[objectId]
+	if slot then
+		ApplyHandleStyle(slot, true, false)
+	end
+
+	if ItemProperties and ItemProperties.SetActiveItem then
+		ItemProperties.SetActiveItem({
+			windowName = parentWin or "ObjectHandleWindow",
+			itemId     = objectId,
+			itemType   = WindowData.ItemProperties.TYPE_ITEM,
+		})
+	end
+end
+
+function ObjectHandleWindow.OnMouseOverEnd()
+	local prevId = ObjectHandleWindow.mouseOverId
+	ObjectHandleWindow.mouseOverId = 0
+	if prevId ~= 0 and ObjectHandleWindow.HandleMeta[prevId] then
+		ApplyHandleStyle(ObjectHandleWindow.HandleMeta[prevId], false, false)
+	end
+	if ItemProperties and ItemProperties.ClearMouseOverItem then
+		ItemProperties.ClearMouseOverItem()
+	end
+end
+
+----------------------------------------------------------------
+-- 9. Central Active-Only Maintenance (0.00ms/frame when Idle!)
+----------------------------------------------------------------
+function ObjectHandleWindow.UpdateActive(timePassed)
+	local dt = tonumber(timePassed) or 0
+
+	if ObjectHandleWindow.ForceIgnore then
+		ObjectHandleWindow.AddIgnoredObject(ObjectHandleWindow.ForceIgnore)
+		ObjectHandle.DestroyObjectWindow(ObjectHandleWindow.ForceIgnore)
+		ObjectHandleWindow.ForceIgnore = nil
+	end
+
+	-- Deferred Scavenger execution (decoupled from CreateObjectHandles frame)
+	if ObjectHandleWindow.PendingScavengeIds then
+		ObjectHandleWindow.ScavengeDelayTimer = (ObjectHandleWindow.ScavengeDelayTimer or 0) - dt
+		if ObjectHandleWindow.ScavengeDelayTimer <= 0 then
+			local ids = ObjectHandleWindow.PendingScavengeIds
+			ObjectHandleWindow.PendingScavengeIds = nil
+			if Artemis and Artemis.Agents and Artemis.Agents.TryScavengeCandidateList then
+				pcall(Artemis.Agents.TryScavengeCandidateList, ids, false)
+			end
+		end
+	end
+
+	if not ObjectHandleWindow.Active then
+		return
+	end
+
+	-- Fast async OPL completion check (0.05s) for ground containers (hides confirmed 0 Items boxes immediately)
+	if (ObjectHandleWindow.PendingOplCount or 0) > 0 then
+		ObjectHandleWindow.PendingOplTimer = (ObjectHandleWindow.PendingOplTimer or 0) + dt
+		if ObjectHandleWindow.PendingOplTimer >= 0.05 then
+			ObjectHandleWindow.PendingOplTimer = 0
+			local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+			local changedAny = false
+			local expiredIds = nil
+			for oid, expAt in pairs(ObjectHandleWindow.PendingContainerOpl) do
+				local cnt, locked, ready = InspectGroundContainerOPL(oid, false)
+				if ready then
+					local slot = ObjectHandleWindow.HandleMeta[oid]
+					if slot then
+						slot.contItemCount = cnt
+						slot.contLocked    = (locked == true)
+						local shouldHide = false
+						if slot.contKind == "world_container" and cnt == 0 and not locked and ObjectHandleWindow.EmptyContainerMode == "hide" then
+							shouldHide = true
+						elseif slot.contKind == "special_chest" and ObjectHandleWindow.OpenedContainers[oid] and cnt == 0 and not locked and ObjectHandleWindow.EmptyContainerMode == "hide" then
+							shouldHide = true
+						end
+						if shouldHide then
+							ObjectHandle.DestroyObjectWindow(oid)
+						else
+							UpdateSlotTextAndWidth(slot)
+							ApplyHandleStyle(slot, ObjectHandleWindow.mouseOverId == oid, true)
+						end
+						changedAny = true
+					end
+				elseif now > expAt then
+					expiredIds = expiredIds or {}
+					expiredIds[#expiredIds + 1] = oid
+				end
+			end
+			if expiredIds then
+				for k = 1, #expiredIds do
+					SafeUnregisterPendingOpl(expiredIds[k])
+				end
+			end
+			if changedAny and ObjectHandleWindow.ActiveCount > 1 and ObjectHandleWindow.CascadeEnabled then
+				ObjectHandleWindow.CascadePending    = true
+				ObjectHandleWindow.CascadeDelayTimer = 0.02
+			end
+		end
+	end
+
+	-- Phase B exact screen-space cascade resolution once C++ updates attached anchor positions
+	if ObjectHandleWindow.CascadePending then
+		ObjectHandleWindow.CascadeDelayTimer = (ObjectHandleWindow.CascadeDelayTimer or 0) - dt
+		if ObjectHandleWindow.CascadeDelayTimer <= 0 then
+			ObjectHandleWindow.CascadePending = false
+			ObjectHandleWindow.ResolveCascadeOffsets(true)
+			local s1 = ObjectHandleWindow.ActiveSlots[1]
+			if s1 and DoesWindowNameExist(s1.anchorName) and WindowGetScreenPosition then
+				local px, py = WindowGetScreenPosition(s1.anchorName)
+				ObjectHandleWindow.LastAnchorProbeX = px or -9999
+				ObjectHandleWindow.LastAnchorProbeY = py or -9999
+			end
+		end
+	elseif ObjectHandleWindow.CascadeEnabled and ObjectHandleWindow.ActiveCount > 1 then
+		ObjectHandleWindow.CascadeTrackTimer = (ObjectHandleWindow.CascadeTrackTimer or 0) + dt
+		if ObjectHandleWindow.CascadeTrackTimer >= 0.25 then
+			ObjectHandleWindow.CascadeTrackTimer = 0
+			local s1 = ObjectHandleWindow.ActiveSlots[1]
+			if s1 and DoesWindowNameExist(s1.anchorName) and WindowGetScreenPosition then
+				local px, py = WindowGetScreenPosition(s1.anchorName)
+				if px and py and (math.abs(px - ObjectHandleWindow.LastAnchorProbeX) > 6 or math.abs(py - ObjectHandleWindow.LastAnchorProbeY) > 6) then
+					ObjectHandleWindow.LastAnchorProbeX = px
+					ObjectHandleWindow.LastAnchorProbeY = py
+					ObjectHandleWindow.ResolveCascadeOffsets(true)
+				end
+			end
+		end
+	end
+
+	ObjectHandleWindow.RefreshTimer = (ObjectHandleWindow.RefreshTimer or 0) + dt
+	if ObjectHandleWindow.RefreshTimer < ObjectHandleWindow.REFRESH_DELAY then
+		return
+	end
+	ObjectHandleWindow.RefreshTimer = 0
+
+	local removedAny = false
+	for i = ObjectHandleWindow.ActiveCount, 1, -1 do
+		local slot     = ObjectHandleWindow.ActiveSlots[i]
+		local objectId = slot and slot.objectId
+		if objectId and ((IsValidObject and not IsValidObject(objectId)) or (not slot.isMobile and DoesPlayerHaveItem and DoesPlayerHaveItem(objectId))) then
+			ReleaseSlotAtIndex(i)
+			removedAny = true
+		elseif slot and slot.isCorpse and not slot.isOpenedCorpse and IsCorpseAlreadyOpened(objectId) then
+			slot.isOpenedCorpse = true
+			if ObjectHandleWindow.CorpseOpenedMode == "hide" then
+				ReleaseSlotAtIndex(i)
+				removedAny = true
+			else
+				UpdateSlotTextAndWidth(slot)
+				ApplyHandleStyle(slot, ObjectHandleWindow.mouseOverId == objectId, true)
+			end
+		end
+	end
+
+	if removedAny and ObjectHandleWindow.ActiveCount > 1 and ObjectHandleWindow.CascadeEnabled then
+		ObjectHandleWindow.ResolveCascadeOffsets(true)
+	end
+	if ObjectHandleWindow.ActiveCount == 0 and not ObjectHandleWindow.EngineHeld and not ObjectHandleWindow.Pinned then
+		ObjectHandleWindow.Active = false
+		ObjectHandleWindow.UpdateQuickBarVisibility()
+	end
+end
+
+function ObjectHandleWindow.OnUpdate(timePassed)
+	ObjectHandleWindow.UpdateActive(timePassed)
+end

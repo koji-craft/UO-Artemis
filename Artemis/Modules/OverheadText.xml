@@ -1,0 +1,253 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Interface xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../Interface.xsd">
+	<Windows>
+		<!-- Dedicated hidden listener window so OverheadText never overwrites Root event handlers -->
+		<Window name="OverheadTextEventListener" layer="background" movable="false" popable="false" handleinput="false" savesettings="false">
+			<Size>
+				<AbsPoint x="1" y="1" />
+			</Size>
+		</Window>
+
+		<Label name="OverheadChatTemplate" font="UO_Overhead_Chat" maxchars="1024" wordwrap="true" autoresize="false" textalign="center" handleinput="false" layer="background" ignoreFormattingTags="true">
+			<Size>
+				<AbsPoint x="420" y="22" />
+			</Size>
+			<EventHandlers>
+				<EventHandler event="OnShutdown" function="OverheadText.OnOverheadChatShutdown" />
+			</EventHandlers>
+			<Color r="255" g="255" b="255" a="255" />
+		</Label>
+
+		<!-- Standalone Pooled Mobile Name Label on Root (allows -100..+40 vertical placement -->
+		<!-- down to feet with 100% click/drag/menu support and zero OverheadTextWindow shift) -->
+		<!-- autoresize="false" prevents UOSA ProcessAnchors (0x008e9373) double-scaling bug! -->
+		<Label name="OverheadNameLabelTemplate" sticky="false" font="UO_Overhead_Chat" maxchars="1024" textalign="center" autoresize="false" wordwrap="true" handleinput="true" linespacing="20" layer="background" draganddrop="true" savesettings="false">
+			<Size>
+				<AbsPoint x="360" y="28" />
+			</Size>
+			<EventHandlers>
+				<EventHandler event="OnLButtonDown" function="OverheadText.NameOnLClick" />
+				<EventHandler event="OnLButtonUp" function="OverheadText.OnLButtonUp" />
+				<EventHandler event="OnLButtonDblClk" function="OverheadText.NameOnDblClick" />
+				<EventHandler event="OnRButtonUp" function="OverheadText.NameOnRClick" />
+				<EventHandler event="OnMouseOver" function="OverheadText.NameOnMouseOver" />
+				<EventHandler event="OnMouseOverEnd" function="OverheadText.NameOnMouseOverEnd" />
+			</EventHandlers>
+		</Label>
+
+		<!-- Standalone Pooled Status Micro-Bar Holder (autoresize="false" handleinput="false") -->
+		<!-- Attached directly via AttachWindowToWorldObject so vertical position (-40..+120px,  -->
+		<!-- from above-head down to feet) never alters OverheadTextWindow bounds or hitboxes!  -->
+		<Window name="OverheadStatusBarWindow" layer="background" movable="false" popable="false" handleinput="false" savesettings="false">
+			<Size>
+				<AbsPoint x="90" y="30" />
+			</Size>
+			<Windows>
+				<Window name="$parentBars" layer="background" movable="false" popable="false" handleinput="false">
+					<Size>
+						<AbsPoint x="86" y="7" />
+					</Size>
+					<Anchors>
+						<Anchor point="bottom" relativePoint="bottom" relativeTo="$parent" />
+					</Anchors>
+					<Windows>
+						<FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" layer="background">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" />
+								<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent" />
+							</Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="$parentBG" inherits="ArtemisSolidRectTemplate" layer="background">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+									<AbsPoint x="1" y="1" />
+								</Anchor>
+								<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+									<AbsPoint x="-1" y="-1" />
+								</Anchor>
+							</Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="$parentHPTrack" inherits="ArtemisSolidRectTemplate" layer="background">
+							<Size>
+								<AbsPoint x="84" y="5" />
+							</Size>
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+									<AbsPoint x="1" y="1" />
+								</Anchor>
+							</Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="$parentHPFill" inherits="ArtemisOverlayRectTemplate" layer="default">
+							<Size>
+								<AbsPoint x="84" y="5" />
+							</Size>
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+									<AbsPoint x="1" y="1" />
+								</Anchor>
+							</Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="$parentMPTrack" inherits="ArtemisSolidRectTemplate" layer="background">
+							<Size>
+								<AbsPoint x="84" y="5" />
+							</Size>
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+									<AbsPoint x="1" y="7" />
+								</Anchor>
+							</Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="$parentMPFill" inherits="ArtemisOverlayRectTemplate" layer="default">
+							<Size>
+								<AbsPoint x="84" y="5" />
+							</Size>
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+									<AbsPoint x="1" y="7" />
+								</Anchor>
+							</Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="$parentSTTrack" inherits="ArtemisSolidRectTemplate" layer="background">
+							<Size>
+								<AbsPoint x="84" y="5" />
+							</Size>
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+									<AbsPoint x="1" y="13" />
+								</Anchor>
+							</Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="$parentSTFill" inherits="ArtemisOverlayRectTemplate" layer="default">
+							<Size>
+								<AbsPoint x="84" y="5" />
+							</Size>
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+									<AbsPoint x="1" y="13" />
+								</Anchor>
+							</Anchors>
+						</FullResizeImage>
+					</Windows>
+				</Window>
+			</Windows>
+		</Window>
+
+		<Window name="OverheadTextWindow" layer="background" autoresize="false" handleinput="false">
+			<Size>
+				<AbsPoint x="90" y="30" />
+			</Size>
+			<EventHandlers>
+				<EventHandler event="OnInitialize" function="OverheadText.Initialize" />
+				<EventHandler event="OnShutdown" function="OverheadText.Shutdown" />
+				<EventHandler event="OnShown" function="OverheadText.OnShown" />
+				<EventHandler event="OnHidden" function="OverheadText.OnHidden" />
+			</EventHandlers>
+			<Windows>
+				<!-- Bottom reference pin (even width) -->
+				<Window name="$parentBasePin" layer="background" movable="false" popable="false" handleinput="false">
+					<Size>
+						<AbsPoint x="2" y="1" />
+					</Size>
+					<Anchors>
+						<Anchor point="bottom" relativePoint="bottom" relativeTo="$parent" />
+					</Anchors>
+				</Window>
+
+				<!-- 1. Overhead Mobile / Player Name -->
+				<Label name="$parentName" sticky="false" font="UO_Overhead_Chat" maxchars="1024" textalign="center" autoresize="false" wordwrap="true" handleinput="true" linespacing="20" layer="background" draganddrop="true">
+					<Size>
+						<AbsPoint x="360" y="30" />
+					</Size>
+					<Anchors>
+						<Anchor point="bottom" relativePoint="bottom" relativeTo="$parent" />
+					</Anchors>
+					<EventHandlers>
+						<EventHandler event="OnLButtonDown" function="OverheadText.NameOnLClick" />
+						<EventHandler event="OnLButtonUp" function="OverheadText.OnLButtonUp" />
+						<EventHandler event="OnLButtonDblClk" function="OverheadText.NameOnDblClick" />
+						<EventHandler event="OnRButtonUp" function="OverheadText.NameOnRClick" />
+						<EventHandler event="OnMouseOver" function="OverheadText.NameOnMouseOver" />
+						<EventHandler event="OnMouseOverEnd" function="OverheadText.NameOnMouseOverEnd" />
+					</EventHandlers>
+				</Label>
+
+				<!-- 3. Overhead Spell Cast Progress Bar (Self & Other Players) -->
+				<Window name="$parentCast" layer="default" movable="false" popable="false" handleinput="false">
+					<Size>
+						<AbsPoint x="120" y="16" />
+					</Size>
+					<Anchors>
+						<Anchor point="top" relativePoint="bottom" relativeTo="$parentName" />
+					</Anchors>
+					<Windows>
+						<FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" layer="background">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" />
+								<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent" />
+							</Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="$parentBG" inherits="ArtemisSolidRectTemplate" layer="background">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+									<AbsPoint x="1" y="1" />
+								</Anchor>
+								<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+									<AbsPoint x="-1" y="-1" />
+								</Anchor>
+							</Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="$parentFill" inherits="ArtemisOverlayRectTemplate" layer="default">
+							<Size>
+								<AbsPoint x="118" y="14" />
+							</Size>
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+									<AbsPoint x="1" y="1" />
+								</Anchor>
+							</Anchors>
+						</FullResizeImage>
+						<Label name="$parentShadow" font="UO_DefaultText" maxchars="64" textalign="center" handleinput="false" wordwrap="false" layer="overlay">
+							<Size>
+								<AbsPoint x="158" y="20" />
+							</Size>
+							<Anchors>
+								<Anchor point="center" relativePoint="center" relativeTo="$parent">
+									<AbsPoint x="1" y="1" />
+								</Anchor>
+							</Anchors>
+							<Color r="0" g="0" b="0" a="255" />
+						</Label>
+						<Label name="$parentLabel" font="UO_DefaultText" maxchars="64" textalign="center" handleinput="false" wordwrap="false" layer="overlay">
+							<Size>
+								<AbsPoint x="158" y="20" />
+							</Size>
+							<Anchors>
+								<Anchor point="center" relativePoint="center" relativeTo="$parent">
+									<AbsPoint x="0" y="0" />
+								</Anchor>
+							</Anchors>
+							<Color r="255" g="255" b="255" a="255" />
+						</Label>
+					</Windows>
+				</Window>
+
+				<!-- 4. Overhead Chat & Spell Mantra Lines -->
+				<Label name="$parentChat1" inherits="OverheadChatTemplate">
+					<Anchors>
+						<Anchor point="top" relativePoint="bottom" relativeTo="$parentName" />
+					</Anchors>
+				</Label>
+				<Label name="$parentChat2" inherits="OverheadChatTemplate">
+					<Anchors>
+						<Anchor point="top" relativePoint="bottom" relativeTo="$parentChat1" />
+					</Anchors>
+				</Label>
+				<Label name="$parentChat3" inherits="OverheadChatTemplate">
+					<Anchors>
+						<Anchor point="top" relativePoint="bottom" relativeTo="$parentChat2" />
+					</Anchors>
+				</Label>
+			</Windows>
+		</Window>
+	</Windows>
+</Interface>

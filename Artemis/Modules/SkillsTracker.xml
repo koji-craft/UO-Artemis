@@ -1,0 +1,355 @@
+<Interface xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../Interface.xsd">
+	<Windows>
+		<Window name="SkillsTrackerSkillTemplate" movable="false" handleinput="true">
+			<Size>
+				<AbsPoint x="438" y="20" />
+			</Size>
+			<EventHandlers>
+				<EventHandler event="OnRButtonUp" function="SkillsTracker.OnRowRButtonUp" />
+			</EventHandlers>
+			<Windows>
+				<FullResizeImage name="$parentRowBg" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+						<Anchor point="bottomright" relativePoint="bottomright" />
+					</Anchors>
+				</FullResizeImage>
+
+				<Button name="$parentUseBtn" layer="overlay" handleinput="true">
+					<Size>
+						<AbsPoint x="16" y="16" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="3" y="2" />
+						</Anchor>
+					</Anchors>
+					<EventHandlers>
+						<EventHandler event="OnLButtonDown" function="SkillsTracker.OnRowUseLButtonDown" />
+						<EventHandler event="OnLButtonUp" function="SkillsTracker.OnRowUseLButtonUp" />
+						<EventHandler event="OnMouseOver" function="SkillsTracker.OnRowUseMouseOver" />
+						<EventHandler event="OnMouseOverEnd" function="ItemProperties.ClearMouseOverItem" />
+					</EventHandlers>
+					<Windows>
+						<FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" />
+								<Anchor point="bottomright" relativePoint="bottomright" />
+							</Anchors>
+						</FullResizeImage>
+						<DynamicImage name="$parentIcon" filtering="true" texturescale="1.0" layer="default" handleinput="false">
+							<Size>
+								<AbsPoint x="14" y="14" />
+							</Size>
+							<Anchors>
+								<Anchor point="center" relativePoint="center" />
+							</Anchors>
+						</DynamicImage>
+					</Windows>
+				</Button>
+
+				<Label name="$parentName" font="UO_DefaultText" maxchars="64" textalign="left" wordwrap="false" handleinput="false" layer="overlay">
+					<Size>
+						<AbsPoint x="210" y="22" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="22" y="3" />
+						</Anchor>
+					</Anchors>
+					<Color r="230" g="238" b="250" a="255" />
+				</Label>
+
+				<Label name="$parentGain" font="UO_DefaultText" maxchars="32" textalign="right" wordwrap="false" handleinput="false" layer="overlay">
+					<Size>
+						<AbsPoint x="44" y="22" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="152" y="3" />
+						</Anchor>
+					</Anchors>
+					<Color r="85" g="240" b="145" a="255" />
+				</Label>
+
+				<Label name="$parentValReal" font="UO_DefaultText" maxchars="32" textalign="right" wordwrap="false" handleinput="false" layer="overlay">
+					<Size>
+						<AbsPoint x="50" y="22" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="236" y="3" />
+						</Anchor>
+					</Anchors>
+					<Color r="240" g="245" b="255" a="255" />
+				</Label>
+
+				<Label name="$parentSlash1" font="UO_DefaultText" maxchars="8" textalign="right" wordwrap="false" handleinput="false" layer="overlay">
+					<Size>
+						<AbsPoint x="20" y="22" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="269" y="3" />
+						</Anchor>
+					</Anchors>
+					<Color r="140" g="165" b="200" a="255" />
+				</Label>
+
+				<Label name="$parentValBonus" font="UO_DefaultText" maxchars="32" textalign="right" wordwrap="false" handleinput="false" layer="overlay">
+					<Size>
+						<AbsPoint x="50" y="22" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="280" y="3" />
+						</Anchor>
+					</Anchors>
+					<Color r="240" g="245" b="255" a="255" />
+				</Label>
+
+				<Label name="$parentSlash2" font="UO_DefaultText" maxchars="8" textalign="right" wordwrap="false" handleinput="false" layer="overlay">
+					<Size>
+						<AbsPoint x="20" y="22" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="313" y="3" />
+						</Anchor>
+					</Anchors>
+					<Color r="140" g="165" b="200" a="255" />
+				</Label>
+
+				<Label name="$parentValTotal" font="UO_DefaultText" maxchars="32" textalign="right" wordwrap="false" handleinput="false" layer="overlay">
+					<Size>
+						<AbsPoint x="50" y="22" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="324" y="3" />
+						</Anchor>
+					</Anchors>
+					<Color r="240" g="245" b="255" a="255" />
+				</Label>
+
+				<Label name="$parentSlash3" font="UO_DefaultText" maxchars="8" textalign="right" wordwrap="false" handleinput="false" layer="overlay">
+					<Size>
+						<AbsPoint x="20" y="22" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="357" y="3" />
+						</Anchor>
+					</Anchors>
+					<Color r="140" g="165" b="200" a="255" />
+				</Label>
+
+				<Label name="$parentValCap" font="UO_DefaultText" maxchars="32" textalign="right" wordwrap="false" handleinput="false" layer="overlay">
+					<Size>
+						<AbsPoint x="50" y="22" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="368" y="3" />
+						</Anchor>
+					</Anchors>
+					<Color r="240" g="245" b="255" a="255" />
+				</Label>
+
+				<Label name="$parentValue" font="UO_DefaultText" maxchars="64" textalign="right" wordwrap="false" handleinput="false" layer="overlay">
+					<Size>
+						<AbsPoint x="290" y="22" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="186" y="3" />
+						</Anchor>
+					</Anchors>
+					<Color r="240" g="245" b="255" a="255" />
+				</Label>
+
+				<Button name="$parentStateBtn" layer="popup" handleinput="true">
+					<Size>
+						<AbsPoint x="24" y="16" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="410" y="2" />
+						</Anchor>
+					</Anchors>
+					<EventHandlers>
+						<EventHandler event="OnLButtonUp" function="SkillsTracker.OnRowStateClick" />
+						<EventHandler event="OnMouseOver" function="SkillsTracker.OnRowStateMouseOver" />
+						<EventHandler event="OnMouseOverEnd" function="SkillsTracker.OnRowStateMouseOverEnd" />
+					</EventHandlers>
+					<Windows>
+						<FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" />
+								<Anchor point="bottomright" relativePoint="bottomright" />
+							</Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="$parentBG" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft">
+									<AbsPoint x="1" y="1" />
+								</Anchor>
+								<Anchor point="bottomright" relativePoint="bottomright">
+									<AbsPoint x="-1" y="-1" />
+								</Anchor>
+							</Anchors>
+						</FullResizeImage>
+						<DynamicImage name="$parentIcon" filtering="true" texturescale="1.0" layer="overlay" handleinput="false">
+							<Size>
+								<AbsPoint x="14" y="14" />
+							</Size>
+							<Anchors>
+								<Anchor point="center" relativePoint="center" />
+							</Anchors>
+						</DynamicImage>
+						<Label name="$parentLabel" font="UO_DefaultText" maxchars="16" textalign="center" wordwrap="false" handleinput="false" layer="overlay">
+							<Size>
+								<AbsPoint x="32" y="21" />
+							</Size>
+							<Anchors>
+								<Anchor point="center" relativePoint="center" />
+							</Anchors>
+							<Color r="255" g="255" b="255" a="255" />
+						</Label>
+					</Windows>
+				</Button>
+			</Windows>
+		</Window>
+
+		<Window name="SkillsTrackerSPSkillTemplate" inherits="SkillsTrackerSkillTemplate" />
+
+		<Window name="SkillsTrackerWindow" movable="true" popable="true" layer="default">
+			<Size>
+				<AbsPoint x="446" y="64" />
+			</Size>
+			<Anchors>
+				<Anchor point="topright" relativePoint="topright">
+					<AbsPoint x="-16" y="120" />
+				</Anchor>
+			</Anchors>
+			<EventHandlers>
+				<EventHandler event="OnInitialize" function="SkillsTracker.Initialize" />
+				<EventHandler event="OnShutdown" function="SkillsTracker.Shutdown" />
+				<EventHandler event="OnRButtonUp" function="SkillsTracker.Context" />
+			</EventHandlers>
+			<Windows>
+				<FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+						<Anchor point="bottomright" relativePoint="bottomright" />
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentBG" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="1" y="1" />
+						</Anchor>
+						<Anchor point="bottomright" relativePoint="bottomright">
+							<AbsPoint x="-1" y="-1" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentBGStripe" inherits="ArtemisStripeRectTemplate" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBG" />
+						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parentBG" />
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentHeaderBG" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+					<Size>
+						<AbsPoint x="444" y="24" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="1" y="1" />
+						</Anchor>
+						<Anchor point="topright" relativePoint="topright">
+							<AbsPoint x="-1" y="1" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentHeaderBGStripe" inherits="ArtemisStripeRectTemplate" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parentHeaderBG" />
+						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parentHeaderBG" />
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentAccent" inherits="ArtemisOverlayRectTemplate" layer="overlay" handleinput="false">
+					<Size>
+						<AbsPoint x="444" y="2" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="1" y="1" />
+						</Anchor>
+						<Anchor point="topright" relativePoint="topright">
+							<AbsPoint x="-1" y="1" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+
+				<Label name="$parentTitle" font="UO_DefaultText" maxchars="96" textalign="left" wordwrap="false" handleinput="false" layer="overlay">
+					<Size>
+						<AbsPoint x="420" y="24" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="6" y="4" />
+						</Anchor>
+					</Anchors>
+					<Color r="255" g="215" b="90" a="255" />
+				</Label>
+
+				<Button name="$parentModeBtn" inherits="ArtemisFlatButtonTemplate" layer="popup">
+					<Size>
+						<AbsPoint x="58" y="18" />
+					</Size>
+					<Anchors>
+						<Anchor point="topright" relativePoint="topright">
+							<AbsPoint x="-48" y="3" />
+						</Anchor>
+					</Anchors>
+				</Button>
+
+				<Button name="$parentPosLockBtn" inherits="ArtemisHeaderIconButtonTemplate" layer="popup">
+					<Size>
+						<AbsPoint x="20" y="18" />
+					</Size>
+					<Anchors>
+						<Anchor point="topright" relativePoint="topright">
+							<AbsPoint x="-25" y="3" />
+						</Anchor>
+					</Anchors>
+				</Button>
+
+				<Button name="$parentCloseBtn" inherits="ArtemisHeaderIconButtonTemplate" layer="popup">
+					<Size>
+						<AbsPoint x="20" y="18" />
+					</Size>
+					<Anchors>
+						<Anchor point="topright" relativePoint="topright">
+							<AbsPoint x="-3" y="3" />
+						</Anchor>
+					</Anchors>
+				</Button>
+
+				<Label name="$parentInfoText" font="UO_DefaultText" textalign="left" handleinput="false" wordwrap="true" layer="overlay">
+					<Size>
+						<AbsPoint x="380" y="54" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="9" y="28" />
+						</Anchor>
+					</Anchors>
+					<Color r="170" g="190" b="215" a="255" />
+				</Label>
+			</Windows>
+		</Window>
+	</Windows>
+</Interface>
