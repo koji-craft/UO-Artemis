@@ -118,6 +118,12 @@ function Interface.RetrieveCharacterSettings()
 	if Artemis.VeteranReward and Artemis.VeteranReward.OnCharacterSettingsReady then
 		pcall(Artemis.VeteranReward.OnCharacterSettingsReady, true)
 	end
+	if Artemis.TreasureHuntNavi and Artemis.TreasureHuntNavi.OnCharacterSettingsReady then
+		pcall(Artemis.TreasureHuntNavi.OnCharacterSettingsReady)
+	end
+	if Artemis.OneOnReferee and Artemis.OneOnReferee.OnCharacterSettingsReady then
+		pcall(Artemis.OneOnReferee.OnCharacterSettingsReady)
+	end
 	if ChatWindow and ChatWindow.OnCharacterSettingsUpdated then
 		pcall(ChatWindow.OnCharacterSettingsUpdated)
 	end
@@ -302,6 +308,9 @@ function Interface.CreatePlayWindowSet()
 	if Artemis.SmartTarget and Artemis.SmartTarget.Initialize then
 		Artemis.SafeCall("SmartTarget.Init", Artemis.SmartTarget.Initialize)
 	end
+	if Artemis.PartyWindow and Artemis.PartyWindow.Initialize then
+		Artemis.SafeCall("PartyWindow.Init", Artemis.PartyWindow.Initialize)
+	end
 	if OverheadText and OverheadText.InitializeEvents then
 		Artemis.SafeCall("OverheadText.Init", OverheadText.InitializeEvents)
 	end
@@ -346,11 +355,20 @@ function Interface.CreatePlayWindowSet()
 			end
 		end
 	end
+	if Artemis.TreasureHuntNavi and Artemis.TreasureHuntNavi.Initialize then
+		Artemis.SafeCall("TreasureHuntNavi.Init", Artemis.TreasureHuntNavi.Initialize)
+	end
+	if Artemis.OneOnReferee and Artemis.OneOnReferee.Initialize then
+		Artemis.SafeCall("OneOnReferee.Init", Artemis.OneOnReferee.Initialize)
+	end
 	if Artemis.VeteranReward and Artemis.VeteranReward.Initialize then
 		Artemis.SafeCall("VeteranReward.Init", Artemis.VeteranReward.Initialize)
 	end
 	if Artemis.AnimalLore and Artemis.AnimalLore.Initialize then
 		Artemis.SafeCall("AnimalLore.Init", Artemis.AnimalLore.Initialize)
+	end
+	if Artemis.LayoutTemplates and Artemis.LayoutTemplates.Initialize then
+		Artemis.SafeCall("LayoutTemplates.Init", Artemis.LayoutTemplates.Initialize)
 	end
 	if Artemis.SettingsMenu and Artemis.SettingsMenu.Initialize then
 		Artemis.SafeCall("SettingsMenu.Init", Artemis.SettingsMenu.Initialize)
@@ -413,6 +431,12 @@ function Interface.Update(timePassed)
 	if ObjectHandleWindow and ObjectHandleWindow.UpdateActive then
 		pcall(ObjectHandleWindow.UpdateActive, dt)
 	end
+	if Artemis.TreasureHuntNavi and Artemis.TreasureHuntNavi.Update then
+		pcall(Artemis.TreasureHuntNavi.Update, dt)
+	end
+	if Artemis.OneOnReferee and Artemis.OneOnReferee.Update then
+		pcall(Artemis.OneOnReferee.Update, dt)
+	end
 
 	if ChatTS and ChatTS.OnSourceChatLogUpdated then
 		pcall(ChatTS.OnSourceChatLogUpdated)
@@ -432,6 +456,9 @@ function Interface.Shutdown()
 	end
 	if Artemis.PetWindow and Artemis.PetWindow.Shutdown then
 		pcall(Artemis.PetWindow.Shutdown)
+	end
+	if Artemis.PartyWindow and Artemis.PartyWindow.Shutdown then
+		pcall(Artemis.PartyWindow.Shutdown)
 	end
 	if Artemis.MobilesOnScreen and Artemis.MobilesOnScreen.Shutdown then
 		pcall(Artemis.MobilesOnScreen.Shutdown)
@@ -468,6 +495,15 @@ function Interface.Shutdown()
 	end
 	if Artemis.AnimalLore and Artemis.AnimalLore.Shutdown then
 		pcall(Artemis.AnimalLore.Shutdown)
+	end
+	if Artemis.TreasureHuntNavi and Artemis.TreasureHuntNavi.Shutdown then
+		pcall(Artemis.TreasureHuntNavi.Shutdown)
+	end
+	if Artemis.OneOnReferee and Artemis.OneOnReferee.Shutdown then
+		pcall(Artemis.OneOnReferee.Shutdown)
+	end
+	if Artemis.LayoutTemplates and Artemis.LayoutTemplates.Shutdown then
+		pcall(Artemis.LayoutTemplates.Shutdown)
 	end
 	if HotbarSystem and HotbarSystem.Shutdown then
 		pcall(HotbarSystem.Shutdown)

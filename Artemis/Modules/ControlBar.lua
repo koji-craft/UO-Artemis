@@ -23,7 +23,7 @@ function Bar.Initialize()
 
 	UI.CreateWindow({
 		name      = win,
-		width     = 976,
+		width     = 996,
 		height    = 38,
 		point     = "top",
 		x         = 0,
@@ -32,7 +32,7 @@ function Bar.Initialize()
 		movable   = true,
 		savePos   = false,
 	})
-	WindowSetDimensions(win, 976, 38)
+	WindowSetDimensions(win, 996, 38)
 	if DoesWindowNameExist(win .. "BtnAFK") then
 		DestroyWindow(win .. "BtnAFK")
 	end
@@ -103,16 +103,16 @@ function Bar.Initialize()
 		text  = "FPS: -- | WD: --",
 		x     = 122,
 		y     = 9,
-		width = 164,
+		width = 156,
 		color = theme.TextSecondary,
 	})
 
 	-- 2b. [Bag] Main Backpack Toggle Button (Right-Click: Container & Loot Filter Settings)
 	UI.CreateButton(win, win .. "BtnBag", {
 		text     = "Bag",
-		x        = 290,
+		x        = 280,
 		y        = 6,
-		width    = 50,
+		width    = 46,
 		height   = 26,
 		style    = "default",
 		tooltip  = "左クリック: メインバックパック開閉 (Alt+I) | 右クリック: コンテナ・戦利品フィルター設定",
@@ -131,9 +131,9 @@ function Bar.Initialize()
 	-- 2c. [PD] Paperdoll Toggle Button
 	UI.CreateButton(win, win .. "BtnPD", {
 		text    = "PD",
-		x       = 344,
+		x       = 330,
 		y       = 6,
-		width   = 48,
+		width   = 44,
 		height  = 26,
 		style   = "default",
 		tooltip = "ペーパードールを開閉します (Alt+P)",
@@ -147,9 +147,9 @@ function Bar.Initialize()
 	-- 2c-2. [Map] World Map & Dual-Map Toggle Button
 	UI.CreateButton(win, win .. "BtnMap", {
 		text    = "Map",
-		x       = 396,
+		x       = 378,
 		y       = 6,
-		width   = 48,
+		width   = 46,
 		height  = 26,
 		style   = "default",
 		tooltip = "ワールドマップ・2窓マップ・目的地ナビを開閉します (Alt+R)",
@@ -160,10 +160,38 @@ function Bar.Initialize()
 		end,
 	})
 
+	-- 2c-3. [PT] Party Dock & Target Sharing Quick Button
+	UI.CreateButton(win, win .. "BtnParty", {
+		text        = "PT",
+		x           = 428,
+		y           = 6,
+		width       = 44,
+		height      = 26,
+		style       = "default",
+		tooltip     = "パーティドック＆ターゲット共有・勧誘フィルター\n・左クリック: パーティドックを開閉 (ソロ中も事前勧誘・設定可)\n・右クリック: パーティ・ターゲット共有・矢印設定を開く\n・ドラッグ: ホットバーへ登録",
+		onMouseDown = function()
+			if PartySync and PartySync.BeginDragFocusAction then
+				PartySync.BeginDragFocusAction(5749)
+			end
+		end,
+		onClick     = function()
+			if Actions and Actions.TogglePartyWindow then
+				Actions.TogglePartyWindow()
+			elseif PartyWindow and PartyWindow.ToggleDock then
+				PartyWindow.ToggleDock()
+			end
+		end,
+		onRClick    = function()
+			if Artemis.SettingsMenu and Artemis.SettingsMenu.OpenCategory then
+				Artemis.SettingsMenu.OpenCategory("PartySync")
+			end
+		end,
+	})
+
 	-- 2d. [Hotbar/呪文] Hotbar & Spell Quick-Palette Button
 	UI.CreateButton(win, win .. "BtnHotbar", {
 		text    = "Bar/呪文",
-		x       = 448,
+		x       = 476,
 		y       = 6,
 		width   = 80,
 		height  = 26,
@@ -179,7 +207,7 @@ function Bar.Initialize()
 	-- 2e. [画面/枠] Viewport & Window Frame Lock Preset Button
 	UI.CreateButton(win, win .. "BtnViewport", {
 		text    = "画面/枠",
-		x       = 532,
+		x       = 560,
 		y       = 6,
 		width   = 68,
 		height  = 26,
@@ -194,7 +222,7 @@ function Bar.Initialize()
 	local initEn = (Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
 	UI.CreateButton(win, win .. "BtnFun", {
 		text        = initEn and "★Fun" or "★ 遊",
-		x           = 604,
+		x           = 632,
 		y           = 6,
 		width       = 56,
 		height      = 26,
@@ -220,9 +248,9 @@ function Bar.Initialize()
 	-- 2g. [Agent] Unified Agent Suite & ActionGate Quick Menu Button
 	UI.CreateButton(win, win .. "BtnAgent", {
 		text        = "Agent",
-		x           = 664,
+		x           = 692,
 		y           = 6,
-		width       = 62,
+		width       = 60,
 		height      = 26,
 		style       = "primary",
 		tooltip     = "エージェント統合管理 (整理・補充・自動売買・装備セット・地面回収)\n・左クリック: エージェント管理ウィンドウを開閉\n・右クリック: クイック実行＆プロファイル切替・緊急停止メニュー\n・ドラッグ: 現在選択中のエージェントをホットバーへ登録",
@@ -246,9 +274,9 @@ function Bar.Initialize()
 	-- 3. [Console] Button
 	UI.CreateButton(win, win .. "BtnConsole", {
 		text    = "Console (0)",
-		x       = 730,
+		x       = 756,
 		y       = 6,
-		width   = 96,
+		width   = 94,
 		height  = 26,
 		style   = "default",
 		tooltip = "インゲーム・デバッグコンソール＆Lua実行画面を開閉します",
@@ -262,9 +290,9 @@ function Bar.Initialize()
 	-- 4. [Reload] Button
 	UI.CreateButton(win, win .. "BtnReload", {
 		text    = "Reload",
-		x       = 830,
+		x       = 854,
 		y       = 6,
-		width   = 68,
+		width   = 66,
 		height  = 26,
 		style   = "primary",
 		tooltip = "UIを即時リロードします (/reloadui)",
@@ -276,7 +304,7 @@ function Bar.Initialize()
 	-- 5. [LogOut] Smart Logout Destination Selector Button (UI switching is unified in UOUILauncher)
 	UI.CreateButton(win, win .. "BtnLogOut", {
 		text     = "LogOut",
-		x        = 902,
+		x        = 924,
 		y        = 6,
 		width    = 64,
 		height   = 26,
@@ -857,17 +885,27 @@ function Bar.SnapshotAllWindowPositions()
 	local playerId = (WindowData and WindowData.PlayerStatus and WindowData.PlayerStatus.PlayerId) or 0
 	if playerId ~= 0 then
 		local pdWin = "PaperdollWindow" .. tostring(playerId)
-		if DoesWindowNameExist(pdWin) and WindowUtils and WindowUtils.SaveWindowPosition then
-			WindowUtils.openWindows[pdWin] = true
-			pcall(WindowUtils.SaveWindowPosition, pdWin, false, pdWin)
+		if DoesWindowNameExist(pdWin) then
+			if PaperdollWindow and PaperdollWindow.SavePlayerPaperdollPosition then
+				pcall(PaperdollWindow.SavePlayerPaperdollPosition, pdWin)
+			end
+			if WindowUtils and WindowUtils.SaveWindowPosition then
+				WindowUtils.openWindows[pdWin] = true
+				pcall(WindowUtils.SaveWindowPosition, pdWin, false, pdWin)
+			end
 		end
 	end
-	if ContainerWindow and ContainerWindow.OpenContainers and WindowUtils and WindowUtils.SaveWindowPosition then
+	if ContainerWindow and ContainerWindow.OpenContainers then
 		for cid, _ in pairs(ContainerWindow.OpenContainers) do
 			local cWin = "ContainerWindow_" .. tostring(cid)
 			if DoesWindowNameExist(cWin) then
-				WindowUtils.openWindows[cWin] = true
-				pcall(WindowUtils.SaveWindowPosition, cWin, false, cWin)
+				if ContainerWindow.SaveContainerPosition then
+					pcall(ContainerWindow.SaveContainerPosition, cid)
+				end
+				if WindowUtils and WindowUtils.SaveWindowPosition then
+					WindowUtils.openWindows[cWin] = true
+					pcall(WindowUtils.SaveWindowPosition, cWin, false, cWin)
+				end
 			end
 		end
 	end

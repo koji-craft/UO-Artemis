@@ -1062,13 +1062,44 @@ function PetWindow.GetMountedMobileId()
 	if mountedId > 0 then
 		return mountedId
 	end
-	if IsRiding and type(IsRiding) == "function" then
+	if type(IsRiding) == "function" then
 		local ok, res = pcall(IsRiding)
-		if ok and res and WindowData and tonumber(WindowData.MountId) and tonumber(WindowData.MountId) > 0 then
-			return tonumber(WindowData.MountId)
+		if ok and res and res ~= false then
+			local rid = tonumber(res) or 0
+			if rid > 0 then
+				return rid
+			end
 		end
 	end
 	return 0
+end
+
+-- Returns true ONLY when the pet is actually unmounted, active in client memory,
+-- healthbar-enabled (not mounted / not despawned), and within screen range (< 22 tiles).
+function PetWindow.IsPetVisibleOnScreen(petId, mountedId)
+	petId = tonumber(petId) or 0
+	if petId <= 0 then
+		return false
+	end
+	if mountedId == nil then
+		mountedId = PetWindow.GetMountedMobileId()
+	end
+	if mountedId > 0 and petId == mountedId then
+		return false
+	end
+	if IsMobile and IsMobile(petId) ~= true then
+		return false
+	end
+	if IsHealthBarEnabled and IsHealthBarEnabled(petId) ~= true then
+		return false
+	end
+	if GetDistanceFromPlayer then
+		local dist = GetDistanceFromPlayer(petId)
+		if not dist or dist < 0 or dist >= 22 then
+			return false
+		end
+	end
+	return true
 end
 
 function PetWindow.IsPet(mobileId)
@@ -1120,7 +1151,7 @@ function PetWindow.RedockPet(mobileId)
 	if not PetWindow.IsPet(mobileId) or not PetWindow.IsShowing() then
 		return false
 	end
-	if PetWindow.GetMountedMobileId() == mobileId then
+	if not PetWindow.IsPetVisibleOnScreen(mobileId) then
 		return false
 	end
 
@@ -1214,50 +1245,37 @@ function PetWindow.UpdatePet()
 
 	for i = 1, #PetWindow.SortedPet do
 		local petId = PetWindow.SortedPet[i]
-		if petId == mountedId then
+		if MobileHealthBar and MobileHealthBar.Handled[petId] == true then
+			-- Extracted by user: leave floating on screen (MobileHealthBar hides it automatically while mounted/off-screen)
+		elseif #activeDocked < PetWindow.MAX_DOCK_PETS and PetWindow.IsPetVisibleOnScreen(petId, mountedId) then
+			-- Claim from MobilesOnScreen if it happened to be placed there earlier
+			if MobilesOnScreen and MobilesOnScreen.RemoveFromDockLists then
+				MobilesOnScreen.RemoveFromDockLists(petId, false)
+			end
+			if MobileHealthBar and not MobileHealthBar.hasWindow[petId] then
+				MobileHealthBar.Forced = true
+				MobileHealthBar.CreateHealthBar(petId, "docked")
+				MobileHealthBar.Forced = nil
+			end
+			if MobileHealthBar and MobileHealthBar.hasWindow[petId] then
+				MobileHealthBar.Handled[petId] = false
+				MobileHealthBar.UpdateActionButtonVisual(petId)
+				if MobileHealthBar.RefreshNameColor then
+					MobileHealthBar.RefreshNameColor(petId)
+				end
+				if MobileHealthBar.RefreshTargetHighlight then
+					MobileHealthBar.RefreshTargetHighlight(petId)
+				end
+				if MobileHealthBar.UpdatePetTrainingBar then
+					MobileHealthBar.UpdatePetTrainingBar(petId)
+				end
+				table.insert(activeDocked, petId)
+				activeLookup[petId] = true
+			end
+		else
+			-- Pet is mounted or out of screen range: close docked bar, header still shows [x/5]
 			if MobileHealthBar and MobileHealthBar.hasWindow[petId] and MobileHealthBar.Handled[petId] == false then
 				MobileHealthBar.CloseWindowByMobileId(petId, true, true)
-			end
-		elseif MobileHealthBar and MobileHealthBar.Handled[petId] == true then
-			-- Extracted by user: leave floating on screen
-		elseif #activeDocked < PetWindow.MAX_DOCK_PETS then
-			-- Ensure MobileName is registered when pet is in range (Default UI PetWindow.lua pattern)
-			local hasNameData = WindowData and WindowData.MobileName and WindowData.MobileName[petId] ~= nil
-			if not hasNameData and WindowData and WindowData.MobileName and WindowData.MobileName.Type then
-				pcall(RegisterWindowData, WindowData.MobileName.Type, petId)
-				hasNameData = (WindowData.MobileName[petId] ~= nil)
-			end
-			local inWorld = hasNameData or (IsMobile and IsMobile(petId) == true)
-			if inWorld then
-				-- Claim from MobilesOnScreen if it happened to be placed there earlier
-				if MobilesOnScreen and MobilesOnScreen.RemoveFromDockLists then
-					MobilesOnScreen.RemoveFromDockLists(petId, false)
-				end
-				if MobileHealthBar and not MobileHealthBar.hasWindow[petId] then
-					MobileHealthBar.Forced = true
-					MobileHealthBar.CreateHealthBar(petId, "docked")
-					MobileHealthBar.Forced = nil
-				end
-				if MobileHealthBar and MobileHealthBar.hasWindow[petId] then
-					MobileHealthBar.Handled[petId] = false
-					MobileHealthBar.UpdateActionButtonVisual(petId)
-					if MobileHealthBar.RefreshNameColor then
-						MobileHealthBar.RefreshNameColor(petId)
-					end
-					if MobileHealthBar.RefreshTargetHighlight then
-						MobileHealthBar.RefreshTargetHighlight(petId)
-					end
-					if MobileHealthBar.UpdatePetTrainingBar then
-						MobileHealthBar.UpdatePetTrainingBar(petId)
-					end
-					table.insert(activeDocked, petId)
-					activeLookup[petId] = true
-				end
-			else
-				-- Pet is out of client view range (e.g. parked far away): close docked bar, header still shows [x/5]
-				if MobileHealthBar and MobileHealthBar.hasWindow[petId] and MobileHealthBar.Handled[petId] == false then
-					MobileHealthBar.CloseWindowByMobileId(petId, true, true)
-				end
 			end
 		end
 	end
@@ -1329,9 +1347,9 @@ function PetWindow.FastTick()
 	-- O(1) dirty-checked Player NameColor sync (updates header & pet bars within 50ms of any notoriety change)
 	PetWindow.SyncPlayerNotorietyColors(false)
 
-	-- Poll every 10 fast ticks (~0.5s) to catch mount/dismount & pets entering/leaving client view range
+	-- Poll every 3 fast ticks (~0.15s) to catch mount/dismount & pets entering/leaving screen range immediately
 	PetWindow.PollAccum = (PetWindow.PollAccum or 0) + 1
-	if PetWindow.PollAccum < 10 then
+	if PetWindow.PollAccum < 3 then
 		return
 	end
 	PetWindow.PollAccum = 0
@@ -1345,14 +1363,13 @@ function PetWindow.FastTick()
 
 	PetWindow.UpdateFollowers()
 
-	-- Check if any own pet entered or left client range since last event
+	-- Check if any own pet mounted/dismounted or entered/left screen range since last event
 	if PetWindow.IsShowing() and #PetWindow.SortedPet > 0 then
 		local needRefresh = false
 		for i = 1, #PetWindow.SortedPet do
 			local petId = PetWindow.SortedPet[i]
-			if petId ~= curMounted and (not MobileHealthBar or MobileHealthBar.Handled[petId] ~= true) then
-				local inWorld = (IsMobile and IsMobile(petId) == true)
-					or (WindowData and WindowData.MobileName and WindowData.MobileName[petId] ~= nil)
+			if not MobileHealthBar or MobileHealthBar.Handled[petId] ~= true then
+				local inWorld = PetWindow.IsPetVisibleOnScreen(petId, curMounted)
 				local isDocked = (PetWindow.DockedLookup[petId] == true)
 				if inWorld ~= isDocked then
 					needRefresh = true

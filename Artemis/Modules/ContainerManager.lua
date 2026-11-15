@@ -630,25 +630,34 @@ local function TouchSavedBagPosLRU(id)
     end
 end
 
+function ContainerWindow.SaveContainerPosition(id)
+    if not id or id == 0 then return end
+    local openInfo = ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[id]
+    if openInfo and openInfo.isCorpse then return end
+    if Artemis and Artemis.UILock and not Artemis._AllowPositionSaveDuringLock then return end
+    local wndName = "ContainerWindow_" .. tostring(id)
+    if not DoesWindowNameExist(wndName) then return end
+    local sx, sy = WindowGetScreenPosition(wndName)
+    if sx and sy then
+        local scale = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
+        local ux = math.floor((sx / scale) + 0.5)
+        local uy = math.floor((sy / scale) + 0.5)
+        if ux >= 0 and uy >= 0 and ux < 3000 and uy < 2000 then
+            Artemis.DataStore.SaveNumber("Artemis_BagPosV2X_" .. tostring(id), ux)
+            Artemis.DataStore.SaveNumber("Artemis_BagPosV2Y_" .. tostring(id), uy)
+            TouchSavedBagPosLRU(id)
+        end
+    end
+end
+
 function ContainerWindow.Shutdown()
     local this = SystemData.ActiveWindow.name
     local id = WindowGetId(this)
     if not id or id == 0 then return end
 
     local openInfo = ContainerWindow.OpenContainers[id]
-    if openInfo and not openInfo.isCorpse and DoesWindowNameExist("ContainerWindow_" .. id) then
-        local wndName = "ContainerWindow_" .. id
-        local sx, sy = WindowGetScreenPosition(wndName)
-        if sx and sy then
-            local scale = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
-            local ux = math.floor((sx / scale) + 0.5)
-            local uy = math.floor((sy / scale) + 0.5)
-            if ux >= 0 and uy >= 0 and ux < 3000 and uy < 2000 then
-                Artemis.DataStore.SaveNumber("Artemis_BagPosV2X_" .. id, ux)
-                Artemis.DataStore.SaveNumber("Artemis_BagPosV2Y_" .. id, uy)
-                TouchSavedBagPosLRU(id)
-            end
-        end
+    if openInfo and not openInfo.isCorpse and not (Artemis and Artemis._SuppressTemplateCloseSave) and DoesWindowNameExist("ContainerWindow_" .. id) then
+        ContainerWindow.SaveContainerPosition(id)
     end
 
     if GumpManagerOnCloseContainer then
@@ -1858,6 +1867,31 @@ function ContainerWindow.ApplySlotVisualState(windowName, gridIndex, item, objec
         end
     end
 
+    -- [5b] TreasureHuntNavi Map / Nest / SOS Slot Highlight (Active when ContainerFilter is not overriding)
+    local thnMod   = Artemis and Artemis.TreasureHuntNavi
+    local thnStyle = (not fltRes and item and objectId and objectId ~= 0 and thnMod and thnMod.GetContainerItemStyle)
+        and thnMod.GetContainerItemStyle(objectId, item.objectType) or nil
+    if thnStyle then
+        if thnStyle.badge and thnStyle.badge ~= "" then
+            showBadge = true
+        end
+        if not isHovered and thnStyle.borderColor then
+            br = thnStyle.borderColor.r or br
+            bg = thnStyle.borderColor.g or bg
+            bb = thnStyle.borderColor.b or bb
+            ba = 0.98
+        end
+        if not isHovered and thnStyle.bgColor and not (T.IsLightTheme and not isTransparent2D) then
+            sr = thnStyle.bgColor.r or sr
+            sg = thnStyle.bgColor.g or sg
+            sb = thnStyle.bgColor.b or sb
+            sa = isTransparent2D and 0.55 or 0.92
+        end
+        if thnStyle.state == "completed" then
+            iconAlpha = 0.62
+        end
+    end
+
     local glowWin  = socketName .. "FilterGlow"
     local badgeWin = socketName .. "FilterBadge"
     if DoesWindowNameExist(glowWin) then
@@ -1880,6 +1914,12 @@ function ContainerWindow.ApplySlotVisualState(windowName, gridIndex, item, objec
             WindowSetScale(badgeWin, 0.68 * winScale)
             LabelSetText(badgeWin, fltRes.badgeW)
             LabelSetTextColor(badgeWin, fltRes.r, fltRes.g, fltRes.b)
+        elseif showBadge and thnStyle then
+            local winScale = ContainerWindow.GetContainerScale(containerId)
+            WindowSetScale(badgeWin, 0.68 * winScale)
+            LabelSetText(badgeWin, W(thnStyle.badge))
+            local tc = thnStyle.tint or { r = 255, g = 215, b = 75 }
+            LabelSetTextColor(badgeWin, tc.r, tc.g, tc.b)
         end
     end
     if DoesWindowNameExist(socketName .. "Icon") then
@@ -2876,6 +2916,12 @@ function ContainerWindow.UpdateObject(windowName, updateId)
         if DoesWindowNameExist(iconName) and ((item.iconName and item.iconName ~= "") or (item.objectType and item.objectType > 0)) then
             item.id = updateId
             EquipmentData.UpdateItemIcon(iconName, item)
+            if Artemis and Artemis.TreasureHuntNavi and Artemis.TreasureHuntNavi.GetContainerItemStyle then
+                local thnSt = Artemis.TreasureHuntNavi.GetContainerItemStyle(updateId, item.objectType)
+                if thnSt and thnSt.tint and ((tonumber(thnSt.tint.r) or 0) > 0 or (tonumber(thnSt.tint.g) or 0) > 0 or (tonumber(thnSt.tint.b) or 0) > 0) then
+                    WindowSetTintColor(iconName, thnSt.tint.r, thnSt.tint.g, thnSt.tint.b)
+                end
+            end
 
             WindowClearAnchors(iconName)
             WindowAddAnchor(iconName, "center", sockName, "center", 0, 0)
@@ -4066,8 +4112,17 @@ function ContainerWindow.OnSetMoving(isMoving)
         if SnapUtils and SnapUtils.CurWindow == dialog and SnapUtils.EndWindowSnap then
             SnapUtils.EndWindowSnap(dialog)
             SnapUtils.CurWindow = nil
-        elseif WindowUtils and WindowUtils.SaveWindowPosition then
-            WindowUtils.openWindows[dialog] = true
+        end
+        if Artemis and Artemis.ClampToScreen and Artemis.ControlBar and Artemis.ControlBar.ClampWindowToScreen then
+            pcall(Artemis.ControlBar.ClampWindowToScreen, dialog)
+        end
+        if id and id ~= 0 then
+            ContainerWindow.SaveContainerPosition(id)
+        end
+        if WindowUtils and WindowUtils.SaveWindowPosition then
+            if type(WindowUtils.openWindows) == "table" then
+                WindowUtils.openWindows[dialog] = true
+            end
             pcall(WindowUtils.SaveWindowPosition, dialog, false, dialog)
         end
     end

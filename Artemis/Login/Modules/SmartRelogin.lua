@@ -23,7 +23,7 @@ SR.ACCOUNTS_FILE          = "UserInterface/Artemis/artemis_accounts.dat"
 SR.ACCOUNTS_FILE_FALLBACK = "logs/artemis_accounts.dat"
 SR.SESSION_FILE           = "UserInterface/Artemis/artemis_session.dat"
 SR.SESSION_FILE_FALLBACK  = "logs/artemis_session.dat"
-SR.DROPDOWN_PAGE_SIZE     = 8
+SR.DROPDOWN_PAGE_SIZE     = 6
 SR.RETRY_INTERVAL         = 4.5
 SR.RETRY_MAX_ATTEMPTS     = 13
 SR.RETRY_MAX_SECONDS      = 60.0
@@ -683,10 +683,11 @@ end
 
 function SR.PersistDraftOnExitGame()
 	-- Preserve saved accounts, encrypted passwords, and memos across client restarts!
-	-- Also capture any newly typed ID/PW on STAGE_ACCOUNTPASSWORD before UOSA exits.
+	-- IMPORTANT: Only update already-registered accounts on exit so unauthenticated typos
+	-- typed into Username are never auto-saved into the account list.
 	if Login and Login.CurLoginStage == Login.STAGE_ACCOUNTPASSWORD and not Login.StreamerMode then
 		local curId = SR.GetTypedUsername()
-		if curId ~= "" and not SR.IsStreamerSlotPlaceholder(curId) then
+		if curId ~= "" and not SR.IsStreamerSlotPlaceholder(curId) and SR.FindRegisteredAccount(curId) ~= nil then
 			local rawPass = ""
 			if Login.GetEditBoxWString then
 				rawPass = SR.NormalizeString(Login.GetEditBoxWString("Password"))
@@ -945,27 +946,45 @@ function SR.ApplyFittedIdWithMemoLabel(labelWin, prefixW, idStr, memoW, maxWidth
 end
 
 function SR.ApplyFittedSubHintMemo(memoW, maxWidthPx)
-	if not DoesWindowNameExist("SmartReloginSubHint") then return end
+	local labelWin = "SmartReloginInlineMemoText"
+	if not DoesWindowNameExist(labelWin) then return end
 	if not memoW or memoW == L"" then
-		LabelSetText("SmartReloginSubHint", L"")
+		LabelSetText(labelWin, L"")
 		return
 	end
-	maxWidthPx = tonumber(maxWidthPx) or 246
+	maxWidthPx = tonumber(maxWidthPx) or 196
 	local prefixW = SR.W("メモ: ")
 	local origLen = wstring.len(memoW) or 0
 	local limit = origLen
 
-	LabelSetText("SmartReloginSubHint", prefixW .. memoW)
-	local tw = SR.GetRenderedLabelWidth("SmartReloginSubHint")
+	LabelSetText(labelWin, prefixW .. memoW)
+	local tw = SR.GetRenderedLabelWidth(labelWin)
 	if tw then
-		while tw > maxWidthPx and limit > 4 do
+		while tw > maxWidthPx and limit > 3 do
 			limit = limit - 1
-			LabelSetText("SmartReloginSubHint", prefixW .. SR.TruncateWString(memoW, limit))
-			tw = SR.GetRenderedLabelWidth("SmartReloginSubHint") or 0
+			LabelSetText(labelWin, prefixW .. SR.TruncateWString(memoW, limit))
+			tw = SR.GetRenderedLabelWidth(labelWin) or 0
 		end
-	elseif origLen > 14 then
-		LabelSetText("SmartReloginSubHint", prefixW .. SR.TruncateWString(memoW, 14))
+	elseif origLen > 10 then
+		LabelSetText(labelWin, prefixW .. SR.TruncateWString(memoW, 10))
 	end
+end
+
+function SR.OnInlineMemoHover()
+	if not Tooltips or not Tooltips.CreateTextOnlyTooltip then return end
+	local curId = SR.GetTypedUsername()
+	local regItem = (curId ~= "" and SR.FindRegisteredAccount(curId)) or nil
+	local tip
+	if regItem and regItem.memoW and regItem.memoW ~= L"" then
+		tip = SR.W("登録メモ: ") .. regItem.memoW
+	elseif regItem then
+		tip = SR.W("メモ未設定（右の [メモ編集] から用途メモを登録できます）")
+	else
+		tip = SR.W("ログイン成功時、または [＋登録] ボタンでアカウントとメモを保存します")
+	end
+	Tooltips.CreateTextOnlyTooltip("SmartReloginInlineMemo", tip)
+	Tooltips.Finalize()
+	Tooltips.AnchorTooltip(Tooltips.ANCHOR_WINDOW_TOP)
 end
 
 function SR.ResolveFramedButtonRoot(winName)
@@ -1124,16 +1143,239 @@ function SR.ApplyAccountToLoginFields(accountId, focusTarget, persistSelection)
 	SR.RefreshAccountStageUI()
 end
 
+SR.INLINE_COMBO_WIDGETS = {
+	"SmartReloginSessionHint",
+	"SmartReloginComboBtn",
+	"SmartReloginInlineMemo",
+	"SmartReloginBtnAddAcct",
+	"SmartReloginBtnDelAcct",
+}
+
+function SR.SetInlineComboWidgetsShowing(showFlag)
+	local vis = (showFlag == true)
+	for _, wName in ipairs(SR.INLINE_COMBO_WIDGETS) do
+		if DoesWindowNameExist(wName) then
+			WindowSetShowing(wName, vis)
+		end
+	end
+end
+
+function SR.EnsureInlineComboWidgets()
+	if not CreateWindowFromTemplate or not DoesWindowNameExist("LoginWindow") then
+		return false
+	end
+
+	-- 1. Right-aligned Saved Credential / Count Badge on the アカウント名 prompt row
+	if not DoesWindowNameExist("SmartReloginSessionHint") then
+		pcall(CreateWindowFromTemplate, "SmartReloginSessionHint", "SmartReloginRightBadgeTemplate", "LoginWindow")
+		if DoesWindowNameExist("SmartReloginSessionHint") then
+			WindowSetDimensions("SmartReloginSessionHint", 124, 20)
+			WindowClearAnchors("SmartReloginSessionHint")
+			WindowAddAnchor("SmartReloginSessionHint", "topleft", "LoginWindow", "topleft", 288, 186)
+		end
+	end
+
+	-- 2. Editable ComboBox [▼] Trigger Button flush to the right of UsernameBG (320 + 2 + 36 = 358px)
+	if not DoesWindowNameExist("SmartReloginComboBtn") then
+		pcall(CreateWindowFromTemplate, "SmartReloginComboBtn", "SmartReloginFramedBtnTemplate", "LoginWindow")
+		if DoesWindowNameExist("SmartReloginComboBtn") then
+			WindowSetDimensions("SmartReloginComboBtn", 36, 30)
+			WindowClearAnchors("SmartReloginComboBtn")
+			WindowAddAnchor("SmartReloginComboBtn", "topleft", "LoginWindow", "topleft", 376, 209)
+			SR.SetupFramedButton("SmartReloginComboBtn", "▼", {
+				tooltip = "登録済みアカウント一覧（プルダウン）を開閉します",
+				onClick = function() SR.ToggleDropdown() end,
+			})
+		end
+	end
+
+	-- 3. Inline Memo / Status Display directly below the Account ComboBox
+	if not DoesWindowNameExist("SmartReloginInlineMemo") then
+		pcall(CreateWindowFromTemplate, "SmartReloginInlineMemo", "SmartReloginInlineMemoTemplate", "LoginWindow")
+		if DoesWindowNameExist("SmartReloginInlineMemo") then
+			WindowSetDimensions("SmartReloginInlineMemo", 200, 22)
+			WindowClearAnchors("SmartReloginInlineMemo")
+			WindowAddAnchor("SmartReloginInlineMemo", "topleft", "LoginWindow", "topleft", 56, 245)
+		end
+	end
+
+	-- 4. Inline [メモ編集] / [＋登録] & [削除] Buttons next to the inline memo
+	if not DoesWindowNameExist("SmartReloginBtnAddAcct") then
+		pcall(CreateWindowFromTemplate, "SmartReloginBtnAddAcct", "SmartReloginFramedBtnTemplate", "LoginWindow")
+		if DoesWindowNameExist("SmartReloginBtnAddAcct") then
+			WindowSetDimensions("SmartReloginBtnAddAcct", 88, 26)
+			WindowClearAnchors("SmartReloginBtnAddAcct")
+			WindowAddAnchor("SmartReloginBtnAddAcct", "topleft", "LoginWindow", "topleft", 260, 243)
+			SR.SetupFramedButton("SmartReloginBtnAddAcct", "＋登録", {
+				color   = { r = 135, g = 255, b = 175 },
+				tooltip = "現在入力中のアカウントID・パスワード・表示メモを保存します",
+				onClick = function() SR.OpenAddOrEditMemoModal() end,
+			})
+		end
+	end
+
+	if not DoesWindowNameExist("SmartReloginBtnDelAcct") then
+		pcall(CreateWindowFromTemplate, "SmartReloginBtnDelAcct", "SmartReloginFramedBtnTemplate", "LoginWindow")
+		if DoesWindowNameExist("SmartReloginBtnDelAcct") then
+			WindowSetDimensions("SmartReloginBtnDelAcct", 60, 26)
+			WindowClearAnchors("SmartReloginBtnDelAcct")
+			WindowAddAnchor("SmartReloginBtnDelAcct", "topleft", "LoginWindow", "topleft", 352, 243)
+			SR.SetupFramedButton("SmartReloginBtnDelAcct", "削除", {
+				color   = { r = 255, g = 148, b = 148 },
+				tooltip = "現在選択中のアカウントID・メモ・保存パスワードを削除して切り替えます",
+				onClick = function() SR.DeleteCurrentAccountFromList() end,
+			})
+		end
+	end
+
+	return true
+end
+
+function SR.ApplyLoginWindowLayout(isStreamerMode)
+	if not DoesWindowNameExist("LoginWindow") then
+		return
+	end
+
+	local targetMode = isStreamerMode and "STREAMER" or "COMBO"
+	if targetMode == "COMBO" then
+		SR.EnsureInlineComboWidgets()
+	end
+
+	if SR._AppliedLoginLayoutMode == targetMode then
+		return
+	end
+	SR._AppliedLoginLayoutMode = targetMode
+
+	if isStreamerMode then
+		-- Restore compact vanilla/streamer LoginWindow geometry while StreamerMode is ON
+		if DoesWindowNameExist("LoginWindowInnerBG") then
+			WindowClearAnchors("LoginWindowInnerBG")
+			WindowAddAnchor("LoginWindowInnerBG", "topleft", "LoginWindow", "topleft", 80, 180)
+			WindowAddAnchor("LoginWindowInnerBG", "bottomright", "LoginWindow", "bottomright", -80, -220)
+		end
+		if DoesWindowNameExist("LoginWindowInnerFrame") then
+			WindowClearAnchors("LoginWindowInnerFrame")
+			WindowAddAnchor("LoginWindowInnerFrame", "topleft", "LoginWindow", "topleft", 80, 180)
+			WindowAddAnchor("LoginWindowInnerFrame", "bottomright", "LoginWindow", "bottomright", -80, -220)
+		end
+		if DoesWindowNameExist("LoginWindowUsernamePrompt") then
+			WindowClearAnchors("LoginWindowUsernamePrompt")
+			WindowAddAnchor("LoginWindowUsernamePrompt", "top", "LoginWindowInnerBG", "top", 0, 16)
+		end
+		if DoesWindowNameExist("UsernameBG") then
+			WindowSetDimensions("UsernameBG", 200, 30)
+			WindowClearAnchors("UsernameBG")
+			WindowAddAnchor("UsernameBG", "bottom", "LoginWindowUsernamePrompt", "top", 0, 6)
+		end
+		if DoesWindowNameExist("Username") then
+			WindowSetDimensions("Username", 200, 20)
+			WindowClearAnchors("Username")
+			WindowAddAnchor("Username", "topleft", "UsernameBG", "topleft", 10, 5)
+		end
+		if DoesWindowNameExist("LoginWindowPasswordPrompt") then
+			WindowClearAnchors("LoginWindowPasswordPrompt")
+			WindowAddAnchor("LoginWindowPasswordPrompt", "bottomleft", "LoginWindowUsernamePrompt", "topleft", 0, 40)
+		end
+		if DoesWindowNameExist("PasswordBG") then
+			WindowSetDimensions("PasswordBG", 200, 30)
+			WindowClearAnchors("PasswordBG")
+			WindowAddAnchor("PasswordBG", "bottomleft", "LoginWindowPasswordPrompt", "topleft", 0, 6)
+		end
+		if DoesWindowNameExist("Password") then
+			WindowSetDimensions("Password", 200, 20)
+			WindowClearAnchors("Password")
+			WindowAddAnchor("Password", "topleft", "PasswordBG", "topleft", 10, 5)
+		end
+		if DoesWindowNameExist("LoginWindowLoginButton") then
+			WindowClearAnchors("LoginWindowLoginButton")
+			WindowAddAnchor("LoginWindowLoginButton", "bottom", "LoginWindow", "bottom", 0, -160)
+		end
+		if DoesWindowNameExist("LoginWindowPreviousButton") then
+			WindowClearAnchors("LoginWindowPreviousButton")
+			WindowAddAnchor("LoginWindowPreviousButton", "bottomleft", "LoginWindow", "bottomleft", 10, -175)
+		end
+		SR.SetInlineComboWidgetsShowing(false)
+	else
+		-- Unified LoginWindow Editable ComboBox geometry (390x170 inner card, 358px wide fields)
+		if DoesWindowNameExist("LoginWindowInnerBG") then
+			WindowClearAnchors("LoginWindowInnerBG")
+			WindowAddAnchor("LoginWindowInnerBG", "topleft", "LoginWindow", "topleft", 38, 176)
+			WindowAddAnchor("LoginWindowInnerBG", "bottomright", "LoginWindow", "bottomright", -38, -204)
+		end
+		if DoesWindowNameExist("LoginWindowInnerFrame") then
+			WindowClearAnchors("LoginWindowInnerFrame")
+			WindowAddAnchor("LoginWindowInnerFrame", "topleft", "LoginWindow", "topleft", 38, 176)
+			WindowAddAnchor("LoginWindowInnerFrame", "bottomright", "LoginWindow", "bottomright", -38, -204)
+		end
+		if DoesWindowNameExist("LoginWindowUsernamePrompt") then
+			WindowClearAnchors("LoginWindowUsernamePrompt")
+			WindowAddAnchor("LoginWindowUsernamePrompt", "top", "LoginWindowInnerBG", "top", 0, 10)
+		end
+		if DoesWindowNameExist("UsernameBG") then
+			WindowSetDimensions("UsernameBG", 320, 30)
+			WindowClearAnchors("UsernameBG")
+			WindowAddAnchor("UsernameBG", "topleft", "LoginWindow", "topleft", 54, 209)
+		end
+		if DoesWindowNameExist("Username") then
+			WindowSetDimensions("Username", 300, 20)
+			WindowClearAnchors("Username")
+			WindowAddAnchor("Username", "topleft", "UsernameBG", "topleft", 10, 5)
+		end
+		if DoesWindowNameExist("LoginWindowPasswordPrompt") then
+			WindowClearAnchors("LoginWindowPasswordPrompt")
+			WindowAddAnchor("LoginWindowPasswordPrompt", "top", "LoginWindowInnerBG", "top", 0, 99)
+		end
+		if DoesWindowNameExist("PasswordBG") then
+			WindowSetDimensions("PasswordBG", 358, 30)
+			WindowClearAnchors("PasswordBG")
+			WindowAddAnchor("PasswordBG", "topleft", "LoginWindow", "topleft", 54, 298)
+		end
+		if DoesWindowNameExist("Password") then
+			WindowSetDimensions("Password", 338, 20)
+			WindowClearAnchors("Password")
+			WindowAddAnchor("Password", "topleft", "PasswordBG", "topleft", 10, 5)
+		end
+		if DoesWindowNameExist("LoginWindowLoginButton") then
+			WindowClearAnchors("LoginWindowLoginButton")
+			WindowAddAnchor("LoginWindowLoginButton", "bottom", "LoginWindow", "bottom", 0, -148)
+		end
+		if DoesWindowNameExist("LoginWindowPreviousButton") then
+			WindowClearAnchors("LoginWindowPreviousButton")
+			WindowAddAnchor("LoginWindowPreviousButton", "bottomleft", "LoginWindow", "bottomleft", 8, -162)
+		end
+	end
+
+	if WindowForceProcessAnchors then
+		pcall(WindowForceProcessAnchors, "LoginWindow")
+	end
+	if DoesWindowNameExist("SmartReloginAccountDropdown") and DoesWindowNameExist("UsernameBG") then
+		WindowClearAnchors("SmartReloginAccountDropdown")
+		WindowAddAnchor("SmartReloginAccountDropdown", "bottomleft", "UsernameBG", "topleft", 0, 1)
+		if WindowForceProcessAnchors then
+			pcall(WindowForceProcessAnchors, "SmartReloginAccountDropdown")
+		end
+	end
+end
+
+function SR.SyncComboArrowUI()
+	if not DoesWindowNameExist("SmartReloginComboBtn") then return end
+	if SR.DropdownOpen then
+		SR.SetFramedButtonLabel("SmartReloginComboBtn", "▲", { r = 255, g = 232, b = 105 }, false)
+	else
+		SR.SetFramedButtonLabel("SmartReloginComboBtn", "▼", { r = 235, g = 242, b = 255 }, false)
+	end
+end
+
 function SR.RefreshAccountStageUI()
-	local showBar = (Login.CurLoginStage == Login.STAGE_ACCOUNTPASSWORD)
+	SR.ApplyLoginWindowLayout(Login.StreamerMode == true)
+
+	local showInline = (Login.CurLoginStage == Login.STAGE_ACCOUNTPASSWORD)
 		and (not Login.StreamerMode)
 		and (not SR.AutoNav.active)
 		and (not SR.RetryState.active)
 
-	if DoesWindowNameExist("SmartReloginAccountBar") then
-		WindowSetShowing("SmartReloginAccountBar", showBar)
-	end
-	if not showBar then
+	SR.SetInlineComboWidgetsShowing(showInline)
+	if not showInline then
 		SR.CloseDropdown()
 		SR.CloseMemoModal()
 		return
@@ -1148,71 +1390,55 @@ function SR.RefreshAccountStageUI()
 	end
 	local isAuthed = (sessAcct ~= nil and sessPass ~= nil and sessPass ~= "")
 
-	-- Row 1: Compact Header / Saved Credential Indicator
-	if DoesWindowNameExist("SmartReloginSessionHint") then
+	-- Row 1 Right Badge: Saved Credential / Registered Count
+	if DoesWindowNameExist("SmartReloginSessionHintText") then
 		if isAuthed then
-			LabelSetText("SmartReloginSessionHint", SR.W("● PW保存済"))
-			LabelSetTextColor("SmartReloginSessionHint", 115, 255, 170)
+			LabelSetText("SmartReloginSessionHintText", SR.W("● PW保存済"))
+			LabelSetTextColor("SmartReloginSessionHintText", 115, 255, 170)
 		elseif count > 0 then
-			LabelSetText("SmartReloginSessionHint", SR.W(string.format("登録ID切替 (%d件)", count)))
-			LabelSetTextColor("SmartReloginSessionHint", 255, 222, 125)
+			LabelSetText("SmartReloginSessionHintText", SR.W(string.format("登録 %d件", count)))
+			LabelSetTextColor("SmartReloginSessionHintText", 255, 222, 125)
 		else
-			LabelSetText("SmartReloginSessionHint", SR.W("登録IDリスト"))
-			LabelSetTextColor("SmartReloginSessionHint", 220, 232, 248)
+			LabelSetText("SmartReloginSessionHintText", L"")
 		end
 	end
 
-	-- Row 2: Dropdown Trigger Button (248x32) — display account ID only (no "(memo)" suffix)
-	if count == 0 then
-		SR.SetFramedButtonLabel("SmartReloginBtnDropdown", "▼ ID選択 (未登録)", { r = 240, g = 245, b = 255 }, false)
-	elseif regItem then
-		SR.SetFramedButtonWLabel("SmartReloginBtnDropdown", L"", { r = 240, g = 245, b = 255 }, false)
-		SR.ApplyFittedIdWithMemoLabel(
-			"SmartReloginBtnDropdownLabel",
-			SR.W("▼ "),
-			regItem.id,
-			nil,
-			238
-		)
-	else
-		SR.SetFramedButtonLabel(
-			"SmartReloginBtnDropdown",
-			string.format("▼ ID選択 (%d件)", count),
-			{ r = 240, g = 245, b = 255 },
-			false
-		)
-	end
+	-- Row 2 Right Arrow Button
+	SR.SyncComboArrowUI()
 
-	-- Row 3: Memo / Status Sub-Hint (252px wide — pixel-fitted for easy reading)
-	if DoesWindowNameExist("SmartReloginSubHint") then
+	-- Row 3 Left: Inline Memo / Status Sub-Hint (pixel-fitted to 196px)
+	if DoesWindowNameExist("SmartReloginInlineMemoText") then
 		if SR.TransientSubHint and SR.TransientSubHint.text then
-			LabelSetText("SmartReloginSubHint", SR.TransientSubHint.text)
+			LabelSetText("SmartReloginInlineMemoText", SR.TransientSubHint.text)
 			LabelSetTextColor(
-				"SmartReloginSubHint",
+				"SmartReloginInlineMemoText",
 				SR.TransientSubHint.r,
 				SR.TransientSubHint.g,
 				SR.TransientSubHint.b
 			)
 		elseif regItem and regItem.memoW and regItem.memoW ~= L"" then
-			SR.ApplyFittedSubHintMemo(regItem.memoW, 246)
-			LabelSetTextColor("SmartReloginSubHint", 195, 228, 255)
-		elseif isAuthed then
-			LabelSetText("SmartReloginSubHint", SR.W("[ログイン] で即接続"))
-			LabelSetTextColor("SmartReloginSubHint", 155, 235, 190)
-		elseif curId ~= "" and not regItem then
-			LabelSetText("SmartReloginSubHint", SR.W("[＋ID登録] でメモ追加可"))
-			LabelSetTextColor("SmartReloginSubHint", 185, 208, 232)
+			SR.ApplyFittedSubHintMemo(regItem.memoW, 196)
+			LabelSetTextColor("SmartReloginInlineMemoText", 195, 228, 255)
+		elseif regItem then
+			LabelSetText("SmartReloginInlineMemoText", SR.W("メモ未設定"))
+			LabelSetTextColor("SmartReloginInlineMemoText", 160, 185, 212)
+		elseif curId ~= "" then
+			LabelSetText("SmartReloginInlineMemoText", SR.W("ログインで自動保存"))
+			LabelSetTextColor("SmartReloginInlineMemoText", 175, 215, 190)
+		elseif count > 0 then
+			LabelSetText("SmartReloginInlineMemoText", SR.W("[▼]選択 / 新規ID入力"))
+			LabelSetTextColor("SmartReloginInlineMemoText", 168, 190, 215)
 		else
-			LabelSetText("SmartReloginSubHint", SR.W("ログインでID・PW自動保存"))
-			LabelSetTextColor("SmartReloginSubHint", 168, 190, 215)
+			LabelSetText("SmartReloginInlineMemoText", SR.W("ID・PW入力で自動保存"))
+			LabelSetTextColor("SmartReloginInlineMemoText", 168, 190, 215)
 		end
 	end
 
-	-- Row 4: Register/Memo + Delete
+	-- Row 3 Right: [メモ編集] / [＋登録] + [削除]
 	if regItem then
 		SR.SetFramedButtonLabel("SmartReloginBtnAddAcct", "メモ編集", { r = 135, g = 230, b = 255 }, false)
 	else
-		SR.SetFramedButtonLabel("SmartReloginBtnAddAcct", "＋ID登録", { r = 135, g = 255, b = 175 }, false)
+		SR.SetFramedButtonLabel("SmartReloginBtnAddAcct", "＋登録", { r = 135, g = 255, b = 175 }, false)
 	end
 
 	SR.SetFramedButtonLabel(
@@ -1233,6 +1459,7 @@ function SR.ToggleDropdown()
 	else
 		SR.DropdownOpen = true
 		SR.DropdownPage = 1
+		SR.SyncComboArrowUI()
 		SR.RefreshDropdownRows()
 		if DoesWindowNameExist("SmartReloginAccountDropdown") then
 			WindowSetShowing("SmartReloginAccountDropdown", true)
@@ -1242,37 +1469,60 @@ end
 
 function SR.CloseDropdown()
 	SR.DropdownOpen = false
+	SR.SyncComboArrowUI()
 	if DoesWindowNameExist("SmartReloginAccountDropdown") then
 		WindowSetShowing("SmartReloginAccountDropdown", false)
+	end
+end
+
+function SR.OnStartNewAccountInput()
+	SR.CloseDropdown()
+	SR.TransientSubHint = nil
+	SR.ActiveMaskedAccount = nil
+	SR._LastObservedTypedUser = ""
+	if DoesWindowNameExist("Username") then
+		TextEditBoxSetText("Username", L"")
+	end
+	if DoesWindowNameExist("Password") then
+		TextEditBoxSetText("Password", L"")
+	end
+	SR.RefreshAccountStageUI()
+	if DoesWindowNameExist("Username") then
+		WindowAssignFocus("Username", true)
 	end
 end
 
 function SR.RefreshDropdownRows()
 	if not DoesWindowNameExist("SmartReloginAccountDropdown") then return end
 
+	if DoesWindowNameExist("UsernameBG") then
+		WindowClearAnchors("SmartReloginAccountDropdown")
+		WindowAddAnchor("SmartReloginAccountDropdown", "bottomleft", "UsernameBG", "topleft", 0, 1)
+	end
+
 	local total = #SR.RegisteredAccounts
 	local totalPages = math.max(1, math.ceil(total / SR.DROPDOWN_PAGE_SIZE))
 	if SR.DropdownPage > totalPages then SR.DropdownPage = totalPages end
 	if SR.DropdownPage < 1 then SR.DropdownPage = 1 end
 
-	LabelSetText(
-		"SmartReloginDropdownHeader",
-		SR.W(string.format("登録アカウント一覧 (%d件)", total))
-	)
-
 	if total == 0 then
 		WindowSetShowing("SmartReloginDropdownEmpty", true)
 		LabelSetText(
 			"SmartReloginDropdownEmpty",
-			SR.W("登録されたアカウントIDはありません。\nID入力後に [＋ID登録] またはログインで保存されます。")
+			SR.W("登録されたアカウントはありません。\nIDとPWを入力してログインすると自動保存されます。")
 		)
 		for r = 1, SR.DROPDOWN_PAGE_SIZE do
 			WindowSetShowing("SmartReloginAcctRow" .. r, false)
 		end
+		if DoesWindowNameExist("SmartReloginDropdownNewBtn") then
+			WindowClearAnchors("SmartReloginDropdownNewBtn")
+			WindowAddAnchor("SmartReloginDropdownNewBtn", "topleft", "SmartReloginAccountDropdown", "topleft", 6, 58)
+			WindowSetShowing("SmartReloginDropdownNewBtn", true)
+		end
 		WindowSetShowing("SmartReloginDropdownPrevBtn", false)
 		WindowSetShowing("SmartReloginDropdownNextBtn", false)
 		WindowSetShowing("SmartReloginDropdownPageLabel", false)
-		WindowSetDimensions("SmartReloginAccountDropdown", 380, 96)
+		WindowSetDimensions("SmartReloginAccountDropdown", 358, 90)
 		if WindowForceProcessAnchors then
 			pcall(WindowForceProcessAnchors, "SmartReloginAccountDropdown")
 		end
@@ -1295,7 +1545,7 @@ function SR.RefreshDropdownRows()
 
 			local isCurrent = (item.id == curTyped)
 			local prefix = isCurrent and SR.W("▶ ") or SR.W("  ")
-			SR.ApplyFittedIdWithMemoLabel(rowWin .. "Name", prefix, item.id, item.memoW, 264)
+			SR.ApplyFittedIdWithMemoLabel(rowWin .. "Name", prefix, item.id, item.memoW, 232)
 			if isCurrent then
 				LabelSetTextColor(rowWin .. "Name", 255, 232, 105)
 			else
@@ -1304,7 +1554,7 @@ function SR.RefreshDropdownRows()
 
 			local _, sessPass = SR.GetSessionCredentialsForKey(item.id)
 			if sessPass and sessPass ~= "" then
-				LabelSetText(rowWin .. "Badge", SR.W("●PW保存済"))
+				LabelSetText(rowWin .. "Badge", SR.W("●PW済"))
 				LabelSetTextColor(rowWin .. "Badge", 120, 255, 165)
 			elseif item.lastShardId and item.lastShardId >= 0 and Login.GetShardNameById then
 				local shStr = SR.TruncateAscii(Login.GetShardNameById(item.lastShardId), 9)
@@ -1316,6 +1566,13 @@ function SR.RefreshDropdownRows()
 		else
 			WindowSetShowing(rowWin, false)
 		end
+	end
+
+	local newBtnY = 6 + (visibleRows * 29)
+	if DoesWindowNameExist("SmartReloginDropdownNewBtn") then
+		WindowClearAnchors("SmartReloginDropdownNewBtn")
+		WindowAddAnchor("SmartReloginDropdownNewBtn", "topleft", "SmartReloginAccountDropdown", "topleft", 6, newBtnY)
+		WindowSetShowing("SmartReloginDropdownNewBtn", true)
 	end
 
 	local showPaging = (totalPages > 1)
@@ -1332,8 +1589,8 @@ function SR.RefreshDropdownRows()
 		SR.SetFramedButtonLabel("SmartReloginDropdownNextBtn", "次へ ▶", nil, SR.DropdownPage >= totalPages)
 	end
 
-	local panelH = 40 + (visibleRows * 30) + (showPaging and 38 or 10)
-	WindowSetDimensions("SmartReloginAccountDropdown", 380, panelH)
+	local panelH = newBtnY + 26 + (showPaging and 34 or 6)
+	WindowSetDimensions("SmartReloginAccountDropdown", 358, panelH)
 	if WindowForceProcessAnchors then
 		pcall(WindowForceProcessAnchors, "SmartReloginAccountDropdown")
 	end
@@ -1479,6 +1736,7 @@ function SR.OnMemoSaveConfirm()
 end
 
 function SR.DeleteCurrentAccountFromList()
+	SR.CloseDropdown()
 	local curId = SR.GetTypedUsername()
 	if curId == "" then return end
 	local _, idx = SR.FindRegisteredAccount(curId)
@@ -1492,14 +1750,31 @@ function SR.DeleteCurrentAccountFromList()
 	end
 	SR.InvalidateAccountSession(curId, curId)
 	SR.ActiveMaskedAccount = nil
-	TextEditBoxSetText("Password", L"")
 
-	if SR.LastSelectedAccountId == curId then
-		SR.LastSelectedAccountId = (#SR.RegisteredAccounts > 0 and SR.RegisteredAccounts[1].id) or ""
+	if #SR.RegisteredAccounts > 0 then
+		local nextId = SR.RegisteredAccounts[1].id
+		SR.ApplyAccountToLoginFields(nextId, true, true)
+		SR.SetTransientSubHint("✓ 削除して別IDへ切替済", 255, 210, 135)
+		SR.RefreshAccountStageUI()
+	else
+		SR.LastSelectedAccountId = ""
+		SR._LastObservedTypedUser = ""
+		TextEditBoxSetText("Username", L"")
+		TextEditBoxSetText("Password", L"")
+		if UserData and UserData.Settings and UserData.Settings.Login then
+			pcall(function()
+				UserData.Settings.Login.lastUserName = ""
+			end)
+		end
+		SR.SaveRegisteredAccounts()
+		local entries = SR.LoadSessionStore()
+		SR.SaveSessionStore(entries, { key = "", shardId = -1 })
+		SR.SetTransientSubHint("✓ アカウントを削除しました", 255, 210, 135)
+		SR.RefreshAccountStageUI()
+		if DoesWindowNameExist("Username") then
+			WindowAssignFocus("Username", true)
+		end
 	end
-	SR.SaveRegisteredAccounts()
-	SR.SetTransientSubHint("登録・保存PWを解除しました", 255, 205, 135)
-	SR.RefreshAccountStageUI()
 end
 
 ----------------------------------------------------------------
@@ -1556,9 +1831,7 @@ function SR.CancelAllAutomatedFlows(returnToAccountStage)
 end
 
 function SR.HideAllStageAuxWidgets()
-	if DoesWindowNameExist("SmartReloginAccountBar") then
-		WindowSetShowing("SmartReloginAccountBar", false)
-	end
+	SR.SetInlineComboWidgetsShowing(false)
 	if DoesWindowNameExist("SmartReloginServerBackBtn") then
 		WindowSetShowing("SmartReloginServerBackBtn", false)
 	end
@@ -1887,6 +2160,9 @@ function SR.Update(timePassed)
 			if curTyped ~= SR._LastObservedTypedUser then
 				SR._LastObservedTypedUser = curTyped
 				SR.TransientSubHint = nil
+				if SR.DropdownOpen then
+					SR.CloseDropdown()
+				end
 				local curPassText = ""
 				if Login.GetEditBoxWString then
 					curPassText = SR.NormalizeString(Login.GetEditBoxWString("Password"))
@@ -1911,7 +2187,6 @@ end
 -- 9. Create UI Windows, Runtime Streamer Bar Polish & Hooks
 ----------------------------------------------------------------
 SR.DYNAMIC_WINDOWS = {
-	"SmartReloginAccountBar",
 	"SmartReloginAccountDropdown",
 	"SmartReloginMemoModal",
 	"SmartReloginServerBackBtn",
@@ -2206,11 +2481,13 @@ function SR.InitWindowsAndButtons()
 		end
 	end
 	SR._WindowsInitialized = true
+	SR._AppliedLoginLayoutMode = nil
 
 	-- Match LoginWindow semi-translucent dark obsidian card feel
+	if DoesWindowNameExist("SmartReloginAccountDropdownBackground") then
+		WindowSetAlpha("SmartReloginAccountDropdownBackground", 0.97)
+	end
 	local cardBGs = {
-		"SmartReloginAccountBarBG",
-		"SmartReloginAccountDropdownBackground",
 		"SmartReloginMemoModalBackground",
 		"SmartReloginCharNoticeBannerBackground",
 		"SmartReloginStatusOverlayBackground",
@@ -2222,26 +2499,15 @@ function SR.InitWindowsAndButtons()
 		end
 	end
 
-	-- Account Selector Card Buttons (268x150 companion card)
-	SR.SetupFramedButton("SmartReloginBtnDropdown", "▼ ID選択", {
-		tooltip = "保存済みアカウントID一覧を開閉します（ID・暗号化PW・メモを保持）",
-		onClick = function() SR.ToggleDropdown() end,
-	})
-	SR.SetupFramedButton("SmartReloginBtnAddAcct", "＋ID登録", {
-		color   = { r = 135, g = 255, b = 175 },
-		tooltip = "現在入力中のアカウントID・パスワード・表示メモを保存します",
-		onClick = function() SR.OpenAddOrEditMemoModal() end,
-	})
-	SR.SetupFramedButton("SmartReloginBtnDelAcct", "削除", {
-		color   = { r = 255, g = 148, b = 148 },
-		tooltip = "現在選択中のアカウントID・メモ・保存パスワードを削除します",
-		onClick = function() SR.DeleteCurrentAccountFromList() end,
-	})
+	-- Integrated LoginWindow Editable Account ComboBox & Inline Controls
+	SR.EnsureInlineComboWidgets()
+	SR.ApplyLoginWindowLayout(Login and Login.StreamerMode == true)
 
-	-- Dropdown Controls
-	SR.SetupFramedButton("SmartReloginDropdownCloseBtn", "閉じる", {
-		tooltip = "プルダウンを閉じます",
-		onClick = function() SR.CloseDropdown() end,
+	-- ComboBox Dropdown Controls
+	SR.SetupFramedButton("SmartReloginDropdownNewBtn", "＋ 新しいアカウントを手入力...", {
+		color   = { r = 145, g = 255, b = 180 },
+		tooltip = "入力欄をクリアして新しいアカウントIDを直接手入力します",
+		onClick = function() SR.OnStartNewAccountInput() end,
 	})
 	SR.SetupFramedButton("SmartReloginDropdownPrevBtn", "◀ 前へ", {
 		onClick = function()
@@ -2353,9 +2619,7 @@ function SR.SyncStageAuxiliaryWidgets(curStage)
 	if isAcctStage then
 		SR.RefreshAccountStageUI()
 	else
-		if DoesWindowNameExist("SmartReloginAccountBar") then
-			WindowSetShowing("SmartReloginAccountBar", false)
-		end
+		SR.SetInlineComboWidgetsShowing(false)
 		SR.CloseDropdown()
 		SR.CloseMemoModal()
 	end
@@ -2572,7 +2836,15 @@ function SR.InstallHooks()
 		end
 	end
 
-	-- 6. Hook Login.ResolveLoginCredentials to resolve saved password mask safely
+	-- 6. Hook Login.ToggleLogin & Login.ResolveLoginCredentials
+	if Login.ToggleLogin then
+		local origToggleLogin = Login.ToggleLogin
+		Login.ToggleLogin = function(...)
+			SR.CloseDropdown()
+			return origToggleLogin(...)
+		end
+	end
+
 	local origResolveCredentials = Login.ResolveLoginCredentials
 	Login.ResolveLoginCredentials = function(userW, passW)
 		local trimmedUiUser = SR.NormalizeString(userW)
@@ -2591,9 +2863,6 @@ function SR.InstallHooks()
 
 		local finalId, finalPass = origResolveCredentials(userW, passW)
 		finalId = SR.NormalizeString(finalId)
-		if finalId ~= "" and not SR.IsStreamerSlotPlaceholder(finalId) then
-			SR.LastSelectedAccountId = finalId
-		end
 
 		if rawPass == Login.STREAMER_DUMMY_PASS or rawPass == "" then
 			local _, sessPass = SR.GetSessionCredentialsForKey(finalId)

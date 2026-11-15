@@ -1471,6 +1471,10 @@ function Hotbar.ItemMouseOver()
 		end
 		if actionId == 5704 and Artemis and Artemis.AFK and Artemis.AFK.ShowSlotTooltip then
 			Artemis.AFK.ShowSlotTooltip(windowName, this, bindingText)
+		elseif actionId == 5750 and Artemis and Artemis.TreasureHuntNavi and Artemis.TreasureHuntNavi.ShowSlotTooltip then
+			Artemis.TreasureHuntNavi.ShowSlotTooltip(windowName, this, bindingText)
+		elseif (actionId == 5751 or actionId == 5752) and Artemis and Artemis.OneOnReferee and Artemis.OneOnReferee.ShowSlotTooltip then
+			Artemis.OneOnReferee.ShowSlotTooltip(windowName, this, bindingText, actionId)
 		elseif Artemis and Artemis.SmartTarget and Artemis.SmartTarget.ShowSlotTooltip
 			and Artemis.SmartTarget.ShowSlotTooltip(windowName, this, hotbarId, itemIndex, bindingText) then
 			-- Handled by SmartTarget rich tooltip
@@ -1521,6 +1525,10 @@ function Hotbar.ItemRButtonUp()
 			Artemis.AFK.AppendSlotContextMenu(param)
 		elseif actionId == 5705 and Artemis and Artemis.Entertainment and Artemis.Entertainment.AppendSlotContextMenu then
 			Artemis.Entertainment.AppendSlotContextMenu(param)
+		elseif actionId == 5750 and Artemis and Artemis.TreasureHuntNavi and Artemis.TreasureHuntNavi.AppendSlotContextMenu then
+			Artemis.TreasureHuntNavi.AppendSlotContextMenu(param)
+		elseif (actionId == 5751 or actionId == 5752) and Artemis and Artemis.OneOnReferee and Artemis.OneOnReferee.AppendSlotContextMenu then
+			Artemis.OneOnReferee.AppendSlotContextMenu(param, actionId)
 		elseif actionId >= 5706 and actionId <= 5710 and Artemis and Artemis.Agents and Artemis.Agents.AppendSlotContextMenu then
 			Artemis.Agents.AppendSlotContextMenu(actionId, param)
 		elseif Artemis and Artemis.SmartTarget and Artemis.SmartTarget.IsFilterableSlot
@@ -1600,6 +1608,12 @@ function Hotbar.ContextMenuCallback(returnCode, param)
 		return
 	end
 	if Artemis and Artemis.Entertainment and Artemis.Entertainment.HandleContextMenuReturnCode and Artemis.Entertainment.HandleContextMenuReturnCode(returnCode, param) then
+		return
+	end
+	if Artemis and Artemis.TreasureHuntNavi and Artemis.TreasureHuntNavi.HandleContextMenuReturnCode and Artemis.TreasureHuntNavi.HandleContextMenuReturnCode(returnCode, param) then
+		return
+	end
+	if Artemis and Artemis.OneOnReferee and Artemis.OneOnReferee.HandleContextMenuReturnCode and Artemis.OneOnReferee.HandleContextMenuReturnCode(returnCode, param) then
 		return
 	end
 	if Artemis and Artemis.Agents and Artemis.Agents.HandleContextMenuReturnCode and Artemis.Agents.HandleContextMenuReturnCode(returnCode, param) then

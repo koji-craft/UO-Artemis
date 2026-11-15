@@ -46,6 +46,9 @@
 	<Include file="Modules/CharacterAbilities.xml" />
 	<Include file="Modules/Shopkeeper.xml" />
 	<Include file="Modules/ActionsWindow.xml" />
+	<Include file="Modules/PartyWindow.xml" />
+	<Include file="Modules/TreasureHuntNavi.xml" />
+	<Include file="Modules/OneOnReferee.xml" />
 
 	<!-- ================================================================ -->
 	<!-- 3. Artemis Micro-Kernel, C++ Bridges & Combat HUD Modules        -->
@@ -137,6 +140,7 @@
 		<Script file="Modules/PetWindow.lua" />
 		<Script file="Modules/MobilesOnScreen.lua" />
 		<Script file="Modules/SmartTarget.lua" />
+		<Script file="Modules/PartyWindow.lua" />
 		<Script file="Modules/AFKManager.lua" />
 		<Script file="Modules/EntertainmentHub.lua" />
 		<Script file="Modules/Shopkeeper.lua" />
@@ -145,8 +149,11 @@
 		<Script file="Modules/HotbarManager.lua" />
 		<Script file="Modules/RunebookManager.lua" />
 		<Script file="Modules/MapManager.lua" />
+		<Script file="Modules/TreasureHuntNavi.lua" />
+		<Script file="Modules/OneOnReferee.lua" />
 		<Script file="Modules/VeteranRewardManager.lua" />
 		<Script file="Modules/AnimalLoreManager.lua" />
+		<Script file="Modules/LayoutTemplates.lua" />
 		<Script file="Modules/SettingsMenu.lua" />
 		<Script file="Modules/SmartLogout.lua" />
 		<Script file="Modules/MainMenu.lua" />

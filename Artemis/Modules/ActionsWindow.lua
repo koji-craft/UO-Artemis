@@ -167,6 +167,7 @@ ActionsWindow.CATEGORIES = {
 		short = "ターゲット",
 		desc  = "スマート照準(Filter対応)・カーソル対象指定・敵味方順送り・登録対象呼出",
 		priorityIds = {
+			5747, 5748,
 			5202, 5201, 5204, 5200, 5205, 5203, 5209, 5211,
 			17, 19, 20, 21, 90, 5700, 66, 55, 56, 11, 5206, 5207,
 		},
@@ -224,9 +225,9 @@ ActionsWindow.CATEGORIES = {
 		key   = "utility",
 		label = "▼ 窓・便利機能",
 		short = "メニュー・便利機能",
-		desc  = "各ウィンドウ開閉・AFK/エンタメ・オブジェクトハンドル操作・死体/コンテナ一括閉鎖",
+		desc  = "各ウィンドウ開閉・トレハンナビ・OneOnレフリー・AFK/エンタメ・オブジェクトハンドル操作・死体/コンテナ一括閉鎖",
 		priorityIds = {
-			5704, 5706, 5707, 5743, 5791, 5792,
+			5750, 5751, 5704, 5706, 5707, 5749, 5743, 5791, 5792,
 			15, 14, 83, 84, 5731, 5730, 5735,
 			5006, 5011, 5007, 5009, 5010, 5001, 5015, 5014, 5013, 5002,
 			5745, 5746, 89, 88,
@@ -652,6 +653,12 @@ function ActionsWindow.ApplyArtemisActionEnhancements()
 		end
 		if Artemis.Agents and Artemis.Agents.RegisterActionData then
 			pcall(Artemis.Agents.RegisterActionData)
+		end
+		if Artemis.TreasureHuntNavi and Artemis.TreasureHuntNavi.RegisterActionData then
+			pcall(Artemis.TreasureHuntNavi.RegisterActionData)
+		end
+		if Artemis.OneOnReferee and Artemis.OneOnReferee.RegisterActionData then
+			pcall(Artemis.OneOnReferee.RegisterActionData)
 		end
 	end
 
@@ -2047,6 +2054,10 @@ function ActionsWindow.OnCardRButtonUp()
 		ContextMenu.CreateLuaContextMenuItemWithString(W("◆ エンターテイメントハブを開く"), 0, "open_ent", actId, false)
 	elseif actId >= 5707 and actId <= 5711 and Artemis and Artemis.Agents and Artemis.Agents.ToggleWindow then
 		ContextMenu.CreateLuaContextMenuItemWithString(W("◆ エージェント管理画面を開く"), 0, "open_agent", actId, false)
+	elseif actId == 5750 and Artemis and Artemis.TreasureHuntNavi and Artemis.TreasureHuntNavi.OpenSettingsWindow then
+		ContextMenu.CreateLuaContextMenuItemWithString(W("◆ トレハンナビ詳細設定を開く"), 0, "open_thn_cfg", actId, false)
+	elseif actId == 5751 and Artemis and Artemis.OneOnReferee and Artemis.OneOnReferee.OpenSettingsWindow then
+		ContextMenu.CreateLuaContextMenuItemWithString(W("◆ OneOnレフリー設定を開く"), 0, "open_oor_cfg", actId, false)
 	end
 
 	ContextMenu.ActivateLuaContextMenu(function(code, id)
@@ -2064,6 +2075,10 @@ function ActionsWindow.OnCardRButtonUp()
 			Artemis.Entertainment.ToggleWindow()
 		elseif code == "open_agent" and Artemis and Artemis.Agents and Artemis.Agents.ToggleWindow then
 			Artemis.Agents.ToggleWindow()
+		elseif code == "open_thn_cfg" and Artemis and Artemis.TreasureHuntNavi and Artemis.TreasureHuntNavi.OpenSettingsWindow then
+			Artemis.TreasureHuntNavi.OpenSettingsWindow()
+		elseif code == "open_oor_cfg" and Artemis and Artemis.OneOnReferee and Artemis.OneOnReferee.OpenSettingsWindow then
+			Artemis.OneOnReferee.OpenSettingsWindow()
 		end
 	end)
 end

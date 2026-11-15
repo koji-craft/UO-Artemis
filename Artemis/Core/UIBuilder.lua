@@ -66,6 +66,7 @@ function UI.IsExcludedFromLightInk(winOrElemName)
 		or string.find(winOrElemName, "ArtemisObjHandle", 1, true) == 1
 		or string.find(winOrElemName, "ObjectHandleWindow", 1, true) == 1
 		or string.find(winOrElemName, "ArtemisContainerFilter", 1, true) == 1
+		or string.find(winOrElemName, "OneOnReferee", 1, true) == 1
 		or string.find(winOrElemName, "YellowDockspot", 1, true) == 1
 		or string.find(winOrElemName, "GreyDockspot", 1, true) == 1
 		or string.find(winOrElemName, "BlueDockspot", 1, true) == 1

@@ -164,17 +164,37 @@
 		<Texture name="ui_icon_sysmon_close"  file="Textures/HeaderIcons/ui_icon_sysmon_close.dds" />
 		<Texture name="ui_icon_map_select"    file="Textures/HeaderIcons/ui_icon_map_select.dds" />
 		<Texture name="ui_icon_map_pin"       file="Textures/HeaderIcons/ui_icon_map_pin.dds" />
+		<Texture name="ui_icon_map_size_mini" file="Textures/HeaderIcons/ui_icon_map_size_mini.dds" />
+		<Texture name="ui_icon_map_size_std"  file="Textures/HeaderIcons/ui_icon_map_size_std.dds" />
+		<Texture name="ui_icon_map_size_wide" file="Textures/HeaderIcons/ui_icon_map_size_wide.dds" />
+		<Texture name="ui_icon_map_home"      file="Textures/HeaderIcons/ui_icon_map_home.dds" />
+		<Texture name="ui_icon_map_clickthru" file="Textures/HeaderIcons/ui_icon_map_clickthru.dds" />
+		<Texture name="ui_icon_map_follow"    file="Textures/HeaderIcons/ui_icon_map_follow.dds" />
+		<Texture name="ui_icon_map_tilt_45"   file="Textures/HeaderIcons/ui_icon_map_tilt_45.dds" />
+		<Texture name="ui_icon_map_tilt_0"    file="Textures/HeaderIcons/ui_icon_map_tilt_0.dds" />
+		<Texture name="ui_icon_map_dual"      file="Textures/HeaderIcons/ui_icon_map_dual.dds" />
+		<Texture name="ui_icon_map_war"       file="Textures/HeaderIcons/ui_icon_map_war.dds" />
+		<Texture name="ui_icon_map_search"    file="Textures/HeaderIcons/ui_icon_map_search.dds" />
+		<Texture name="ui_icon_map_zoom_in"   file="Textures/HeaderIcons/ui_icon_map_zoom_in.dds" />
+		<Texture name="ui_icon_map_zoom_out"  file="Textures/HeaderIcons/ui_icon_map_zoom_out.dds" />
 		<Texture name="ui_icon_skill_up"      file="Textures/HeaderIcons/ui_icon_skill_up.dds" />
 		<Texture name="ui_icon_skill_down"    file="Textures/HeaderIcons/ui_icon_skill_down.dds" />
 		<Texture name="ui_icon_skill_lock"    file="Textures/HeaderIcons/ui_icon_skill_lock.dds" />
 		<Texture name="ui_icon_mos_filter"    file="Textures/HeaderIcons/ui_icon_mos_filter.dds" />
 		<Texture name="ui_icon_mos_show"      file="Textures/HeaderIcons/ui_icon_mos_show.dds" />
 		<Texture name="ui_icon_mos_hide"      file="Textures/HeaderIcons/ui_icon_mos_hide.dds" />
+		<Texture name="party_caller_mark"            file="Textures/HeaderIcons/ui_icon_party_caller.dds" />
+		<Texture name="focus_target_arrow"           file="Textures/HeaderIcons/ui_icon_focus_arrow.dds" />
+		<Texture name="focus_target_arrow_right"     file="Textures/HeaderIcons/ui_icon_focus_arrow_right.dds" />
+		<Texture name="focus_target_arrow_tint"      file="Textures/HeaderIcons/ui_icon_focus_arrow_tint.dds" />
+		<Texture name="focus_target_arrow_right_tint" file="Textures/HeaderIcons/ui_icon_focus_arrow_right_tint.dds" />
 
 		<!-- ARTEMIS SYSTEM MONITOR TEXTURES (32-bit BGRA) -->
-		<Texture name="ui_gauge_tacho_fps"    file="Textures/SystemMonitor/ui_gauge_tacho_fps.dds" />
-		<Texture name="ui_gauge_tacho_wd"     file="Textures/SystemMonitor/ui_gauge_tacho_wd.dds" />
-		<Texture name="ui_gauge_needle_atlas" file="Textures/SystemMonitor/ui_gauge_needle_atlas.dds" />
+		<Texture name="ui_gauge_tacho_fps"      file="Textures/SystemMonitor/ui_gauge_tacho_fps.dds" />
+		<Texture name="ui_gauge_tacho_wd"       file="Textures/SystemMonitor/ui_gauge_tacho_wd.dds" />
+		<Texture name="ui_gauge_tacho_fps_ring" file="Textures/SystemMonitor/ui_gauge_tacho_fps_ring.dds" />
+		<Texture name="ui_gauge_tacho_wd_ring"  file="Textures/SystemMonitor/ui_gauge_tacho_wd_ring.dds" />
+		<Texture name="ui_gauge_needle_atlas"   file="Textures/SystemMonitor/ui_gauge_needle_atlas.dds" />
 
 		<!-- ARTEMIS 3D CHARACTER PROPERTY / STAT ICONS (64x64 32-bit BGRA) -->
 		<Texture name="ui_stat_str"           file="Textures/StatIcons/ui_stat_str.dds" />
@@ -288,6 +308,18 @@
 		<Texture name="CST_Stoned" file="Textures/cst_Stoned.dds"/>
 		<Texture name="CST_Webbed" file="Textures/cst_Webbed.dds"/>
 		<Texture name="CST_YouAreFree" file="Textures/cst_YouFree.dds"/>
+		<Texture name="ui_icon_treasure_hunt_navi" file="Icons/TestUI/testui_70_treasure_hunt_navi.dds"/>
+		<Texture name="ui_icon_oneon_referee" file="Icons/TestUI/testui_71_oneon_referee.dds"/>
+		<Texture name="ui_iso_tile_marker" file="Icons/TestUI/testui_40_iso_marker.dds"/>
+
+		<!-- ARTEMIS ONEON REFEREE HUD / BUBBLE / FX TEXTURES (32-bit BGRA) -->
+		<Texture name="oneon_hud_bar_frame" file="Textures/OneOnReferee/oneon_hud_bar_frame.dds"/>
+		<Texture name="oneon_hud_bar_fill"  file="Textures/OneOnReferee/oneon_hud_bar_fill.dds"/>
+		<Texture name="oneon_bubble_heal"   file="Textures/OneOnReferee/oneon_bubble_heal.dds"/>
+		<Texture name="oneon_bubble_fire"   file="Textures/OneOnReferee/oneon_bubble_fire.dds"/>
+		<Texture name="oneon_bubble_elec"   file="Textures/OneOnReferee/oneon_bubble_elec.dds"/>
+		<Texture name="oneon_fx_winner"     file="Textures/OneOnReferee/oneon_fx_winner.dds"/>
+		<Texture name="oneon_fx_tombstone"  file="Textures/OneOnReferee/oneon_fx_tombstone.dds"/>
 	</Assets>
 	<Windows>
 		<Window name="QuestMarker" handleinput="false" layer="background">

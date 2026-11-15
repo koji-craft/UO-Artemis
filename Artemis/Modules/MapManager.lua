@@ -943,6 +943,17 @@ end
 ----------------------------------------------------------------
 function MapWindow.SyncButtonFontScale(btnName, btnW, btnH)
     if not DoesWindowNameExist(btnName) then return end
+    local meta = Artemis.UI and Artemis.UI.Buttons and Artemis.UI.Buttons[btnName]
+    if meta and meta.isIconButton then
+        if btnW and btnH then
+            WindowSetDimensions(btnName, btnW, btnH)
+        end
+        local lbl = btnName .. "Label"
+        if DoesWindowNameExist(lbl) then
+            WindowSetShowing(lbl, false)
+        end
+        return
+    end
     local fScale  = MapWindow.MENU_FONT_SCALE or 0.78
     local uiScale = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
     local w, h = btnW, btnH
@@ -953,10 +964,10 @@ function MapWindow.SyncButtonFontScale(btnName, btnW, btnH)
     end
     w = tonumber(w) or 80
     h = tonumber(h) or 22
-    if Artemis.UI and Artemis.UI.Buttons and Artemis.UI.Buttons[btnName] then
-        Artemis.UI.Buttons[btnName].width     = w
-        Artemis.UI.Buttons[btnName].height    = h
-        Artemis.UI.Buttons[btnName].fontScale = fScale * uiScale
+    if meta then
+        meta.width     = w
+        meta.height    = h
+        meta.fontScale = fScale * uiScale
     end
     local lbl = btnName .. "Label"
     if DoesWindowNameExist(lbl) then
@@ -984,7 +995,7 @@ function MapWindow.ApplyWindowChromeAndLayout()
 
     -- Restore TitleLbl & Overlay HUD label scales after parent WindowSetScale
     if DoesWindowNameExist(win .. "TitleLbl") then
-        WindowSetDimensions(win .. "TitleLbl", math.floor(42 / fScale + 0.5), math.floor(18 / fScale + 0.5))
+        WindowSetDimensions(win .. "TitleLbl", math.floor(32 / fScale + 0.5), math.floor(18 / fScale + 0.5))
         WindowSetScale(win .. "TitleLbl", fScale * uiScale)
     end
     for _, hudLbl in ipairs({ "MapWindowCoordsText", "MapWindowPlayerCoordsText", "MapWindowNavText" }) do
@@ -1042,15 +1053,16 @@ function MapWindow.ApplyWindowChromeAndLayout()
         end
     end
     if MapWindow.TopExtraControls then
+        local showExtraTop = (w >= 398)
         for _, cname in ipairs(MapWindow.TopExtraControls) do
-            if DoesWindowNameExist(cname) then WindowSetShowing(cname, w >= 460) end
+            if DoesWindowNameExist(cname) then WindowSetShowing(cname, showExtraTop) end
         end
     end
 
-    -- Sync Row 1 Button Font Scales
+    -- Sync Row 1 Button Scales (Icon buttons preserve hidden labels)
     for _, r1Btn in ipairs({
         win .. "BtnSizeMini", win .. "BtnSizeStd", win .. "BtnSizeWide",
-        win .. "BtnHome", win .. "BtnClickThru", win .. "BtnClose",
+        win .. "BtnHome", win .. "BtnClickThru", win .. "BtnFollow", win .. "BtnClose",
     }) do
         MapWindow.SyncButtonFontScale(r1Btn)
     end
@@ -1147,22 +1159,179 @@ function MapWindow.ApplyWindowChromeAndLayout()
     MapWindow.RefreshControlButtonStates()
 end
 
+MapWindow._IconBtnStateCache = MapWindow._IconBtnStateCache or {}
+
+function MapWindow.ApplyIconButtonState(btnName, style, iconTex, tooltipText)
+    if not btnName or not DoesWindowNameExist(btnName) or not Artemis.UI then return end
+    local UI = Artemis.UI
+    local cache = MapWindow._IconBtnStateCache[btnName]
+    local styleChanged = (not cache) or (cache.style ~= style)
+    local iconChanged  = (iconTex ~= nil) and ((not cache) or (cache.icon ~= iconTex))
+    local tipChanged   = (tooltipText ~= nil) and ((not cache) or (cache.tooltip ~= tooltipText))
+
+    if not styleChanged and not iconChanged and not tipChanged then
+        return
+    end
+
+    UI.UpdateIconButton(btnName, {
+        style   = styleChanged and style or nil,
+        icon    = iconChanged and iconTex or nil,
+        tooltip = tipChanged and tooltipText or nil,
+    })
+
+    MapWindow._IconBtnStateCache[btnName] = {
+        style   = style,
+        icon    = iconTex or (cache and cache.icon),
+        tooltip = tooltipText or (cache and cache.tooltip),
+    }
+
+    -- Immediately refresh visible tooltip if the user clicked this button while hovering over it
+    if tipChanged and tooltipText and SystemData and SystemData.ActiveWindow
+        and SystemData.ActiveWindow.name == btnName
+        and Tooltips and Tooltips.CreateTextOnlyTooltip then
+        Tooltips.CreateTextOnlyTooltip(btnName, W(tooltipText))
+        Tooltips.Finalize()
+        Tooltips.AnchorTooltip(Tooltips.ANCHOR_WINDOW_TOP)
+    end
+end
+
 function MapWindow.RefreshControlButtonStates()
     local win = "MapWindow"
     if not DoesWindowNameExist(win) or not Artemis.UI then return end
     local UI = Artemis.UI
 
-    -- Size Mode Buttons
-    UI.SetButtonStyle(win .. "BtnSizeMini", (MapWindow.SizeMode == "Mini") and "primary" or "default", "小")
-    UI.SetButtonStyle(win .. "BtnSizeStd",  (MapWindow.SizeMode == "Std")  and "primary" or "default", "中")
-    UI.SetButtonStyle(win .. "BtnSizeWide", (MapWindow.SizeMode == "Wide") and "primary" or "default", "大")
+    local curSizeName = "中 (標準サイズ 580x560)"
+    if MapWindow.SizeMode == "Mini" then
+        curSizeName = "小 (ミニレーダー 260x260)"
+    elseif MapWindow.SizeMode == "Wide" then
+        curSizeName = "大 (大画面ワイド 760x756)"
+    end
 
-    -- Mode Buttons
-    UI.SetButtonStyle(win .. "BtnFollow",    MapWindow.CenterOnPlayer and "success" or "default", "追従")
-    UI.SetButtonStyle(win .. "BtnTilt",      MapWindow.Tilt and "primary" or "default", MapWindow.Tilt and "北上0°" or "斜45°")
-    UI.SetButtonStyle(win .. "BtnDualMap",   (DoesWindowNameExist("ArtemisSubMapWindow") and WindowGetShowing("ArtemisSubMapWindow")) and "primary" or "default", "2窓")
-    UI.SetButtonStyle(win .. "BtnClickThru", MapWindow.ClickThrough and "warning" or "default", MapWindow.ClickThrough and "貫通ON" or "貫通")
-    UI.SetButtonStyle(win .. "BtnWarShrink", MapWindow.AutoWarShrink and "success" or "default", "戦時")
+    -- 1. Size Preset Icon Buttons: [小] [中] [大]
+    MapWindow.ApplyIconButtonState(
+        win .. "BtnSizeMini",
+        (MapWindow.SizeMode == "Mini") and "primary" or "default",
+        "ui_icon_map_size_mini",
+        string.format(
+            "【マップサイズ：小 (ミニレーダー)】\n現在のサイズ: %s\n・260x260 のコンパクトなミニレーダー表示に縮小します。\n・ヘッダーバーのダブルクリックでもワンタッチで切替できます。",
+            (MapWindow.SizeMode == "Mini") and "選択中 (260x260)" or curSizeName
+        )
+    )
+    MapWindow.ApplyIconButtonState(
+        win .. "BtnSizeStd",
+        (MapWindow.SizeMode == "Std") and "primary" or "default",
+        "ui_icon_map_size_std",
+        string.format(
+            "【マップサイズ：中 (標準ウィンドウ)】\n現在のサイズ: %s\n・580x560 の標準サイズに切り替えます。\n・エリア切替・ピン種別フィルター・下部ナビメニューを表示します。",
+            (MapWindow.SizeMode == "Std") and "選択中 (580x560)" or curSizeName
+        )
+    )
+    MapWindow.ApplyIconButtonState(
+        win .. "BtnSizeWide",
+        (MapWindow.SizeMode == "Wide") and "primary" or "default",
+        "ui_icon_map_size_wide",
+        string.format(
+            "【マップサイズ：大 (大画面ワイド)】\n現在のサイズ: %s\n・760x756 の大画面ワイドマップに拡大します。\n・広範囲の地形・ダンジョン構造・パーティ位置の確認に最適です。",
+            (MapWindow.SizeMode == "Wide") and "選択中 (760x756)" or curSizeName
+        )
+    )
+
+    -- 2. Home / Click-Through / Follow / Tilt Icon Buttons
+    MapWindow.ApplyIconButtonState(
+        win .. "BtnHome",
+        "primary",
+        "ui_icon_map_home",
+        "【現在地へ戻る (ホームジャンプ)】\n・他のファセットやダンジョンを閲覧していても、自分が今いるファセット・エリアの現在地中心へ1クリックで復帰します。"
+    )
+
+    local alphaPct = math.floor((MapWindow.OverlayAlpha or 0.45) * 100 + 0.5)
+    MapWindow.ApplyIconButtonState(
+        win .. "BtnClickThru",
+        MapWindow.ClickThrough and "warning" or "default",
+        "ui_icon_map_clickthru",
+        string.format(
+            "【クリックスルー＆半透明オーバーレイ】\n現在の状態: %s\n・左クリック: マウス操作がマップを貫通して背面の地面への移動やターゲット指定ができる半透明モードを ON / OFF します。\n・右クリック: 貫通時の不透明度 (30%% / 45%% / 65%% / 80%%) を選択します。",
+            MapWindow.ClickThrough
+                and string.format("ON (マウス貫通中 / 不透明度 %d%%)", alphaPct)
+                or string.format("OFF (通常表示 / 貫通時の設定不透明度 %d%%)", alphaPct)
+        )
+    )
+
+    MapWindow.ApplyIconButtonState(
+        win .. "BtnFollow",
+        MapWindow.CenterOnPlayer and "success" or "default",
+        "ui_icon_map_follow",
+        string.format(
+            "【自キャラ自動追従 (Center on Player)】\n現在の状態: %s\n・クリックで移動やリコール・ゲート通過に合わせたマップ中心の自動追従を ON / OFF します。\n・マップをドラッグして別の場所を見ると自動で OFF になります。",
+            MapWindow.CenterOnPlayer and "ON (自キャラを中心に自動追従中)" or "OFF (手動スクロール・自由閲覧中)"
+        )
+    )
+
+    MapWindow.ApplyIconButtonState(
+        win .. "BtnTilt",
+        MapWindow.Tilt and "primary" or "default",
+        MapWindow.Tilt and "ui_icon_map_tilt_0" or "ui_icon_map_tilt_45",
+        string.format(
+            "【マップ回転角度の切替 (斜め45° ⇔ 北上0°)】\n現在の角度: %s\n・クリックでUOのフィールド画面と同じ「斜め45°表示」と、一般的な地図と同じ「北が真上(0°)の表示」を切り替えます。",
+            MapWindow.Tilt and "北上固定 0° (真上が北の地図向き)" or "斜め 45° (UOゲーム画面と同じクォータービュー向き)"
+        )
+    )
+
+    -- 3. Dual Map / War Auto-Shrink / Landmark Search / Zoom / Close Icon Buttons
+    local dualOpen = DoesWindowNameExist("ArtemisSubMapWindow") and WindowGetShowing("ArtemisSubMapWindow")
+    MapWindow.ApplyIconButtonState(
+        win .. "BtnDualMap",
+        dualOpen and "success" or "default",
+        "ui_icon_map_dual",
+        string.format(
+            "【第2マップ表示 (2窓連動＆第2地点スワップ)】\n現在の状態: %s\n・メインマップとは別に「広域(0.5x) / 拡大(1.8x) / ブリタニア全土アトラス」を同時表示する第2マップウィンドウを開閉します。\n・記憶した第2監視地点との1クリックスワップにも対応します。",
+            dualOpen and "第2マップを表示中" or "非表示"
+        )
+    )
+
+    local warActionLabel = (MapWindow.WarShrinkType == "ghost") and "自動でクリックスルー透過ON" or "自動でミニサイズ(小)へ縮小"
+    MapWindow.ApplyIconButtonState(
+        win .. "BtnWarShrink",
+        MapWindow.AutoWarShrink and "success" or "default",
+        "ui_icon_map_war",
+        string.format(
+            "【戦時モード自動縮小・自動透過】\n現在の状態: %s (戦時動作: %s)\n・左クリック: 戦闘態勢 (WARモード) 突入時にマップを自動で邪魔にならない状態へ切り替え、平和時に元へ戻す機能を ON / OFF します。\n・右クリック: 戦闘時の動作（ミニサイズ縮小 / クリックスルー透過）を選択します。",
+            MapWindow.AutoWarShrink and "ON" or "OFF",
+            warActionLabel
+        )
+    )
+
+    local searchOpen = DoesWindowNameExist("ArtemisMapSearchWindow") and WindowGetShowing("ArtemisMapSearchWindow")
+    MapWindow.ApplyIconButtonState(
+        win .. "BtnSearch",
+        searchOpen and "success" or "primary",
+        "ui_icon_map_search",
+        string.format(
+            "【ランドマーク・施設・ピン検索＆ジャンプ】\n現在の状態: %s\n・街・ダンジョン・徳の神殿・ムーンゲート・登録済みカスタムピンをキーワードや種別タブで素早く検索し、1クリックで地図表示＆★目的地ナビを設定できます。",
+            searchOpen and "検索ウィンドウを表示中" or "非表示"
+        )
+    )
+
+    local zInfo = MapCommon.ZoomLevel and MapCommon.ZoomLevel[MapCommon.ActiveView or MapCommon.MAP_MODE_NAME]
+    local zText = zInfo and string.format(" (現在値: %.2f)", tonumber(zInfo.Current) or 0) or ""
+    MapWindow.ApplyIconButtonState(
+        win .. "BtnZoomIn",
+        "default",
+        "ui_icon_map_zoom_in",
+        "【ズームイン (地図を拡大)】" .. zText .. "\n・マップの表示倍率を1段階拡大して詳細を表示します。\n・マップ上でのマウスホイール上回転でも拡大できます。"
+    )
+    MapWindow.ApplyIconButtonState(
+        win .. "BtnZoomOut",
+        "default",
+        "ui_icon_map_zoom_out",
+        "【ズームアウト (地図を縮小)】" .. zText .. "\n・マップの表示倍率を1段階縮小して周囲を広く俯瞰します。\n・マップ上でのマウスホイール下回転でも縮小できます。"
+    )
+    MapWindow.ApplyIconButtonState(
+        win .. "BtnClose",
+        "danger",
+        "ui_icon_sysmon_close",
+        "【ワールドマップを閉じる】\n・ワールドマップウィンドウを閉じます。\n・画面上部コントロールバーの [Map] ボタンまたはショートカットキーからいつでも再表示できます。"
+    )
 
     -- [地図選択] Button State
     if DoesWindowNameExist(win .. "BtnOpenGrid") then
@@ -1198,6 +1367,18 @@ function MapWindow.RefreshControlButtonStates()
     -- Clear Nav Button
     if DoesWindowNameExist(win .. "BtnClearNav") then
         UI.SetButtonStyle(win .. "BtnClearNav", MapWindow.NavTarget and "warning" or "default", MapWindow.NavTarget and "★ナビ解除" or "★ナビ無")
+        if UI.Buttons and UI.Buttons[win .. "BtnClearNav"] then
+            if MapWindow.NavTarget then
+                UI.Buttons[win .. "BtnClearNav"].tooltip = string.format(
+                    "【目的地ナビ解除】\n現在の目的地: ★ %s (%d, %d)\n・クリックで★目的地への方向・距離ナビゲーションを解除します。",
+                    tostring(MapWindow.NavTarget.name or "指定地点"),
+                    tonumber(MapWindow.NavTarget.x) or 0,
+                    tonumber(MapWindow.NavTarget.y) or 0
+                )
+            else
+                UI.Buttons[win .. "BtnClearNav"].tooltip = "【目的地ナビゲーション】\n現在の状態: 未設定\n・マップ上の任意の場所やピンを右クリック（または検索画面から選択）すると、★目的地への方角と残り距離ナビを表示できます。"
+            end
+        end
     end
 end
 
@@ -1381,74 +1562,81 @@ function MapWindow.BuildControls()
     MapWindow.FooterControls   = {}
     MapWindow.TopExtraControls = {}
 
-    -- Row 1 (y = 3, Always visible in Mini / Std / Wide):
+    -- Row 1 (y = 3, Compact 3D Icon Toolbar with State-Aware Tooltips):
     UI.CreateLabel(win, win .. "TitleLbl", {
         text      = "MAP",
-        x         = 8,
+        x         = 7,
         y         = 5,
-        width     = 42,
+        width     = 32,
         height    = 18,
         fontScale = fScale,
         wordWrap  = false,
         color     = { r = 56, g = 189, b = 248 },
     })
 
-    -- Size Preset Buttons: [小] [中] [大]
-    UI.CreateButton(win, win .. "BtnSizeMini", {
-        text      = "小",
-        x         = 44,
-        y         = 3,
-        width     = 26,
-        height    = 21,
-        fontScale = fScale,
-        tooltip   = "ミニレーダーサイズ (260x260) に縮小します (ヘッダーWクリックでも切替可)",
-        onClick   = function() MapWindow.SetSizeMode("Mini", true) end,
+    -- Group 1: Size Preset 3D Icon Buttons [小] [中] [大] (x = 40..116, Always visible even in Mini 260x260)
+    UI.CreateIconButton(win, win .. "BtnSizeMini", {
+        icon     = "ui_icon_map_size_mini",
+        x        = 40,
+        y        = 3,
+        width    = 24,
+        height   = 21,
+        iconSize = 17,
+        tooltip  = "【マップサイズ：小 (ミニレーダー)】\n・260x260 のコンパクトなミニレーダー表示に縮小します。\n・ヘッダーバーのダブルクリックでも切替できます。",
+        onClick  = function() MapWindow.SetSizeMode("Mini", true) end,
     })
-    UI.CreateButton(win, win .. "BtnSizeStd", {
-        text      = "中",
-        x         = 72,
-        y         = 3,
-        width     = 26,
-        height    = 21,
-        fontScale = fScale,
-        tooltip   = "標準サイズ (580x560) に切り替えます",
-        onClick   = function() MapWindow.SetSizeMode("Std", true) end,
+    UI.CreateIconButton(win, win .. "BtnSizeStd", {
+        icon     = "ui_icon_map_size_std",
+        x        = 66,
+        y        = 3,
+        width    = 24,
+        height   = 21,
+        iconSize = 17,
+        tooltip  = "【マップサイズ：中 (標準ウィンドウ)】\n・580x560 の標準サイズに切り替えます。",
+        onClick  = function() MapWindow.SetSizeMode("Std", true) end,
     })
-    UI.CreateButton(win, win .. "BtnSizeWide", {
-        text      = "大",
-        x         = 100,
-        y         = 3,
-        width     = 26,
-        height    = 21,
-        fontScale = fScale,
-        tooltip   = "大画面ワイドサイズ (760x756) に拡大します",
-        onClick   = function() MapWindow.SetSizeMode("Wide", true) end,
-    })
-
-    -- [現在地] 1-Click Home Button
-    UI.CreateButton(win, win .. "BtnHome", {
-        text      = "現在地",
-        x         = 130,
-        y         = 3,
-        width     = 52,
-        height    = 21,
-        fontScale = fScale,
-        style     = "primary",
-        tooltip   = "自分が今いるファセット・エリアの中心へ1クリックで復帰します",
-        onClick   = function() MapWindow.JumpToPlayerHome() end,
+    UI.CreateIconButton(win, win .. "BtnSizeWide", {
+        icon     = "ui_icon_map_size_wide",
+        x        = 92,
+        y        = 3,
+        width    = 24,
+        height   = 21,
+        iconSize = 17,
+        tooltip  = "【マップサイズ：大 (大画面ワイド)】\n・760x756 の大画面ワイドマップに拡大します。",
+        onClick  = function() MapWindow.SetSizeMode("Wide", true) end,
     })
 
-    -- [貫通] Click-Through & Ghost Overlay Button
-    UI.CreateButton(win, win .. "BtnClickThru", {
-        text      = "貫通",
-        x         = 184,
-        y         = 3,
-        width     = 52,
-        height    = 21,
-        fontScale = fScale,
-        tooltip   = "左クリック: クリックスルー（マウス貫通＆半透明オーバーレイ）モードをON/OFF\n右クリック: 透過率 (30% / 45% / 65%) を選択",
-        onClick   = function() MapWindow.ToggleClickThrough() end,
-        onRClick  = function()
+    UI.CreateDivider(win, win .. "HdrSep1", {
+        x      = 119,
+        y      = 6,
+        width  = 1,
+        height = 15,
+        color  = { r = 68, g = 88, b = 118, a = 0.85 },
+    })
+
+    -- Group 2 (Core): [現在地] [貫通] [追従] (x = 123..199, Always visible even in Mini 260x260 without overlapping [X]!)
+    UI.CreateIconButton(win, win .. "BtnHome", {
+        icon     = "ui_icon_map_home",
+        x        = 123,
+        y        = 3,
+        width    = 24,
+        height   = 21,
+        iconSize = 17,
+        style    = "primary",
+        tooltip  = "【現在地へ戻る (ホームジャンプ)】\n・自分が今いるファセット・エリアの現在地中心へ1クリックで復帰します。",
+        onClick  = function() MapWindow.JumpToPlayerHome() end,
+    })
+
+    UI.CreateIconButton(win, win .. "BtnClickThru", {
+        icon     = "ui_icon_map_clickthru",
+        x        = 149,
+        y        = 3,
+        width    = 24,
+        height   = 21,
+        iconSize = 17,
+        tooltip  = "【クリックスルー＆半透明オーバーレイ】\n・左クリック: クリックスルー（マウス貫通＆半透明オーバーレイ）モードを ON / OFF\n・右クリック: 貫通時の不透明度 (30% / 45% / 65% / 80%) を選択",
+        onClick  = function() MapWindow.ToggleClickThrough() end,
+        onRClick = function()
             if not ContextMenu then return end
             ContextMenu.CleanUp()
             for _, pct in ipairs({ 30, 45, 65, 80 }) do
@@ -1466,76 +1654,117 @@ function MapWindow.BuildControls()
         end,
     })
 
-    -- Extra Top Row Controls (Shown when width >= 460)
-    local extraTop = {
-        { id = "BtnFollow",    text = "追従",   x = 238, w = 44, tip = "自キャラ追従 (Center on Player) のON/OFF", fn = function()
+    UI.CreateIconButton(win, win .. "BtnFollow", {
+        icon     = "ui_icon_map_follow",
+        x        = 175,
+        y        = 3,
+        width    = 24,
+        height   = 21,
+        iconSize = 17,
+        style    = MapWindow.CenterOnPlayer and "success" or "default",
+        tooltip  = "【自キャラ自動追従 (Center on Player)】\n・移動に合わせてマップ中心を自キャラに自動追従させる機能を ON / OFF します。",
+        onClick  = function()
             MapWindow.CenterOnPlayer = not MapWindow.CenterOnPlayer
             if UORadarSetCenterOnPlayer then pcall(UORadarSetCenterOnPlayer, MapWindow.CenterOnPlayer) end
             if MapWindow.CenterOnPlayer then MapWindow.JumpToPlayerHome() else MapWindow.RefreshControlButtonStates() end
-        end },
-        { id = "BtnTilt",      text = "斜45°", x = 284, w = 54, tip = "マップ角度を 北上固定 (0°) ⇔ 斜め (45°) で切り替え", fn = function()
-            MapWindow.Tilt = not MapWindow.Tilt
-            if Artemis.DataStore then Artemis.DataStore.SaveBoolean("MapWindowTilt", MapWindow.Tilt) end
-            if UOSetRadarRotation then pcall(UOSetRadarRotation, MapWindow.Tilt and 0 or MapWindow.Rotation) end
-            MapWindow.UpdateMap()
-            MapWindow.RefreshControlButtonStates()
-        end },
-        { id = "BtnDualMap",   text = "2窓",    x = 340, w = 40, tip = "第2マップ（広域・拡大・ブリタニア全体図＆第2監視カメラ切替ウィンドウ）を同時表示します", fn = function()
-            MapWindow.ToggleSubMapWindow()
-        end },
-        { id = "BtnWarShrink", text = "戦時",   x = 382, w = 44, tip = "左クリック: 戦闘中(WARモード)に自動で縮小/透過する機能をON/OFF\n右クリック: 戦時動作（Mini縮小 / 貫通透過）を選択", fn = function()
-            MapWindow.AutoWarShrink = not MapWindow.AutoWarShrink
-            if Artemis.DataStore then Artemis.DataStore.SaveBoolean("MapAutoWarShrink", MapWindow.AutoWarShrink) end
-            MapWindow.RefreshControlButtonStates()
-        end, rfn = function()
-            if not ContextMenu then return end
-            ContextMenu.CleanUp()
-            local mMark = (MapWindow.WarShrinkType == "mini") and "★ " or "   "
-            local gMark = (MapWindow.WarShrinkType == "ghost") and "★ " or "   "
-            ContextMenu.CreateLuaContextMenuItemWithString(W(mMark .. "戦闘時: 自動で Mini サイズへ縮小"), 0, "war_mini", "mini", false)
-            ContextMenu.CreateLuaContextMenuItemWithString(W(gMark .. "戦闘時: 自動で クリックスルー透過ON"), 0, "war_ghost", "ghost", false)
-            ContextMenu.ActivateLuaContextMenu(function(code, param)
-                if param == "mini" or param == "ghost" then
-                    MapWindow.WarShrinkType = param
-                    if Artemis.DataStore then Artemis.DataStore.SaveString("MapWarShrinkType", param) end
-                    MapWindow.AutoWarShrink = true
-                    MapWindow.RefreshControlButtonStates()
-                end
-            end)
-        end },
-        { id = "BtnSearch",    text = "検索",   x = 428, w = 44, style = "primary", tip = "街・ダンジョン・神殿・ムーンゲート・カスタムピンのクイック検索＆ジャンプ画面を開閉します", fn = function()
-            MapWindow.ToggleSearchWindow()
-        end },
-        { id = "BtnZoomIn",    text = "+",      x = 474, w = 24, tip = "ズームイン (拡大)", fn = function() MapCommon.AdjustZoom(-1) end },
-        { id = "BtnZoomOut",   text = "-",      x = 500, w = 24, tip = "ズームアウト (縮小)", fn = function() MapCommon.AdjustZoom(1) end },
+        end,
+    })
+
+    -- Extra Top Row Controls (Shown when width >= 398: [斜45°/北上0°] | [2窓] [戦時] [検索] | [+] [-])
+    local sep2 = UI.CreateDivider(win, win .. "HdrSep2", {
+        x      = 228,
+        y      = 6,
+        width  = 1,
+        height = 15,
+        color  = { r = 68, g = 88, b = 118, a = 0.85 },
+    })
+    local sep3 = UI.CreateDivider(win, win .. "HdrSep3", {
+        x      = 311,
+        y      = 6,
+        width  = 1,
+        height = 15,
+        color  = { r = 68, g = 88, b = 118, a = 0.85 },
+    })
+    table.insert(MapWindow.TopExtraControls, sep2)
+    table.insert(MapWindow.TopExtraControls, sep3)
+
+    local extraTop = {
+        { id = "BtnTilt", icon = MapWindow.Tilt and "ui_icon_map_tilt_0" or "ui_icon_map_tilt_45", x = 201, style = MapWindow.Tilt and "primary" or "default",
+          tip = "【マップ回転角度の切替 (斜め45° ⇔ 北上0°)】\n・マップ角度を 北上固定 (0°) ⇔ 斜め (45°) で切り替えます。",
+          fn = function()
+              MapWindow.Tilt = not MapWindow.Tilt
+              if Artemis.DataStore then Artemis.DataStore.SaveBoolean("MapWindowTilt", MapWindow.Tilt) end
+              if UOSetRadarRotation then pcall(UOSetRadarRotation, MapWindow.Tilt and 0 or MapWindow.Rotation) end
+              MapWindow.UpdateMap()
+              MapWindow.RefreshControlButtonStates()
+          end },
+        { id = "BtnDualMap", icon = "ui_icon_map_dual", x = 232, style = "default",
+          tip = "【第2マップ表示 (2窓連動＆第2地点スワップ)】\n・第2マップ（広域・拡大・ブリタニア全土図＆第2監視カメラ切替ウィンドウ）を同時表示します。",
+          fn = function()
+              MapWindow.ToggleSubMapWindow()
+          end },
+        { id = "BtnWarShrink", icon = "ui_icon_map_war", x = 258, style = MapWindow.AutoWarShrink and "success" or "default",
+          tip = "【戦時モード自動縮小・自動透過】\n・左クリック: 戦闘中(WARモード)に自動で縮小/透過する機能を ON / OFF\n・右クリック: 戦時動作（ミニサイズ縮小 / クリックスルー透過）を選択",
+          fn = function()
+              MapWindow.AutoWarShrink = not MapWindow.AutoWarShrink
+              if Artemis.DataStore then Artemis.DataStore.SaveBoolean("MapAutoWarShrink", MapWindow.AutoWarShrink) end
+              MapWindow.RefreshControlButtonStates()
+          end,
+          rfn = function()
+              if not ContextMenu then return end
+              ContextMenu.CleanUp()
+              local mMark = (MapWindow.WarShrinkType == "mini") and "★ " or "   "
+              local gMark = (MapWindow.WarShrinkType == "ghost") and "★ " or "   "
+              ContextMenu.CreateLuaContextMenuItemWithString(W(mMark .. "戦闘時: 自動で Mini サイズへ縮小"), 0, "war_mini", "mini", false)
+              ContextMenu.CreateLuaContextMenuItemWithString(W(gMark .. "戦闘時: 自動で クリックスルー透過ON"), 0, "war_ghost", "ghost", false)
+              ContextMenu.ActivateLuaContextMenu(function(code, param)
+                  if param == "mini" or param == "ghost" then
+                      MapWindow.WarShrinkType = param
+                      if Artemis.DataStore then Artemis.DataStore.SaveString("MapWarShrinkType", param) end
+                      MapWindow.AutoWarShrink = true
+                      MapWindow.RefreshControlButtonStates()
+                  end
+              end)
+          end },
+        { id = "BtnSearch", icon = "ui_icon_map_search", x = 284, style = "primary",
+          tip = "【ランドマーク・施設・ピン検索＆ジャンプ】\n・街・ダンジョン・神殿・ムーンゲート・カスタムピンの検索＆ジャンプ画面を開閉します。",
+          fn = function()
+              MapWindow.ToggleSearchWindow()
+          end },
+        { id = "BtnZoomIn", icon = "ui_icon_map_zoom_in", x = 315, style = "default",
+          tip = "【ズームイン (地図を拡大)】\n・マップ表示を1段階拡大します。",
+          fn = function() MapCommon.AdjustZoom(-1) end },
+        { id = "BtnZoomOut", icon = "ui_icon_map_zoom_out", x = 341, style = "default",
+          tip = "【ズームアウト (地図を縮小)】\n・マップ表示を1段階縮小します。",
+          fn = function() MapCommon.AdjustZoom(1) end },
     }
     for _, b in ipairs(extraTop) do
-        UI.CreateButton(win, win .. b.id, {
-            text      = b.text,
-            x         = b.x,
-            y         = 3,
-            width     = b.w,
-            height    = 21,
-            fontScale = fScale,
-            style     = b.style or "default",
-            tooltip   = b.tip,
-            onClick   = b.fn,
-            onRClick  = b.rfn,
+        UI.CreateIconButton(win, win .. b.id, {
+            icon     = b.icon,
+            x        = b.x,
+            y        = 3,
+            width    = 24,
+            height   = 21,
+            iconSize = 17,
+            style    = b.style or "default",
+            tooltip  = b.tip,
+            onClick  = b.fn,
+            onRClick = b.rfn,
         })
         table.insert(MapWindow.TopExtraControls, win .. b.id)
     end
 
-    -- [X] Close Button
-    UI.CreateButton(win, win .. "BtnClose", {
-        text      = "X",
-        x         = 552,
-        y         = 3,
-        width     = 24,
-        height    = 21,
-        fontScale = fScale,
-        style     = "danger",
-        tooltip   = "ワールドマップを閉じます",
-        onClick   = function() MapWindow.CloseMap() end,
+    -- [X] 3D Close Icon Button
+    UI.CreateIconButton(win, win .. "BtnClose", {
+        icon     = "ui_icon_sysmon_close",
+        x        = 552,
+        y        = 3,
+        width    = 24,
+        height   = 21,
+        iconSize = 16,
+        style    = "danger",
+        tooltip  = "【ワールドマップを閉じる】\n・ワールドマップウィンドウを閉じます。",
+        onClick  = function() MapWindow.CloseMap() end,
     })
 
     -- Row 2 (y = 28):
@@ -1834,16 +2063,16 @@ function MapWindow.CreateAreaGridWindow()
         color     = { r = 255, g = 215, b = 90 },
     })
 
-    UI.CreateButton(win, win .. "BtnCloseTop", {
-        text      = "X",
-        x         = 546,
-        y         = 4,
-        width     = 26,
-        height    = 21,
-        fontScale = 0.78,
-        style     = "danger",
-        tooltip   = "エリア選択ウィンドウを閉じます",
-        onClick   = function()
+    UI.CreateIconButton(win, win .. "BtnCloseTop", {
+        icon     = "ui_icon_sysmon_close",
+        x        = 548,
+        y        = 4,
+        width    = 24,
+        height   = 21,
+        iconSize = 16,
+        style    = "danger",
+        tooltip  = "【地図選択ウィンドウを閉じる】\n・エリア・ダンジョン選択ウィンドウを閉じます。",
+        onClick  = function()
             WindowSetShowing(win, false)
             MapWindow.RefreshControlButtonStates()
         end,
@@ -2198,15 +2427,16 @@ function MapWindow.CreateSubMapWindow()
         color     = { r = 255, g = 215, b = 90 },
     })
 
-    UI.CreateButton(sub, sub .. "BtnClose", {
-        text      = "X",
-        x         = 334,
-        y         = 4,
-        width     = 24,
-        height    = 20,
-        fontScale = 0.78,
-        style     = "danger",
-        onClick   = function()
+    UI.CreateIconButton(sub, sub .. "BtnClose", {
+        icon     = "ui_icon_sysmon_close",
+        x        = 334,
+        y        = 4,
+        width    = 24,
+        height   = 20,
+        iconSize = 16,
+        style    = "danger",
+        tooltip  = "【第2マップを閉じる】\n・第2マップウィンドウを閉じます（メインマップの2窓アイコンからいつでも再表示できます）。",
+        onClick  = function()
             WindowSetShowing(sub, false)
             MapWindow.RefreshControlButtonStates()
         end,
@@ -2547,6 +2777,7 @@ function MapWindow.ToggleSearchWindow()
         MapWindow.CreateSearchWindow()
         MapWindow.RunLandmarkSearch()
     end
+    MapWindow.RefreshControlButtonStates()
 end
 
 function MapWindow.CreateSearchWindow()
@@ -2575,15 +2806,19 @@ function MapWindow.CreateSearchWindow()
         color     = { r = 255, g = 215, b = 90 },
     })
 
-    UI.CreateButton(win, win .. "BtnClose", {
-        text      = "X",
-        x         = 388,
-        y         = 5,
-        width     = 24,
-        height    = 20,
-        fontScale = 0.78,
-        style     = "danger",
-        onClick   = function() WindowSetShowing(win, false) end,
+    UI.CreateIconButton(win, win .. "BtnClose", {
+        icon     = "ui_icon_sysmon_close",
+        x        = 388,
+        y        = 5,
+        width    = 24,
+        height   = 20,
+        iconSize = 16,
+        style    = "danger",
+        tooltip  = "【検索ウィンドウを閉じる】\n・ランドマーク・ピン検索ウィンドウを閉じます。",
+        onClick  = function()
+            WindowSetShowing(win, false)
+            MapWindow.RefreshControlButtonStates()
+        end,
     })
 
     -- Category Filter Tabs
@@ -2879,6 +3114,7 @@ function MapCommon.AdjustZoom(zoomDelta)
     MapCommon.ForcedUpdate   = true
     MapCommon.WaypointsDirty = true
     MapCommon.UpdateWaypoints(mode)
+    MapWindow.RefreshControlButtonStates()
 end
 
 function MapCommon.UpdateZoomValues(facet, area)
@@ -3560,14 +3796,16 @@ function CourseMapWindow.Initialize()
                 MapWindow.ActivateMap()
             end,
         })
-        Artemis.UI.CreateButton(windowName, windowName .. "BtnClose", {
-            text    = "X",
-            x       = math.max(240, (w or 300) - 28),
-            y       = 5,
-            width   = 22,
-            height  = 22,
-            style   = "danger",
-            onClick = function() DestroyWindow(windowName) end,
+        Artemis.UI.CreateIconButton(windowName, windowName .. "BtnClose", {
+            icon     = "ui_icon_sysmon_close",
+            x        = math.max(240, (w or 300) - 28),
+            y        = 5,
+            width    = 22,
+            height   = 22,
+            iconSize = 16,
+            style    = "danger",
+            tooltip  = "【宝の地図・海図を閉じる】\n・この地図ウィンドウを閉じます。",
+            onClick  = function() DestroyWindow(windowName) end,
         })
     end
 
@@ -3589,6 +3827,9 @@ function CourseMapWindow.Initialize()
 
     local scale = WindowGetScale(windowName) or 1.0
     WindowSetScale(windowName, scale * CourseMapWindow.WINDOWSCALE)
+    if Artemis and Artemis.TreasureHuntNavi and Artemis.TreasureHuntNavi.OnCourseMapOpened then
+        pcall(Artemis.TreasureHuntNavi.OnCourseMapOpened, mapId)
+    end
 end
 
 function CourseMapWindow.Shutdown()

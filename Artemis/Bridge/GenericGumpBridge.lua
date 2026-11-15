@@ -543,6 +543,9 @@ function GenericGump.OnClicked()
 			gumpId = WindowGetId(topWin)
 		end
 	end
+	if Artemis and Artemis.TreasureHuntNavi and Artemis.TreasureHuntNavi.OnGenericGumpButtonClicked then
+		pcall(Artemis.TreasureHuntNavi.OnGenericGumpButtonClicked, gumpId, windowName)
+	end
 	if GenericGumpOnClicked then
 		GenericGumpOnClicked(gumpId, windowName)
 	end
@@ -857,6 +860,9 @@ function GumpsParsing.MainParsingCheck(timePassed)
 			if Artemis and Artemis.AnimalLore and Artemis.AnimalLore.OnOtherGumpArrived then
 				pcall(Artemis.AnimalLore.OnOtherGumpArrived, gumpID, GumpData.Gumps[gumpID])
 			end
+			if Artemis and Artemis.TreasureHuntNavi and Artemis.TreasureHuntNavi.OnOtherGumpArrived then
+				pcall(Artemis.TreasureHuntNavi.OnOtherGumpArrived, gumpID, GumpData.Gumps[gumpID])
+			end
 		end
 	end
 end
@@ -914,6 +920,9 @@ function GumpsParsing.SOSGump(data)
 end
 
 function GumpsParsing.CreateSOSWaypoint(sosID, map, x, y)
+	if Artemis and Artemis.TreasureHuntNavi and Artemis.TreasureHuntNavi.OnSOSCoordsParsed then
+		pcall(Artemis.TreasureHuntNavi.OnSOSCoordsParsed, sosID, x, y, map)
+	end
 	if not MapCommon then return end
 	local waypointID = UOCreateUserWaypoint(MapCommon.WaypointCustomType, x, y, map, L"Sunken Ship" .. L"_ICON_100010_SCALE_" .. 0.69)
 	Interface.SOSWaypoints = Interface.SOSWaypoints or {}

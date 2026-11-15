@@ -469,7 +469,9 @@ function TM.RebuildThemeTable()
 	local isLight = (P.isLight == true)
 
 	local bgA   = ClampAlpha(TM.BgOpacity or 0.92)
-	local cardA = isLight and ClampAlpha(math.max(0.88, bgA)) or ClampAlpha(math.max(0.68, bgA - 0.04))
+	local cardA = isLight
+		and ClampAlpha((bgA < 0.88) and math.max(0.45, bgA) or math.max(0.88, bgA))
+		or ClampAlpha(math.max(0.35, bgA - 0.04))
 	local hdrA  = ClampAlpha(math.min(1.00, bgA + 0.04))
 	local bScale = tonumber(TM.BorderTone) or 1.00
 	local glowA  = ClampAlpha(TM.SlotGlow or 0.95)
@@ -572,7 +574,7 @@ function TM.LoadSavedSettings()
 	end
 	if Interface and Interface.LoadNumber then
 		local a = tonumber(Interface.LoadNumber(TM.SAVE_KEY_ALPHA, 92))
-		if a and a >= 50 and a <= 100 then
+		if a and a >= 30 and a <= 100 then
 			TM.BgOpacity = a / 100.0
 		end
 		local g = tonumber(Interface.LoadNumber(TM.SAVE_KEY_GLOW, 95))

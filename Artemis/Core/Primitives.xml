@@ -4053,8 +4053,21 @@
 					</Anchors>
 				</FullResizeImage>
 
-				<!-- 1. 3D Circular Tachometer Dial Face (128x128 1:1) -->
-				<DynamicImage name="$parentDial" texture="ui_gauge_tacho_fps" texturescale="1.0" layer="default" handleinput="false">
+				<!-- 1A. Circular Tachometer Interior Background Disc (hidden in 0% transparent / frameless mode) -->
+				<DynamicImage name="$parentDialBG" texture="ui_gauge_tacho_fps" texturescale="1.0" layer="background" handleinput="false">
+					<Size>
+						<AbsPoint x="128" y="128" />
+					</Size>
+					<Anchors>
+						<Anchor point="top" relativePoint="top" relativeTo="$parent">
+							<AbsPoint x="0" y="4" />
+						</Anchor>
+					</Anchors>
+					<TexCoords x="0" y="0" />
+				</DynamicImage>
+
+				<!-- 1B. 100% Opaque 3D Tachometer Bezel, Scale Ticks, Center Cap & LCD Frame (128x128 1:1) -->
+				<DynamicImage name="$parentDial" texture="ui_gauge_tacho_fps_ring" texturescale="1.0" layer="default" handleinput="false">
 					<Size>
 						<AbsPoint x="128" y="128" />
 					</Size>

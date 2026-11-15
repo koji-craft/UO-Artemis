@@ -1832,7 +1832,7 @@ function MobilesOnScreen.ScanAndDockMobiles(forceRescan)
 				local mData = WindowData and WindowData.MobileStatus and WindowData.MobileStatus[mobId]
 				local isDead = mData and mData.IsDead == true
 				local validMob = (IsMobile == nil) or (IsMobile(mobId) == true)
-				local outOfRange = (not isPet) and (dist < 0 or dist > 26 or MobileHealthBar.windowDisabled[mobId] == true)
+				local outOfRange = (dist < 0 or dist > 26 or MobileHealthBar.windowDisabled[mobId] == true)
 				if mobId == mountedId or claimedByPetDock or not validMob or (isDead and not isPet) or outOfRange then
 					table.remove(list, i)
 					if MobileHealthBar.Handled[mobId] == false and not claimedByPetDock then

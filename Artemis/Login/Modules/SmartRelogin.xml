@@ -69,13 +69,55 @@
 			</Windows>
 		</Window>
 
-		<!-- Dropdown Account Row Template -->
+		<!-- Inline Right-Aligned Status Badge Label Template (inside LoginWindow) -->
+		<Window name="SmartReloginRightBadgeTemplate" movable="false" handleinput="false">
+			<Size>
+				<AbsPoint x="124" y="20" />
+			</Size>
+			<Windows>
+				<Label name="$parentText" font="UO_DefaultText" maxchars="48" textalign="right" handleinput="false" wordwrap="false">
+					<Size>
+						<AbsPoint x="124" y="20" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+					</Anchors>
+					<Color r="115" g="255" b="170" a="255" />
+				</Label>
+			</Windows>
+		</Window>
+
+		<!-- Inline Left-Aligned Memo Label Template (inside LoginWindow) -->
+		<Window name="SmartReloginInlineMemoTemplate" movable="false" handleinput="true">
+			<Size>
+				<AbsPoint x="200" y="22" />
+			</Size>
+			<EventHandlers>
+				<EventHandler event="OnMouseOver" function="SmartRelogin.OnInlineMemoHover" />
+			</EventHandlers>
+			<Windows>
+				<Label name="$parentText" font="UO_DefaultText" maxchars="96" textalign="left" handleinput="false" wordwrap="false">
+					<Size>
+						<AbsPoint x="200" y="20" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="0" y="1" />
+						</Anchor>
+					</Anchors>
+					<Color r="195" g="228" b="255" a="255" />
+				</Label>
+			</Windows>
+		</Window>
+
+		<!-- ComboBox Account List Row Template (346x28 inside 358px ComboBox Dropdown) -->
 		<Window name="SmartReloginAcctRowTemplate" movable="false" handleinput="true">
 			<Size>
-				<AbsPoint x="364" y="28" />
+				<AbsPoint x="346" y="28" />
 			</Size>
 			<EventHandlers>
 				<EventHandler event="OnLButtonUp" function="SmartRelogin.OnSelectDropdownRow" />
+				<EventHandler event="OnRButtonUp" function="SmartRelogin.CloseDropdown" />
 				<EventHandler event="OnMouseOver" function="SmartRelogin.OnDropdownRowHover" />
 				<EventHandler event="OnMouseOverEnd" function="SmartRelogin.OnDropdownRowHoverEnd" />
 			</EventHandlers>
@@ -94,7 +136,7 @@
 				</FullResizeImage>
 				<Label name="$parentName" font="UO_DefaultText" maxchars="96" textalign="left" handleinput="false" wordwrap="false">
 					<Size>
-						<AbsPoint x="268" y="20" />
+						<AbsPoint x="238" y="20" />
 					</Size>
 					<Anchors>
 						<Anchor point="left" relativePoint="left">
@@ -105,7 +147,7 @@
 				</Label>
 				<Label name="$parentBadge" font="UO_DefaultText" maxchars="32" textalign="right" handleinput="false" wordwrap="false">
 					<Size>
-						<AbsPoint x="72" y="20" />
+						<AbsPoint x="90" y="20" />
 					</Size>
 					<Anchors>
 						<Anchor point="right" relativePoint="right">
@@ -118,105 +160,19 @@
 		</Window>
 
 		<!-- ============================================================ -->
-		<!-- 1. STAGE_ACCOUNTPASSWORD: Flush Companion Account Card       -->
-		<!--    Aligned flush with LoginWindowInnerBG (y=+93..+243)       -->
-		<!--    Widened (268x150, x=+161..+429) for easy memo readability -->
+		<!-- 1. STAGE_ACCOUNTPASSWORD: Unified ComboBox Dropdown Popup    -->
+		<!--    Top-level layer="overlay" anchored flush under UsernameBG -->
 		<!-- ============================================================ -->
-		<Window name="SmartReloginAccountBar" movable="true" handleinput="true" layer="popup">
+		<Window name="SmartReloginAccountDropdown" movable="false" handleinput="true" layer="overlay">
 			<Size>
-				<AbsPoint x="268" y="150" />
+				<AbsPoint x="358" y="218" />
 			</Size>
 			<Anchors>
-				<Anchor point="center" relativePoint="center">
-					<AbsPoint x="295" y="168" />
-				</Anchor>
+				<Anchor point="center" relativePoint="center" />
 			</Anchors>
-			<Windows>
-				<FullResizeImage name="$parentBG" inherits="UO_Simple_Black_Background" layer="background" handleinput="false">
-					<Anchors>
-						<Anchor point="topleft" relativePoint="topleft" />
-						<Anchor point="bottomright" relativePoint="bottomright" />
-					</Anchors>
-				</FullResizeImage>
-				<FullResizeImage name="$parentFrame" inherits="UO_Login_Inner_Window_Frame" layer="background" handleinput="false">
-					<Anchors>
-						<Anchor point="topleft" relativePoint="topleft" />
-						<Anchor point="bottomright" relativePoint="bottomright" />
-					</Anchors>
-				</FullResizeImage>
-
-				<!-- Row 1: Session / Header Status -->
-				<Label name="SmartReloginSessionHint" font="UO_DefaultText" maxchars="64" textalign="center" handleinput="false" wordwrap="false">
-					<Size>
-						<AbsPoint x="252" y="20" />
-					</Size>
-					<Anchors>
-						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="8" y="10" />
-						</Anchor>
-					</Anchors>
-					<Color r="120" g="255" b="170" a="255" />
-				</Label>
-
-				<!-- Row 2: Account Dropdown Trigger -->
-				<Window name="SmartReloginBtnDropdown" inherits="SmartReloginFramedBtnTemplate" layer="popup">
-					<Size>
-						<AbsPoint x="248" y="32" />
-					</Size>
-					<Anchors>
-						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="10" y="36" />
-						</Anchor>
-					</Anchors>
-				</Window>
-
-				<!-- Row 3: Memo / Sub-Hint Line -->
-				<Label name="SmartReloginSubHint" font="UO_DefaultText" maxchars="64" textalign="center" handleinput="false" wordwrap="false">
-					<Size>
-						<AbsPoint x="252" y="20" />
-					</Size>
-					<Anchors>
-						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="8" y="76" />
-						</Anchor>
-					</Anchors>
-					<Color r="185" g="205" b="228" a="255" />
-				</Label>
-
-				<!-- Row 4: Register/Memo + Delete Action Buttons -->
-				<Window name="SmartReloginBtnAddAcct" inherits="SmartReloginFramedBtnTemplate" layer="popup">
-					<Size>
-						<AbsPoint x="134" y="32" />
-					</Size>
-					<Anchors>
-						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="10" y="106" />
-						</Anchor>
-					</Anchors>
-				</Window>
-				<Window name="SmartReloginBtnDelAcct" inherits="SmartReloginFramedBtnTemplate" layer="popup">
-					<Size>
-						<AbsPoint x="106" y="32" />
-					</Size>
-					<Anchors>
-						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="152" y="106" />
-						</Anchor>
-					</Anchors>
-				</Window>
-			</Windows>
-		</Window>
-
-		<!-- Dropdown Popup List Panel (Pooled 8 Visible Rows + Paging) -->
-		<Window name="SmartReloginAccountDropdown" movable="true" handleinput="true" layer="overlay">
-			<Size>
-				<AbsPoint x="380" y="294" />
-			</Size>
-			<Anchors>
-				<Anchor point="top" relativePoint="center">
-					<AbsPoint x="239" y="163" />
-				</Anchor>
-			</Anchors>
+			<EventHandlers>
+				<EventHandler event="OnRButtonUp" function="SmartRelogin.CloseDropdown" />
+			</EventHandlers>
 			<Windows>
 				<FullResizeImage name="$parentBackground" inherits="UO_Simple_Black_Background" layer="background" handleinput="false">
 					<Anchors>
@@ -231,83 +187,59 @@
 					</Anchors>
 				</FullResizeImage>
 
-				<Label name="SmartReloginDropdownHeader" font="UO_DefaultText" maxchars="96" textalign="left" handleinput="false" wordwrap="false">
-					<Size>
-						<AbsPoint x="292" y="20" />
-					</Size>
-					<Anchors>
-						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="10" y="9" />
-						</Anchor>
-					</Anchors>
-					<Color r="255" g="220" b="100" a="255" />
-				</Label>
-
-				<Window name="SmartReloginDropdownCloseBtn" inherits="SmartReloginFramedBtnTemplate" layer="overlay">
-					<Size>
-						<AbsPoint x="66" y="24" />
-					</Size>
-					<Anchors>
-						<Anchor point="topright" relativePoint="topright">
-							<AbsPoint x="-8" y="6" />
-						</Anchor>
-					</Anchors>
-				</Window>
-
 				<Label name="SmartReloginDropdownEmpty" font="UO_DefaultText" maxchars="128" textalign="center" handleinput="false" wordwrap="true">
 					<Size>
-						<AbsPoint x="356" y="48" />
+						<AbsPoint x="338" y="44" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="12" y="38" />
+							<AbsPoint x="10" y="10" />
 						</Anchor>
 					</Anchors>
-					<Color r="185" g="200" b="220" a="255" />
+					<Color r="185" g="202" b="224" a="255" />
 				</Label>
 
 				<Window name="SmartReloginAcctRow1" inherits="SmartReloginAcctRowTemplate" id="1" layer="overlay">
-					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="8" y="36" /></Anchor></Anchors>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="6" y="6" /></Anchor></Anchors>
 				</Window>
 				<Window name="SmartReloginAcctRow2" inherits="SmartReloginAcctRowTemplate" id="2" layer="overlay">
-					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="8" y="66" /></Anchor></Anchors>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="6" y="35" /></Anchor></Anchors>
 				</Window>
 				<Window name="SmartReloginAcctRow3" inherits="SmartReloginAcctRowTemplate" id="3" layer="overlay">
-					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="8" y="96" /></Anchor></Anchors>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="6" y="64" /></Anchor></Anchors>
 				</Window>
 				<Window name="SmartReloginAcctRow4" inherits="SmartReloginAcctRowTemplate" id="4" layer="overlay">
-					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="8" y="126" /></Anchor></Anchors>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="6" y="93" /></Anchor></Anchors>
 				</Window>
 				<Window name="SmartReloginAcctRow5" inherits="SmartReloginAcctRowTemplate" id="5" layer="overlay">
-					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="8" y="156" /></Anchor></Anchors>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="6" y="122" /></Anchor></Anchors>
 				</Window>
 				<Window name="SmartReloginAcctRow6" inherits="SmartReloginAcctRowTemplate" id="6" layer="overlay">
-					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="8" y="186" /></Anchor></Anchors>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="6" y="151" /></Anchor></Anchors>
 				</Window>
-				<Window name="SmartReloginAcctRow7" inherits="SmartReloginAcctRowTemplate" id="7" layer="overlay">
-					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="8" y="216" /></Anchor></Anchors>
-				</Window>
-				<Window name="SmartReloginAcctRow8" inherits="SmartReloginAcctRowTemplate" id="8" layer="overlay">
-					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="8" y="246" /></Anchor></Anchors>
+
+				<Window name="SmartReloginDropdownNewBtn" inherits="SmartReloginFramedBtnTemplate" layer="overlay">
+					<Size><AbsPoint x="346" y="26" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="6" y="180" /></Anchor></Anchors>
 				</Window>
 
 				<Window name="SmartReloginDropdownPrevBtn" inherits="SmartReloginFramedBtnTemplate" layer="overlay">
-					<Size><AbsPoint x="88" y="26" /></Size>
-					<Anchors><Anchor point="bottomleft" relativePoint="bottomleft"><AbsPoint x="8" y="-8" /></Anchor></Anchors>
+					<Size><AbsPoint x="84" y="24" /></Size>
+					<Anchors><Anchor point="bottomleft" relativePoint="bottomleft"><AbsPoint x="6" y="-6" /></Anchor></Anchors>
 				</Window>
 				<Label name="SmartReloginDropdownPageLabel" font="UO_DefaultText" maxchars="32" textalign="center" handleinput="false">
 					<Size><AbsPoint x="140" y="20" /></Size>
-					<Anchors><Anchor point="bottom" relativePoint="bottom"><AbsPoint x="0" y="-11" /></Anchor></Anchors>
+					<Anchors><Anchor point="bottom" relativePoint="bottom"><AbsPoint x="0" y="-8" /></Anchor></Anchors>
 					<Color r="200" g="215" b="235" a="255" />
 				</Label>
 				<Window name="SmartReloginDropdownNextBtn" inherits="SmartReloginFramedBtnTemplate" layer="overlay">
-					<Size><AbsPoint x="88" y="26" /></Size>
-					<Anchors><Anchor point="bottomright" relativePoint="bottomright"><AbsPoint x="-8" y="-8" /></Anchor></Anchors>
+					<Size><AbsPoint x="84" y="24" /></Size>
+					<Anchors><Anchor point="bottomright" relativePoint="bottomright"><AbsPoint x="-6" y="-6" /></Anchor></Anchors>
 				</Window>
 			</Windows>
 		</Window>
 
-		<!-- Account Registration & Optional Memo Modal (Zero PW Stored) -->
+		<!-- Account Registration & Optional Memo Modal -->
 		<Window name="SmartReloginMemoModal" movable="true" handleinput="true" layer="overlay">
 			<Size>
 				<AbsPoint x="460" y="214" />

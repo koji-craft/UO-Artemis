@@ -1414,5 +1414,7 @@
     <Icon id="890067" texture="Icons/TestUI/testui_67_combat_ai.dds" name="TEST_UI Combat AI Toggle" />
     <Icon id="890068" texture="Icons/TestUI/testui_68_combat_ai_cfg.dds" name="TEST_UI Combat AI Config" />
     <Icon id="890069" texture="Icons/TestUI/testui_69_combat_ai_ana.dds" name="TEST_UI Combat AI Analysis" />
+    <Icon id="890070" texture="Icons/TestUI/testui_70_treasure_hunt_navi.dds" name="Artemis Treasure Hunt Navi" />
+    <Icon id="890071" texture="Icons/TestUI/testui_71_oneon_referee.dds" name="Artemis OneOn Referee" />
 	</Assets>
 </Interface>

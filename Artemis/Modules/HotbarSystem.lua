@@ -1337,6 +1337,9 @@ function HotbarSystem.UpdateActionButton(element, actType, actId, iconId, disabl
 		or actId == 5118
 		or actId == 5704
 		or actId == 5705
+		or actId == 5750
+		or actId == 5751
+		or actId == 5752
 		or (actId == 3 and actType == SystemData.UserAction.TYPE_TOGGLE_WAR_MODE)
 		or (actId == 83 and actType == SystemData.UserAction.TYPE_TOGGLE_ALWAYS_RUN) then
 		HotbarSystem.SpecialActions[actId] = HotbarSystem.SpecialActions[actId] or {}
@@ -1347,6 +1350,10 @@ function HotbarSystem.UpdateActionButton(element, actType, actId, iconId, disabl
 			WindowSetShowing(element .. "Alert", SystemData.Settings.GameOptions.alwaysRun == true)
 		elseif actId == 5704 and Artemis and Artemis.AFK and Artemis.AFK.UpdateHotbarSlots then
 			pcall(Artemis.AFK.UpdateHotbarSlots)
+		elseif actId == 5750 and Artemis and Artemis.TreasureHuntNavi and Artemis.TreasureHuntNavi.SyncHotbarHighlights then
+			pcall(Artemis.TreasureHuntNavi.SyncHotbarHighlights)
+		elseif (actId == 5751 or actId == 5752) and Artemis and Artemis.OneOnReferee and Artemis.OneOnReferee.SyncHotbarHighlights then
+			pcall(Artemis.OneOnReferee.SyncHotbarHighlights)
 		end
 	end
 

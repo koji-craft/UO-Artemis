@@ -56,6 +56,12 @@ MS.CHUNK_LEN        = 84    -- Safe ASCII chunk size for UIVariables (< 120 char
 MS.COND_ICON_ID     = 890008 -- Icons/TestUI/testui_08_cond_macro.dds
 MS.COND_ACTION_ID   = 5795   -- Macro-dedicated Condition (IF) Action icon in ActionsWindow
 
+-- Cross-Account Shared Macro Library (All-Account Shared Store; Keybindings Excluded)
+MS.SHARED_FILE          = "UserInterface/Artemis/artemis_shared_macros.dat"
+MS.SHARED_FILE_FALLBACK = "logs/artemis_shared_macros.dat"
+MS.SHARED_CHUNK_LEN     = 360
+MS.SHARED_ROWS          = 7
+
 -- State
 MS.SelectedMacroIdx = 1
 MS.SelectedMacroId  = 0
@@ -65,7 +71,7 @@ MS.SearchText       = ""
 MS.FlowPage         = 1
 MS.InsertAfterIdx   = 0     -- 0 = append at end; >0 = insert right after node index
 
-MS.ActiveOverlay    = nil   -- nil | "cond" | "icon" | "item_preset"
+MS.ActiveOverlay    = nil   -- nil | "cond" | "icon" | "item_preset" | "shared"
 MS.EditingIfNodeIdx = nil
 MS.CondCat          = "target"
 MS.CondDraft        = nil
@@ -73,6 +79,12 @@ MS.CondDraft        = nil
 MS.IconCat          = "rec"
 MS.IconScrollRow    = 0
 MS.CachedIconLists  = nil
+
+MS.SharedMacros         = nil
+MS.SharedByName         = {}
+MS.SharedPage           = 1
+MS.ConfirmSharedDelName = nil
+MS.ConfirmSharedPushAll = false
 
 MS.RecordingMacroIdx = nil
 MS.PendingConflict   = nil
@@ -2577,6 +2589,449 @@ function MS.SaveSelectedMacroName()
 	MS.RefreshUI()
 end
 
+----------------------------------------------------------------
+-- 11b. Cross-Account All-Account Shared Macro Library (Keybindings Excluded)
+----------------------------------------------------------------
+function MS.ReadSharedStoreLines()
+	if not (TextLogCreate and TextLogLoadFromFile and TextLogGetNumEntries and TextLogGetEntry and TextLogDestroy) then
+		return {}
+	end
+	local logName = "ArtemisSharedMacroReader"
+	local function tryLoad(filePath)
+		if not filePath or filePath == "" then return {} end
+		local out = {}
+		pcall(TextLogDestroy, logName)
+		pcall(TextLogCreate, logName, 4096)
+		pcall(TextLogSetEnabled, logName, true)
+		pcall(TextLogLoadFromFile, logName, filePath)
+		local okNum, count = pcall(TextLogGetNumEntries, logName)
+		if okNum and type(count) == "number" and count > 0 then
+			for i = 0, count - 1 do
+				local okEntry, _, _, textW = pcall(TextLogGetEntry, logName, i)
+				if okEntry and textW and textW ~= L"" then
+					out[#out + 1] = WStringToString(textW)
+				end
+			end
+		end
+		pcall(TextLogDestroy, logName)
+		return out
+	end
+
+	local lines = tryLoad(MS.SHARED_FILE)
+	if #lines > 0 then
+		return lines
+	end
+	return tryLoad(MS.SHARED_FILE_FALLBACK)
+end
+
+function MS.WriteSharedStoreLines(lines)
+	if not (TextLogCreate and TextLogSetIncrementalSaving and TextLogAddEntry and TextLogDestroy) then
+		return false
+	end
+	local function writeOne(suffix, filePath)
+		if not filePath or filePath == "" then return end
+		local ln = "ArtemisSharedMacroWriter" .. suffix
+		pcall(TextLogDestroy, ln)
+		pcall(TextLogCreate, ln, 4096)
+		if TextLogSetShowTimestamp then pcall(TextLogSetShowTimestamp, ln, false) end
+		if TextLogSetShowLogName then pcall(TextLogSetShowLogName, ln, false) end
+		if TextLogSetShowFilterName then pcall(TextLogSetShowFilterName, ln, false) end
+		pcall(TextLogSetEnabled, ln, true)
+		pcall(TextLogClear, ln)
+		pcall(TextLogSetIncrementalSaving, ln, true, filePath)
+		for i = 1, #lines do
+			-- Pure 7-bit ASCII lines only (UTF-8 names & speech are percent-escaped)
+			pcall(TextLogAddEntry, ln, 1, StringToWString(lines[i]))
+		end
+		pcall(TextLogDestroy, ln)
+	end
+
+	writeOne("P", MS.SHARED_FILE)
+	writeOne("F", MS.SHARED_FILE_FALLBACK)
+	return true
+end
+
+function MS.RebuildSharedLookup()
+	MS.SharedByName = {}
+	if type(MS.SharedMacros) == "table" then
+		for i = 1, #MS.SharedMacros do
+			local e = MS.SharedMacros[i]
+			if e and e.name and e.name ~= "" then
+				MS.SharedByName[e.name] = e
+			end
+		end
+	end
+end
+
+function MS.LoadSharedMacros(forceReload)
+	if MS.SharedMacros ~= nil and not forceReload then
+		return MS.SharedMacros
+	end
+
+	local rawLines = MS.ReadSharedStoreLines()
+	local tempByIdx = {}
+	local maxIdx = 0
+
+	for i = 1, #rawLines do
+		local rawLine = rawLines[i]
+		local markerPos = string.find(rawLine, "AMS1|", 1, true)
+		if markerPos then
+			local payload = string.sub(rawLine, markerPos + 5)
+			payload = string.gsub(payload, "[\r\n%s]+$", "")
+			local f = SplitByChar(payload, "|")
+			local kind = f[1]
+			if kind == "RESET" then
+				tempByIdx = {}
+				maxIdx = 0
+			elseif kind == "M" then
+				local idx      = tonumber(f[2]) or 0
+				local nameUtf8 = UnescapeToken(f[3] or "")
+				local iconId   = tonumber(f[4]) or 0
+				local repFlag  = (f[5] == "1")
+				local chunkCnt = tonumber(f[6]) or 0
+				if idx > 0 and nameUtf8 ~= "" then
+					tempByIdx[idx] = {
+						name          = nameUtf8,
+						iconId        = iconId,
+						repeatEnabled = repFlag,
+						chunkCnt      = chunkCnt,
+						chunks        = {},
+					}
+					if idx > maxIdx then maxIdx = idx end
+				end
+			elseif kind == "C" then
+				local idx  = tonumber(f[2]) or 0
+				local cIdx = tonumber(f[3]) or 0
+				local cRaw = UnescapeToken(f[4] or "")
+				local rec  = tempByIdx[idx]
+				if rec and cIdx > 0 then
+					rec.chunks[cIdx] = cRaw
+				end
+			end
+		end
+	end
+
+	local loaded = {}
+	local seenNames = {}
+	for idx = 1, maxIdx do
+		local rec = tempByIdx[idx]
+		if rec and rec.name ~= "" and not seenNames[rec.name] then
+			local parts = {}
+			local cnt = math.max(rec.chunkCnt or 0, #rec.chunks)
+			for c = 1, cnt do
+				parts[#parts + 1] = rec.chunks[c] or ""
+			end
+			local docRaw = table.concat(parts)
+			local doc = MS.DeserializeDoc(docRaw) or {
+				ver            = 1,
+				customTileType = 0,
+				customTileHue  = 0,
+				customIconId   = 0,
+				repeatCount    = 2,
+				nodes          = {},
+			}
+			local entry = {
+				name          = rec.name,
+				iconId        = rec.iconId,
+				repeatEnabled = rec.repeatEnabled == true,
+				docRaw        = MS.SerializeDoc(doc),
+				doc           = doc,
+			}
+			seenNames[rec.name] = true
+			loaded[#loaded + 1] = entry
+		end
+	end
+
+	MS.SharedMacros = loaded
+	MS.RebuildSharedLookup()
+	return MS.SharedMacros
+end
+
+function MS.SaveSharedMacros()
+	local list = MS.LoadSharedMacros(false)
+	local lines = { "AMS1|RESET" }
+	local chunkLen = MS.SHARED_CHUNK_LEN or 360
+
+	for idx = 1, #list do
+		local e = list[idx]
+		if e and e.name and e.name ~= "" then
+			local docObj = e.doc or MS.DeserializeDoc(e.docRaw or "") or {
+				ver = 1, customTileType = 0, customTileHue = 0, customIconId = 0, repeatCount = 2, nodes = {},
+			}
+			local rawDoc = MS.SerializeDoc(docObj)
+			e.doc    = docObj
+			e.docRaw = rawDoc
+
+			local chunks = {}
+			local totalLen = string.len(rawDoc)
+			if totalLen == 0 then
+				chunks[1] = ""
+			else
+				local p = 1
+				while p <= totalLen do
+					chunks[#chunks + 1] = string.sub(rawDoc, p, p + chunkLen - 1)
+					p = p + chunkLen
+				end
+			end
+
+			lines[#lines + 1] = string.format(
+				"AMS1|M|%d|%s|%d|%s|%d",
+				idx,
+				EscapeToken(e.name),
+				tonumber(e.iconId) or 0,
+				e.repeatEnabled and "1" or "0",
+				#chunks
+			)
+			for cIdx = 1, #chunks do
+				lines[#lines + 1] = string.format(
+					"AMS1|C|%d|%d|%s",
+					idx,
+					cIdx,
+					EscapeToken(chunks[cIdx])
+				)
+			end
+		end
+	end
+
+	MS.RebuildSharedLookup()
+	return MS.WriteSharedStoreLines(lines)
+end
+
+function MS.BuildSharedEntryFromLocal(mIdx)
+	if not mIdx or mIdx <= 0 or MS.IsInternalRunnerMacro(mIdx) then return nil end
+	local barId = StaticMacroBarId()
+	local nameUtf8 = string.gsub(WToUtf8(UserActionMacroGetName(barId, mIdx)), "^%s*(.-)%s*$", "%1")
+	if nameUtf8 == "" then
+		nameUtf8 = string.format("マクロ %d", mIdx)
+	end
+	local doc = MS.GetOrLoadDoc(mIdx)
+	if not doc then return nil end
+
+	local iconId = MS.GetEffectiveMacroIconId(mIdx, doc)
+	local repOn  = (UserActionMacroGetRepeatEnabled and UserActionMacroGetRepeatEnabled(barId, mIdx)) == true
+	local docRaw = MS.SerializeDoc(doc)
+	local docCopy = MS.DeserializeDoc(docRaw) or doc
+
+	return {
+		name          = nameUtf8,
+		iconId        = tonumber(iconId) or 0,
+		repeatEnabled = repOn,
+		docRaw        = docRaw,
+		doc           = docCopy,
+	}
+end
+
+function MS.SaveMacroToShared(mIdx, silent)
+	mIdx = tonumber(mIdx) or MS.GetValidSelectedMacroIndex()
+	if not mIdx then
+		if not silent then NotifyUser("共有へ保存するマクロを選択してください。", true) end
+		return false
+	end
+	-- Always reload from disk first so macros saved on another account/client instance are merged cleanly!
+	local list = MS.LoadSharedMacros(true)
+	local entry = MS.BuildSharedEntryFromLocal(mIdx)
+	if not entry then return false end
+
+	local replaced = false
+	for i = 1, #list do
+		if list[i].name == entry.name then
+			list[i] = entry
+			replaced = true
+			break
+		end
+	end
+	if not replaced then
+		list[#list + 1] = entry
+	end
+
+	MS.ConfirmSharedPushAll = false
+	MS.ConfirmSharedDelName = nil
+	MS.SaveSharedMacros()
+
+	if not silent then
+		NotifyUser(
+			string.format("『%s』を全アカ共有ライブラリへ%sしました（キー割当は共有外）。", entry.name, replaced and "上書き更新" or "保存"),
+			false
+		)
+	end
+	MS.RefreshUI()
+	return true
+end
+
+function MS.PushAllLocalMacrosToShared()
+	local allUser = MS.GetUserMacroIndices()
+	if #allUser == 0 then
+		NotifyUser("このキャラには共有登録できるマクロがありません。", true)
+		return
+	end
+	if not MS.ConfirmSharedPushAll then
+		MS.ConfirmSharedPushAll = true
+		NotifyUser(string.format("もう一度押すと、このキャラの全 %d 件のマクロを全アカ共有へ一括登録します。", #allUser), true)
+		MS.RefreshUI()
+		return
+	end
+
+	MS.ConfirmSharedPushAll = false
+	local list = MS.LoadSharedMacros(true)
+	local addedCnt, updatedCnt = 0, 0
+
+	for _, mIdx in ipairs(allUser) do
+		local entry = MS.BuildSharedEntryFromLocal(mIdx)
+		if entry then
+			local found = false
+			for j = 1, #list do
+				if list[j].name == entry.name then
+					list[j] = entry
+					updatedCnt = updatedCnt + 1
+					found = true
+					break
+				end
+			end
+			if not found then
+				list[#list + 1] = entry
+				addedCnt = addedCnt + 1
+			end
+		end
+	end
+
+	MS.SaveSharedMacros()
+	NotifyUser(string.format("全アカ共有へ一括登録完了（新規 %d件 / 更新 %d件）。別アカでも即取込できます！", addedCnt, updatedCnt), false)
+	MS.RefreshUI()
+end
+
+function MS.FindLocalUserMacroByName(targetName)
+	if not targetName or targetName == "" then return nil end
+	local barId = StaticMacroBarId()
+	local allUser = MS.GetUserMacroIndices()
+	for i = 1, #allUser do
+		local mIdx = allUser[i]
+		local nm = string.gsub(WToUtf8(UserActionMacroGetName(barId, mIdx)), "^%s*(.-)%s*$", "%1")
+		if nm == targetName then
+			return mIdx
+		end
+	end
+	return nil
+end
+
+function MS.ApplySharedEntryToCharacter(entry, silent)
+	if not entry or not entry.name or entry.name == "" then return nil, false end
+	local barId = StaticMacroBarId()
+	local existingIdx = MS.FindLocalUserMacroByName(entry.name)
+	local targetIdx = existingIdx
+	local isUpdate = (existingIdx ~= nil)
+
+	if not targetIdx then
+		targetIdx = MacroSystemAddMacroItem()
+		if not targetIdx or targetIdx <= 0 then
+			if not silent then NotifyUser("マクロ枠の追加に失敗しました。", true) end
+			return nil, false
+		end
+		local safeW = W(entry.name)
+		if Interface and Interface.SanitizeWStringForXml then
+			safeW = Interface.SanitizeWStringForXml(safeW)
+		end
+		UserActionMacroSetName(barId, targetIdx, safeW)
+	end
+
+	-- Note: Existing local keybindings on existingIdx are intentionally untouched!
+	if UserActionMacroSetRepeatEnabled then
+		UserActionMacroSetRepeatEnabled(barId, targetIdx, entry.repeatEnabled == true)
+	end
+
+	local newDoc = MS.DeserializeDoc(entry.docRaw or "") or {
+		ver            = 1,
+		customTileType = 0,
+		customTileHue  = 0,
+		customIconId   = 0,
+		repeatCount    = 2,
+		nodes          = {},
+	}
+
+	local effIcon = tonumber(newDoc.customIconId) or 0
+	if effIcon <= 0 then
+		effIcon = tonumber(entry.iconId) or 0
+	end
+	if (tonumber(newDoc.customTileType) or 0) > 0 then
+		UserActionSetIconId(barId, targetIdx, 0, (effIcon > 0) and effIcon or 632)
+	elseif effIcon > 0 then
+		UserActionSetIconId(barId, targetIdx, 0, effIcon)
+	else
+		UserActionSetIconId(barId, targetIdx, 0, 0)
+	end
+
+	local macroId = tonumber(UserActionGetId(barId, targetIdx, 0)) or 0
+	if macroId > 0 then
+		MS.DocsById[macroId] = newDoc
+	end
+	MS.CompileMacroToNative(targetIdx, newDoc)
+	if HotbarSystem and HotbarSystem.UpdateMacroReferenceSlot and macroId > 0 then
+		pcall(HotbarSystem.UpdateMacroReferenceSlot, macroId)
+	end
+
+	if not silent then
+		MS.SelectedMacroIdx = targetIdx
+		MS.SelectedMacroId  = macroId
+		NotifyUser(
+			string.format("共有マクロ『%s』をこのキャラへ%sしました。", entry.name, isUpdate and "上書き反映（ホットバー・キー維持）" or "追加"),
+			false
+		)
+		MS.RefreshUI()
+	end
+	return targetIdx, isUpdate
+end
+
+function MS.PullAllSharedMacrosToCharacter()
+	local list = MS.LoadSharedMacros(true)
+	if #list == 0 then
+		NotifyUser("全アカ共有ライブラリに保存されたマクロがまだありません。", true)
+		return
+	end
+	local addedCnt, updatedCnt = 0, 0
+	local lastIdx = nil
+	for i = 1, #list do
+		local tIdx, wasUpdate = MS.ApplySharedEntryToCharacter(list[i], true)
+		if tIdx then
+			lastIdx = tIdx
+			if wasUpdate then
+				updatedCnt = updatedCnt + 1
+			else
+				addedCnt = addedCnt + 1
+			end
+		end
+	end
+	if lastIdx and not MS.GetValidSelectedMacroIndex() then
+		MS.SelectedMacroIdx = lastIdx
+	end
+	NotifyUser(
+		string.format("全アカ共有から %d 件を取込完了！（新規追加 %d件 / 同名更新 %d件）", addedCnt + updatedCnt, addedCnt, updatedCnt),
+		false
+	)
+	MS.RefreshUI()
+end
+
+function MS.DeleteSharedMacroBySlot(rowSlot)
+	local list = MS.LoadSharedMacros(false)
+	local sIdx = ((tonumber(MS.SharedPage) or 1) - 1) * MS.SHARED_ROWS + (tonumber(rowSlot) or 0)
+	local entry = list[sIdx]
+	if not entry then return end
+
+	if MS.ConfirmSharedDelName ~= entry.name then
+		MS.ConfirmSharedDelName = entry.name
+		NotifyUser("もう一度『削除実行』を押すと、共有ライブラリから『" .. entry.name .. "』を削除します（各キャラ作成済みのマクロは消えません）。", true)
+		MS.RefreshUI()
+		return
+	end
+
+	local removedName = entry.name
+	MS.ConfirmSharedDelName = nil
+	table.remove(list, sIdx)
+	MS.SaveSharedMacros()
+	local maxP = math.max(1, math.ceil(#list / MS.SHARED_ROWS))
+	if MS.SharedPage > maxP then MS.SharedPage = maxP end
+	NotifyUser("共有ライブラリから『" .. removedName .. "』を削除しました。", false)
+	MS.RefreshUI()
+end
+
 function MS.InsertNodeAtCursor(doc, node, targetAfterIdx)
 	if not doc or not doc.nodes or not node then return 1 end
 	if #doc.nodes >= MS.MAX_NODES then
@@ -3863,6 +4318,16 @@ function MS.OnWindowMouseWheel(x, y, delta)
 		MS.ScrollIconPicker((d > 0) and -2 or 2)
 		return
 	end
+	if MS.ActiveOverlay == "shared" then
+		local list = MS.LoadSharedMacros(false)
+		local maxSP = math.max(1, math.ceil(#list / MS.SHARED_ROWS))
+		local nxtSP = math.max(1, math.min(maxSP, (tonumber(MS.SharedPage) or 1) + ((d > 0) and -1 or 1)))
+		if nxtSP ~= MS.SharedPage then
+			MS.SharedPage = nxtSP
+			MS.RefreshUI()
+		end
+		return
+	end
 	if MS.ActiveOverlay == nil then
 		local win = MS.WindowName
 		local sx  = WindowGetScreenPosition and WindowGetScreenPosition(win)
@@ -3954,13 +4419,13 @@ function MS.EnsureWindow()
 	})
 
 	-- ============================================================
-	-- Top Header Bar (Title + Scale Presets + ActionsWindow + Close)
+	-- Top Header Bar (Title + Scale Presets + Shared Lib + Actions + Close)
 	-- ============================================================
 	UI.CreateLabel(win, win .. "Title", {
-		text      = "◆ マクロスタジオ — 一覧・アイコン・2段条件分岐フロー",
+		text      = "◆ マクロスタジオ — 2段IF分岐・全アカ共有",
 		x         = 14,
 		y         = 8,
-		width     = 404,
+		width     = 364,
 		height    = 22,
 		font      = MS.FONT_TITLE,
 		fontScale = 1.0,
@@ -3970,9 +4435,9 @@ function MS.EnsureWindow()
 
 	UI.CreateLabel(win, win .. "ScaleLbl", {
 		text      = "倍率:100%",
-		x         = 420,
+		x         = 380,
 		y         = 10,
-		width     = 78,
+		width     = 66,
 		height    = 20,
 		font      = MS.FONT_SUB,
 		fontScale = 1.0,
@@ -3986,9 +4451,9 @@ function MS.EnsureWindow()
 		local pctStr = string.format("%d%%", math.floor(scChoice * 100 + 0.5))
 		UI.CreateButton(win, win .. "BtnScale" .. tostring(idx), {
 			text      = pctStr,
-			x         = 504 + (idx - 1) * 50,
+			x         = 450 + (idx - 1) * 48,
 			y         = 6,
-			width     = 47,
+			width     = 45,
 			height    = 25,
 			font      = MS.FONT_SUB,
 			fontScale = 1.0,
@@ -3998,11 +4463,34 @@ function MS.EnsureWindow()
 		})
 	end
 
+	UI.CreateButton(win, win .. "BtnSharedLib", {
+		text      = "★全アカ共有",
+		x         = 742,
+		y         = 6,
+		width     = 96,
+		height    = 25,
+		font      = MS.FONT_SUB,
+		fontScale = 1.0,
+		style     = "default",
+		tooltip   = "【全アカウント共通・マクロ共有ライブラリ】\n・このキャラのマクロを全アカウント共有へ保存・一括登録\n・別アカウントのキャラへもワンクリックで取込・同期（キー割り当ては共有対象外）",
+		onClick   = function()
+			if MS.ActiveOverlay == "shared" then
+				MS.ActiveOverlay = nil
+			else
+				MS.LoadSharedMacros(true)
+				MS.ConfirmSharedPushAll = false
+				MS.ConfirmSharedDelName = nil
+				MS.ActiveOverlay = "shared"
+			end
+			MS.RefreshUI()
+		end,
+	})
+
 	UI.CreateButton(win, win .. "BtnOpenActionsHdr", {
 		text      = "行動一覧",
-		x         = 808,
+		x         = 842,
 		y         = 6,
-		width     = 88,
+		width     = 76,
 		height    = 25,
 		font      = MS.FONT_MAIN,
 		fontScale = 1.0,
@@ -4013,16 +4501,16 @@ function MS.EnsureWindow()
 
 	UI.CreateButton(win, win .. "BtnHelpSpec", {
 		text      = "？仕様",
-		x         = 902,
+		x         = 922,
 		y         = 6,
-		width     = 72,
+		width     = 54,
 		height    = 25,
 		font      = MS.FONT_MAIN,
 		fontScale = 1.0,
 		style     = "warning",
-		tooltip   = "【Artemis マクロスタジオ仕様】\n・条件分岐(IF/ELSE)は最大2段ネストまで対応（マクロツールチップにも自動記載）\n・現在のターゲットとの距離・HP/MP・毒/麻痺・主要18バフ・所持品数・装備有無で分岐\n・左上のアイコン枠へ武器やPOT、呪文を直接ドロップするだけでアイコン設定完了！",
+		tooltip   = "【Artemis マクロスタジオ仕様】\n・条件分岐(IF/ELSE)は最大2段ネストまで対応（マクロツールチップにも自動記載）\n・現在のターゲットとの距離・HP/MP・毒/麻痺・主要18バフ・所持品数・装備有無で分岐\n・『★全アカ共有』で別アカウントのキャラともマクロ内容・アイコンを即時共有できます（キー設定は各キャラ個別）",
 		onClick   = function()
-			NotifyUser("ヒント: 呪文・スキル・カバン内アイテムを右のフロー表へドロップで追加、左上50pxアイコン枠へドロップで絵柄変更できます！", false)
+			NotifyUser("ヒント: 『★全アカ共有』から別アカウントのキャラへもマクロを一括・個別取込できます！", false)
 		end,
 	})
 
@@ -4478,12 +4966,12 @@ function MS.EnsureWindow()
 		onClick   = function() MS.TestSelectedMacro() end,
 	})
 
-	-- Row 2 of Header Card: Repeat Toggle + Stepper (2..99) + Keybind + Clear Steps
+	-- Row 2 of Header Card: Repeat Toggle + Stepper (2..99) + Keybind + Shared Save + Clear Steps
 	UI.CreateButton(win, win .. "BtnRepeatToggle", {
 		text      = "反復:OFF",
 		x         = rx + 154,
 		y         = ry + 35,
-		width     = 88,
+		width     = 84,
 		height    = 25,
 		font      = MS.FONT_SUB,
 		fontScale = 1.0,
@@ -4501,9 +4989,9 @@ function MS.EnsureWindow()
 
 	UI.CreateButton(win, win .. "BtnRepM1", {
 		text      = "-",
-		x         = rx + 246,
+		x         = rx + 241,
 		y         = ry + 35,
-		width     = 26,
+		width     = 24,
 		height    = 25,
 		font      = MS.FONT_MAIN,
 		fontScale = 1.0,
@@ -4513,9 +5001,9 @@ function MS.EnsureWindow()
 
 	UI.CreateButton(win, win .. "BtnRepVal", {
 		text      = "2回",
-		x         = rx + 275,
+		x         = rx + 268,
 		y         = ry + 35,
-		width     = 56,
+		width     = 50,
 		height    = 25,
 		font      = MS.FONT_SUB,
 		fontScale = 1.0,
@@ -4526,9 +5014,9 @@ function MS.EnsureWindow()
 
 	UI.CreateButton(win, win .. "BtnRepP1", {
 		text      = "+",
-		x         = rx + 334,
+		x         = rx + 321,
 		y         = ry + 35,
-		width     = 26,
+		width     = 24,
 		height    = 25,
 		font      = MS.FONT_MAIN,
 		fontScale = 1.0,
@@ -4538,9 +5026,9 @@ function MS.EnsureWindow()
 
 	UI.CreateButton(win, win .. "BtnRepP10", {
 		text      = "+10",
-		x         = rx + 363,
+		x         = rx + 348,
 		y         = ry + 35,
-		width     = 42,
+		width     = 38,
 		height    = 25,
 		font      = MS.FONT_SUB,
 		fontScale = 1.0,
@@ -4550,14 +5038,14 @@ function MS.EnsureWindow()
 
 	UI.CreateButton(win, win .. "BtnHdrKeybind", {
 		text      = "キー: 未設定",
-		x         = rx + 410,
+		x         = rx + 390,
 		y         = ry + 35,
-		width     = 142,
+		width     = 102,
 		height    = 25,
 		font      = MS.FONT_SUB,
 		fontScale = 1.0,
 		style     = "default",
-		tooltip   = "左クリック: このマクロに直接キーを割り当て\n右クリック: キー割り当てを解除",
+		tooltip   = "左クリック: このマクロに直接キーを割り当て\n右クリック: キー割り当てを解除\n（※キー割り当てはキャラ個別です。全アカ共有には含まれません）",
 		onClick   = function()
 			local mIdx = MS.GetValidSelectedMacroIndex()
 			if mIdx then MS.StartKeybindRecord(mIdx) end
@@ -4568,11 +5056,32 @@ function MS.EnsureWindow()
 		end,
 	})
 
+	UI.CreateButton(win, win .. "BtnShareSaveCur", {
+		text      = "共有保存",
+		x         = rx + 496,
+		y         = ry + 35,
+		width     = 72,
+		height    = 25,
+		font      = MS.FONT_SUB,
+		fontScale = 1.0,
+		style     = "primary",
+		tooltip   = "【全アカ共有へ保存/更新】\n・左クリック: 現在選択中のマクロを全アカ共有ライブラリへ保存（同名は上書き更新）\n・右クリック: 全アカ共有マクロ一覧を開く\n※キー割り当ては共有対象外です。",
+		onClick   = function()
+			local mIdx = MS.GetValidSelectedMacroIndex()
+			if mIdx then MS.SaveMacroToShared(mIdx, false) end
+		end,
+		onRClick  = function()
+			MS.LoadSharedMacros(true)
+			MS.ActiveOverlay = "shared"
+			MS.RefreshUI()
+		end,
+	})
+
 	UI.CreateButton(win, win .. "BtnClearSteps", {
 		text       = "全消去",
-		x          = rx + 556,
+		x          = rx + 572,
 		y          = ry + 35,
-		width      = 80,
+		width      = 64,
 		height     = 25,
 		font       = MS.FONT_SUB,
 		fontScale  = 1.0,
@@ -4923,9 +5432,9 @@ function MS.EnsureWindow()
 
 	UI.CreateLabel(win, win .. "FlowPageLbl", {
 		text      = "1 / 1 (0行)",
-		x         = rx + 472,
+		x         = rx + 470,
 		y         = fy + fh - 29,
-		width     = 114,
+		width     = 108,
 		height    = 20,
 		font      = MS.FONT_SUB,
 		fontScale = 1.0,
@@ -4936,7 +5445,7 @@ function MS.EnsureWindow()
 
 	UI.CreateButton(win, win .. "BtnFlowNext", {
 		text      = "▶",
-		x         = rx + 590,
+		x         = rx + 582,
 		y         = fy + fh - 34,
 		width     = 46,
 		height    = 26,
@@ -4968,6 +5477,11 @@ function MS.EnsureWindow()
 	-- 6. Overlay C: Quick Item Preset Picker
 	-- ============================================================
 	MS.BuildItemPresetOverlayWidgets(win, rx, fy, rw, fh)
+
+	-- ============================================================
+	-- 7. Overlay D: Cross-Account All-Account Shared Macro Library
+	-- ============================================================
+	MS.BuildSharedOverlayWidgets(win, rx, fy, rw, fh)
 
 	-- Hide all modal overlays immediately upon initial construction (defense-in-depth)
 	MS.HideAllOverlayWidgets(win)
@@ -5474,6 +5988,267 @@ function MS.BuildItemPresetOverlayWidgets(win, rx, fy, rw, fh)
 	})
 end
 
+function MS.BuildSharedOverlayWidgets(win, rx, fy, rw, fh)
+	local UI = Artemis.UI
+	local theme = (Artemis.Config and Artemis.Config.Theme) or {}
+	local p = win .. "Shared_"
+
+	UI.CreateCard(win, p .. "Card", {
+		x      = rx,
+		y      = fy,
+		width  = rw,
+		height = fh,
+	})
+
+	UI.CreateLabel(win, p .. "Title", {
+		text      = "★ 全アカウント共有マクロ一覧（キー割当は共有外）",
+		x         = rx + 14,
+		y         = fy + 9,
+		width     = rw - 172,
+		height    = 24,
+		font      = MS.FONT_TITLE,
+		fontScale = 1.0,
+		wordWrap  = false,
+		color     = theme.TextAccent,
+	})
+
+	UI.CreateButton(win, p .. "BtnReload", {
+		text      = "再読込",
+		x         = rx + rw - 150,
+		y         = fy + 7,
+		width     = 76,
+		height    = 26,
+		font      = MS.FONT_SUB,
+		fontScale = 1.0,
+		style     = "default",
+		tooltip   = "別クライアント（多重起動中）で保存された最新の共有マクロ一覧をディスクから再読込します。",
+		onClick   = function()
+			local list = MS.LoadSharedMacros(true)
+			MS.ConfirmSharedPushAll = false
+			MS.ConfirmSharedDelName = nil
+			NotifyUser(string.format("全アカ共有マクロ一覧を再読込しました（全 %d 件）。", #list), false)
+			MS.RefreshUI()
+		end,
+	})
+
+	UI.CreateButton(win, p .. "BtnClose", {
+		text      = "閉じる",
+		x         = rx + rw - 68,
+		y         = fy + 7,
+		width     = 58,
+		height    = 26,
+		font      = MS.FONT_MAIN,
+		fontScale = 1.0,
+		style     = "danger",
+		onClick   = function()
+			MS.ActiveOverlay = nil
+			MS.ConfirmSharedPushAll = false
+			MS.ConfirmSharedDelName = nil
+			MS.RefreshUI()
+		end,
+	})
+
+	UI.CreateButton(win, p .. "BtnSaveSel", {
+		text      = "＋ 選択マクロを共有保存",
+		x         = rx + 12,
+		y         = fy + 38,
+		width     = 196,
+		height    = 28,
+		font      = MS.FONT_SUB,
+		fontScale = 1.0,
+		style     = "primary",
+		tooltip   = "左の一覧で現在選択しているマクロ1件を全アカ共有ライブラリへ保存します（同名がある場合は上書き更新）。",
+		onClick   = function()
+			local mIdx = MS.GetValidSelectedMacroIndex()
+			if mIdx then MS.SaveMacroToShared(mIdx, false) end
+		end,
+	})
+
+	UI.CreateButton(win, p .. "BtnPushAll", {
+		text       = "▲ 全マクロを共有へ一括登録",
+		x          = rx + 216,
+		y          = fy + 38,
+		width      = 200,
+		height     = 28,
+		font       = MS.FONT_SUB,
+		fontScale  = 1.0,
+		style      = "default",
+		tooltip    = "このキャラクターが持っている全マクロをまとめて全アカ共有ライブラリへ登録・更新します（2段階確認つき）。",
+		onClick    = function() MS.PushAllLocalMacrosToShared() end,
+		onDblClick = function() end,
+	})
+
+	UI.CreateButton(win, p .. "BtnPullAll", {
+		text      = "▼ 共有から全件取込・同期",
+		x         = rx + 424,
+		y         = fy + 38,
+		width     = 208,
+		height    = 28,
+		font      = MS.FONT_SUB,
+		fontScale = 1.0,
+		style     = "success",
+		tooltip   = "全アカ共有ライブラリの全マクロをこのキャラクターへ一括取込します。\n同名マクロはホットバー配置・キー割当を維持したまま中身だけ最新へ更新されます。",
+		onClick   = function() MS.PullAllSharedMacrosToCharacter() end,
+	})
+
+	UI.CreateLabel(win, p .. "InfoLbl", {
+		text      = "▼ 同名マクロはホットバー配置・キー割当を保ったまま中身とアイコンだけ更新されます",
+		x         = rx + 14,
+		y         = fy + 70,
+		width     = rw - 28,
+		height    = 20,
+		font      = MS.FONT_SUB,
+		fontScale = 1.0,
+		wordWrap  = false,
+		color     = theme.TextSecondary,
+	})
+
+	UI.CreateLabel(win, p .. "EmptyLbl", {
+		text      = "まだ全アカ共有ライブラリにマクロが登録されていません。\n上の『＋ 選択マクロを共有保存』または『▲ 全マクロを共有へ一括登録』を押すと、\n別アカウント・別キャラクターでもそのまま取り込めるようになります。",
+		x         = rx + 24,
+		y         = fy + 178,
+		width     = rw - 48,
+		height    = 88,
+		font      = MS.FONT_MAIN,
+		fontScale = 1.0,
+		align     = "center",
+		wordWrap  = true,
+		color     = theme.TextSecondary,
+	})
+
+	for r = 1, MS.SHARED_ROWS do
+		local rCopy = r
+		local sp    = p .. "Row" .. tostring(r)
+		local rowY  = fy + 94 + (r - 1) * 45
+
+		UI.CreateCard(win, sp .. "Card", {
+			x      = rx + 12,
+			y      = rowY,
+			width  = rw - 24,
+			height = 41,
+		})
+
+		UI.CreateIconButton(win, sp .. "IconBtn", {
+			x        = rx + 18,
+			y        = rowY + 3,
+			width    = 35,
+			height   = 35,
+			iconSize = 30,
+			style    = "default",
+			tooltip  = "クリックでこの共有マクロを現在のキャラクターへ取込・同期します。",
+			onClick  = function()
+				local e = MS._SharedRowEntries and MS._SharedRowEntries[rCopy]
+				if e then MS.ApplySharedEntryToCharacter(e, false) end
+			end,
+		})
+		CreateWindowFromTemplate(sp .. "Sprite", "ArtemisItemSpriteTemplate", win)
+		UI.Anchor(sp .. "Sprite", "center", sp .. "IconBtn", "center", 0, 0)
+
+		UI.CreateLabel(win, sp .. "NameLbl", {
+			text      = "",
+			x         = rx + 60,
+			y         = rowY + 4,
+			width     = 350,
+			height    = 20,
+			font      = MS.FONT_MAIN,
+			fontScale = 1.0,
+			wordWrap  = false,
+			color     = theme.TextPrimary,
+		})
+
+		UI.CreateLabel(win, sp .. "MetaLbl", {
+			text      = "",
+			x         = rx + 60,
+			y         = rowY + 22,
+			width     = 350,
+			height    = 18,
+			font      = MS.FONT_SUB,
+			fontScale = 1.0,
+			wordWrap  = false,
+			color     = theme.TextSecondary,
+		})
+
+		UI.CreateButton(win, sp .. "PullBtn", {
+			text      = "▼ キャラへ追加",
+			x         = rx + 416,
+			y         = rowY + 7,
+			width     = 132,
+			height    = 27,
+			font      = MS.FONT_SUB,
+			fontScale = 1.0,
+			style     = "success",
+			tooltip   = "この共有マクロを現在のキャラクターへ追加します（同名がある場合はホットバー・キー割当を保ったまま上書き更新）。",
+			onClick   = function()
+				local e = MS._SharedRowEntries and MS._SharedRowEntries[rCopy]
+				if e then MS.ApplySharedEntryToCharacter(e, false) end
+			end,
+		})
+
+		UI.CreateButton(win, sp .. "DelBtn", {
+			text       = "削除",
+			x          = rx + 552,
+			y          = rowY + 7,
+			width      = 76,
+			height     = 27,
+			font       = MS.FONT_SUB,
+			fontScale  = 1.0,
+			style      = "danger",
+			tooltip    = "共有ライブラリからこの項目を削除します（各キャラ側の既存マクロは消えません）。",
+			onClick    = function() MS.DeleteSharedMacroBySlot(rCopy) end,
+			onDblClick = function() end,
+		})
+	end
+
+	UI.CreateButton(win, p .. "BtnPrev", {
+		text      = "◀ 前へ",
+		x         = rx + 170,
+		y         = fy + fh - 34,
+		width     = 84,
+		height    = 26,
+		font      = MS.FONT_MAIN,
+		fontScale = 1.0,
+		style     = "default",
+		onClick   = function()
+			if MS.SharedPage > 1 then
+				MS.SharedPage = MS.SharedPage - 1
+				MS.RefreshUI()
+			end
+		end,
+	})
+
+	UI.CreateLabel(win, p .. "PageLbl", {
+		text      = "1 / 1 (0件)",
+		x         = rx + 260,
+		y         = fy + fh - 29,
+		width     = 124,
+		height    = 20,
+		font      = MS.FONT_SUB,
+		fontScale = 1.0,
+		align     = "center",
+		wordWrap  = false,
+		color     = theme.TextSecondary,
+	})
+
+	UI.CreateButton(win, p .. "BtnNext", {
+		text      = "次へ ▶",
+		x         = rx + 390,
+		y         = fy + fh - 34,
+		width     = 84,
+		height    = 26,
+		font      = MS.FONT_MAIN,
+		fontScale = 1.0,
+		style     = "default",
+		onClick   = function()
+			local list = MS.LoadSharedMacros(false)
+			local maxP = math.max(1, math.ceil(#list / MS.SHARED_ROWS))
+			if MS.SharedPage < maxP then
+				MS.SharedPage = MS.SharedPage + 1
+				MS.RefreshUI()
+			end
+		end,
+	})
+end
+
 ----------------------------------------------------------------
 -- 16. Condition Builder Interactive Handlers & Refresh
 ----------------------------------------------------------------
@@ -5939,6 +6714,8 @@ function MS.OpenMacroListContextMenu(macroIndex)
 	if not ContextMenu then return end
 	ContextMenu.CleanUp()
 	ContextMenu.CreateLuaContextMenuItemWithString(W("★ アイコンを変更..."), 0, "pick_icon", macroIndex, false)
+	ContextMenu.CreateLuaContextMenuItemWithString(W("★ 全アカ共有へ保存/更新"), 0, "share_save", macroIndex, false)
+	ContextMenu.CreateLuaContextMenuItemWithString(W("★ 全アカ共有マクロ一覧を開く..."), 0, "share_open", macroIndex, false)
 	ContextMenu.CreateLuaContextMenuItemWithString(W("キーを割り当て"), 0, "bind_key", macroIndex, false)
 	local barId = StaticMacroBarId()
 	local curBind = UserActionMacroGetBinding and UserActionMacroGetBinding(barId, macroIndex) or L""
@@ -5982,6 +6759,14 @@ function MS.OpenMacroListContextMenu(macroIndex)
 		if code == "pick_icon" then
 			MS.ActiveOverlay = "icon"
 			MS.IconScrollRow = 0
+			MS.RefreshUI()
+		elseif code == "share_save" then
+			MS.SaveMacroToShared(idx, false)
+		elseif code == "share_open" then
+			MS.LoadSharedMacros(true)
+			MS.ConfirmSharedPushAll = false
+			MS.ConfirmSharedDelName = nil
+			MS.ActiveOverlay = "shared"
 			MS.RefreshUI()
 		elseif code == "bind_key" then
 			MS.StartKeybindRecord(idx)
@@ -6110,6 +6895,20 @@ function MS.HideAllOverlayWidgets(win)
 			WindowSetShowing(win .. "ItemP_Btn" .. tostring(i), false)
 		end
 	end
+
+	SetOverlayGroupShowing(win, "Shared_", {
+		"Card", "Title", "BtnReload", "BtnClose",
+		"BtnSaveSel", "BtnPushAll", "BtnPullAll",
+		"InfoLbl", "EmptyLbl", "BtnPrev", "PageLbl", "BtnNext",
+	}, false)
+	for r = 1, MS.SHARED_ROWS do
+		local sp = win .. "Shared_Row" .. tostring(r)
+		for _, sfx in ipairs({ "Card", "IconBtn", "Sprite", "NameLbl", "MetaLbl", "PullBtn", "DelBtn" }) do
+			if DoesWindowNameExist(sp .. sfx) then
+				WindowSetShowing(sp .. sfx, false)
+			end
+		end
+	end
 end
 
 function MS.RefreshUI()
@@ -6125,6 +6924,11 @@ function MS.RefreshUI()
 
 	MS.RefreshScaleButtons()
 	MS.RefreshStatusStrip()
+
+	local sharedList = MS.LoadSharedMacros(false)
+	local sharedLabel = (#sharedList > 0) and string.format("★共有(%d)", #sharedList) or "★全アカ共有"
+	local sharedBtnStyle = (MS.ActiveOverlay == "shared") and "warning" or ((#sharedList > 0) and "primary" or "default")
+	UI.SetButtonStyle(win .. "BtnSharedLib", sharedBtnStyle, sharedLabel)
 
 	-- ============================================================
 	-- 1. Refresh Filtered Macro List (Left Pane)
@@ -6237,6 +7041,10 @@ function MS.RefreshUI()
 			if repOn then
 				metaStr = metaStr .. string.format(" | 反復%d", (doc and doc.repeatCount) or 2)
 			end
+			local mNameTrim = string.gsub(mName, "^%s*(.-)%s*$", "%1")
+			if MS.SharedByName and MS.SharedByName[mNameTrim] then
+				metaStr = metaStr .. " | ★共有"
+			end
 			local metaFit = (UI.FitTextToWidth and UI.FitTextToWidth(metaStr, MS.FONT_SUB, 1.0, 180, "..")) or Utf8Truncate(metaStr, 18, "..")
 			UI.SetText(lp .. "MetaLbl", metaFit, metaCol)
 
@@ -6277,6 +7085,10 @@ function MS.RefreshUI()
 			UI.SetButtonStyle(win .. "BtnHdrKeybind", "default", "キー: 未設定")
 		end
 
+		local selNameTrim = string.gsub(WToUtf8(UserActionMacroGetName(barId, selIdx)), "^%s*(.-)%s*$", "%1")
+		local isSharedCur = (MS.SharedByName and selNameTrim ~= "" and MS.SharedByName[selNameTrim] ~= nil)
+		UI.SetButtonStyle(win .. "BtnShareSaveCur", isSharedCur and "success" or "primary", isSharedCur and "★共有済" or "共有保存")
+
 		local isClrConfirm = (MS.ConfirmClearIdx == selIdx)
 		UI.SetButtonStyle(win .. "BtnClearSteps", isClrConfirm and "warning" or "danger", isClrConfirm and "消去実行" or "全消去")
 	else
@@ -6285,6 +7097,7 @@ function MS.RefreshUI()
 		UI.SetButtonStyle(win .. "BtnRepeatToggle", "default", "反復:OFF")
 		UI.SetButtonStyle(win .. "BtnRepVal", "default", "2回")
 		UI.SetButtonStyle(win .. "BtnHdrKeybind", "default", "キー: 未設定")
+		UI.SetButtonStyle(win .. "BtnShareSaveCur", "default", "共有保存")
 	end
 
 	-- ============================================================
@@ -6294,6 +7107,7 @@ function MS.RefreshUI()
 	local showCond   = (MS.ActiveOverlay == "cond")
 	local showIcon   = (MS.ActiveOverlay == "icon")
 	local showPreset = (MS.ActiveOverlay == "item_preset")
+	local showShared = (MS.ActiveOverlay == "shared")
 
 	-- Hide/Show Overlays cleanly
 	SetOverlayGroupShowing(win, "Cond_", {
@@ -6325,6 +7139,19 @@ function MS.RefreshUI()
 		WindowSetShowing(win .. "ItemP_Btn" .. tostring(i), showPreset)
 	end
 
+	SetOverlayGroupShowing(win, "Shared_", {
+		"Card", "Title", "BtnReload", "BtnClose",
+		"BtnSaveSel", "BtnPushAll", "BtnPullAll",
+		"InfoLbl", "BtnPrev", "PageLbl", "BtnNext",
+	}, showShared)
+	WindowSetShowing(win .. "Shared_EmptyLbl", false)
+	for r = 1, MS.SHARED_ROWS do
+		local sp = win .. "Shared_Row" .. tostring(r)
+		for _, sfx in ipairs({ "Card", "IconBtn", "Sprite", "NameLbl", "MetaLbl", "PullBtn", "DelBtn" }) do
+			WindowSetShowing(sp .. sfx, false)
+		end
+	end
+
 	WindowSetShowing(win .. "FlowCanvasCard", showFlow)
 	WindowSetShowing(win .. "BtnCursorTail", showFlow)
 	WindowSetShowing(win .. "BtnFlowPrev", showFlow)
@@ -6354,6 +7181,8 @@ function MS.RefreshUI()
 			MS.RefreshConditionOverlay(win)
 		elseif showIcon then
 			MS.RefreshIconPickerOverlay(win)
+		elseif showShared then
+			MS.RefreshSharedOverlay(win)
 		end
 		return
 	end
@@ -6920,6 +7749,131 @@ function MS.RefreshIconPickerOverlay(win)
 	end
 end
 
+function MS.RefreshSharedOverlay(win)
+	win = win or MS.WindowName
+	local UI    = Artemis.UI
+	local theme = (Artemis.Config and Artemis.Config.Theme) or {}
+	local p     = win .. "Shared_"
+	local list  = MS.LoadSharedMacros(false)
+
+	UI.SetButtonStyle(
+		p .. "BtnPushAll",
+		MS.ConfirmSharedPushAll and "warning" or "default",
+		MS.ConfirmSharedPushAll and "▲ もう一度で一括登録実行" or "▲ 全マクロを共有へ一括登録"
+	)
+
+	local maxPage = math.max(1, math.ceil(#list / MS.SHARED_ROWS))
+	if MS.SharedPage > maxPage then MS.SharedPage = maxPage end
+	if MS.SharedPage < 1 then MS.SharedPage = 1 end
+
+	UI.SetText(p .. "PageLbl", string.format("%d / %d (%d件)", MS.SharedPage, maxPage, #list), theme.TextSecondary)
+	UI.SetButtonStyle(p .. "BtnPrev", (MS.SharedPage > 1) and "primary" or "default", "◀ 前へ")
+	UI.SetButtonStyle(p .. "BtnNext", (MS.SharedPage < maxPage) and "primary" or "default", "次へ ▶")
+	WindowSetShowing(p .. "EmptyLbl", #list == 0)
+
+	-- Build O(1) lookup of current character's user macro names
+	local localNames = {}
+	local barId = StaticMacroBarId()
+	local allUser = MS.GetUserMacroIndices()
+	for i = 1, #allUser do
+		local nm = string.gsub(WToUtf8(UserActionMacroGetName(barId, allUser[i])), "^%s*(.-)%s*$", "%1")
+		if nm ~= "" then
+			localNames[nm] = true
+		end
+	end
+
+	local isLight = UI.IsLightTheme and UI.IsLightTheme()
+	MS._SharedRowEntries = {}
+
+	for r = 1, MS.SHARED_ROWS do
+		local sp    = p .. "Row" .. tostring(r)
+		local sIdx  = (MS.SharedPage - 1) * MS.SHARED_ROWS + r
+		local entry = list[sIdx]
+		MS._SharedRowEntries[r] = entry
+
+		if not entry then
+			WindowSetShowing(sp .. "Card", false)
+			WindowSetShowing(sp .. "IconBtn", false)
+			WindowSetShowing(sp .. "Sprite", false)
+			WindowSetShowing(sp .. "NameLbl", false)
+			WindowSetShowing(sp .. "MetaLbl", false)
+			WindowSetShowing(sp .. "PullBtn", false)
+			WindowSetShowing(sp .. "DelBtn", false)
+		else
+			WindowSetShowing(sp .. "Card", true)
+			WindowSetShowing(sp .. "IconBtn", true)
+			WindowSetShowing(sp .. "NameLbl", true)
+			WindowSetShowing(sp .. "MetaLbl", true)
+			WindowSetShowing(sp .. "PullBtn", true)
+			WindowSetShowing(sp .. "DelBtn", true)
+
+			local doc = entry.doc or MS.DeserializeDoc(entry.docRaw or "")
+			local effIcon = tonumber(doc and doc.customIconId) or 0
+			if effIcon <= 0 then
+				effIcon = tonumber(entry.iconId) or 0
+			end
+			local effTile = tonumber(doc and doc.customTileType) or 0
+			local effHue  = tonumber(doc and doc.customTileHue) or 0
+			if effIcon <= 0 and effTile <= 0 and doc and doc.nodes then
+				for k = 1, #doc.nodes do
+					if doc.nodes[k].kind == "action" then
+						local sIcon, sTile, sHue = MS.ResolveStepVisuals(doc.nodes[k])
+						if sTile > 0 then
+							effTile, effHue = sTile, sHue
+							break
+						elseif sIcon > 0 then
+							effIcon = sIcon
+							break
+						end
+					end
+				end
+			end
+			if effIcon <= 0 and effTile <= 0 then
+				effIcon = 632
+			end
+			MS.RenderHybridIcon(sp .. "IconBtn", sp .. "Sprite", 30, effIcon, effTile, effHue)
+
+			local nmFit = (UI.FitTextToWidth and UI.FitTextToWidth(entry.name, MS.FONT_MAIN, 1.0, 344, ".."))
+				or Utf8Truncate(entry.name, 26, "..")
+			UI.SetText(sp .. "NameLbl", nmFit, theme.TextPrimary)
+
+			local actCnt, ifCnt = 0, 0
+			if doc and doc.nodes then
+				for k = 1, #doc.nodes do
+					if doc.nodes[k].kind == "action" then actCnt = actCnt + 1
+					elseif doc.nodes[k].kind == "if" then ifCnt = ifCnt + 1 end
+				end
+			end
+			local hasSameLocal = (localNames[entry.name] == true)
+			local metaStr = string.format("%d手", actCnt)
+			if ifCnt > 0 then
+				metaStr = metaStr .. string.format(" | ★IF×%d", ifCnt)
+			end
+			if entry.repeatEnabled then
+				metaStr = metaStr .. string.format(" | 反復%d回", (doc and doc.repeatCount) or 2)
+			end
+			if hasSameLocal then
+				metaStr = metaStr .. " | ★同名あり"
+			end
+			local metaCol = (ifCnt > 0)
+				and (isLight and { r = 2, g = 132, b = 199 } or { r = 96, g = 215, b = 255 })
+				or theme.TextSecondary
+			local metaFit = (UI.FitTextToWidth and UI.FitTextToWidth(metaStr, MS.FONT_SUB, 1.0, 344, ".."))
+				or Utf8Truncate(metaStr, 30, "..")
+			UI.SetText(sp .. "MetaLbl", metaFit, metaCol)
+
+			if hasSameLocal then
+				UI.SetButtonStyle(sp .. "PullBtn", "primary", "▼ 同名へ上書き")
+			else
+				UI.SetButtonStyle(sp .. "PullBtn", "success", "▼ キャラへ追加")
+			end
+
+			local isDelArm = (MS.ConfirmSharedDelName == entry.name)
+			UI.SetButtonStyle(sp .. "DelBtn", isDelArm and "warning" or "danger", isDelArm and "削除実行" or "削除")
+		end
+	end
+end
+
 ----------------------------------------------------------------
 -- 19. Public API & Priority Overrides of Default UI Macro Windows
 ----------------------------------------------------------------
@@ -6942,6 +7896,8 @@ function MS.HideWindow()
 	local win = MS.WindowName
 	MS.ConfirmDeleteIdx = 0
 	MS.ConfirmClearIdx  = 0
+	MS.ConfirmSharedPushAll = false
+	MS.ConfirmSharedDelName = nil
 	MS.StopIconScrollbarDrag()
 	if DoesWindowNameExist(win) and WindowGetShowing(win) then
 		if Artemis.UI and Artemis.UI.SaveWindowPos then
@@ -7143,6 +8099,7 @@ function MS.Initialize()
 	MS.InstallDefaultUIOverrides()
 	MS.RegisterConditionActionInCatalog()
 	pcall(MS.HealCorruptedMacroNames)
+	pcall(MS.LoadSharedMacros, true)
 
 	if Artemis and Artemis.Theme and Artemis.Theme.ApplyAllLiveWindows and not MS._HookedTheme then
 		MS._HookedTheme = true

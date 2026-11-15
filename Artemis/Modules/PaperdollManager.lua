@@ -713,6 +713,31 @@ function PaperdollWindow.Initialize()
     PaperdollWindow.UpdateHeaderControls(id)
     PaperdollWindow.UpdatePaperdoll(windowName, id)
     WindowSetShowing(windowName, true)
+    if Artemis and Artemis.OneOnReferee and Artemis.OneOnReferee.OnPaperdollOpened then
+        pcall(Artemis.OneOnReferee.OnPaperdollOpened, id, windowName)
+    end
+end
+
+function PaperdollWindow.SavePlayerPaperdollPosition(windowName)
+    local playerId = (WindowData and WindowData.PlayerStatus and WindowData.PlayerStatus.PlayerId) or 0
+    if not playerId or playerId == 0 then return end
+    windowName = windowName or ("PaperdollWindow" .. tostring(playerId))
+    if windowName ~= ("PaperdollWindow" .. tostring(playerId)) or not DoesWindowNameExist(windowName) then
+        return
+    end
+    if Artemis and Artemis.UILock and not Artemis._AllowPositionSaveDuringLock then
+        return
+    end
+    local sx, sy = WindowGetScreenPosition(windowName)
+    if sx and sy then
+        local scale = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
+        local ux = math.floor((sx / scale) + 0.5)
+        local uy = math.floor((sy / scale) + 0.5)
+        if ux >= 0 and uy >= 0 and ux < 3000 and uy < 2000 then
+            Artemis.DataStore.SaveNumber("Artemis_PaperdollPosX", ux)
+            Artemis.DataStore.SaveNumber("Artemis_PaperdollPosY", uy)
+        end
+    end
 end
 
 function PaperdollWindow.Shutdown()
@@ -726,17 +751,8 @@ function PaperdollWindow.Shutdown()
     local windowName = "PaperdollWindow" .. id
     local playerId = (WindowData and WindowData.PlayerStatus and WindowData.PlayerStatus.PlayerId) or 0
 
-    if id == playerId and DoesWindowNameExist(windowName) then
-        local sx, sy = WindowGetScreenPosition(windowName)
-        if sx and sy then
-            local scale = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
-            local ux = math.floor((sx / scale) + 0.5)
-            local uy = math.floor((sy / scale) + 0.5)
-            if ux >= 0 and uy >= 0 and ux < 3000 and uy < 2000 then
-                Artemis.DataStore.SaveNumber("Artemis_PaperdollPosX", ux)
-                Artemis.DataStore.SaveNumber("Artemis_PaperdollPosY", uy)
-            end
-        end
+    if id == playerId and DoesWindowNameExist(windowName) and not (Artemis and Artemis._SuppressTemplateCloseSave) then
+        PaperdollWindow.SavePlayerPaperdollPosition(windowName)
     end
 
     if PaperdollWindow.RegisteredSlotObjects[id] then
@@ -778,6 +794,9 @@ function PaperdollWindow.HandleUpdatePaperdollEvent()
     local id = WindowData and WindowData.UpdateInstanceId
     if windowName and id then
         PaperdollWindow.UpdatePaperdoll(windowName, id)
+        if Artemis and Artemis.OneOnReferee and Artemis.OneOnReferee.OnPaperdollUpdated then
+            pcall(Artemis.OneOnReferee.OnPaperdollUpdated, id)
+        end
     end
 end
 
@@ -2088,6 +2107,9 @@ function PaperdollWindow.CloseWindow()
     local playerId = (WindowData and WindowData.PlayerStatus and WindowData.PlayerStatus.PlayerId) or 0
     if id == playerId then
         Artemis.DataStore.SaveBoolean("PaperdollOpen", false)
+    end
+    if Artemis and Artemis.OneOnReferee and Artemis.OneOnReferee.OnPaperdollClosedByUser then
+        pcall(Artemis.OneOnReferee.OnPaperdollClosedByUser, id)
     end
     if DoesWindowNameExist(dialog) then
         DestroyWindow(dialog)
@@ -4480,12 +4502,19 @@ function PaperdollWindow.OnSetMoving(isMoving)
         if SnapUtils and SnapUtils.CurWindow == dialog and SnapUtils.EndWindowSnap then
             SnapUtils.EndWindowSnap(dialog)
             SnapUtils.CurWindow = nil
-        elseif WindowUtils and WindowUtils.SaveWindowPosition then
-            WindowUtils.openWindows[dialog] = true
-            pcall(WindowUtils.SaveWindowPosition, dialog, false, dialog)
         end
         if Artemis and Artemis.ClampToScreen and Artemis.ControlBar and Artemis.ControlBar.ClampWindowToScreen then
             pcall(Artemis.ControlBar.ClampWindowToScreen, dialog)
+        end
+        PaperdollWindow.SavePlayerPaperdollPosition(dialog)
+        if WindowUtils and WindowUtils.SaveWindowPosition then
+            if type(WindowUtils.openWindows) == "table" then
+                WindowUtils.openWindows[dialog] = true
+            end
+            pcall(WindowUtils.SaveWindowPosition, dialog, false, dialog)
+        end
+        if Artemis and Artemis.OneOnReferee and Artemis.OneOnReferee.OnPaperdollMoved then
+            pcall(Artemis.OneOnReferee.OnPaperdollMoved, dialog)
         end
     end
 end

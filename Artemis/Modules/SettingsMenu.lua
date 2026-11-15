@@ -23,6 +23,7 @@ SM.ActiveCategoryId = "Theme"
 SM.ActiveSubTabs = {
 	ChatLog = "self",
 	Status  = "hud",
+	System  = "control",
 }
 SM.MAX_SUBTABS = 5
 SM.MAX_ROWS = 10
@@ -266,14 +267,15 @@ end
 
 function SM.MakeMouseWheelOption(numStr)
 	return {
-		key            = "MouseWheelMode",
-		label          = numStr .. " マウスホイール動作（視点ロック）",
-		shortDesc      = "誤ホイールによるカメラ拡縮と頭上バーのズレを防止",
-		desc           = "フィールド上でのマウスホイール回転動作を切り替えます。『視点固定』を選ぶとホイール回転によるカメラのズームイン・アウトが無効になり、最大ズームアウト等に合わせた視点と頭上HPバー・名前の位置ズレを完全に防げます。",
-		type           = "choice",
-		choices        = { "lock", "zoom", "enemy", "friend" },
-		choiceBtnWidth = 76,
-		choiceBtnGap   = 4,
+		key             = "MouseWheelMode",
+		label           = numStr .. " マウスホイール動作（視点ロック）",
+		shortDesc       = "誤ホイールでのカメラ拡縮・頭上ズレ防止",
+		desc            = "フィールド上でのマウスホイール回転動作を切り替えます。『視点固定』を選ぶとホイール回転によるカメラのズームイン・アウトが無効になり、最大ズームアウト等に合わせた視点と頭上HPバー・名前の位置ズレを完全に防げます。",
+		type            = "choice",
+		choices         = { "lock", "zoom", "enemy", "friend" },
+		choiceBtnWidth  = 78,
+		choiceBtnGap    = 4,
+		choiceFontScale = 0.78,
 		getValue       = function()
 			return SM.GetMouseWheelMode()
 		end,
@@ -440,8 +442,25 @@ SM.Categories = {
 		id            = "System",
 		group         = "artemis",
 		title         = "画面・ウィンドウ制御",
-		headerTitle   = "画面・ウィンドウ制御（位置ロック・スナップ・フィールド領域）",
+		headerTitle   = "画面・ウィンドウ制御（位置ロック・スナップ・システム監視・共有テンプレート）",
 		isImplemented = true,
+		subTabs       = {
+			{
+				id      = "control",
+				title   = "画面・ロック制御",
+				tooltip = "ウィンドウ位置固定ロック、スナップ吸着、フィールド描画領域（Viewport）、設定画面サイズを設定します。",
+			},
+			{
+				id      = "monitor",
+				title   = "システム監視 (FPS)",
+				tooltip = "FPS・WD(メモリ)・応答時間・通信キュー監視ガジェットの表示、不透明度（透過設定）、表示倍率（50〜110%）、枠なし・配置方向を設定します。",
+			},
+			{
+				id      = "templates",
+				title   = "画面テンプレ (共有)",
+				tooltip = "マップ・PD・バックパック・画面サイズ・各ガジェットの座標と倍率を最大3枠の共有テンプレートに保存し、別アカウントや別キャラでもワンクリックで同じ配置を再現します。",
+			},
+		},
 	},
 	{
 		id            = "Status",
@@ -452,6 +471,18 @@ SM.Categories = {
 		subTabs       = {
 			{ id = "hud",    title = "ペット・移動ターゲット・HPバー", tooltip = "ペットHPバードック・移動型ターゲット・引き抜きHPバー・カレントターゲットHUDの表示とフィルター設定" },
 			{ id = "hotbar", title = "ホットバー管理",                 tooltip = "全ホットバーの一括ロック・表示サイズ倍率・呪文パレットの管理" },
+		},
+	},
+	{
+		id            = "PartySync",
+		group         = "artemis",
+		title         = "パーティ / ターゲット共有",
+		headerTitle   = "パーティ専用ドック・招待ブロック・ターゲット共有・3レイヤー矢印設定",
+		isImplemented = true,
+		subTabs       = {
+			{ id = "dock",  title = "ドック・招待ブロック", tooltip = "パーティドックの列数・拡大率・2階建て下段帯・4モード迷惑招待ブロック設定" },
+			{ id = "sync",  title = "ターゲット共有・追従", tooltip = "Focus HUD・特定攻撃トリガー自動コール・オートアシスト（誤爆防止ガード付き）設定" },
+			{ id = "arrow", title = "フィールド矢印",       tooltip = "頭上ロックオン・足元360度リング・画面外追跡の3レイヤー矢印表示とサイズ設定" },
 		},
 	},
 	{
@@ -568,14 +599,23 @@ function SM.GetOptionsForCategory(catId)
 		table.insert(list, {
 			key            = "BgOpacity",
 			label          = "② ガンプ背景の濃さ（不透明度）",
-			shortDesc      = "ウィンドウ背景の濃さを調整（78%〜100%）",
-			desc           = "ガンプ背景パネルの不透明度（濃さ）を一括調整します。フィールドの視界を透かしたい場合は 78%〜86%、文字やアイコンをくっきり見せたい場合は 92%〜100% がおすすめです。",
+			shortDesc      = "ウィンドウ・ガジェット背景の不透明度を調整（50%〜100%）",
+			desc           = "ガンプ背景パネルの不透明度（濃さ）を一括調整します。フィールドの視界をしっかり透かしたい場合は 50%〜78%、文字やアイコンをくっきり見せたい場合は 86%〜100% がおすすめです（FPSシステム監視ガジェットの自動透過にも連動します）。",
 			type           = "number",
-			choices        = { 0.78, 0.86, 0.92, 0.96, 1.00 },
-			choiceBtnWidth = 54,
-			choiceBtnGap   = 5,
+			choices        = { 0.50, 0.65, 0.78, 0.86, 0.92, 1.00 },
+			choiceBtnWidth = 48,
+			choiceBtnGap   = 4,
 			getValue       = function()
-				return (TM and TM.BgOpacity) or 0.92
+				local cur = (TM and tonumber(TM.BgOpacity)) or 0.92
+				local best, bestDiff = 0.92, 999
+				for _, c in ipairs({ 0.50, 0.65, 0.78, 0.86, 0.92, 1.00 }) do
+					local d = math.abs(cur - c)
+					if d < bestDiff then
+						bestDiff = d
+						best = c
+					end
+				end
+				return best
 			end,
 			setValue       = function(val)
 				if TM and TM.SetBgOpacity then
@@ -713,6 +753,320 @@ function SM.GetOptionsForCategory(catId)
 	end
 
 	if catId == "System" then
+		local subTab = (SM.ActiveSubTabs and SM.ActiveSubTabs.System) or "control"
+		if subTab == "templates" then
+			local LT = Artemis.LayoutTemplates
+			local numIcons = { "①", "②", "③" }
+			for sIdx = 1, 3 do
+				local slotIdxCopy = sIdx
+				local slot = (LT and LT.GetSlot and LT.GetSlot(slotIdxCopy)) or {
+					name    = "テンプレート " .. tostring(slotIdxCopy),
+					hasData = false,
+					summary = "未保存（現在配置・サイズ・倍率を記録可能）",
+					savedAt = "",
+				}
+				local isArmed  = (LT and LT.IsSaveConfirmArmed and LT.IsSaveConfirmArmed(slotIdxCopy)) == true
+				local hasData  = (slot.hasData == true)
+				local dispDesc = (hasData and slot.summary and slot.summary ~= "")
+					and slot.summary
+					or "未保存（［現在配置で更新］で全配置・倍率を保存）"
+				local savedLine = (hasData and slot.savedAt and slot.savedAt ~= "")
+					and ("最終更新: " .. tostring(slot.savedAt) .. "\n")
+					or ""
+
+				table.insert(list, {
+					key             = "TplSlot" .. tostring(slotIdxCopy),
+					label           = string.format("%s %s", numIcons[slotIdxCopy] or "", tostring(slot.name or ("テンプレート " .. slotIdxCopy))),
+					shortDesc       = dispDesc,
+					desc            = savedLine
+						.. "マップ・PD・バックパック・画面領域（Viewport）・プレイヤーHUD・ターゲットHUD・バフバー・頭上バー・ペット窓・移動ターゲット・パーティ窓・チャット窓・ホットバーの【座標・開閉・ロック・サイズ・表示倍率】と【ホットバー全スロットのキー割当】を一括で全アカウント共有保存／復元します。\n"
+						.. "※保存時はホットバーの登録アイコン（呪文・アイテム等）は保存せず破棄し、読み込み時はキー割当（競合解除含む）をすべて再マップします。",
+					type            = "choice_action",
+					choices         = { "save" },
+					choiceBtnWidth  = 124,
+					choiceFontScale = 0.80,
+					actionBtnWidth  = 92,
+					actionFontScale = 0.82,
+					getValue        = function()
+						return "save"
+					end,
+					formatChoice    = function()
+						if LT and LT.IsSaveConfirmArmed and LT.IsSaveConfirmArmed(slotIdxCopy) then
+							return "もう一度で保存"
+						end
+						return "現在配置で更新"
+					end,
+					getChoiceStyle  = function()
+						if LT and LT.IsSaveConfirmArmed and LT.IsSaveConfirmArmed(slotIdxCopy) then
+							return "warning"
+						end
+						return "primary"
+					end,
+					formatChoiceTooltip = function()
+						return string.format(
+							"【%s を現在の画面配置・倍率・キー割当で更新】\n現在開いているキャラクターの画面サイズ・各ガジェットの座標・サイズ・倍率、およびホットバーのキー割当を保存します（スロット内のアイコンは保存せず破棄します）。\n（保存済みの枠は誤上書き防止のため2回クリックで確定します）",
+							tostring(slot.name or ("テンプレート " .. slotIdxCopy))
+						)
+					end,
+					setValue        = function()
+						if LT and LT.SaveTemplate then
+							LT.SaveTemplate(slotIdxCopy, false)
+						end
+					end,
+					actionText      = hasData and "読み込み" or "未保存",
+					actionStyle     = hasData and "success" or "default",
+					onAction        = function()
+						if LT and LT.ApplyTemplate then
+							LT.ApplyTemplate(slotIdxCopy)
+						end
+					end,
+				})
+			end
+
+			table.insert(list, {
+				key             = "TplRename",
+				label           = "④ テンプレート名の変更",
+				shortDesc       = "用途に合わせて各スロットの表示名を変更",
+				desc            = "「1920戦闘用」「生産・採掘用」「サブ窓コンパクト」など、判別しやすい名前に変更します（全アカウント共有）。",
+				type            = "choices",
+				choices         = { 1, 2, 3 },
+				choiceBtnWidth  = 86,
+				choiceBtnGap    = 6,
+				choiceFontScale = 0.80,
+				getValue        = function()
+					return 0
+				end,
+				formatChoice    = function(val)
+					return string.format("枠%d 変更", tonumber(val) or 1)
+				end,
+				setValue        = function(val)
+					if LT and LT.PromptRenameSlot then
+						LT.PromptRenameSlot(val, function()
+							SM.RefreshUI()
+						end)
+					end
+				end,
+			})
+
+			table.insert(list, {
+				key       = "TplSyncHotbars",
+				label     = "⑤ ホットバーの配置・倍率・キー割当も同期",
+				shortDesc = "枠配置・倍率と全キー割当を再マップ（アイコンは保存対象外）",
+				desc      = "ONにするとテンプレート保存時にホットバーの本数・座標・縦横向き・スロット数・ロック・表示倍率・各スロットのキー割当を保存します（登録アイコンは破棄）。\n読み込み時は既存ホットバーキーと競合システムキー（初期WASD等）を自動解除した上で、キー割当をすべて再マップします（配置済みのアイコン自体は消えません）。",
+				type      = "boolean",
+				getValue  = function()
+					return (not LT) or (LT.SyncHotbars ~= false)
+				end,
+				setValue  = function(val)
+					if LT and LT.SetSyncHotbars then
+						LT.SetSyncHotbars(val == true)
+					end
+				end,
+			})
+
+			table.insert(list, {
+				key       = "TplSyncTheme",
+				label     = "⑥ ガンプ配色テーマもテンプレートに含める",
+				shortDesc = "配色プリセット・背景不透明度・枠コントラストも同期",
+				desc      = "ONにするとテンプレート読み込み時、ガンプの配色プリセットや背景不透明度も合わせて適用します。キャラごとに色分けしたい場合はOFFにしてください。",
+				type      = "boolean",
+				getValue  = function()
+					return (not LT) or (LT.SyncTheme ~= false)
+				end,
+				setValue  = function(val)
+					if LT and LT.SetSyncTheme then
+						LT.SetSyncTheme(val == true)
+					end
+				end,
+			})
+
+			table.insert(list, {
+				key         = "TplReload",
+				label       = "⑦ 共有テンプレートの再読込",
+				shortDesc   = "多重起動の別クライアントで保存した最新状態を反映",
+				desc        = "2アカウント同時起動中など、別ウィンドウ側で更新した共有テンプレートファイルをディスクから再読込して最新状態を表示します。",
+				type        = "action",
+				actionText  = "再読込",
+				actionStyle = "default",
+				onAction    = function()
+					if LT and LT.LoadAll then
+						LT.LoadAll(true)
+						if WindowUtils and WindowUtils.SendOverheadText then
+							pcall(WindowUtils.SendOverheadText, Artemis.W("共有画面テンプレートを最新状態に再読込しました。"), 1152, true)
+						end
+					end
+				end,
+			})
+
+			return list
+		end
+
+		if subTab == "monitor" then
+			local Mon = Artemis.SystemMonitor
+			table.insert(list, {
+				key       = "SysMonVisible",
+				label     = "① システム監視ガジェット（FPS / WD）の表示",
+				shortDesc = "FPS・WD(メモリ)・応答時間等の3Dメーターを表示",
+				desc      = "FPS・WindowDataメモリ保持数・フレーム時間・ActionGateキュー・Luaコンソール状態を3Dアナログ＆デジタル計器でリアルタイム監視するガジェットを表示します。",
+				type      = "boolean",
+				getValue  = function()
+					if Mon and Mon.WindowName and DoesWindowNameExist(Mon.WindowName) then
+						return WindowGetShowing(Mon.WindowName) == true
+					end
+					return (Mon and Mon.LoadBool and Mon.LoadBool(Mon.VISIBLE_KEY, true)) ~= false
+				end,
+				setValue  = function(val)
+					if Mon and Mon.SetVisible then
+						Mon.SetVisible(val == true)
+					end
+				end,
+			})
+			table.insert(list, {
+				key       = "SysMonFrameless",
+				label     = "② 枠なし・背景透明モード",
+				shortDesc = "メーター本体はそのままで、外枠と文字盤の背景だけ透明化",
+				desc      = "ONにすると四角い外枠パネルと丸型メーター内部の黒背景だけを透明にし、3Dベゼル・目盛り・針・デジタル数値は100%くっきりしたままフィールド上に浮かべて表示します。",
+				type      = "boolean",
+				getValue  = function()
+					return (Mon and Mon.LoadBool and Mon.LoadBool(Mon.FRAMELESS_KEY, false)) == true
+				end,
+				setValue  = function(val)
+					if Mon then
+						local nextVal = (val == true)
+						Mon.SaveBool(Mon.FRAMELESS_KEY, nextVal)
+						if nextVal and Mon.GetSavedOpacityPct and Mon.GetSavedOpacityPct() >= 95 then
+							Mon.SaveNum(Mon.OPACITY_KEY, -1)
+						end
+						if Mon.RebuildClusterLayout then
+							Mon.RebuildClusterLayout()
+						end
+					end
+				end,
+			})
+			table.insert(list, {
+				key            = "SysMonOpacity",
+				label          = "③ ガジェット背景の不透明度（透過設定）",
+				shortDesc      = "メーターはそのままで背景の濃さだけ調整（自動 / 0〜100%）",
+				desc           = "メーター本体（リング・目盛り・針・数値）は100%くっきり保ったまま、背景部分の不透明度だけを調整します。『自動』では枠なし時に0%（完全透明）・枠あり時にテーマ背景の濃さと連動します。",
+				type           = "number",
+				choices        = { -1, 0, 25, 50, 75, 100 },
+				choiceBtnWidth = 46,
+				choiceBtnGap   = 4,
+				getValue       = function()
+					local cur = (Mon and Mon.GetSavedOpacityPct and Mon.GetSavedOpacityPct())
+					if cur == nil or cur < 0 then return -1 end
+					local best, bestDiff = 50, 999
+					for _, c in ipairs({ 0, 25, 50, 75, 100 }) do
+						local d = math.abs(cur - c)
+						if d < bestDiff then
+							bestDiff = d
+							best = c
+						end
+					end
+					return best
+				end,
+				setValue       = function(val)
+					if Mon and Mon.SetOpacityPct then
+						local n = tonumber(val)
+						if n == nil then n = -1 end
+						Mon.SetOpacityPct(n)
+					end
+				end,
+				formatChoice   = function(c)
+					local v = tonumber(c)
+					if v == nil or v < 0 then return "自動" end
+					return string.format("%d%%", v)
+				end,
+			})
+			table.insert(list, {
+				key            = "SysMonScalePct",
+				label          = "④ ガジェットの表示倍率（拡大・縮小）",
+				shortDesc      = "50%（超小型コンパクト）〜 110% の範囲でサイズ変更",
+				desc           = "システム監視ガジェット全体の表示サイズを 50% 〜 110% の範囲で拡大・縮小します。50%まで小さくしても針やデジタル数値が潰れず鮮明に表示されます。",
+				type           = "number",
+				choices        = { 50, 60, 70, 80, 90, 95, 100, 110 },
+				choiceBtnWidth = 38,
+				choiceBtnGap   = 3,
+				getValue       = function()
+					local cur = (Mon and Mon.GetSavedScalePct and Mon.GetSavedScalePct()) or 95
+					local best, bestDiff = 95, 999
+					for _, c in ipairs({ 50, 60, 70, 80, 90, 95, 100, 110 }) do
+						local d = math.abs(cur - c)
+						if d < bestDiff then
+							bestDiff = d
+							best = c
+						end
+					end
+					return best
+				end,
+				setValue       = function(val)
+					if Mon and Mon.ApplyScale then
+						Mon.ApplyScale(tonumber(val) or 95)
+					end
+				end,
+				formatChoice   = function(c)
+					return string.format("%d%%", tonumber(c) or 95)
+				end,
+			})
+			table.insert(list, {
+				key            = "SysMonLayout",
+				label          = "⑤ メーターの並び方向",
+				shortDesc      = "横並び配置 ⇔ 縦並び配置を切り替え",
+				desc           = "有効な監視メーター（FPS / WD / FRAME ms / ACT GATE / CONSOLE）を横に並べるか縦に積むかを切り替えます。",
+				type           = "string",
+				choices        = { "horiz", "vert" },
+				choiceBtnWidth = 86,
+				choiceBtnGap   = 6,
+				getValue       = function()
+					return (Mon and Mon.LoadStr and Mon.LoadStr(Mon.LAYOUT_KEY, "horiz")) or "horiz"
+				end,
+				setValue       = function(val)
+					if Mon then
+						Mon.SaveStr(Mon.LAYOUT_KEY, (val == "vert") and "vert" or "horiz")
+						if Mon.RebuildClusterLayout then
+							Mon.RebuildClusterLayout()
+						end
+					end
+				end,
+				formatChoice   = function(c)
+					return (c == "vert") and "縦並び" or "横並び"
+				end,
+			})
+			table.insert(list, {
+				key       = "SysMonPosLock",
+				label     = "⑥ 位置固定ロック（ピン留め）",
+				shortDesc = "ガジェットの誤ドラッグ移動を防止",
+				desc      = "ONにするとシステム監視ガジェットの現在位置をピン留め固定し、戦闘中の誤ドラッグによる移動を防ぎます。",
+				type      = "boolean",
+				getValue  = function()
+					return (Mon and Mon.LoadBool and Mon.LoadBool(Mon.POS_LOCK_KEY, false)) == true
+				end,
+				setValue  = function(val)
+					if Mon then
+						local nextLock = (val == true)
+						Mon.SaveBool(Mon.POS_LOCK_KEY, nextLock)
+						if Mon.UpdatePosLockVisual then
+							Mon.UpdatePosLockVisual(nextLock)
+						end
+					end
+				end,
+			})
+			table.insert(list, {
+				key        = "SysMonSelectGauges",
+				label      = "⑦ 表示する監視メーターの追加・選択",
+				shortDesc  = "FPS / WD / FRAME ms / ACT GATE / CONSOLE の個別ON/OFF",
+				desc       = "ガジェット内に並べる監視メーターの種類（FPS / WD / FRAME ms / ACT GATE / CONSOLE）を選択するメニューを開きます。",
+				type       = "action",
+				actionText = "メーター選択",
+				onAction   = function()
+					if Mon and Mon.OpenContextMenu then
+						Mon.OpenContextMenu()
+					end
+				end,
+			})
+			return list
+		end
+
 		local Bar = Artemis.ControlBar
 		table.insert(list, {
 			key       = "UILock",
@@ -2498,6 +2852,333 @@ function SM.GetOptionsForCategory(catId)
 			end,
 		})
 		return list
+	elseif catId == "PartySync" then
+		local PW  = Artemis.PartyWindow
+		local PS  = Artemis.PartySync
+		local TFH = Artemis.TacticalFocusHUD
+		local cfg = (PS and PS.Config) or {}
+		local subTab = (SM.ActiveSubTabs and SM.ActiveSubTabs.PartySync) or "dock"
+
+		local function saveAndRefreshParty()
+			if PW and PW.SaveSettings then PW.SaveSettings() end
+			if PW and PW.ApplyDockVisualState then PW.ApplyDockVisualState() end
+			if PW and PW.ReflowDock then PW.ReflowDock() end
+			if TFH and TFH.Refresh then TFH.Refresh() end
+			if PS and PS.UpdateFieldArrows then PS.UpdateFieldArrows() end
+		end
+
+		if subTab == "dock" then
+			table.insert(list, {
+				key       = "PartyDockVisible",
+				label     = "① パーティ専用ドックを表示",
+				shortDesc = "2階建てカプセルバー（HP/MP/SP＋固定高ターゲット帯）を整理収納",
+				desc      = "パーティメンバーのバーを自動整列する専用ドックを表示します。各バーはドラッグまたは右上ジェムでいつでも独立フローティング引き抜き＆1クリック回収が可能です。",
+				type      = "boolean",
+				getValue  = function() return cfg.DockVisible ~= false end,
+				setValue  = function(val) cfg.DockVisible = (val == true); saveAndRefreshParty() end,
+			})
+			table.insert(list, {
+				key       = "PartyShowSoloDock",
+				label     = "② ソロ時もパーティドックのヘッダーを表示",
+				shortDesc = "OFFにするとパーティ編成中のみドックが自動出現",
+				desc      = "ONにするとソロ時もコンパクトなヘッダー（[＋]招待・受付設定切替）を表示します。OFFにするとパーティ参加時のみ自動表示されます。",
+				type      = "boolean",
+				getValue  = function() return cfg.ShowSoloDock ~= false end,
+				setValue  = function(val) cfg.ShowSoloDock = (val == true); saveAndRefreshParty() end,
+			})
+			table.insert(list, {
+				key            = "PartyDockColumns",
+				label          = "③ ドック内の並びレイアウト",
+				shortDesc      = "1列縦並び / 2列折り返し（最大5人×2列）を切替",
+				desc           = "フルパーティ（最大10人）でも画面縦幅を圧迫しないよう、1列縦並びと2列折り返し（5人×2列）を即座に切り替えられます。",
+				type           = "number",
+				choices        = { 1, 2 },
+				choiceBtnWidth = 96,
+				choiceBtnGap   = 6,
+				getValue       = function() return (tonumber(cfg.DockColumns) == 2) and 2 or 1 end,
+				setValue       = function(val) cfg.DockColumns = (tonumber(val) == 2) and 2 or 1; saveAndRefreshParty() end,
+				formatChoice   = function(c) return (tonumber(c) == 2) and "2列 (5×2)" or "1列縦並び" end,
+			})
+			table.insert(list, {
+				key            = "PartyLowerStripMode",
+				label          = "④ 2階建て下段『敵ターゲット帯』の表示範囲",
+				shortDesc      = "敵ターゲット未保持時も高さ不変（クリック座標ズレゼロ）",
+				desc           = "【全員常時表示】全メンバーのバーを62pxの2階建てで統一表示します（未保持時は『— (ターゲットなし)』となり高さは一切変動しません）。\n【注視＆引き抜きのみ】注視リーダー・PTリーダー・引き抜きバーのみ2階建てにし、他メンバーを42pxに圧縮します。",
+				type           = "number",
+				choices        = { 0, 1 },
+				choiceBtnWidth = 112,
+				choiceBtnGap   = 6,
+				getValue       = function() return tonumber(cfg.LowerStripMode) or 0 end,
+				setValue       = function(val) cfg.LowerStripMode = tonumber(val) or 0; saveAndRefreshParty() end,
+				formatChoice   = function(c) return (tonumber(c) == 1) and "注視＆引抜のみ" or "全員常時表示" end,
+			})
+			table.insert(list, {
+				key            = "PartyDockScale",
+				label          = "⑤ パーティドック＆収納バーの拡大率",
+				shortDesc      = "65% 〜 150%（右下グリップやホイールでも調整可）",
+				desc           = "ドック本体とドック内に収納されているパーティバーのサイズを一括調整します（引き抜いたバーは個別にホイール拡大縮小可能）。",
+				type           = "number",
+				choices        = { 65, 80, 100, 115, 130, 150 },
+				choiceBtnWidth = 44,
+				choiceBtnGap   = 4,
+				getValue       = function() return math.floor(((tonumber(cfg.DockScale) or 1.0) * 100) + 0.5) end,
+				setValue       = function(val) cfg.DockScale = (tonumber(val) or 100) / 100.0; saveAndRefreshParty() end,
+				formatChoice   = function(c) return string.format("%d%%", tonumber(c) or 100) end,
+			})
+			table.insert(list, {
+				key            = "PartyInviteMode",
+				label          = "⑥ パーティ招待受付・迷惑勧誘ブロックモード",
+				shortDesc      = "小型トースト受付 / 戦闘中自動拒否 / 完全0msブロック",
+				desc           = "【通常】キー入力を奪わない小型トーストで [参加][拒否][今後ブロック] を表示。\n【戦闘中拒否】Warモード・交戦中は自動で0ms拒否。\n【完全拒否】すべてのPT招待を画面に一切出さず0msで自動拒否し、スパム勧誘を完封します。",
+				type           = "number",
+				choices        = { 1, 2, 3 },
+				choiceBtnWidth = 84,
+				choiceBtnGap   = 5,
+				getValue       = function() return tonumber(cfg.InviteMode) or 1 end,
+				setValue       = function(val) cfg.InviteMode = tonumber(val) or 1; saveAndRefreshParty() end,
+				formatChoice   = function(c)
+					local v = tonumber(c) or 1
+					if v == 3 then return "完全拒否" end
+					if v == 2 then return "戦闘中拒否" end
+					return "通常トースト"
+				end,
+			})
+			table.insert(list, {
+				key       = "PartyBlockIgnoredChat",
+				label     = "⑦ チャットIgnoreリスト＆個別ブロック対象からの招待を自動破棄",
+				shortDesc = "不快な相手からのPT招待を通常モード中でも0ms無表示で自動拒否",
+				desc      = "ON（推奨）にすると、UO本体のチャットIgnoreリスト登録者および招待トーストの『今後ブロック』で登録したプレイヤーからの招待を一切表示せず即時拒否します。",
+				type      = "boolean",
+				getValue  = function() return cfg.BlockIgnoredChat ~= false end,
+				setValue  = function(val) cfg.BlockIgnoredChat = (val == true); saveAndRefreshParty() end,
+			})
+			local blockedCount = 0
+			if type(cfg.InviteBlockList) == "table" then
+				for _ in pairs(cfg.InviteBlockList) do blockedCount = blockedCount + 1 end
+			end
+			table.insert(list, {
+				key         = "PartyResetDetachedAndBlocks",
+				label       = string.format("⑧ 引き抜きバーの一括回収 ／ 個別招待ブロック解除（現在 %d名）", blockedCount),
+				shortDesc   = "散らばった引き抜きPTバーをすべてドックへ戻します",
+				desc        = "画面上に引き抜いているパーティメンバーバーをすべて専用ドック内に整列回収します。",
+				type        = "action",
+				actionText  = "ドックへ一括回収",
+				actionStyle = "primary",
+				onAction    = function()
+					if PW and PW.ReturnAllMembersToDock then PW.ReturnAllMembersToDock() end
+				end,
+			})
+			if blockedCount > 0 then
+				table.insert(list, {
+					key         = "PartyClearInviteBlocks",
+					label       = "⑨ 個別招待ブロックリストをクリア",
+					shortDesc   = string.format("『今後ブロック』で登録した %d名の招待拒否リストを初期化", blockedCount),
+					desc        = "招待トーストの『今後ブロック』ボタンで追加した個別ブロックリストをすべて解除します。",
+					type        = "action",
+					actionText  = "ブロック全解除",
+					actionStyle = "warning",
+					onAction    = function()
+						cfg.InviteBlockList = {}
+						saveAndRefreshParty()
+					end,
+				})
+			end
+		elseif subTab == "sync" then
+			table.insert(list, {
+				key       = "PartyShowFocusHUD",
+				label     = "① 戦術フォーカスHUD (Focus HUD) を表示",
+				shortDesc = "[自分 Focus（固定ピン対応）] と [PT共有目標（SYNC判定）] の2段HUD",
+				desc      = "自分の交戦ターゲット（ピン留め固定可）とパーティ共有目標を並べて表示し、ワンクリックでコール送信やアシスト同期ができる戦術HUDを表示します。",
+				type      = "boolean",
+				getValue  = function() return cfg.ShowFocusHUD ~= false end,
+				setValue  = function(val) cfg.ShowFocusHUD = (val == true); saveAndRefreshParty() end,
+			})
+			table.insert(list, {
+				key            = "PartySyncPeerMode",
+				label          = "② Artemis サイレント同期モード（他UIメンバー保護）",
+				shortDesc      = "応答確認済みのArtemis同士にのみ個別 /t 同期パケットを送信",
+				desc           = "【自動検出】PT参加時に1回だけ確認し、UO_Artemis導入者同士のみ裏でターゲット同期します（Default UI / Cepa / Onion 等の他UIメンバーに暗号文字列を送り続けることはありません）。\n【指定のみ】右クリックメニューで指定した相手にのみ送信します。",
+				type           = "number",
+				choices        = { 1, 2, 0 },
+				choiceBtnWidth = 82,
+				choiceBtnGap   = 5,
+				getValue       = function() return tonumber(cfg.SyncPeerMode) or 1 end,
+				setValue       = function(val) cfg.SyncPeerMode = tonumber(val) or 0; saveAndRefreshParty() end,
+				formatChoice   = function(c)
+					local v = tonumber(c) or 0
+					if v == 1 then return "自動検出" end
+					if v == 2 then return "指定のみ" end
+					return "送信OFF"
+				end,
+			})
+			table.insert(list, {
+				key       = "PartyPublicCall",
+				label     = "③ コール時に通常のパーティチャット (/p) へも敵名を通知",
+				shortDesc = "他UIのPTメンバーにも見える『[Target] 敵名 (HP%)』を同時発言",
+				desc      = "ONにすると、手動コールや特定攻撃トリガー発動時に通常のパーティチャット（/p）へも読みやすいターゲット通知を出力します（野良PTではOFF推奨）。",
+				type      = "boolean",
+				getValue  = function() return cfg.PublicPartyCall == true end,
+				setValue  = function(val) cfg.PublicPartyCall = (val == true); saveAndRefreshParty() end,
+			})
+			table.insert(list, {
+				key       = "PartyTrigHonor",
+				label     = "④ 特定攻撃トリガー：『名誉の徳 (Honor)』発動で自動コール",
+				shortDesc = "敵に名誉の徳を入れた瞬間にPT共有目標として自動コール送信",
+				desc      = "戦士の開幕ルーチンである『名誉の徳（Honor）』を敵モンスターに入れた瞬間、ボタン操作なしでパーティ共有目標として自動コールします。",
+				type      = "boolean",
+				getValue  = function() return cfg.TrigHonor ~= false end,
+				setValue  = function(val) cfg.TrigHonor = (val == true); saveAndRefreshParty() end,
+			})
+			table.insert(list, {
+				key       = "PartyTrigDiscordance",
+				label     = "⑤ 特定攻撃トリガー：『不調和 (Discordance)』使用で自動コール",
+				shortDesc = "バードが不調和を入れた敵をPT共有目標として自動コール送信",
+				desc      = "不調和スキルを敵ターゲットに使用した際、自動的にパーティ共有目標としてコール送信します。",
+				type      = "boolean",
+				getValue  = function() return cfg.TrigDiscordance ~= false end,
+				setValue  = function(val) cfg.TrigDiscordance = (val == true); saveAndRefreshParty() end,
+			})
+			table.insert(list, {
+				key       = "PartyTrigSpecialMove",
+				label     = "⑥ 特定攻撃トリガー：『武器スペシャルムーブ (SPM)』命中時に自動コール",
+				shortDesc = "SPM点灯状態で敵にダメージを与えた瞬間に自動コール送信",
+				desc      = "プライマリ／セカンダリSPMを構えて敵に命中させた際、その敵をパーティ共有目標として自動コールします。",
+				type      = "boolean",
+				getValue  = function() return cfg.TrigSpecialMove ~= false end,
+				setValue  = function(val) cfg.TrigSpecialMove = (val == true); saveAndRefreshParty() end,
+			})
+			table.insert(list, {
+				key            = "PartyTrigSpellMode",
+				label          = "⑦ 特定攻撃トリガー：指定デバフ・攻撃呪文詠唱時の自動コール",
+				shortDesc      = "Corpse Skin / Curse / Evil Omen 等の詠唱対象を自動コール",
+				desc           = "メイジ・ネクロマンサーが敵にデバフ呪文（または主要攻撃呪文を含む）を詠唱した際、その対象を共有目標として自動コールします。",
+				type           = "number",
+				choices        = { 0, 1, 2 },
+				choiceBtnWidth = 84,
+				choiceBtnGap   = 5,
+				getValue       = function()
+					if not cfg.TrigDebuffSpell then return 0 end
+					return (tonumber(cfg.SpellTriggerScope) == 2) and 2 or 1
+				end,
+				setValue       = function(val)
+					local v = tonumber(val) or 0
+					cfg.TrigDebuffSpell = (v > 0)
+					if v > 0 then cfg.SpellTriggerScope = v end
+					saveAndRefreshParty()
+				end,
+				formatChoice   = function(c)
+					local v = tonumber(c) or 0
+					if v == 2 then return "デバフ+攻撃" end
+					if v == 1 then return "デバフのみ" end
+					return "OFF"
+				end,
+			})
+			table.insert(list, {
+				key            = "PartyAutoAssistMode",
+				label          = "⑧ オートアシスト自動追従（ヒールカーソル誤爆防止ガード搭載）",
+				shortDesc      = "注視マーク指定者やリーダーの標的に自ターゲットを自動追従",
+				desc           = "味方への回復呪文・包帯などのターゲットカーソル出現中は自動切替を保留キューに入れ、カーソル解消後に安全に適用するためヒール誤爆が起きません。",
+				type           = "number",
+				choices        = { 0, 1, 2, 3 },
+				choiceBtnWidth = 66,
+				choiceBtnGap   = 4,
+				getValue       = function() return tonumber(cfg.AutoAssistMode) or 0 end,
+				setValue       = function(val) cfg.AutoAssistMode = tonumber(val) or 0; saveAndRefreshParty() end,
+				formatChoice   = function(c)
+					local v = tonumber(c) or 0
+					if v == 1 then return "注視者" end
+					if v == 2 then return "リーダー" end
+					if v == 3 then return "全員" end
+					return "OFF"
+				end,
+			})
+			table.insert(list, {
+				key       = "PartyAutoAssistCallOnly",
+				label     = "⑨ オートアシストは『コール発動時のみ』追従する",
+				shortDesc = "ON: 明示コール・特定攻撃時のみ追従 / OFF: 通常の標的変更にも追従",
+				desc      = "ONにすると、注視リーダーが手動コールまたは特定攻撃トリガーを発動した時のみターゲットを自動追従します。",
+				type      = "boolean",
+				getValue  = function() return cfg.AutoAssistOnCallOnly == true end,
+				setValue  = function(val) cfg.AutoAssistOnCallOnly = (val == true); saveAndRefreshParty() end,
+			})
+		else
+			table.insert(list, {
+				key       = "PartyFieldArrowEnabled",
+				label     = "① フィールド画面ターゲット矢印オーバーレイを有効化",
+				shortDesc = "共有目標（赤金／SYNC時ゴールド）＆自Focus（シアン）をフィールド表示",
+				desc      = "フィールド画面上にターゲット位置を示す立体矢印を表示します。自分のターゲットがPT共有目標と一致するとゴールドの『★ SYNC!』へ変化します。",
+				type      = "boolean",
+				getValue  = function() return cfg.FieldArrowEnabled ~= false end,
+				setValue  = function(val) cfg.FieldArrowEnabled = (val == true); saveAndRefreshParty() end,
+			})
+			table.insert(list, {
+				key       = "PartyOverheadArrowOn",
+				label     = "② レイヤー1：画面内の敵キャラクター頭上ロックオン矢印",
+				shortDesc = "C++エンジン直結追従でフレーム遅延ゼロの頭上ロックオンマーカー",
+				desc      = "視界内にいる共有目標・Focus対象の頭上に下向きロックオン矢印（AttachWindowToWorldObject）を表示します。",
+				type      = "boolean",
+				getValue  = function() return cfg.OverheadArrowOn ~= false end,
+				setValue  = function(val) cfg.OverheadArrowOn = (val == true); saveAndRefreshParty() end,
+			})
+			table.insert(list, {
+				key       = "PartyRingArrowOn",
+				label     = "③ レイヤー2：自キャラ周囲360度リング方向矢印＋距離(m)",
+				shortDesc = "乱戦中でも自キャラ足元周囲から標的の方角とタイル距離が即座に判明",
+				desc      = "画面中央（自キャラ周囲）の指定半径リング上に、標的の方向を指す回転矢印と現在距離（m）を表示します。",
+				type      = "boolean",
+				getValue  = function() return cfg.RingArrowOn ~= false end,
+				setValue  = function(val) cfg.RingArrowOn = (val == true); saveAndRefreshParty() end,
+			})
+			table.insert(list, {
+				key       = "PartyOffscreenArrowOn",
+				label     = "④ レイヤー3：画面外・長距離ターゲット追跡ポインター",
+				shortDesc = "視界外の先行リーダー／共有目標の方角と距離を示し、視界内で頭上へ自動遷移",
+				desc      = "共有目標がまだ画面外にいる場合、コール発信者の現在座標（Waypoint連動）へ向かう追跡矢印を表示し、敵が視界に入った瞬間にレイヤー1頭上ロックオンへシームレスに切り替わります。",
+				type      = "boolean",
+				getValue  = function() return cfg.OffscreenArrowOn ~= false end,
+				setValue  = function(val) cfg.OffscreenArrowOn = (val == true); saveAndRefreshParty() end,
+			})
+			table.insert(list, {
+				key       = "PartyShowSelfFocusArrow",
+				label     = "⑤ 自分のFocusターゲットにもシアン色の識別矢印を表示",
+				shortDesc = "PT共有目標とは別個体を狙っている際、自分の標的をシアン矢印で区別",
+				desc      = "ONにすると、PT共有目標と別の敵を自分が狙っている（またはピン留め固定している）際にシアン色の矢印も同時表示します。",
+				type      = "boolean",
+				getValue  = function() return cfg.ShowSelfFocusArrow ~= false end,
+				setValue  = function(val) cfg.ShowSelfFocusArrow = (val == true); saveAndRefreshParty() end,
+			})
+			table.insert(list, {
+				key            = "PartyArrowScale",
+				label          = "⑥ フィールド矢印の表示サイズ倍率",
+				shortDesc      = "65% 〜 150% で視認性を調整",
+				desc           = "頭上ロックオン矢印・足元リング矢印・画面外追跡矢印全体のサイズ倍率を設定します。",
+				type           = "number",
+				choices        = { 70, 85, 100, 115, 130, 150 },
+				choiceBtnWidth = 44,
+				choiceBtnGap   = 4,
+				getValue       = function() return math.floor(((tonumber(cfg.ArrowScale) or 1.0) * 100) + 0.5) end,
+				setValue       = function(val) cfg.ArrowScale = (tonumber(val) or 100) / 100.0; saveAndRefreshParty() end,
+				formatChoice   = function(c) return string.format("%d%%", tonumber(c) or 100) end,
+			})
+			table.insert(list, {
+				key         = "PartyRingRadiusPx",
+				label       = "⑦ 自キャラ周囲リング矢印の半径 (px)",
+				shortDesc   = "65px（足元寄り）〜 130px（外側リング）で調整",
+				desc        = "レイヤー2（360度方向リング矢印）が自キャラ中心からどのくらいの半径を回るかをスライダーで調整します。",
+				type        = "slider",
+				min         = 65,
+				max         = 130,
+				step        = 5,
+				defaultVal  = 88,
+				minHint     = "◀ 内側",
+				maxHint     = "外側 ▶",
+				resetText   = "標準",
+				getValue    = function() return tonumber(cfg.RingRadiusPx) or 88 end,
+				setValue    = function(val) cfg.RingRadiusPx = math.floor((tonumber(val) or 88) + 0.5); saveAndRefreshParty() end,
+				formatValue = function(c) return string.format("%dpx", math.floor((tonumber(c) or 88) + 0.5)) end,
+			})
+		end
+		return list
 	elseif catId == "PetLore" then
 		local AL = Artemis.AnimalLore
 		local pinnedName = (AL and AL.PinnedLore and AL.PinnedLore.name and AL.PinnedLore.name ~= "") and AL.PinnedLore.name or nil
@@ -2700,6 +3381,15 @@ function SM.StepPage(delta)
 		return
 	end
 	SM.SetPage(cur + step)
+end
+
+function SM.OpenCategory(catId)
+	SM.EnsureWindowBuilt()
+	local win = SM.WindowName
+	if DoesWindowNameExist(win) then
+		WindowSetShowing(win, true)
+	end
+	SM.SelectCategory(catId)
 end
 
 function SM.SelectCategory(catId)
@@ -3067,7 +3757,8 @@ function SM.RefreshUI()
 						WindowSetDimensions(cBtn, btnW, actH)
 						UI.Anchor(cBtn, "topleft", win, "topleft", startX + (cIdx - 1) * (btnW + gap), actY)
 						WindowSetShowing(cBtn, true)
-						UI.SetButtonStyle(cBtn, isSelected and "primary" or "default", cText)
+						local cStyle = (opt.getChoiceStyle and opt.getChoiceStyle(choiceVal, isSelected)) or (isSelected and "primary" or "default")
+						UI.SetButtonStyle(cBtn, cStyle, cText)
 						UI.SetButtonStrikethrough(cBtn, isRowStrike)
 					else
 						WindowSetShowing(cBtn, false)
@@ -3661,7 +4352,8 @@ function SM.EnsureWindowBuilt()
 			x             = 24,
 			y             = sideY,
 			width         = 186,
-			height        = 26,
+			height        = 24,
+			fontScale     = 0.78,
 			style         = (catId == SM.ActiveCategoryId) and "primary" or "default",
 			strikethrough = not cat.isImplemented,
 			tooltip       = cat.headerTitle,
@@ -3669,7 +4361,7 @@ function SM.EnsureWindowBuilt()
 				SM.SelectCategory(catId)
 			end,
 		})
-		sideY = sideY + 31
+		sideY = sideY + 28
 	end
 
 	-- Right Main Pane Card

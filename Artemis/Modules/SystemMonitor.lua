@@ -23,6 +23,11 @@ Mon.POS_LOCK_KEY     = "ArtemisSysMon_PosLocked"
 Mon.LAYOUT_KEY       = "ArtemisSysMon_Layout"      -- "horiz" or "vert"
 Mon.FRAMELESS_KEY    = "ArtemisSysMon_Frameless"
 Mon.SCALE_KEY        = "ArtemisSysMon_ScalePct"
+Mon.OPACITY_KEY      = "ArtemisSysMon_BgOpacityPct"  -- -1 = Auto (Frameless: 0% clear BG, Framed: Theme sync), or 0..100
+Mon.MIN_SCALE_PCT    = 50
+Mon.MAX_SCALE_PCT    = 120
+Mon.SCALE_CHOICES    = { 50, 60, 70, 80, 90, 95, 100, 110 }
+Mon.OPACITY_CHOICES  = { -1, 0, 25, 50, 75, 100 }
 
 Mon.POD_W            = 132
 Mon.POD_H            = 152
@@ -548,18 +553,23 @@ function Mon.CreateHeaderIconBtn(btnName, clickFn, overFn, overEndFn, rClickFn)
 	end
 	if Artemis.UI and Artemis.UI.Buttons then
 		Artemis.UI.Buttons[btnName] = {
-			name           = btnName,
-			iconSize       = 16,
-			iconSourceSize = 64,
-			style          = "default",
-			bg             = { r = 24, g = 34, b = 48, a = 0.92 },
-			border         = { r = 70, g = 92, b = 120, a = 0.95 },
-			hoverBg        = { r = 42, g = 64, b = 96, a = 0.98 },
-			hoverBorder    = { r = 255, g = 255, b = 255, a = 1.0 },
-			onClick        = clickFn,
-			onRClick       = rClickFn or function() Mon.OpenContextMenu() end,
-			onHover        = overFn,
-			onHoverEnd     = overEndFn,
+			name            = btnName,
+			parentWindow    = win,
+			rootWindow      = win,
+			isIconButton    = true,
+			hasCustomBg     = true,
+			hasCustomBorder = true,
+			iconSize        = 16,
+			iconSourceSize  = 64,
+			style           = "default",
+			bg              = { r = 24, g = 34, b = 48, a = 0.92 },
+			border          = { r = 70, g = 92, b = 120, a = 0.95 },
+			hoverBg         = { r = 42, g = 64, b = 96, a = 0.98 },
+			hoverBorder     = { r = 255, g = 255, b = 255, a = 1.0 },
+			onClick         = clickFn,
+			onRClick        = rClickFn or function() Mon.OpenContextMenu() end,
+			onHover         = overFn,
+			onHoverEnd      = overEndFn,
 		}
 	end
 end
@@ -636,12 +646,13 @@ function Mon.Initialize()
 		function() Mon.OnHeaderBtnMouseOverEnd() end
 	)
 
-	-- 3. [Frame Toggle] 3D Icon Button (ui_icon_sysmon_frame)
+	-- 3. [Frame & Transparency Toggle] 3D Icon Button (ui_icon_sysmon_frame)
 	Mon.CreateHeaderIconBtn(
 		win .. "BtnFrame",
 		function() Mon.ToggleFramelessMode() end,
 		function() Mon.OnFrameMouseOver() end,
-		function() Mon.OnHeaderBtnMouseOverEnd() end
+		function() Mon.OnHeaderBtnMouseOverEnd() end,
+		function() Mon.OpenOpacityQuickMenu() end
 	)
 
 	-- 4. [Position Lock] 3D Icon Button (ui_icon_pos_locked / ui_icon_pos_unlocked)
@@ -727,11 +738,30 @@ function Mon.EnsurePodCreated(gaugeSpec)
 		st.podName = podName
 	end
 
-	-- Configure Dial Texture (128x128 1:1)
+	-- Configure 2-Layer Dial Textures (128x128 1:1):
+	--   DialBG = Circular interior dark background disc (transparent/hidden when BG opacity is 0%)
+	--   Dial   = 100% Opaque 3D metallic bezel, colored scale ticks/arcs, center cap & LCD border
+	local baseTex = gaugeSpec.dialTexture or "ui_gauge_tacho_fps"
+	local ringTex = gaugeSpec.dialRingTexture
+	if not ringTex then
+		if baseTex == "ui_gauge_tacho_wd" then
+			ringTex = "ui_gauge_tacho_wd_ring"
+		elseif baseTex == "ui_gauge_tacho_fps" then
+			ringTex = "ui_gauge_tacho_fps_ring"
+		else
+			ringTex = baseTex
+		end
+	end
+	if DoesWindowNameExist(podName .. "DialBG") then
+		DynamicImageSetTextureDimensions(podName .. "DialBG", Mon.CELL_PX, Mon.CELL_PX)
+		DynamicImageSetTextureScale(podName .. "DialBG", 1.0)
+		DynamicImageSetTexture(podName .. "DialBG", baseTex, 0, 0)
+	end
 	if DoesWindowNameExist(podName .. "Dial") then
 		DynamicImageSetTextureDimensions(podName .. "Dial", Mon.CELL_PX, Mon.CELL_PX)
 		DynamicImageSetTextureScale(podName .. "Dial", 1.0)
-		DynamicImageSetTexture(podName .. "Dial", gaugeSpec.dialTexture or "ui_gauge_tacho_fps", 0, 0)
+		DynamicImageSetTexture(podName .. "Dial", ringTex, 0, 0)
+		WindowSetAlpha(podName .. "Dial", 1.0)
 	end
 
 	-- Configure Needle Atlas Slice (128x128 1:1)
@@ -788,8 +818,16 @@ function Mon.RebuildClusterLayout()
 	local winW = math.max(144, totalW)
 	local winH = totalH
 	WindowSetDimensions(win, winW, winH)
+	if Artemis.UI and Artemis.UI.Windows and Artemis.UI.Windows[win] then
+		Artemis.UI.Windows[win].width  = winW
+		Artemis.UI.Windows[win].height = winH
+	end
 
 	-- Position each active pod
+	local T       = (Artemis and Artemis.Config and Artemis.Config.Theme) or {}
+	local cardBdr = T.CardBorder or { r = 46, g = 62, b = 86 }
+	local cardBg  = T.GaugeBG    or T.SlotBG or { r = 12, g = 16, b = 24 }
+	local txAcc   = T.IsLightTheme and { r = 238, g = 212, b = 152 } or (T.TextAccent or { r = 185, g = 215, b = 245 })
 	for idx, g in ipairs(activeSpecs) do
 		local podName = win .. "Pod_" .. g.id
 		local px, py
@@ -804,19 +842,13 @@ function Mon.RebuildClusterLayout()
 		WindowAddAnchor(podName, "topleft", win, "topleft", px, py)
 
 		-- Style Pod Card Backing (hidden in frameless mode); UnitText & SubText sit on dark GaugeBG
-		local T       = (Artemis and Artemis.Config and Artemis.Config.Theme) or {}
-		local cardBdr = T.CardBorder or { r = 46, g = 62, b = 86 }
-		local cardBg  = T.GaugeBG    or T.SlotBG or { r = 12, g = 16, b = 24 }
-		local txAcc   = T.IsLightTheme and { r = 238, g = 212, b = 152 } or (T.TextAccent or { r = 185, g = 215, b = 245 })
 		if DoesWindowNameExist(podName .. "CardBorder") then
 			WindowSetShowing(podName .. "CardBorder", not frameless)
 			WindowSetTintColor(podName .. "CardBorder", cardBdr.r, cardBdr.g, cardBdr.b)
-			WindowSetAlpha(podName .. "CardBorder", 0.85)
 		end
 		if DoesWindowNameExist(podName .. "CardBG") then
 			WindowSetShowing(podName .. "CardBG", not frameless)
 			WindowSetTintColor(podName .. "CardBG", cardBg.r, cardBg.g, cardBg.b)
-			WindowSetAlpha(podName .. "CardBG", T.IsLightTheme and 0.90 or 0.82)
 		end
 		if DoesWindowNameExist(podName .. "UnitText") then
 			LabelSetTextColor(podName .. "UnitText", txAcc.r, txAcc.g, txAcc.b)
@@ -839,8 +871,9 @@ function Mon.RebuildClusterLayout()
 		WindowSetShowing(win .. "Title", rightX >= 60 and not frameless)
 	end
 
-	-- Update All 5 Header Icon Button Visuals
+	-- Update All 5 Header Icon Button Visuals, Scale & Opacity
 	Mon.UpdateHeaderIconsVisual(isLocked, layout, frameless)
+	Mon.ApplyScale(Mon.GetSavedScalePct(), true)
 	Mon.ApplyHeaderVisibility()
 	if Mon.ActiveTooltipPod then
 		Mon.RefreshActiveTooltip()
@@ -964,25 +997,147 @@ function Mon.UpdatePosLockVisual(isLocked)
 	Mon.UpdateHeaderIconsVisual(isLocked, nil, nil)
 end
 
+function Mon.GetSavedOpacityPct()
+	local raw = tonumber(Mon.LoadNum(Mon.OPACITY_KEY, -1))
+	if raw == nil or raw < 0 then
+		return -1
+	end
+	local pct = math.floor(raw + 0.5)
+	if pct < 0 then pct = 0 end
+	if pct > 100 then pct = 100 end
+	return pct
+end
+
+function Mon.GetEffectiveOpacity()
+	local savedPct  = Mon.GetSavedOpacityPct()
+	local frameless = Mon.LoadBool(Mon.FRAMELESS_KEY, false)
+	local themeBgA  = (Artemis and Artemis.Theme and tonumber(Artemis.Theme.BgOpacity)) or 0.92
+
+	local dialBgAlpha, panelAlpha
+	if savedPct >= 0 then
+		dialBgAlpha = math.max(0.0, math.min(1.0, savedPct / 100.0))
+		panelAlpha  = (frameless or savedPct == 0) and 0.0 or dialBgAlpha
+	else
+		if frameless then
+			dialBgAlpha = 0.0
+			panelAlpha  = 0.0
+		else
+			panelAlpha  = math.max(0.0, math.min(1.0, themeBgA))
+			dialBgAlpha = (themeBgA >= 0.90) and 1.00 or math.max(0.0, (themeBgA - 0.35) / 0.55)
+		end
+	end
+	return dialBgAlpha, panelAlpha, savedPct
+end
+
+function Mon.SetOpacityPct(pct)
+	local n = tonumber(pct)
+	local clean
+	if n == nil or n < 0 then
+		clean = -1
+	else
+		clean = math.max(0, math.min(100, math.floor(n + 0.5)))
+	end
+	Mon.SaveNum(Mon.OPACITY_KEY, clean)
+	Mon.RebuildClusterLayout()
+	if Artemis and Artemis.SettingsMenu and Artemis.SettingsMenu.RefreshUI
+		and DoesWindowNameExist("SettingsWindow") and WindowGetShowing("SettingsWindow") then
+		pcall(Artemis.SettingsMenu.RefreshUI)
+	end
+end
+
 function Mon.ApplyHeaderVisibility()
 	local win = Mon.WindowName
 	if not DoesWindowNameExist(win) then return end
 	local frameless = Mon.LoadBool(Mon.FRAMELESS_KEY, false)
+	local T         = (Artemis and Artemis.Config and Artemis.Config.Theme) or {}
+	local dialBgAlpha, panelAlpha = Mon.GetEffectiveOpacity()
+	local showOuterPanel = (not frameless) and (panelAlpha > 0.01)
 
 	if DoesWindowNameExist(win .. "Border") then
-		WindowSetShowing(win .. "Border", not frameless)
+		WindowSetShowing(win .. "Border", showOuterPanel)
+		if showOuterPanel then
+			WindowSetAlpha(win .. "Border", math.min(0.95, panelAlpha * 1.05))
+		end
 	end
 	if DoesWindowNameExist(win .. "BG") then
-		WindowSetShowing(win .. "BG", not frameless)
+		WindowSetShowing(win .. "BG", showOuterPanel)
+		if showOuterPanel then
+			WindowSetAlpha(win .. "BG", panelAlpha)
+			if Artemis and Artemis.Theme and Artemis.Theme.ApplyStripe then
+				Artemis.Theme.ApplyStripe(win .. "BG", 1.0, panelAlpha)
+			end
+		elseif DoesWindowNameExist(win .. "BGStripe") then
+			WindowSetShowing(win .. "BGStripe", false)
+		end
 	end
 	if DoesWindowNameExist(win .. "Accent") then
-		WindowSetShowing(win .. "Accent", not frameless)
+		WindowSetShowing(win .. "Accent", showOuterPanel)
+		if showOuterPanel then
+			WindowSetAlpha(win .. "Accent", math.min(1.0, panelAlpha * 1.15))
+		end
+	end
+	if DoesWindowNameExist(win .. "Title") then
+		local showTitle = WindowGetShowing(win .. "Title") and showOuterPanel
+		WindowSetShowing(win .. "Title", showTitle)
+		if showTitle and WindowSetFontAlpha then
+			WindowSetFontAlpha(win .. "Title", 1.0)
+		end
+	end
+
+	-- Keep the meter itself (3D bezel, colored ticks/arcs, needle, and numbers) 100% crisp & opaque;
+	-- apply transparency ONLY to the circular interior background (DialBG) and outer card backing!
+	local showDialBg = (dialBgAlpha > 0.01)
+	for i = 1, #Mon.Gauges do
+		local podName = win .. "Pod_" .. Mon.Gauges[i].id
+		if DoesWindowNameExist(podName) then
+			if DoesWindowNameExist(podName .. "DialBG") then
+				WindowSetShowing(podName .. "DialBG", showDialBg)
+				if showDialBg then
+					WindowSetAlpha(podName .. "DialBG", dialBgAlpha)
+				end
+			end
+			if DoesWindowNameExist(podName .. "Dial") then
+				WindowSetAlpha(podName .. "Dial", 1.0)
+			end
+			if DoesWindowNameExist(podName .. "Needle") then
+				WindowSetAlpha(podName .. "Needle", 1.0)
+			end
+			if DoesWindowNameExist(podName .. "CardBorder") then
+				WindowSetShowing(podName .. "CardBorder", showOuterPanel)
+				if showOuterPanel then
+					WindowSetAlpha(podName .. "CardBorder", math.min(0.88, panelAlpha))
+				end
+			end
+			if DoesWindowNameExist(podName .. "CardBG") then
+				WindowSetShowing(podName .. "CardBG", showOuterPanel)
+				if showOuterPanel then
+					WindowSetAlpha(podName .. "CardBG", panelAlpha * (T.IsLightTheme and 0.90 or 0.85))
+				end
+			end
+			if WindowSetFontAlpha then
+				for _, lblSfx in ipairs({ "UnitText", "ValueText", "SubText", "UnitShadow", "ValueShadow", "SubShadow" }) do
+					if DoesWindowNameExist(podName .. lblSfx) then
+						WindowSetFontAlpha(podName .. lblSfx, 1.0)
+					end
+				end
+			end
+		end
 	end
 
 	local hdrBtns = { "BtnAddGauge", "BtnLayout", "BtnFrame", "BtnPosLock", "BtnClose" }
 	for _, b in ipairs(hdrBtns) do
-		if DoesWindowNameExist(win .. b) then
-			WindowSetShowing(win .. b, true)
+		local bName = win .. b
+		if DoesWindowNameExist(bName) then
+			WindowSetShowing(bName, true)
+			if DoesWindowNameExist(bName .. "BG") then
+				WindowSetAlpha(bName .. "BG", 0.92)
+			end
+			if DoesWindowNameExist(bName .. "Border") then
+				WindowSetAlpha(bName .. "Border", 0.95)
+			end
+			if DoesWindowNameExist(bName .. "Icon") then
+				WindowSetAlpha(bName .. "Icon", 1.0)
+			end
 		end
 	end
 end
@@ -1418,9 +1573,42 @@ end
 
 function Mon.ToggleFramelessMode()
 	local cur = Mon.LoadBool(Mon.FRAMELESS_KEY, false)
-	Mon.SaveBool(Mon.FRAMELESS_KEY, not cur)
+	local nextFrameless = not cur
+	Mon.SaveBool(Mon.FRAMELESS_KEY, nextFrameless)
+	-- If turning frameless ON while background opacity was manually pinned to opaque (>= 95%), switch to Auto (0% clear BG)
+	if nextFrameless and Mon.GetSavedOpacityPct() >= 95 then
+		Mon.SaveNum(Mon.OPACITY_KEY, -1)
+	end
 	Mon.RebuildClusterLayout()
 	Mon.OnFrameMouseOver()
+	if Artemis and Artemis.SettingsMenu and Artemis.SettingsMenu.RefreshUI
+		and DoesWindowNameExist("SettingsWindow") and WindowGetShowing("SettingsWindow") then
+		pcall(Artemis.SettingsMenu.RefreshUI)
+	end
+end
+
+function Mon.OpenOpacityQuickMenu()
+	Mon.HideStructuredTooltip()
+	if not ContextMenu or not ContextMenu.CreateLuaContextMenuItemWithString then
+		return
+	end
+	ContextMenu.CleanUp()
+	local curOp = Mon.GetSavedOpacityPct()
+	for _, op in ipairs(Mon.OPACITY_CHOICES) do
+		local mark = (op == curOp) and "★ " or "    "
+		local label
+		if op < 0 then
+			label = mark .. "背景の不透明度: 自動 (枠なし時0%完全透明 / 枠あり時テーマ連動)"
+		elseif op == 0 then
+			label = mark .. "背景の不透明度: 0% (背景を完全透明・メーターのみ表示)"
+		elseif op == 100 then
+			label = mark .. "背景の不透明度: 100% (黒カーボン背景・不透明)"
+		else
+			label = mark .. string.format("背景の不透明度: %d%% (スモーク半透明背景)", op)
+		end
+		ContextMenu.CreateLuaContextMenuItemWithString(W(label), 0, "opacity_" .. tostring(op), math.max(0, op), (op == curOp))
+	end
+	ContextMenu.ActivateLuaContextMenu(Mon.OnContextMenuSelect)
 end
 
 function Mon.TogglePosLock()
@@ -1464,10 +1652,13 @@ end
 
 function Mon.OnFrameMouseOver()
 	local frameless = Mon.LoadBool(Mon.FRAMELESS_KEY, false)
-	local stateStr = frameless and "[現在: 枠なしフローティング]" or "[現在: 標準パネル枠あり]"
+	local dialBgA, _, savedOp = Mon.GetEffectiveOpacity()
+	local effPct = math.floor(dialBgA * 100 + 0.5)
+	local opTag = (savedOp < 0) and string.format("自動 %d%%", effPct) or string.format("%d%%", savedOp)
+	local stateStr = frameless and "[現在: 枠なし・背景透明]" or "[現在: 標準パネル枠あり]"
 	Mon.ShowHeaderTooltip(
 		Mon.WindowName .. "BtnFrame",
-		"背景パネル枠の表示/非表示を切り替えます " .. stateStr .. "\n(枠なしにすると3Dメーター計器のみが画面上に浮かびます)"
+		"枠なし・背景透明モードを切り替えます " .. stateStr .. " (背景不透明度: " .. opTag .. ")\n・左クリック: メーター本体はそのままで外枠と文字盤背景を透明化 ON / OFF\n・右クリック: 背景の不透明度（自動 / 0%〜100%）を直接選択"
 	)
 end
 
@@ -1505,30 +1696,64 @@ function Mon.OnPosLockMouseOverEnd()
 end
 
 function Mon.GetSavedScalePct()
-	local pct = Mon.LoadNum(Mon.SCALE_KEY, 95)
-	if pct < 70 or pct > 120 then pct = 95 end
+	local pct = math.floor((tonumber(Mon.LoadNum(Mon.SCALE_KEY, 95)) or 95) + 0.5)
+	if pct < Mon.MIN_SCALE_PCT or pct > Mon.MAX_SCALE_PCT then
+		pct = 95
+	end
 	return pct
 end
 
-function Mon.ApplyScale(pct)
-	pct = math.max(70, math.min(120, math.floor((tonumber(pct) or 95) + 0.5)))
-	Mon.SaveNum(Mon.SCALE_KEY, pct)
+function Mon.ApplyScale(pct, skipSave)
+	pct = math.max(Mon.MIN_SCALE_PCT, math.min(Mon.MAX_SCALE_PCT, math.floor((tonumber(pct) or 95) + 0.5)))
+	if not skipSave then
+		Mon.SaveNum(Mon.SCALE_KEY, pct)
+	end
 	local win = Mon.WindowName
 	if not DoesWindowNameExist(win) then return end
 
 	local baseScale = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
-	local winScale = baseScale * (pct / 100.0)
-	WindowSetScale(win, winScale)
+	local winScale  = baseScale * (pct / 100.0)
+	if Artemis and Artemis.UI and Artemis.UI.SetWindowScale then
+		Artemis.UI.SetWindowScale(win, winScale, true)
+	else
+		WindowSetScale(win, winScale)
+	end
+
+	-- Keep digital numbers & labels crisp and unclipped across 50%..120%
+	local unitRel = (pct <= 65) and 0.76 or 0.70
+	local valRel  = (pct <= 65) and 0.98 or 0.90
+	local subRel  = (pct <= 65) and 0.74 or 0.70
+	local unitW   = math.floor(104 / unitRel + 0.5)
+	local valW    = math.floor(72  / valRel  + 0.5)
+	local subW    = math.floor(128 / subRel  + 0.5)
 
 	for i = 1, #Mon.Gauges do
 		local podName = win .. "Pod_" .. Mon.Gauges[i].id
 		if DoesWindowNameExist(podName) then
-			WindowSetScale(podName .. "UnitShadow",  0.70 * winScale)
-			WindowSetScale(podName .. "UnitText",    0.70 * winScale)
-			WindowSetScale(podName .. "ValueShadow", 0.90 * winScale)
-			WindowSetScale(podName .. "ValueText",   0.90 * winScale)
-			WindowSetScale(podName .. "SubShadow",   0.70 * winScale)
-			WindowSetScale(podName .. "SubText",     0.70 * winScale)
+			if DoesWindowNameExist(podName .. "UnitShadow") then
+				WindowSetDimensions(podName .. "UnitShadow", unitW, 22)
+				WindowSetScale(podName .. "UnitShadow", unitRel * winScale)
+			end
+			if DoesWindowNameExist(podName .. "UnitText") then
+				WindowSetDimensions(podName .. "UnitText", unitW, 22)
+				WindowSetScale(podName .. "UnitText", unitRel * winScale)
+			end
+			if DoesWindowNameExist(podName .. "ValueShadow") then
+				WindowSetDimensions(podName .. "ValueShadow", valW, 22)
+				WindowSetScale(podName .. "ValueShadow", valRel * winScale)
+			end
+			if DoesWindowNameExist(podName .. "ValueText") then
+				WindowSetDimensions(podName .. "ValueText", valW, 22)
+				WindowSetScale(podName .. "ValueText", valRel * winScale)
+			end
+			if DoesWindowNameExist(podName .. "SubShadow") then
+				WindowSetDimensions(podName .. "SubShadow", subW, 22)
+				WindowSetScale(podName .. "SubShadow", subRel * winScale)
+			end
+			if DoesWindowNameExist(podName .. "SubText") then
+				WindowSetDimensions(podName .. "SubText", subW, 22)
+				WindowSetScale(podName .. "SubText", subRel * winScale)
+			end
 		end
 	end
 end
@@ -1637,12 +1862,39 @@ function Mon.OpenContextMenu()
 	end
 	ContextMenu.CreateLuaContextMenuItemWithString(W("★ 表示する監視メーターの追加・選択"), 0, 0, "null", false, gaugeSub)
 
-	-- 2. Scale Submenu
+	-- 2. Background-Only Opacity / Transparency Submenu (Meter ring, ticks, needle & text stay 100% opaque)
+	local dialBgA, _, curOp = Mon.GetEffectiveOpacity()
+	local effOpPct = math.floor(dialBgA * 100 + 0.5)
+	local opTitleSuffix = (curOp < 0) and string.format("自動 %d%%", effOpPct) or string.format("%d%%", curOp)
+	local opSub = {}
+	for _, op in ipairs(Mon.OPACITY_CHOICES) do
+		local mark = (op == curOp) and "★ " or "    "
+		local label
+		if op < 0 then
+			label = mark .. "自動 (枠なし時:0%完全透明 / 枠あり時:テーマ連動)"
+		elseif op == 0 then
+			label = mark .. "0% (背景を完全透明・メーターのみくっきり表示)"
+		elseif op == 100 then
+			label = mark .. "100% (黒カーボン背景・不透明)"
+		else
+			label = mark .. tostring(op) .. "% (スモーク半透明背景)"
+		end
+		table.insert(opSub, {
+			str        = W(label),
+			flags      = 0,
+			returnCode = "opacity_" .. tostring(op),
+			param      = math.max(0, op),
+			pressed    = (op == curOp),
+		})
+	end
+	ContextMenu.CreateLuaContextMenuItemWithString(W("システム監視 背景の不透明度 (" .. opTitleSuffix .. ")"), 0, 0, "null", false, opSub)
+
+	-- 3. Scale Submenu (50% .. 110%)
 	local curPct = Mon.GetSavedScalePct()
 	local scaleSub = {}
-	for _, pct in ipairs({ 75, 85, 95, 100, 110 }) do
+	for _, pct in ipairs(Mon.SCALE_CHOICES) do
 		local mark = (pct == curPct) and "★ " or "    "
-		local tag  = (pct == 95) and " (標準)" or ""
+		local tag  = (pct == 95) and " (標準)" or ((pct == 50) and " (最小)" or "")
 		table.insert(scaleSub, {
 			str        = W(mark .. tostring(pct) .. "%" .. tag),
 			flags      = 0,
@@ -1653,7 +1905,7 @@ function Mon.OpenContextMenu()
 	end
 	ContextMenu.CreateLuaContextMenuItemWithString(W("システム監視 表示倍率 (" .. tostring(curPct) .. "%)"), 0, 0, "null", false, scaleSub)
 
-	-- 3. Layout & Chrome Options
+	-- 4. Layout & Chrome Options
 	local layout    = Mon.LoadStr(Mon.LAYOUT_KEY, "horiz")
 	local frameless = Mon.LoadBool(Mon.FRAMELESS_KEY, false)
 	local isLocked  = Mon.LoadBool(Mon.POS_LOCK_KEY, false)
@@ -1663,7 +1915,7 @@ function Mon.OpenContextMenu()
 		0, "toggle_layout", 0, (layout == "vert")
 	)
 	ContextMenu.CreateLuaContextMenuItemWithString(
-		W("枠なしフローティング計器モード (3Dメーターのみ表示)"),
+		W("枠なし・背景透明モード (メーターはそのままで背景だけ透明)"),
 		0, "toggle_frameless", 0, frameless
 	)
 	ContextMenu.CreateLuaContextMenuItemWithString(
@@ -1688,9 +1940,19 @@ function Mon.OnContextMenuSelect(returnCode, param)
 	if string.find(returnCode, "^toggle_gauge_") then
 		local gId = tostring(param or string.sub(returnCode, 14))
 		Mon.SetGaugeEnabled(gId, not Mon.IsGaugeEnabled(gId))
+	elseif string.find(returnCode, "^opacity_") then
+		local op = tonumber(string.sub(returnCode, 9))
+		if op == nil then op = tonumber(param) end
+		if op ~= nil then Mon.SetOpacityPct(op) end
 	elseif string.find(returnCode, "^scale_") then
 		local pct = tonumber(param) or tonumber(string.sub(returnCode, 7))
-		if pct then Mon.ApplyScale(pct) end
+		if pct then
+			Mon.ApplyScale(pct)
+			if Artemis and Artemis.SettingsMenu and Artemis.SettingsMenu.RefreshUI
+				and DoesWindowNameExist("SettingsWindow") and WindowGetShowing("SettingsWindow") then
+				pcall(Artemis.SettingsMenu.RefreshUI)
+			end
+		end
 	elseif returnCode == "toggle_layout" then
 		Mon.ToggleLayoutMode()
 	elseif returnCode == "toggle_frameless" then

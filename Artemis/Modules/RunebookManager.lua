@@ -2073,6 +2073,9 @@ function RB.OpenRunebook(rbSelf)
 	if DoesWindowNameExist(state.winName) and WindowGetShowing(state.winName) then
 		HideRawGumpWindow(rbSelf.windowName)
 	end
+	if Artemis and Artemis.TreasureHuntNavi and Artemis.TreasureHuntNavi.OnRunebookStateUpdated then
+		pcall(Artemis.TreasureHuntNavi.OnRunebookStateUpdated, state)
+	end
 end
 
 function RB.OnLegacyRunebookClosed(rawWindowName)
@@ -2721,6 +2724,9 @@ function RB.OnRunicAtlasUpdated(gumpID, gumpData, explicitRawWin)
 	RB.RenderBookWindow(state)
 	if DoesWindowNameExist(state.winName) and WindowGetShowing(state.winName) then
 		HideRawGumpWindow(rawWin)
+	end
+	if Artemis and Artemis.TreasureHuntNavi and Artemis.TreasureHuntNavi.OnAtlasStateUpdated then
+		pcall(Artemis.TreasureHuntNavi.OnAtlasStateUpdated, state)
 	end
 end
 

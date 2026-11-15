@@ -789,6 +789,9 @@ function MobileHealthBar.CreateHealthBar(mobileId, createMode)
 	MobileHealthBar.UpdateStatus(mobileId)
 	MobileHealthBar.UpdateHealthBarColor(mobileId)
 	MobileHealthBar.UpdateHealthBarState(mobileId)
+	if not MobileHealthBar.hasWindow[mobileId] or not DoesWindowNameExist(windowName) then
+		return
+	end
 	MobileHealthBar.RefreshTargetHighlight(mobileId)
 	MobileHealthBar.UpdatePetTrainingBar(mobileId)
 end
@@ -1167,6 +1170,9 @@ function MobileHealthBar.UpdateStatus(mobileId)
 	if not DoesWindowNameExist(windowName) then return end
 
 	MobileHealthBar.UpdateHealthBarState(mobileId)
+	if not MobileHealthBar.hasWindow[mobileId] or not DoesWindowNameExist(windowName) then
+		return
+	end
 
 	local mData = WindowData and WindowData.MobileStatus and WindowData.MobileStatus[mobileId]
 	local curHealth = (mData and tonumber(mData.CurrentHealth)) or 0
@@ -1229,6 +1235,28 @@ function MobileHealthBar.UpdateHealthBarState(mobileId)
 	local enabled = true
 	if IsHealthBarEnabled then
 		enabled = (IsHealthBarEnabled(mobileId) == true)
+	end
+
+	-- Hide / close own pet HP bar immediately when mounted or out of screen range (never show faded "--" bar)
+	if IsOwnPetMobile(mobileId) then
+		local petVisible = enabled
+		if petVisible and PetWindow and PetWindow.IsPetVisibleOnScreen then
+			petVisible = PetWindow.IsPetVisibleOnScreen(mobileId)
+		end
+		if not petVisible then
+			if MobileHealthBar.Handled[mobileId] == false then
+				MobileHealthBar.CloseWindowByMobileId(mobileId, true)
+				return
+			else
+				MobileHealthBar.windowDisabled[mobileId] = true
+				WindowSetShowing(windowName, false)
+				return
+			end
+		elseif MobileHealthBar.Handled[mobileId] == true and not WindowGetShowing(windowName) then
+			MobileHealthBar.windowDisabled[mobileId] = false
+			WindowSetAlpha(windowName, 1.0)
+			WindowSetShowing(windowName, true)
+		end
 	end
 
 	if enabled and MobileHealthBar.windowDisabled[mobileId] == true then
@@ -1694,6 +1722,9 @@ function MobileHealthBar.FastTick()
 		end
 		for mobId, active in pairs(MobileHealthBar.hasWindow) do
 			if active then
+				if MobileHealthBar.Handled[mobId] == true and IsOwnPetMobile(mobId) then
+					MobileHealthBar.UpdateHealthBarState(mobId)
+				end
 				MobileHealthBar.UpdateDistance(mobId)
 				if MobileHealthBar.TrainFlashing[mobId] then
 					MobileHealthBar.UpdatePetTrainingBar(mobId)

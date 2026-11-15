@@ -3033,10 +3033,15 @@ function OverheadText.ShowOverheadText()
 	local isSpell = (spell ~= nil)
 
 	-- Detect overhead *fizzles* emote on casting mobiles
-	if not isSpell and OverheadText.ActiveCasts[sourceId] then
+	if not isSpell and (OverheadText.ActiveCasts[sourceId] or (Artemis and Artemis.OneOnReferee)) then
 		local lowTxt = string.lower(trimmed)
 		if string.find(lowTxt, "fizzle", 1, true) then
-			OverheadText.FizzleCastBar(sourceId)
+			if OverheadText.ActiveCasts[sourceId] then
+				OverheadText.FizzleCastBar(sourceId)
+			end
+			if Artemis and Artemis.OneOnReferee and Artemis.OneOnReferee.OnFizzle then
+				pcall(Artemis.OneOnReferee.OnFizzle, sourceId)
+			end
 		end
 	end
 
@@ -3044,6 +3049,7 @@ function OverheadText.ShowOverheadText()
 	local spellCastDur      = 1.25
 	local spellHasTarget    = false
 	if isSpell then
+		local resolvedSpellForReferee = spell
 		if group == "self" then
 			local reqId         = spell.id
 			local resolvedEntry = spell
@@ -3053,6 +3059,7 @@ function OverheadText.ShowOverheadText()
 					resolvedEntry = SpellByIdCache[reqId]
 				end
 			end
+			resolvedSpellForReferee = resolvedEntry or spell
 			spellCastDur   = (SpellsInfo and SpellsInfo.GetSpellSpeed and SpellsInfo.GetSpellSpeed(reqId)) or 1.25
 			spellHasTarget = (resolvedEntry.notarget ~= true)
 			if groupCfg.castBar then
@@ -3069,6 +3076,9 @@ function OverheadText.ShowOverheadText()
 			end
 		else
 			spellCastDur = GetEstimatedOtherPlayerSpellSpeed(spell.id)
+		end
+		if Artemis and Artemis.OneOnReferee and Artemis.OneOnReferee.OnOverheadText then
+			pcall(Artemis.OneOnReferee.OnOverheadText, sourceId, trimmed, resolvedSpellForReferee, spellCastDur)
 		end
 	end
 

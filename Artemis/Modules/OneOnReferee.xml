@@ -1,0 +1,163 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Interface xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../Interface.xsd">
+	<Windows>
+		<!-- Invisible Event Listener for MobileStatus / Paperdoll / Equipment / Target Cursor -->
+		<Window name="OneOnRefereeEventListener" movable="false" handleinput="false" savesettings="false" layer="background">
+			<Size>
+				<AbsPoint x="1" y="1" />
+			</Size>
+			<Anchors>
+				<Anchor point="topleft" relativePoint="topleft" relativeTo="Root">
+					<AbsPoint x="-100" y="-100" />
+				</Anchor>
+			</Anchors>
+		</Window>
+
+		<!-- Single-Quad Non-Tiled Crystal Bar Fill (512x64, tintable via WindowSetTintColor) -->
+		<FullResizeImage name="OneOnHudBarFillTemplate" texture="oneon_hud_bar_fill" layer="default" handleinput="false">
+			<Sizes>
+				<TopLeft x="0" y="0" />
+				<Middle x="0" y="0" />
+				<BottomRight x="0" y="0" />
+			</Sizes>
+			<TexCoords>
+				<TopLeft x="0" y="0" />
+				<TopCenter x="0" y="0" />
+				<TopRight x="512" y="0" />
+				<MiddleLeft x="0" y="0" />
+				<MiddleCenter x="0" y="0" />
+				<MiddleRight x="512" y="0" />
+				<BottomLeft x="0" y="64" />
+				<BottomCenter x="0" y="64" />
+				<BottomRight x="512" y="64" />
+			</TexCoords>
+		</FullResizeImage>
+
+		<!-- Ornate Front-Facing HP Gauge Frame Overlay (512x64 @ 0.5625 = 288x36 exact 8:1 aspect) -->
+		<DynamicImage name="OneOnHudBarFrameTemplate" texture="oneon_hud_bar_frame" texturescale="0.5625" filtering="true" layer="overlay" handleinput="false" popable="false">
+			<Size>
+				<AbsPoint x="288" y="36" />
+			</Size>
+			<TexCoords x="0" y="0" />
+		</DynamicImage>
+
+		<!-- 3-Attribute Spell Speech Bubble (256x96, anchored above PD Talisman Slot 12 or dragged) -->
+		<Window name="OneOnRefereeSpellBubbleTemplate" movable="false" handleinput="true" savesettings="false" popable="false" layer="overlay">
+			<Size>
+				<AbsPoint x="256" y="96" />
+			</Size>
+			<EventHandlers>
+				<EventHandler event="OnLButtonDown" function="OneOnReferee.OnBubbleLButtonDown" />
+				<EventHandler event="OnLButtonUp" function="OneOnReferee.OnBubbleLButtonUp" />
+				<EventHandler event="OnRButtonUp" function="OneOnReferee.OnBubbleRButtonUp" />
+			</EventHandlers>
+			<Windows>
+				<DynamicImage name="$parentBg" texture="oneon_bubble_elec" texturescale="1.0" filtering="true" layer="background" handleinput="false" popable="false">
+					<Size>
+						<AbsPoint x="256" y="96" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="0" y="0" />
+						</Anchor>
+					</Anchors>
+					<TexCoords x="0" y="0" />
+				</DynamicImage>
+				<Label name="$parentWords" font="UO_Chat_UMEGOTHIC_15pt" maxchars="48" textalign="center" handleinput="false" wordwrap="false" popable="false" layer="overlay">
+					<Size>
+						<AbsPoint x="236" y="24" />
+					</Size>
+					<Anchors>
+						<Anchor point="top" relativePoint="top" relativeTo="$parent">
+							<AbsPoint x="0" y="16" />
+						</Anchor>
+					</Anchors>
+					<Color r="255" g="252" b="240" />
+				</Label>
+				<Label name="$parentSpell" font="UO_Chat_UMEGOTHIC_13pt" maxchars="48" textalign="center" handleinput="false" wordwrap="false" popable="false" layer="overlay">
+					<Size>
+						<AbsPoint x="236" y="20" />
+					</Size>
+					<Anchors>
+						<Anchor point="top" relativePoint="top" relativeTo="$parent">
+							<AbsPoint x="0" y="44" />
+						</Anchor>
+					</Anchors>
+					<Color r="135" g="215" b="255" />
+				</Label>
+			</Windows>
+		</Window>
+
+		<!-- Click-Through Win / Lose Paperdoll FX Stamp Overlay (256x304) -->
+		<Window name="OneOnRefereeFXOverlayTemplate" movable="false" handleinput="false" savesettings="false" popable="false" layer="overlay">
+			<Size>
+				<AbsPoint x="256" y="304" />
+			</Size>
+			<Windows>
+				<DynamicImage name="$parentEmblem" texture="oneon_fx_winner" texturescale="1.0" filtering="true" layer="default" handleinput="false" popable="false">
+					<Size>
+						<AbsPoint x="256" y="256" />
+					</Size>
+					<Anchors>
+						<Anchor point="top" relativePoint="top" relativeTo="$parent">
+							<AbsPoint x="0" y="0" />
+						</Anchor>
+					</Anchors>
+					<TexCoords x="0" y="0" />
+				</DynamicImage>
+				<FullResizeImage name="$parentBannerBorder" inherits="ArtemisSolidRectTemplate" layer="overlay" handleinput="false">
+					<Size>
+						<AbsPoint x="228" y="30" />
+					</Size>
+					<Anchors>
+						<Anchor point="top" relativePoint="top" relativeTo="$parent">
+							<AbsPoint x="0" y="236" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentBannerBg" inherits="ArtemisSolidRectTemplate" layer="overlay" handleinput="false">
+					<Size>
+						<AbsPoint x="224" y="26" />
+					</Size>
+					<Anchors>
+						<Anchor point="center" relativePoint="center" relativeTo="$parentBannerBorder">
+							<AbsPoint x="0" y="0" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+				<Label name="$parentBannerText" font="UO_Chat_UMEGOTHIC_15pt" maxchars="40" textalign="center" handleinput="false" wordwrap="false" popable="false" layer="popup">
+					<Size>
+						<AbsPoint x="220" y="22" />
+					</Size>
+					<Anchors>
+						<Anchor point="center" relativePoint="center" relativeTo="$parentBannerBorder">
+							<AbsPoint x="0" y="1" />
+						</Anchor>
+					</Anchors>
+					<Color r="255" g="220" b="75" />
+				</Label>
+				<FullResizeImage name="$parentSubBg" inherits="ArtemisSolidRectTemplate" layer="overlay" handleinput="false">
+					<Size>
+						<AbsPoint x="240" y="22" />
+					</Size>
+					<Anchors>
+						<Anchor point="top" relativePoint="bottom" relativeTo="$parentBannerBorder">
+							<AbsPoint x="0" y="3" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+				<Label name="$parentSubText" font="UO_Chat_UMEGOTHIC_11pt" maxchars="64" textalign="center" handleinput="false" wordwrap="false" popable="false" layer="popup">
+					<Size>
+						<AbsPoint x="236" y="18" />
+					</Size>
+					<Anchors>
+						<Anchor point="center" relativePoint="center" relativeTo="$parentSubBg">
+							<AbsPoint x="0" y="1" />
+						</Anchor>
+					</Anchors>
+					<Color r="240" g="245" b="252" />
+				</Label>
+			</Windows>
+		</Window>
+	</Windows>
+</Interface>
