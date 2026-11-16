@@ -971,9 +971,14 @@ function PartyHealthBar.RefreshSlot(slotIdx)
 	if rawName == "" then
 		rawName = "Member #" .. tostring(slotIdx)
 	end
-	if cache.nameStr ~= rawName and DoesWindowNameExist(win .. "Name") then
-		LabelSetText(win .. "Name", W(rawName))
+	local dispNameW = W(rawName)
+	if isSelf and Artemis and Artemis.ResolvePlayerStreamerAlias then
+		dispNameW = Artemis.ResolvePlayerStreamerAlias(dispNameW, mobileId)
+	end
+	if (cache.nameStr ~= rawName or cache.nameW ~= dispNameW) and DoesWindowNameExist(win .. "Name") then
+		LabelSetText(win .. "Name", dispNameW)
 		cache.nameStr = rawName
+		cache.nameW   = dispNameW
 	end
 
 	local noto = isSelf and 2 or GetAccurateNotoriety(mobileId)

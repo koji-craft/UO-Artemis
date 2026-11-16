@@ -4674,9 +4674,9 @@ function SR.UpdateLiveE2ETest(dt)
 				Login.CloseStreamerMappingWindow()
 			end
 
-			st.data.char1DispAlias = SR.NormalizeString(Login.GetCharacterDisplayAlias(3, 16, 1))
-			st.data.char2DispAlias = SR.NormalizeString(Login.GetCharacterDisplayAlias(3, 16, 2))
-			st.data.char3DispAlias = SR.NormalizeString(Login.GetCharacterDisplayAlias(3, 16, 3))
+			st.data.char1DispAlias = SR.EncodeWStringUTF16Hex(Login.GetCharacterDisplayAlias(3, 16, 1))
+			st.data.char2DispAlias = SR.EncodeWStringUTF16Hex(Login.GetCharacterDisplayAlias(3, 16, 2))
+			st.data.char3DispAlias = SR.EncodeWStringUTF16Hex(Login.GetCharacterDisplayAlias(3, 16, 3))
 
 			st.data.autoModeOnAfterSave = (Login.StreamerMode == true)
 			st.data.cfgWinVis           = (DoesWindowNameExist("StreamerLoginConfigWindow") and WindowGetShowing("StreamerLoginConfigWindow") == true)

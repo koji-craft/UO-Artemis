@@ -2061,6 +2061,17 @@ function SL.SyncStreamerWaypointFromDisk(curKey)
 	end
 end
 
+function SL.WStringKey(wstr)
+	if type(wstr) ~= "wstring" or wstr == L"" then return "" end
+	local len = wstring.len(wstr) or 0
+	if len <= 0 then return "" end
+	local parts = {}
+	for i = 1, len do
+		parts[i] = string.format("%04X", wstring.byte(wstr, i) or 0)
+	end
+	return table.concat(parts, "")
+end
+
 function SL.ResolvePlayerStreamerAlias(rawName, mobileId)
 	if not SL.StreamerModeActive or rawName == nil then
 		return rawName
@@ -2079,7 +2090,7 @@ function SL.ResolvePlayerStreamerAlias(rawName, mobileId)
 		return rawName
 	end
 
-	local cacheKey = SL.NormalizeString(rawW)
+	local cacheKey = SL.WStringKey(rawW)
 	local cached = (cacheKey ~= "") and SL._CachedPlayerAliasByRaw[cacheKey] or nil
 	if cached then
 		return isWStr and cached.w or cached.s
