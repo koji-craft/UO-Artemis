@@ -1,5 +1,5 @@
 Version=2026.11.16-TestBench
-UpdatedAt=2026-11-16 19:58:36
+UpdatedAt=2026-11-16 20:08:59
 Note=3環境テストベンチ用 ローカル更新配信パッケージ
 FILE|Artemis|ArtemisCard.png|400702|4aa0e2d1d8e5385ca3126a740fd856a86f693f6627f393430fe056dfe0e02964
 FILE|Artemis|Interface.xml|8383|b8e44aa4d7747fc7e8bef61eb2aa372bfc8945c069b6cf917bdae3fdb27216f4
@@ -1389,7 +1389,7 @@ FILE|Artemis|Icons/WeaponSpecials/talonstrike.dds|5616|d03b2fbbe96823b34545000d8
 FILE|Artemis|Icons/WeaponSpecials/whirlwind.dds|5616|2ed902b2a07c7931d850db91a7cb112e45b76974504136c07751ca02412885ca
 FILE|Artemis|Login/InterfaceLogin.lua|716|175a5b41b1fcee9515c6704cc5d7f5f823e8def3362be87e70ff6db4f35a8a09
 FILE|Artemis|Login/InterfaceLogin.xml|867|dd7c391fa89f04df27859a80a80bd9ecda0f34acf0d89a86ce40129e925c7a52
-FILE|Artemis|Login/Modules/SmartRelogin.lua|166493|bfa8a4c6912b3cceb5fff502f42d23d2b031095a76e5033c6642025d922d1ab6
+FILE|Artemis|Login/Modules/SmartRelogin.lua|167676|35e159828280dab7a1d48230ba63046901c9bd21661bf91f93253419fe7aad17
 FILE|Artemis|Login/Modules/SmartRelogin.xml|22702|b8b6420a63b32da14731e2f03400a33e85e389b0c07658338e7b236ba89c723e
 FILE|Artemis|Login/Source/CharacterCreation.lua|110708|cba3985d31cca2ad7d58536c809f301cc046eed3298f351f61e6effa66ddfe7c
 FILE|Artemis|Login/Source/CharacterCreation.xml|57298|083fb597c7222dae66664ee2f320de79fd236eaa88476a6ca0f7eca69bf656f3

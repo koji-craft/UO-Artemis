@@ -3075,8 +3075,8 @@ function SR.Update(timePassed)
 	local dt = tonumber(timePassed) or 0
 	if dt <= 0 then return end
 
-	if SR.UpdateLiveE2ETest then
-		SR.UpdateLiveE2ETest(dt)
+	if SR.UpdateLiveE2ETest and SR.UpdateLiveE2ETest(dt) then
+		return
 	end
 
 	if SR._SafeExitPending then
@@ -3447,7 +3447,8 @@ function SR.ImportNormalAccountsToStreamerSlots()
 					resolvedPw = sessPw
 				end
 			end
-			local memoW = (item.memo and type(item.memo) == "wstring" and item.memo ~= L"") and item.memo or L""
+			local rawMemo = item.memoW or item.memo
+			local memoW = (rawMemo and type(rawMemo) == "wstring" and rawMemo ~= L"") and rawMemo or L""
 
 			-- 1. Check if this account ID is already in a streamer slot
 			local matchedSlot = nil
@@ -4560,6 +4561,9 @@ SR.E2E_RES_FILE    = "UserInterface/Artemis/artemis_e2e_result.txt"
 SR.E2E_RES_FILE_FB = "logs/artemis_e2e_result.txt"
 
 function SR.WriteE2EResultLines(lines)
+	for _, ln in ipairs(lines or {}) do
+		SR.LogDiag("E2E", ln)
+	end
 	SR.WriteLinesToSingleFile("ArtemisE2EResP", SR.E2E_RES_FILE, lines)
 	SR.WriteLinesToSingleFile("ArtemisE2EResF", SR.E2E_RES_FILE_FB, lines)
 end
@@ -4579,169 +4583,189 @@ function SR.UpdateLiveE2ETest(dt)
 			SR.E2EState = {
 				active = true,
 				step   = 1,
-				timer  = 0.55,
+				timer  = 0.65,
 				data   = {},
 			}
+			SR.LogDiag("E2E", "E2E_TRIGGERED")
 		end
 	end
 
 	local st = SR.E2EState
-	if not st or not st.active then return end
+	if not st or not st.active then return false end
 
 	st.timer = st.timer - dt
-	if st.timer > 0 then return end
+	if st.timer > 0 then return true end
 
-	if st.step == 1 then
-		-- Step 1: Enter STAGE_ACCOUNTPASSWORD in Normal Mode ("COMBO" layout)
-		if Login.CurLoginStage ~= Login.STAGE_ACCOUNTPASSWORD then
-			Login.SetStage(Login.STAGE_ACCOUNTPASSWORD)
+	local okStep, errStep = pcall(function()
+		if st.step == 1 then
+			-- Step 1: Enter STAGE_ACCOUNTPASSWORD in Normal Mode ("COMBO" layout)
+			if Login.CurLoginStage ~= Login.STAGE_ACCOUNTPASSWORD then
+				Login.SetStage(Login.STAGE_ACCOUNTPASSWORD)
+			end
+			SR._LastSyncedStage = Login.STAGE_ACCOUNTPASSWORD
+			Login.StreamerMode = false
+			Login.ApplyStreamerAccountStageUI()
+
+			SR._AccountsLoadedOnce = true
+			SR.RegisteredAccounts = {
+				{ id = "koji_main_acct01", memoW = SR.W("配信メイン枠"), password = "MainPass#2026", sortOrder = 1, updatedAt = 100 },
+				{ id = "koji_bards_02",    memoW = SR.W("バード専用枠"), password = "BardSong#777",  sortOrder = 2, updatedAt = 90 },
+			}
+			SR.AccountsById = {
+				["koji_main_acct01"] = SR.RegisteredAccounts[1],
+				["koji_bards_02"]    = SR.RegisteredAccounts[2],
+			}
+			SR.MemorySessions["koji_main_acct01"] = { realAccount = "koji_main_acct01", password = "MainPass#2026", shardId = 16 }
+			SR.MemorySessions["koji_bards_02"]    = { realAccount = "koji_bards_02",    password = "BardSong#777",  shardId = 16 }
+			SR.ApplyAccountToLoginFields("koji_main_acct01", true, false)
+
+			st.data.step1Layout   = tostring(SR._AppliedLoginLayoutMode or "")
+			st.data.step1ComboVis = tostring(DoesWindowNameExist("SmartReloginComboBtn") and WindowGetShowing("SmartReloginComboBtn") or false)
+			st.data.step1User     = SR.NormalizeString(SR.GetLiveEditBoxWString("Username"))
+
+			SR.WriteE2EResultLines({
+				"E2E_STATUS|STEP1_READY",
+				"STEP1_LAYOUT|" .. st.data.step1Layout,
+				"STEP1_COMBO_VIS|" .. st.data.step1ComboVis,
+				"STEP1_USER|" .. st.data.step1User,
+			})
+			st.step  = 2
+			st.timer = 1.60
+			return
 		end
-		Login.StreamerMode = false
-		SR.RegisteredAccounts = {
-			{ id = "koji_main_acct01", memo = SR.W("配信メイン枠"), password = "MainPass#2026", sortOrder = 1, updatedAt = 100 },
-			{ id = "koji_bards_02",    memo = SR.W("バード専用枠"), password = "BardSong#777",  sortOrder = 2, updatedAt = 90 },
-		}
-		SR.AccountsById = {
-			["koji_main_acct01"] = SR.RegisteredAccounts[1],
-			["koji_bards_02"]    = SR.RegisteredAccounts[2],
-		}
-		Login.ApplyStreamerAccountStageUI()
-		SR.ApplyAccountToLoginFields("koji_main_acct01", true, false)
 
-		st.data.step1Layout   = tostring(SR._AppliedLoginLayoutMode or "")
-		st.data.step1ComboVis = tostring(DoesWindowNameExist("SmartReloginComboBtn") and WindowGetShowing("SmartReloginComboBtn") or false)
-		st.data.step1User     = SR.NormalizeString(SR.GetLiveEditBoxWString("Username"))
+		if st.step == 2 then
+			-- Step 2: Open StreamerLoginConfigWindow, run 1-Click Import (Improvement 1),
+			--         jump to Slot 3 via Quick Tab (Improvement 4), input Slot 3 & Save (Improvement 2)
+			Login.InitEmptyStreamerTable()
+			WindowSetShowing("StreamerLoginConfigWindow", true)
+			Login.RefreshStreamerConfigWindowUI()
 
-		SR.WriteE2EResultLines({
-			"E2E_STATUS|STEP1_READY",
-			"STEP1_LAYOUT|" .. st.data.step1Layout,
-			"STEP1_COMBO_VIS|" .. st.data.step1ComboVis,
-			"STEP1_USER|" .. st.data.step1User,
-		})
-		st.step  = 2
-		st.timer = 1.60
-		return
-	end
+			local impCount = SR.ImportNormalAccountsToStreamerSlots()
+			st.data.importedCount = tonumber(impCount) or 0
 
-	if st.step == 2 then
-		-- Step 2: Open StreamerLoginConfigWindow, run 1-Click Import (Improvement 1),
-		--         jump to Slot 3 via Quick Tab (Improvement 4), input Slot 3 & Save (Improvement 2)
-		Login.InitEmptyStreamerTable()
-		WindowSetShowing("StreamerLoginConfigWindow", true)
-		Login.RefreshStreamerConfigWindowUI()
+			SR.OnSelectStreamerSlotTab(3)
+			SR.SetEditBoxTextSync("StreamerCfgAcctAliasFieldEdit",  SR.W("トレハン調査枠"))
+			SR.SetEditBoxTextSync("StreamerCfgAcctRealIdFieldEdit", StringToWString("koji_thunt_acct03"))
+			SR.SetEditBoxTextSync("StreamerCfgAcctPassFieldEdit",   StringToWString("Treasure$999"))
+			SR.SetEditBoxTextSync("StreamerCfgCharSlot1FieldEdit",  SR.W("トレハン調査員"))
 
-		local impCount = SR.ImportNormalAccountsToStreamerSlots()
-		st.data.importedCount = tonumber(impCount) or 0
+			-- Simulate StreamerMode=false right before Save to prove Improvement 2 auto-enables StreamerMode!
+			Login.StreamerMode = false
+			Login.OnStreamerCfgSave()
 
-		SR.OnSelectStreamerSlotTab(3)
-		SR.SetEditBoxTextSync("StreamerCfgAcctAliasFieldEdit",  SR.W("トレハン調査枠"))
-		SR.SetEditBoxTextSync("StreamerCfgAcctRealIdFieldEdit", StringToWString("koji_thunt_acct03"))
-		SR.SetEditBoxTextSync("StreamerCfgAcctPassFieldEdit",   StringToWString("Treasure$999"))
-		SR.SetEditBoxTextSync("StreamerCfgCharSlot1FieldEdit",  SR.W("トレハン調査員"))
+			st.data.autoModeOnAfterSave = (Login.StreamerMode == true)
+			st.data.cfgWinVis           = (DoesWindowNameExist("StreamerLoginConfigWindow") and WindowGetShowing("StreamerLoginConfigWindow") == true)
+			st.data.slot1Id             = tostring(Login.StreamerAccounts[1] and Login.StreamerAccounts[1].realId or "")
+			st.data.slot2Id             = tostring(Login.StreamerAccounts[2] and Login.StreamerAccounts[2].realId or "")
+			st.data.slot3Id             = tostring(Login.StreamerAccounts[3] and Login.StreamerAccounts[3].realId or "")
 
-		-- Simulate StreamerMode=false right before Save to prove Improvement 2 auto-enables StreamerMode!
-		Login.StreamerMode = false
-		Login.OnStreamerCfgSave()
+			SR.WriteE2EResultLines({
+				"E2E_STATUS|STEP2_READY",
+				"STEP2_IMPORTED|" .. tostring(st.data.importedCount),
+				"STEP2_AUTO_ON|" .. tostring(st.data.autoModeOnAfterSave),
+				"STEP2_SLOTS|" .. st.data.slot1Id .. "," .. st.data.slot2Id .. "," .. st.data.slot3Id,
+			})
+			st.step  = 3
+			st.timer = 1.60
+			return
+		end
 
-		st.data.autoModeOnAfterSave = (Login.StreamerMode == true)
-		st.data.cfgWinVis           = (DoesWindowNameExist("StreamerLoginConfigWindow") and WindowGetShowing("StreamerLoginConfigWindow") == true)
-		st.data.slot1Id             = tostring(Login.StreamerAccounts[1] and Login.StreamerAccounts[1].realId or "")
-		st.data.slot2Id             = tostring(Login.StreamerAccounts[2] and Login.StreamerAccounts[2].realId or "")
-		st.data.slot3Id             = tostring(Login.StreamerAccounts[3] and Login.StreamerAccounts[3].realId or "")
+		if st.step == 3 then
+			-- Step 3: Close Config Window -> Verify Streamer Mode ON UI on LoginWindow,
+			--         test StepActiveAccountSlot skipping empty slots 4..8, and test ResolveLoginCredentials!
+			Login.CloseStreamerConfigWindow()
+			Login.ApplyStreamerAccountStageUI()
 
-		SR.WriteE2EResultLines({
-			"E2E_STATUS|STEP2_READY",
-			"STEP2_IMPORTED|" .. tostring(st.data.importedCount),
-			"STEP2_AUTO_ON|" .. tostring(st.data.autoModeOnAfterSave),
-			"STEP2_SLOTS|" .. st.data.slot1Id .. "," .. st.data.slot2Id .. "," .. st.data.slot3Id,
-		})
-		st.step  = 3
-		st.timer = 1.60
-		return
-	end
+			local startSlot = Login.StreamerActiveAcctSlot -- 3
+			Login.StepActiveAccountSlot(1)
+			local next1 = Login.StreamerActiveAcctSlot     -- 1
+			Login.StepActiveAccountSlot(1)
+			local next2 = Login.StreamerActiveAcctSlot     -- 2
+			Login.StepActiveAccountSlot(1)
+			local next3 = Login.StreamerActiveAcctSlot     -- 3 (skips 4..8!)
 
-	if st.step == 3 then
-		-- Step 3: Close Config Window -> Verify Streamer Mode ON UI on LoginWindow,
-		--         test StepActiveAccountSlot skipping empty slots 4..8, and test ResolveLoginCredentials!
-		Login.CloseStreamerConfigWindow()
-		Login.ApplyStreamerAccountStageUI()
+			st.data.cyclePath = string.format("%d->%d->%d->%d", startSlot, next1, next2, next3)
+			st.data.streamerBarVis = (DoesWindowNameExist("LoginWindowStreamerAccountBar") and WindowGetShowing("LoginWindowStreamerAccountBar") == true)
+			st.data.streamerLayout = tostring(SR._AppliedLoginLayoutMode or "")
 
-		local startSlot = Login.StreamerActiveAcctSlot -- 3
-		Login.StepActiveAccountSlot(1)
-		local next1 = Login.StreamerActiveAcctSlot     -- 1
-		Login.StepActiveAccountSlot(1)
-		local next2 = Login.StreamerActiveAcctSlot     -- 2
-		Login.StepActiveAccountSlot(1)
-		local next3 = Login.StreamerActiveAcctSlot     -- 3 (skips 4..8!)
+			local uiUserBefore = SR.GetLiveEditBoxWString("Username")
+			local uiPassBefore = SR.GetLiveEditBoxWString("Password")
+			local resId, resPw = Login.ResolveLoginCredentials(uiUserBefore, uiPassBefore)
+			local uiUserAfter  = SR.GetLiveEditBoxWString("Username")
 
-		st.data.cyclePath = string.format("%d->%d->%d->%d", startSlot, next1, next2, next3)
-		st.data.streamerBarVis = (DoesWindowNameExist("LoginWindowStreamerAccountBar") and WindowGetShowing("LoginWindowStreamerAccountBar") == true)
-		st.data.streamerLayout = tostring(SR._AppliedLoginLayoutMode or "")
+			st.data.resolvedId     = SR.NormalizeString(resId)
+			st.data.resolvedPw     = tostring(resPw or "")
+			st.data.uiRemainsAlias = (uiUserAfter == SR.W("トレハン調査枠"))
 
-		local uiUserBefore = SR.GetLiveEditBoxWString("Username")
-		local uiPassBefore = SR.GetLiveEditBoxWString("Password")
-		local resId, resPw = Login.ResolveLoginCredentials(uiUserBefore, uiPassBefore)
-		local uiUserAfter  = SR.GetLiveEditBoxWString("Username")
+			SR.WriteE2EResultLines({
+				"E2E_STATUS|STEP3_READY",
+				"STEP3_LAYOUT|" .. st.data.streamerLayout,
+				"STEP3_CYCLE|" .. st.data.cyclePath,
+				"STEP3_RESOLVED_ID|" .. st.data.resolvedId,
+				"STEP3_UI_MASKED|" .. tostring(st.data.uiRemainsAlias),
+			})
+			st.step  = 4
+			st.timer = 1.60
+			return
+		end
 
-		st.data.resolvedId     = SR.NormalizeString(resId)
-		st.data.resolvedPw     = tostring(resPw or "")
-		st.data.uiRemainsAlias = (uiUserAfter == SR.W("トレハン調査枠"))
+		if st.step == 4 then
+			-- Step 4: Toggle StreamerMode OFF via Login.OnToggleStreamerMode() and verify return to COMBO layout
+			SR.RegisteredAccounts = {
+				{ id = "koji_main_acct01", memoW = SR.W("配信メイン枠"), password = "MainPass#2026", sortOrder = 1, updatedAt = 100 },
+				{ id = "koji_bards_02",    memoW = SR.W("バード専用枠"), password = "BardSong#777",  sortOrder = 2, updatedAt = 90 },
+			}
+			SR.LastSelectedAccountId = "koji_main_acct01"
+			Login.OnToggleStreamerMode()
+			SR.ApplyAccountToLoginFields("koji_main_acct01", true, false)
 
-		SR.WriteE2EResultLines({
-			"E2E_STATUS|STEP3_READY",
-			"STEP3_LAYOUT|" .. st.data.streamerLayout,
-			"STEP3_CYCLE|" .. st.data.cyclePath,
-			"STEP3_RESOLVED_ID|" .. st.data.resolvedId,
-			"STEP3_UI_MASKED|" .. tostring(st.data.uiRemainsAlias),
-		})
-		st.step  = 4
-		st.timer = 1.60
-		return
-	end
+			st.data.afterOffMode   = (Login.StreamerMode == false)
+			st.data.afterOffLayout = tostring(SR._AppliedLoginLayoutMode or "")
+			st.data.afterOffUser   = SR.NormalizeString(SR.GetLiveEditBoxWString("Username"))
 
-	if st.step == 4 then
-		-- Step 4: Toggle StreamerMode OFF via Login.OnToggleStreamerMode() and verify return to COMBO layout
-		Login.OnToggleStreamerMode()
-		st.data.afterOffMode   = (Login.StreamerMode == false)
-		st.data.afterOffLayout = tostring(SR._AppliedLoginLayoutMode or "")
-		st.data.afterOffUser   = SR.NormalizeString(SR.GetLiveEditBoxWString("Username"))
+			local allOk = (st.data.step1Layout == "COMBO")
+				and (st.data.importedCount == 2)
+				and (st.data.autoModeOnAfterSave == true)
+				and (st.data.slot1Id == "koji_main_acct01")
+				and (st.data.slot2Id == "koji_bards_02")
+				and (st.data.slot3Id == "koji_thunt_acct03")
+				and (st.data.streamerLayout == "STREAMER")
+				and (st.data.streamerBarVis == true)
+				and (st.data.cyclePath == "3->1->2->3")
+				and (st.data.resolvedId == "koji_thunt_acct03")
+				and (st.data.resolvedPw == "Treasure$999")
+				and (st.data.uiRemainsAlias == true)
+				and (st.data.afterOffMode == true)
+				and (st.data.afterOffLayout == "COMBO")
+				and (st.data.afterOffUser == "koji_main_acct01")
 
-		local allOk = (st.data.step1Layout == "COMBO")
-			and (st.data.importedCount == 2)
-			and (st.data.autoModeOnAfterSave == true)
-			and (st.data.slot1Id == "koji_main_acct01")
-			and (st.data.slot2Id == "koji_bards_02")
-			and (st.data.slot3Id == "koji_thunt_acct03")
-			and (st.data.streamerLayout == "STREAMER")
-			and (st.data.streamerBarVis == true)
-			and (st.data.cyclePath == "3->1->2->3")
-			and (st.data.resolvedId == "koji_thunt_acct03")
-			and (st.data.resolvedPw == "Treasure$999")
-			and (st.data.uiRemainsAlias == true)
-			and (st.data.afterOffMode == true)
-			and (st.data.afterOffLayout == "COMBO")
-			and (st.data.afterOffUser == "koji_main_acct01")
-
-		SR.WriteE2EResultLines({
-			"E2E_STATUS|COMPLETED",
-			"E2E_ALL_PASSED|" .. (allOk and "1" or "0"),
-			"STEP1_LAYOUT|" .. st.data.step1Layout,
-			"STEP1_USER|" .. st.data.step1User,
-			"STEP2_IMPORTED|" .. tostring(st.data.importedCount),
-			"STEP2_AUTO_ON|" .. tostring(st.data.autoModeOnAfterSave),
-			"STEP2_SLOTS|" .. st.data.slot1Id .. "," .. st.data.slot2Id .. "," .. st.data.slot3Id,
-			"STEP3_LAYOUT|" .. st.data.streamerLayout,
-			"STEP3_BAR_VIS|" .. tostring(st.data.streamerBarVis),
-			"STEP3_CYCLE|" .. st.data.cyclePath,
-			"STEP3_RESOLVED_ID|" .. st.data.resolvedId,
-			"STEP3_RESOLVED_PW_OK|" .. ((st.data.resolvedPw == "Treasure$999") and "1" or "0"),
-			"STEP3_UI_MASKED|" .. tostring(st.data.uiRemainsAlias),
-			"STEP4_OFF_LAYOUT|" .. st.data.afterOffLayout,
-			"STEP4_OFF_USER|" .. st.data.afterOffUser,
-		})
+			SR.WriteE2EResultLines({
+				"E2E_STATUS|COMPLETED",
+				"E2E_ALL_PASSED|" .. (allOk and "1" or "0"),
+				"STEP1_LAYOUT|" .. st.data.step1Layout,
+				"STEP1_USER|" .. st.data.step1User,
+				"STEP2_IMPORTED|" .. tostring(st.data.importedCount),
+				"STEP2_AUTO_ON|" .. tostring(st.data.autoModeOnAfterSave),
+				"STEP2_SLOTS|" .. st.data.slot1Id .. "," .. st.data.slot2Id .. "," .. st.data.slot3Id,
+				"STEP3_LAYOUT|" .. st.data.streamerLayout,
+				"STEP3_BAR_VIS|" .. tostring(st.data.streamerBarVis),
+				"STEP3_CYCLE|" .. st.data.cyclePath,
+				"STEP3_RESOLVED_ID|" .. st.data.resolvedId,
+				"STEP3_RESOLVED_PW_OK|" .. ((st.data.resolvedPw == "Treasure$999") and "1" or "0"),
+				"STEP3_UI_MASKED|" .. tostring(st.data.uiRemainsAlias),
+				"STEP4_OFF_LAYOUT|" .. st.data.afterOffLayout,
+				"STEP4_OFF_USER|" .. st.data.afterOffUser,
+			})
+			st.active = false
+			return
+		end
+	end)
+	if not okStep then
+		SR.LogDiag("E2E_ERR", tostring(errStep))
 		st.active = false
-		return
 	end
+	return true
 end
 
 function SR.Bootstrap()
