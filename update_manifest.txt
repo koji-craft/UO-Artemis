@@ -1,5 +1,5 @@
 Version=2026.11.16-TestBench
-UpdatedAt=2026-11-16 21:14:24
+UpdatedAt=2026-11-16 22:46:20
 Note=3環境テストベンチ用 ローカル更新配信パッケージ
 FILE|Artemis|ArtemisCard.png|400702|4aa0e2d1d8e5385ca3126a740fd856a86f693f6627f393430fe056dfe0e02964
 FILE|Artemis|Interface.xml|8383|b8e44aa4d7747fc7e8bef61eb2aa372bfc8945c069b6cf917bdae3fdb27216f4
@@ -1457,7 +1457,7 @@ FILE|Artemis|Modules/SkillsInfo.xml|4531|f638b3cd7b715cb5e04380d33e2da78aa3ea395
 FILE|Artemis|Modules/SkillsTracker.lua|36914|0b1efc4ddeacd1b503d3fecb2e8df4f81dca2b14163a2c68a495a6c5686f58ba
 FILE|Artemis|Modules/SkillsTracker.xml|12564|8937704d399424f53ce7a26dc50c978c8052835767441b217d48e0c4948a07c9
 FILE|Artemis|Modules/SkillsWindow.lua|19606|f9f7d851d7a85d57a6ae0243b720c9e14a0a9462aae2bd0bb0dde6c3062efbff
-FILE|Artemis|Modules/SmartLogout.lua|72837|d51e5b0dd10ac1190148f3b32413dd16938024d5fbc15635781c47e7caa61c50
+FILE|Artemis|Modules/SmartLogout.lua|72464|13bed2c5fb1f8fe057955992f1c39130abc3dc36e515d2131a0d0c8436b603b8
 FILE|Artemis|Modules/SmartTarget.lua|64036|d35774e43d63036bd72e58326dc2154cf337d8814af33fc2c734ea7f16696dbc
 FILE|Artemis|Modules/Spellbook.lua|83388|66132ecf3e8c7a699794b49e21333556713a5c55b4a77112c11f1e741b56aa5a
 FILE|Artemis|Modules/Spellbook.xml|28103|2d0ee6dc634fb50300c82438f11e363c02cb622d607f426721678756140089c7

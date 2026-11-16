@@ -1942,33 +1942,14 @@ end
 -- InterfaceCore.CreatePlayInterface disconnect checks are intercepted cleanly.
 SL.BindRootNetworkEventHandlers()
 
-local SL_SLM_CIPHER_KEY = { 0x5A, 0x3C, 0xA7, 0x91, 0x6E, 0xB4, 0x2D, 0xE3 }
-
-function SL.DecodeSlmStringHex(hexStr, salt)
-	if type(hexStr) ~= "string" or hexStr == "" or hexStr == "-" then return "" end
-	local len = string.len(hexStr)
-	if len < 2 or (len % 2) ~= 0 then return "" end
-	local s = tonumber(salt) or 0
-	local chars = {}
-	local charIdx = 0
-	for pos = 1, len, 2 do
-		charIdx = charIdx + 1
-		local enc = tonumber(string.sub(hexStr, pos, pos + 1), 16)
-		if not enc then return "" end
-		local k = SL_SLM_CIPHER_KEY[((charIdx + s - 1) % #SL_SLM_CIPHER_KEY) + 1]
-		local mask = (k + (charIdx * 19) + (s * 37)) % 256
-		local code = SL.BitXor16(enc, mask)
-		if code <= 0 or code > 255 then return "" end
-		chars[charIdx] = string.char(code)
-	end
-	return table.concat(chars, "")
-end
+-- Paired 16-bit XOR cipher key & salt multipliers (MUST match Login/Source/Login.lua STREAMER_CIPHER_KEY!)
+local SL_SLM_CIPHER_KEY = { 0xA7, 0x5C, 0xE3, 0x91, 0x3D, 0x7A, 0xC4, 0x6E }
 
 function SL.DecodeSlmWStringHex(hexStr, salt)
 	if type(hexStr) ~= "string" or hexStr == "" or hexStr == "-" then return L"" end
 	local len = string.len(hexStr)
 	if len < 4 or (len % 4) ~= 0 then return L"" end
-	local s = tonumber(salt) or 0
+	local s = tonumber(salt) or 1
 	local out = L""
 	local charIdx = 0
 	for pos = 1, len, 4 do
@@ -1977,12 +1958,19 @@ function SL.DecodeSlmWStringHex(hexStr, salt)
 		if not enc then return L"" end
 		local k1 = SL_SLM_CIPHER_KEY[((charIdx + s - 1) % #SL_SLM_CIPHER_KEY) + 1]
 		local k2 = SL_SLM_CIPHER_KEY[((charIdx * 3 + s) % #SL_SLM_CIPHER_KEY) + 1]
-		local mask = ((k1 * 256) + k2 + (charIdx * 31) + (s * 73)) % 65536
+		local mask = ((k1 * 256) + k2 + (charIdx * 37) + (s * 97)) % 65536
 		local code = SL.BitXor16(enc, mask)
 		if code <= 0 then return L"" end
 		out = out .. wstring.char(code)
 	end
 	return out
+end
+
+function SL.DecodeSlmStringHex(hexStr, salt)
+	local w = SL.DecodeSlmWStringHex(hexStr, salt)
+	if not w or w == L"" then return "" end
+	local ok, s = pcall(WStringToString, w)
+	return (ok and type(s) == "string") and s or ""
 end
 
 SL.StreamerModeActive = false
