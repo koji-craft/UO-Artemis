@@ -2555,6 +2555,9 @@ function OverheadText.ChangelingNameCheck(data, windowName, mobileId, skipLabelS
 	end
 
 	local display = data.MobName
+	if mobileId == GetPlayerId() and Artemis and Artemis.ResolvePlayerStreamerAlias then
+		display = Artemis.ResolvePlayerStreamerAlias(display, mobileId)
+	end
 	if sfind(wstring.sub(display, 3), L" The ") then
 		display = wstring.gsub(display, L" The ", L"\nThe ", 1)
 	end
@@ -2622,6 +2625,9 @@ function OverheadText.UpdateName(mobileId)
 		ApplyLabelColorGuaranteed(labelName, nr, ng, nb)
 
 		local display  = (data and OverheadText.ChangelingNameCheck(data, windowName, mobileId, true)) or rawMobName
+		if mobileId == playerId and Artemis and Artemis.ResolvePlayerStreamerAlias then
+			display = Artemis.ResolvePlayerStreamerAlias(display, mobileId)
+		end
 		local _, nameH = FitCenteredLabel(labelName, display, 420, 64, 26, 36)
 		ApplyLabelColorGuaranteed(labelName, nr, ng, nb)
 

@@ -546,24 +546,33 @@ end
 function PartyWindow.GetMobileNameStr(mobileId)
 	mobileId = tonumber(mobileId) or 0
 	if mobileId <= 0 then return "" end
+	local rawStr = ""
 	if WindowData then
 		local mn = WindowData.MobileName and WindowData.MobileName[mobileId]
 		if mn and mn.MobName and mn.MobName ~= L"" then
-			return TrimString(S(mn.MobName))
+			rawStr = TrimString(S(mn.MobName))
 		end
-		local ms = WindowData.MobileStatus and WindowData.MobileStatus[mobileId]
-		if ms and ms.MobileName and ms.MobileName ~= L"" then
-			return TrimString(S(ms.MobileName))
-		end
-	end
-	local pCount = GetPartyCount()
-	for i = 1, pCount do
-		local entry = WindowData and WindowData.PartyMember and WindowData.PartyMember[i]
-		if entry and tonumber(entry.memberId) == mobileId and entry.name and entry.name ~= L"" then
-			return TrimString(S(entry.name))
+		if rawStr == "" then
+			local ms = WindowData.MobileStatus and WindowData.MobileStatus[mobileId]
+			if ms and ms.MobileName and ms.MobileName ~= L"" then
+				rawStr = TrimString(S(ms.MobileName))
+			end
 		end
 	end
-	return ""
+	if rawStr == "" then
+		local pCount = GetPartyCount()
+		for i = 1, pCount do
+			local entry = WindowData and WindowData.PartyMember and WindowData.PartyMember[i]
+			if entry and tonumber(entry.memberId) == mobileId and entry.name and entry.name ~= L"" then
+				rawStr = TrimString(S(entry.name))
+				break
+			end
+		end
+	end
+	if rawStr ~= "" and mobileId == GetPlayerId() and Artemis and Artemis.ResolvePlayerStreamerAlias then
+		return tostring(Artemis.ResolvePlayerStreamerAlias(rawStr, mobileId))
+	end
+	return rawStr
 end
 
 function PartyWindow.GetMobileNotoriety(mobileId)

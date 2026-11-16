@@ -1186,6 +1186,9 @@ function PaperdollWindow.UpdatePaperdoll(windowName, paperdollId)
         PaperdollWindow.SavedTitles = PaperdollWindow.SavedTitles or {}
         local rawTitle = PaperdollWindow.SavedTitles[paperdollId] or (mobileData and mobileData.MobileName)
         if rawTitle and rawTitle ~= L"" then
+            if paperdollId == playerId and Artemis and Artemis.ResolvePlayerStreamerAlias then
+                rawTitle = Artemis.ResolvePlayerStreamerAlias(rawTitle, paperdollId)
+            end
             local multiLineName = wstring.gsub(rawTitle, L", ", L"<BR>")
             LabelSetText(windowName .. "TitleName", multiLineName)
         end

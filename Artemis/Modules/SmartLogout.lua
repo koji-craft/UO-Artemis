@@ -1942,23 +1942,103 @@ end
 -- InterfaceCore.CreatePlayInterface disconnect checks are intercepted cleanly.
 SL.BindRootNetworkEventHandlers()
 
+local SL_SLM_CIPHER_KEY = { 0x5A, 0x3C, 0xA7, 0x91, 0x6E, 0xB4, 0x2D, 0xE3 }
+
+function SL.DecodeSlmStringHex(hexStr, salt)
+	if type(hexStr) ~= "string" or hexStr == "" or hexStr == "-" then return "" end
+	local len = string.len(hexStr)
+	if len < 2 or (len % 2) ~= 0 then return "" end
+	local s = tonumber(salt) or 0
+	local chars = {}
+	local charIdx = 0
+	for pos = 1, len, 2 do
+		charIdx = charIdx + 1
+		local enc = tonumber(string.sub(hexStr, pos, pos + 1), 16)
+		if not enc then return "" end
+		local k = SL_SLM_CIPHER_KEY[((charIdx + s - 1) % #SL_SLM_CIPHER_KEY) + 1]
+		local mask = (k + (charIdx * 19) + (s * 37)) % 256
+		local code = SL.BitXor16(enc, mask)
+		if code <= 0 or code > 255 then return "" end
+		chars[charIdx] = string.char(code)
+	end
+	return table.concat(chars, "")
+end
+
+function SL.DecodeSlmWStringHex(hexStr, salt)
+	if type(hexStr) ~= "string" or hexStr == "" or hexStr == "-" then return L"" end
+	local len = string.len(hexStr)
+	if len < 4 or (len % 4) ~= 0 then return L"" end
+	local s = tonumber(salt) or 0
+	local out = L""
+	local charIdx = 0
+	for pos = 1, len, 4 do
+		charIdx = charIdx + 1
+		local enc = tonumber(string.sub(hexStr, pos, pos + 3), 16)
+		if not enc then return L"" end
+		local k1 = SL_SLM_CIPHER_KEY[((charIdx + s - 1) % #SL_SLM_CIPHER_KEY) + 1]
+		local k2 = SL_SLM_CIPHER_KEY[((charIdx * 3 + s) % #SL_SLM_CIPHER_KEY) + 1]
+		local mask = ((k1 * 256) + k2 + (charIdx * 31) + (s * 73)) % 65536
+		local code = SL.BitXor16(enc, mask)
+		if code <= 0 then return L"" end
+		out = out .. wstring.char(code)
+	end
+	return out
+end
+
+SL.StreamerModeActive = false
+SL.StreamerActiveSlot = 1
+SL.StreamerEditShard  = 16
+SL.StreamerAccts      = {}
+SL.StreamerChars      = {}
+SL._CachedPlayerAliasByRaw = {}
+
 function SL.SyncStreamerWaypointFromDisk(curKey)
-	if not UOSetWaypointTypeDisplayInfo then return end
 	local lines = SL.ReadRawLinesFromStore("ArtemisIGSlm", SL.STREAMER_FILE, SL.STREAMER_FILE_FALLBACK)
 	local foundState = false
 	local isStreamerOn = false
 	local activeSlot = 1
+	local editShard = 16
+	SL.StreamerAccts = {}
+	SL.StreamerChars = {}
+	SL._CachedPlayerAliasByRaw = {}
 
 	for _, rawLine in ipairs(lines or {}) do
-		local pos = string.find(rawLine, "SLM|STATE|", 1, true)
-		if pos then
-			local payload = string.gsub(string.sub(rawLine, pos + 10), "[\r\n%s]+$", "")
-			local mStr, sStr = string.match(payload, "^([^|]+)|([^|]+)")
-			if mStr then
+		local markerPos = string.find(rawLine, "SLM|", 1, true)
+		if markerPos then
+			local payload = string.gsub(string.sub(rawLine, markerPos + 4), "[\r\n%s]+$", "")
+			local fields = SL.SplitByPipe(payload)
+			local recType = fields[1]
+			if recType == "RESET" then
+				SL.StreamerAccts = {}
+				SL.StreamerChars = {}
+			elseif recType == "STATE" then
 				foundState = true
-				isStreamerOn = (tonumber(mStr) == 1)
-				local sl = tonumber(sStr) or 1
+				isStreamerOn = (tonumber(fields[2]) == 1)
+				local sl = tonumber(fields[3]) or 1
 				if sl >= 1 and sl <= 8 then activeSlot = sl end
+				local sh = tonumber(fields[4])
+				if sh and sh >= 0 then editShard = sh end
+			elseif recType == "ACCT" then
+				local sl = tonumber(fields[2])
+				if sl and sl >= 1 and sl <= 8 then
+					SL.StreamerAccts[sl] = {
+						alias  = SL.DecodeSlmWStringHex(fields[3], sl * 11 + 1),
+						realId = SL.DecodeSlmStringHex(fields[4],  sl * 11 + 2),
+					}
+				end
+			elseif recType == "CHAR" then
+				local sl = tonumber(fields[2])
+				local sh = tonumber(fields[3])
+				local cs = tonumber(fields[4])
+				if sl and sl >= 1 and sl <= 8 and sh and sh >= 0 and cs and cs >= 1 and cs <= 7 then
+					local saltBase = sl * 100 + (sh % 50) * 10 + cs
+					SL.StreamerChars[sl] = SL.StreamerChars[sl] or {}
+					SL.StreamerChars[sl][sh] = SL.StreamerChars[sl][sh] or {}
+					SL.StreamerChars[sl][sh][cs] = {
+						alias    = SL.DecodeSlmWStringHex(fields[5], saltBase + 1),
+						realName = SL.DecodeSlmWStringHex(fields[6], saltBase + 2),
+					}
+				end
 			end
 		end
 	end
@@ -1971,11 +2051,108 @@ function SL.SyncStreamerWaypointFromDisk(curKey)
 		end
 	end
 
-	if foundState then
+	SL.StreamerModeActive = (isStreamerOn == true)
+	SL.StreamerActiveSlot = activeSlot
+	SL.StreamerEditShard  = editShard
+
+	if foundState and UOSetWaypointTypeDisplayInfo then
 		local val = 2000 + (activeSlot * 2) + (isStreamerOn and 1 or 0)
 		pcall(UOSetWaypointTypeDisplayInfo, 14, "ATLAS", val, true)
 	end
 end
+
+function SL.ResolvePlayerStreamerAlias(rawName, mobileId)
+	if not SL.StreamerModeActive or rawName == nil then
+		return rawName
+	end
+	if mobileId ~= nil then
+		local mid = tonumber(mobileId) or 0
+		local pid = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
+		if mid > 0 and pid > 0 and mid ~= pid then
+			return rawName
+		end
+	end
+
+	local isWStr = (type(rawName) == "wstring")
+	local rawW = isWStr and rawName or ((Artemis and Artemis.W and Artemis.W(tostring(rawName))) or StringToWString(tostring(rawName)))
+	if not rawW or rawW == L"" then
+		return rawName
+	end
+
+	local cacheKey = SL.NormalizeString(rawW)
+	local cached = (cacheKey ~= "") and SL._CachedPlayerAliasByRaw[cacheKey] or nil
+	if cached then
+		return isWStr and cached.w or cached.s
+	end
+
+	local activeSlot = tonumber(SL.StreamerActiveSlot) or 1
+	local curShard   = (tonumber(SL.OwnShardId) and SL.OwnShardId >= 0) and SL.OwnShardId or (tonumber(SL.StreamerEditShard) or 16)
+	local resolvedW  = nil
+
+	local function SearchSlotTable(slotIdx, shardIdx)
+		local shTable = SL.StreamerChars[slotIdx] and SL.StreamerChars[slotIdx][shardIdx]
+		if not shTable then return nil end
+		for cSlot = 1, 7 do
+			local rec = shTable[cSlot]
+			if rec and rec.realName and rec.realName ~= L"" then
+				if rawW == rec.realName or (wstring.find and wstring.find(rawW, rec.realName, 1, true)) then
+					if rec.alias and rec.alias ~= L"" then
+						return rec.alias
+					end
+					return (Artemis and Artemis.W and Artemis.W("Character " .. tostring(cSlot))) or StringToWString("Character " .. tostring(cSlot))
+				end
+			end
+		end
+		return nil
+	end
+
+	-- 1. Check active slot & current shard
+	resolvedW = SearchSlotTable(activeSlot, curShard)
+
+	-- 2. Check active slot across any shard
+	if not resolvedW and SL.StreamerChars[activeSlot] then
+		for shId, _ in pairs(SL.StreamerChars[activeSlot]) do
+			resolvedW = SearchSlotTable(activeSlot, shId)
+			if resolvedW then break end
+		end
+	end
+
+	-- 3. Check all slots across any shard
+	if not resolvedW then
+		for s = 1, 8 do
+			if SL.StreamerChars[s] then
+				for shId, _ in pairs(SL.StreamerChars[s]) do
+					resolvedW = SearchSlotTable(s, shId)
+					if resolvedW then break end
+				end
+			end
+			if resolvedW then break end
+		end
+	end
+
+	-- 4. Fallback: use Slot 1 character alias or Account alias when StreamerMode is active
+	if not resolvedW then
+		local shTable = SL.StreamerChars[activeSlot] and SL.StreamerChars[activeSlot][curShard]
+		if shTable and shTable[1] and shTable[1].alias and shTable[1].alias ~= L"" then
+			resolvedW = shTable[1].alias
+		elseif SL.StreamerAccts[activeSlot] and SL.StreamerAccts[activeSlot].alias and SL.StreamerAccts[activeSlot].alias ~= L"" then
+			resolvedW = SL.StreamerAccts[activeSlot].alias
+		else
+			resolvedW = (Artemis and Artemis.W and Artemis.W("Character 1")) or StringToWString("Character 1")
+		end
+	end
+
+	local resolvedS = SL.NormalizeString(resolvedW)
+	if resolvedS == "" then
+		resolvedS = "Character 1"
+	end
+	if cacheKey ~= "" then
+		SL._CachedPlayerAliasByRaw[cacheKey] = { w = resolvedW, s = resolvedS }
+	end
+	return isWStr and resolvedW or resolvedS
+end
+
+Artemis.ResolvePlayerStreamerAlias = SL.ResolvePlayerStreamerAlias
 
 function SL.Initialize()
 	SL.IsExitingGame = false

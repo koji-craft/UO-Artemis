@@ -3364,6 +3364,158 @@ function SR.SyncStreamerMapRevealBtn()
 	end
 end
 
+function SR.SyncStreamerSlotQuickTabs()
+	if not Login or not Login.StreamerAccounts then return end
+	local curSlot = tonumber(Login.StreamerCfgEditAcctSlot) or 1
+	local maxSlots = Login.MAX_STREAMER_ACCOUNTS or 8
+	local regCount = 0
+	for s = 1, maxSlots do
+		local acct = Login.StreamerAccounts[s]
+		local hasId = (acct and acct.realId and acct.realId ~= "")
+		if hasId then regCount = regCount + 1 end
+		local btnName = "SmartReloginStreamerSlotTab" .. tostring(s)
+		if DoesWindowNameExist(btnName) then
+			local lbl = hasId and (tostring(s) .. "●") or tostring(s)
+			local col
+			if s == curSlot then
+				col = { r = 120, g = 255, b = 175 }
+				if DoesWindowNameExist(btnName .. "BG") then
+					WindowSetTintColor(btnName .. "BG", 26, 68, 52)
+					WindowSetAlpha(btnName .. "BG", 0.96)
+				end
+			elseif hasId then
+				col = { r = 255, g = 225, b = 130 }
+				if DoesWindowNameExist(btnName .. "BG") then
+					WindowSetTintColor(btnName .. "BG", 24, 32, 48)
+					WindowSetAlpha(btnName .. "BG", 0.92)
+				end
+			else
+				col = { r = 145, g = 155, b = 172 }
+				if DoesWindowNameExist(btnName .. "BG") then
+					WindowSetTintColor(btnName .. "BG", 14, 18, 26)
+					WindowSetAlpha(btnName .. "BG", 0.85)
+				end
+			end
+			SR.SetFramedButtonLabel(btnName, lbl, col, false)
+		end
+	end
+	if DoesWindowNameExist("StreamerCfgAcctSlotTitle") then
+		LabelSetText("StreamerCfgAcctSlotTitle", SR.W(string.format("アカウント枠 (%d/%d登録):", regCount, maxSlots)))
+	end
+end
+
+function SR.OnSelectStreamerSlotTab(slotIndex)
+	if not Login then return end
+	local s = tonumber(slotIndex) or 1
+	local maxSlots = Login.MAX_STREAMER_ACCOUNTS or 8
+	if s < 1 or s > maxSlots then return end
+	Login.StreamerCfgEditAcctSlot = s
+	if DoesWindowNameExist("StreamerCfgFeedbackLabel") then
+		LabelSetText("StreamerCfgFeedbackLabel", L"")
+	end
+	if Login.RefreshStreamerConfigWindowUI then
+		Login.RefreshStreamerConfigWindowUI()
+	end
+	if Login.RefreshStreamerMappingWindowUI then
+		Login.RefreshStreamerMappingWindowUI()
+	end
+	SR.SyncStreamerSlotQuickTabs()
+end
+
+function SR.ImportNormalAccountsToStreamerSlots()
+	if not Login or not Login.StreamerAccounts then return 0 end
+	if not SR._AccountsLoadedOnce then
+		pcall(SR.LoadRegisteredAccounts)
+		SR._AccountsLoadedOnce = true
+	end
+	local regList = SR.RegisteredAccounts or {}
+	local maxSlots = Login.MAX_STREAMER_ACCOUNTS or 8
+	local importedCount = 0
+	local firstTargetSlot = nil
+
+	for _, item in ipairs(regList) do
+		local idStr = SR.NormalizeString(item and item.id)
+		if idStr ~= "" and not SR.IsStreamerSlotPlaceholder(idStr) then
+			local resolvedPw = (item.password and item.password ~= "") and item.password or ""
+			if resolvedPw == "" then
+				local _, sessPw = SR.GetSessionCredentialsForKey(idStr)
+				if sessPw and sessPw ~= "" then
+					resolvedPw = sessPw
+				end
+			end
+			local memoW = (item.memo and type(item.memo) == "wstring" and item.memo ~= L"") and item.memo or L""
+
+			-- 1. Check if this account ID is already in a streamer slot
+			local matchedSlot = nil
+			for s = 1, maxSlots do
+				local a = Login.StreamerAccounts[s]
+				if a and a.realId and string.lower(a.realId) == string.lower(idStr) then
+					matchedSlot = s
+					break
+				end
+			end
+
+			-- 2. Otherwise find the first empty streamer slot
+			if not matchedSlot then
+				for s = 1, maxSlots do
+					local a = Login.StreamerAccounts[s]
+					if a and (not a.realId or a.realId == "") then
+						matchedSlot = s
+						break
+					end
+				end
+			end
+
+			if matchedSlot then
+				local targetAcct = Login.StreamerAccounts[matchedSlot]
+				targetAcct.realId = idStr
+				if resolvedPw ~= "" then
+					targetAcct.password = resolvedPw
+				end
+				if (not targetAcct.alias or targetAcct.alias == L"") and memoW ~= L"" then
+					targetAcct.alias = memoW
+				end
+				importedCount = importedCount + 1
+				if not firstTargetSlot then
+					firstTargetSlot = matchedSlot
+				end
+			end
+		end
+	end
+
+	if importedCount > 0 then
+		if firstTargetSlot then
+			Login.StreamerCfgEditAcctSlot = firstTargetSlot
+			Login.StreamerActiveAcctSlot  = firstTargetSlot
+		end
+		Login.StreamerMode = true
+		if Login.SaveStreamerData then Login.SaveStreamerData() end
+		if Login.UpdateStreamerBarUI then Login.UpdateStreamerBarUI() end
+		if Login.RefreshStreamerConfigWindowUI then Login.RefreshStreamerConfigWindowUI() end
+		if Login.RefreshStreamerMappingWindowUI then Login.RefreshStreamerMappingWindowUI() end
+		SR.SyncStreamerSlotQuickTabs()
+		if Login.CurLoginStage == Login.STAGE_ACCOUNTPASSWORD and Login.ApplyStreamerAccountStageUI then
+			Login.ApplyStreamerAccountStageUI()
+		elseif Login.CurLoginStage == Login.STAGE_CHARACTERSELECT and Login.RefreshCharacterSelectStreamerLabels then
+			Login.RefreshCharacterSelectStreamerLabels()
+		end
+		if DoesWindowNameExist("StreamerCfgFeedbackLabel") then
+			LabelSetText(
+				"StreamerCfgFeedbackLabel",
+				SR.W(string.format("通常登録アカウント %d 件を配信枠へ取り込み、配信モード(ON)に反映しました。", importedCount))
+			)
+		end
+	else
+		if DoesWindowNameExist("StreamerCfgFeedbackLabel") then
+			LabelSetText(
+				"StreamerCfgFeedbackLabel",
+				SR.W("取り込み可能な通常登録アカウントが見つかりません（先に通常画面で＋登録してください）。")
+			)
+		end
+	end
+	return importedCount
+end
+
 function SR.UpgradeStreamerUI()
 	if not CreateWindowFromTemplate then
 		return
@@ -3439,8 +3591,62 @@ function SR.UpgradeStreamerUI()
 		SR.SyncStreamerBarUI()
 	end
 
-	-- 2. StreamerLoginConfigWindow bottom buttons: crisp gold-framed dark theme
+	-- 2. StreamerLoginConfigWindow bottom buttons, 1-click Import & Quick Slot Tabs (1..8)
 	if DoesWindowNameExist("StreamerLoginConfigWindow") then
+		if Login then
+			Login.OnStreamerCfgSelectSlot = SR.OnSelectStreamerSlotTab
+		end
+
+		-- Top-right 1-Click Import from SmartRelogin normal accounts
+		SR.ReplaceLegacyStreamerButton(
+			"SmartReloginStreamerCfgImportBtn_Dummy",
+			"SmartReloginStreamerCfgImportBtn",
+			"StreamerLoginConfigWindow",
+			184, 28,
+			"topleft", "topleft", 436, 8,
+			"通常登録から一括取込",
+			{
+				color   = { r = 135, g = 235, b = 255 },
+				tooltip = "通常モード（SmartRelogin）に登録済みのID・PW・メモを配信枠1〜8へ一括で取り込みます",
+				onClick = function()
+					SR.ImportNormalAccountsToStreamerSlots()
+				end,
+			}
+		)
+
+		-- Direct Quick Slot Selector Tabs (1..8) with registration status dot (●)
+		if DoesWindowNameExist("StreamerCfgSlotPrevBtn") then
+			WindowSetShowing("StreamerCfgSlotPrevBtn", false)
+		end
+		if DoesWindowNameExist("StreamerCfgSlotValue") then
+			WindowSetShowing("StreamerCfgSlotValue", false)
+		end
+		if DoesWindowNameExist("StreamerCfgSlotNextBtn") then
+			WindowSetShowing("StreamerCfgSlotNextBtn", false)
+		end
+
+		for s = 1, (Login and Login.MAX_STREAMER_ACCOUNTS or 8) do
+			local slotIdx = s
+			local tabBtn = "SmartReloginStreamerSlotTab" .. tostring(slotIdx)
+			local tabX = 172 + (slotIdx - 1) * 30
+			SR.ReplaceLegacyStreamerButton(
+				tabBtn .. "_Dummy",
+				tabBtn,
+				"StreamerLoginConfigWindow",
+				28, 24,
+				"topleft", "topleft", tabX, 60,
+				tostring(slotIdx),
+				{
+					color   = { r = 200, g = 210, b = 225 },
+					tooltip = string.format("アカウント枠 %d を直接開きます（●＝ID登録済）", slotIdx),
+					onClick = function()
+						SR.OnSelectStreamerSlotTab(slotIdx)
+					end,
+				}
+			)
+		end
+		SR.SyncStreamerSlotQuickTabs()
+
 		SR.ReplaceLegacyStreamerButton(
 			"StreamerCfgSaveBtn",
 			"SmartReloginStreamerCfgSaveBtn",
@@ -3450,7 +3656,7 @@ function SR.UpgradeStreamerUI()
 			"保存・適用",
 			{
 				color   = { r = 135, g = 255, b = 175 },
-				tooltip = "現在の枠の設定を保存して反映します",
+				tooltip = "現在の枠の設定を暗号化保存し、配信モード(ON)として即時反映します",
 				onClick = function()
 					if Login and Login.OnStreamerCfgSave then Login.OnStreamerCfgSave() end
 				end,
@@ -3968,6 +4174,49 @@ function SR.InstallHooks()
 		Login.RefreshStreamerMappingWindowUI = function(...)
 			origRefreshStreamerMapUI(...)
 			SR.SyncStreamerMapRevealBtn()
+		end
+	end
+
+	if Login.RefreshStreamerConfigWindowUI then
+		local origRefreshStreamerCfgUI = Login.RefreshStreamerConfigWindowUI
+		Login.RefreshStreamerConfigWindowUI = function(...)
+			origRefreshStreamerCfgUI(...)
+			SR.SyncStreamerSlotQuickTabs()
+		end
+	end
+
+	if Login.OnStreamerCfgSave then
+		local origOnStreamerCfgSave = Login.OnStreamerCfgSave
+		Login.OnStreamerCfgSave = function(...)
+			origOnStreamerCfgSave(...)
+			local slot = tonumber(Login.StreamerCfgEditAcctSlot) or 1
+			local acct = Login.StreamerAccounts and Login.StreamerAccounts[slot]
+			local hasValidSlot = acct and ((acct.realId and acct.realId ~= "") or (acct.alias and acct.alias ~= L""))
+			if hasValidSlot and not Login.StreamerMode then
+				Login.StreamerMode = true
+				if Login.SaveStreamerData then Login.SaveStreamerData() end
+				if Login.UpdateStreamerBarUI then Login.UpdateStreamerBarUI() end
+				if Login.CurLoginStage == Login.STAGE_ACCOUNTPASSWORD and Login.ApplyStreamerAccountStageUI then
+					Login.ApplyStreamerAccountStageUI()
+				elseif Login.CurLoginStage == Login.STAGE_CHARACTERSELECT and Login.RefreshCharacterSelectStreamerLabels then
+					Login.RefreshCharacterSelectStreamerLabels()
+				end
+				if DoesWindowNameExist("StreamerCfgFeedbackLabel") then
+					LabelSetText(
+						"StreamerCfgFeedbackLabel",
+						SR.W(string.format("枠 %d の設定を暗号化保存し、配信モード(ON)として即時反映しました。", slot))
+					)
+				end
+			end
+			SR.SyncStreamerSlotQuickTabs()
+		end
+	end
+
+	if Login.OnStreamerCfgClearSlot then
+		local origOnStreamerCfgClear = Login.OnStreamerCfgClearSlot
+		Login.OnStreamerCfgClearSlot = function(...)
+			origOnStreamerCfgClear(...)
+			SR.SyncStreamerSlotQuickTabs()
 		end
 	end
 

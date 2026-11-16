@@ -1044,6 +1044,9 @@ function MobileHealthBar.UpdateName(mobileId)
 	end
 
 	if mobNameW and wstring.len(mobNameW) > 0 then
+		if Artemis and Artemis.ResolvePlayerStreamerAlias then
+			mobNameW = Artemis.ResolvePlayerStreamerAlias(mobNameW, mobileId)
+		end
 		if WindowUtils and WindowUtils.FitTextToLabel then
 			WindowUtils.FitTextToLabel(windowName .. "Name", mobNameW)
 		else
@@ -1053,6 +1056,9 @@ function MobileHealthBar.UpdateName(mobileId)
 		local propName = ItemProperties.GetObjectProperties(mobileId, 1, "MobileHealthBar.UpdateName")
 		if propName and propName ~= "" then
 			local wProp = (type(propName) == "wstring") and propName or Artemis.W(tostring(propName))
+			if Artemis and Artemis.ResolvePlayerStreamerAlias then
+				wProp = Artemis.ResolvePlayerStreamerAlias(wProp, mobileId)
+			end
 			if WindowUtils and WindowUtils.FitTextToLabel then
 				WindowUtils.FitTextToLabel(windowName .. "Name", wProp)
 			else
