@@ -4649,10 +4649,34 @@ function SR.UpdateLiveE2ETest(dt)
 			SR.SetEditBoxTextSync("StreamerCfgAcctRealIdFieldEdit", StringToWString("koji_thunt_acct03"))
 			SR.SetEditBoxTextSync("StreamerCfgAcctPassFieldEdit",   StringToWString("Treasure$999"))
 			SR.SetEditBoxTextSync("StreamerCfgCharSlot1FieldEdit",  SR.W("トレハン調査員"))
+			SR.SetEditBoxTextSync("StreamerCfgCharSlot2FieldEdit",  SR.W("開錠メイジ"))
 
 			-- Simulate StreamerMode=false right before Save to prove Improvement 2 auto-enables StreamerMode!
 			Login.StreamerMode = false
 			Login.OnStreamerCfgSave()
+
+			-- Also open Mapping Window (StreamerLoginMappingWindow) & sync Character Select labels inside UOSA.exe
+			SystemData.Login = SystemData.Login or {}
+			SystemData.Login.charList = {
+				[1] = { charSlot = 0, charName = "Lord Artorias" },
+				[2] = { charSlot = 1, charName = "Lady Luna" },
+				[3] = { charSlot = 2, charName = "Secret Crafter" },
+			}
+			if Login.SyncCharacterListWithStreamerData then
+				Login.SyncCharacterListWithStreamerData(3, 16)
+			end
+			if Login.ToggleStreamerMappingWindow then
+				Login.ToggleStreamerMappingWindow()
+			end
+			st.data.mapAcctRow3Masked = DoesWindowNameExist("StreamerMapAcctRow3") and SR.NormalizeString(LabelGetText("StreamerMapAcctRow3")) or ""
+			st.data.mapCharRow1Masked = DoesWindowNameExist("StreamerMapCharRow1") and SR.NormalizeString(LabelGetText("StreamerMapCharRow1")) or ""
+			if Login.CloseStreamerMappingWindow then
+				Login.CloseStreamerMappingWindow()
+			end
+
+			st.data.char1DispAlias = SR.NormalizeString(Login.GetCharacterDisplayAlias(3, 16, 1))
+			st.data.char2DispAlias = SR.NormalizeString(Login.GetCharacterDisplayAlias(3, 16, 2))
+			st.data.char3DispAlias = SR.NormalizeString(Login.GetCharacterDisplayAlias(3, 16, 3))
 
 			st.data.autoModeOnAfterSave = (Login.StreamerMode == true)
 			st.data.cfgWinVis           = (DoesWindowNameExist("StreamerLoginConfigWindow") and WindowGetShowing("StreamerLoginConfigWindow") == true)
@@ -4665,6 +4689,7 @@ function SR.UpdateLiveE2ETest(dt)
 				"STEP2_IMPORTED|" .. tostring(st.data.importedCount),
 				"STEP2_AUTO_ON|" .. tostring(st.data.autoModeOnAfterSave),
 				"STEP2_SLOTS|" .. st.data.slot1Id .. "," .. st.data.slot2Id .. "," .. st.data.slot3Id,
+				"STEP2_CHAR_ALIASES|" .. st.data.char1DispAlias .. "," .. st.data.char2DispAlias .. "," .. st.data.char3DispAlias,
 			})
 			st.step  = 3
 			st.timer = 1.60
@@ -4748,6 +4773,7 @@ function SR.UpdateLiveE2ETest(dt)
 				"STEP2_IMPORTED|" .. tostring(st.data.importedCount),
 				"STEP2_AUTO_ON|" .. tostring(st.data.autoModeOnAfterSave),
 				"STEP2_SLOTS|" .. st.data.slot1Id .. "," .. st.data.slot2Id .. "," .. st.data.slot3Id,
+				"STEP2_CHAR_ALIASES|" .. tostring(st.data.char1DispAlias or "") .. "," .. tostring(st.data.char2DispAlias or "") .. "," .. tostring(st.data.char3DispAlias or ""),
 				"STEP3_LAYOUT|" .. st.data.streamerLayout,
 				"STEP3_BAR_VIS|" .. tostring(st.data.streamerBarVis),
 				"STEP3_CYCLE|" .. st.data.cyclePath,
