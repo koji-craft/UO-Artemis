@@ -138,31 +138,43 @@ end
 TF.Presets = {
 	{
 		id    = "pvm_hostile",
-		label = "狩り: 赤/灰",
+		label = "狩り:赤/灰",
+		width = 68,
 		noto  = "0001111000110000000011100",
 		tip   = "赤・灰・橙モンスターと敵対召喚のみを対象にします（青NPC・PC・ペット・味方除外）",
 	},
 	{
 		id    = "pvm_all",
 		label = "狩り+青NPC",
+		width = 70,
 		noto  = "0001111000110001000011100",
 		tip   = "赤・灰・橙モンスターに加え、青ネームの湧きモンスターも対象にします（町NPCは自動除外）",
 	},
 	{
 		id    = "red_orange",
 		label = "赤・オレンジ",
+		width = 72,
 		noto  = "0000011000000000011011100",
 		tip   = "赤ネーム（殺人者・赤モンス）とオレンジネーム（敵対）のみを対象にします",
 	},
 	{
 		id    = "pvp_enemy",
 		label = "対人+PK",
+		width = 62,
 		noto  = "0000000000000000111011100",
-		tip   = "赤ネームPK・橙ネーム（敵対ギルド）・灰ネーム犯罪者プレイヤーを対象にします",
+		tip   = "赤ネームPK・橙ネーム（敵対ギルド）・灰ネーム犯罪者プレイヤーを対象にします（青・緑PCは除外）",
+	},
+	{
+		id    = "pc_all",
+		label = "プレイヤーのみ",
+		width = 82,
+		noto  = "0110000000000000111010000",
+		tip   = "すべてのプレイヤー（赤・橙・灰・青・緑ネームPC）のみを対象にします（NPC・モンスター・ペット除外）",
 	},
 	{
 		id    = "own_pets",
 		label = "自ペットのみ",
+		width = 72,
 		noto  = "0000000000000000000101100",
 		tip   = "自分のペットのみを対象にします",
 	},
@@ -435,6 +447,25 @@ function TF.Now()
 end
 
 function TF.GetMobileClassification(mobileId, rawNameStr, noto)
+	-- Normalize arguments if a caller passes (mobileId, noto, nameData/rawNameStr)
+	if type(rawNameStr) == "number" and (type(noto) == "table" or type(noto) == "string" or type(noto) == "wstring" or noto == nil) then
+		local tmpNoto = rawNameStr
+		if type(noto) == "table" and noto.MobName then
+			rawNameStr = S(noto.MobName)
+		elseif type(noto) == "wstring" then
+			rawNameStr = S(noto)
+		elseif type(noto) == "string" then
+			rawNameStr = noto
+		else
+			rawNameStr = ""
+		end
+		noto = tmpNoto
+	end
+
+	local statusData = WindowData and WindowData.MobileStatus and WindowData.MobileStatus[mobileId]
+	local hasRace = (statusData ~= nil and statusData.Race ~= nil)
+	local raceVal = hasRace and (tonumber(statusData.Race) or 0) or nil
+
 	local now = TF.Now()
 	if now - TF.LastCacheSweepAt > 15.0 then
 		TF.LastCacheSweepAt = now
@@ -446,7 +477,7 @@ function TF.GetMobileClassification(mobileId, rawNameStr, noto)
 	end
 
 	local cached = TF.MobileClassCache[mobileId]
-	if cached and cached.noto == noto and cached.rawNameStr == rawNameStr and now <= cached.expiresAt then
+	if cached and cached.noto == noto and cached.rawNameStr == rawNameStr and cached.hasRace == hasRace and now <= cached.expiresAt then
 		return cached
 	end
 
@@ -462,6 +493,24 @@ function TF.GetMobileClassification(mobileId, rawNameStr, noto)
 	local isAnimal     = false
 	local isHumanoid   = false
 
+	-- NOTE: Never treat statusData.Race == 0 as definite creature!
+	-- In UO's network protocol, short 0x11 status packets for other players on screen do NOT
+	-- include Race (so statusData.Race is 0 until their paperdoll is opened).
+
+	-- Check ObjectInfo for Player Vendor / NPC Shopkeeper if registered
+	local objInfo = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[mobileId]
+	if objInfo and (objInfo.sellContainerId ~= nil or (objInfo.shopName ~= nil and objInfo.shopName ~= L"")) then
+		isTownNpc  = true
+		isCreature = true
+	end
+
+	-- Cross-check OverheadText's settled group cache when available
+	if OverheadText and OverheadText.GroupFinal and OverheadText.GroupFinal[mobileId] and OverheadText.GroupCache then
+		if OverheadText.GroupCache[mobileId] == "npc" then
+			isCreature = true
+		end
+	end
+
 	local lowerRaw = string.lower(rawNameStr or "")
 	lowerRaw = string.gsub(lowerRaw, "^%s*(.-)%s*$", "%1")
 
@@ -469,18 +518,22 @@ function TF.GetMobileClassification(mobileId, rawNameStr, noto)
 	if ItemProperties and ItemProperties.GetObjectPropertiesTid then
 		local ok, props = pcall(ItemProperties.GetObjectPropertiesTid, mobileId, nil, "TargetFilterClassification")
 		if ok and props then
+			local qTids = ItemPropertiesInfo and ItemPropertiesInfo.QuestGiverTid
 			for i = 1, #props do
 				local tid = props[i]
 				if tid == 1049646 then -- (summoned)
 					isSummon = true
-				elseif tid == 1049607 or tid == 502006 or tid == 1049608 then -- (tame) / (bonded)
+				elseif tid == 1049607 or tid == 502006 or tid == 1049608 or tid == 1062613 then -- (tame) / (bonded) / follower
 					isControlled = true
-				elseif tid == 1072269 then -- Quest Giver
+				elseif tid == 1072269 or (qTids and qTids[tid]) then -- Quest Giver
 					isQuestGiver = true
 				elseif tid == 1007148 then -- Guard
 					isGuard = true
 				elseif tid == 1030521 then -- Invulnerable
 					isInvulProp = true
+				elseif tid == 1062449 or tid == 1062450 or tid == 1062451 or tid == 1156445 or tid == 1043301 or tid == 1151602 or tid == 1153253 then
+					isTownNpc  = true
+					isCreature = true
 				end
 			end
 		end
@@ -516,9 +569,13 @@ function TF.GetMobileClassification(mobileId, rawNameStr, noto)
 				if i > 1 then
 					if string.find(pStr, "healer", 1, true) or string.find(pStr, "banker", 1, true)
 						or string.find(pStr, "vendor", 1, true) or string.find(pStr, "shopkeeper", 1, true)
+						or string.find(pStr, "shop name:", 1, true) or string.find(pStr, "steward", 1, true)
+						or string.find(pStr, "mannequin", 1, true)
 						or string.find(pStr, "barkeep", 1, true) or string.find(pStr, "innkeeper", 1, true)
 						or string.find(pStr, "stablemaster", 1, true) or string.find(pStr, "guildmaster", 1, true)
-						or string.find(pStr, "provisioner", 1, true) then
+						or string.find(pStr, "provisioner", 1, true)
+						or string.find(pStr, "ベンダー", 1, true) or string.find(pStr, "店名", 1, true)
+						or string.find(pStr, "執事", 1, true) or string.find(pStr, "マネキン", 1, true) then
 						isTownNpc = true
 					end
 				end
@@ -584,6 +641,35 @@ function TF.GetMobileClassification(mobileId, rawNameStr, noto)
 		end
 	end
 
+	-- Check general NPC / monster name patterns in MobName
+	if not isTownNpc and not isCreature then
+		if string.find(lowerRaw, " the ", 1, true)
+			or string.find(lowerRaw, "mannequin", 1, true)
+			or string.find(lowerRaw, "steward", 1, true)
+			or string.find(lowerRaw, "barkeep", 1, true)
+			or string.find(lowerRaw, "vendor", 1, true)
+			or string.find(lowerRaw, "ベンダー", 1, true)
+			or string.find(lowerRaw, "マネキン", 1, true)
+			or string.find(lowerRaw, "執事", 1, true) then
+			if noto == 2 or noto == 8 then
+				isTownNpc = true
+			else
+				isCreature = true
+			end
+		elseif string.find(lowerRaw, "(changeling)", 1, true)
+			or string.find(lowerRaw, "myrmidex", 1, true)
+			or string.find(lowerRaw, "zipactriotl", 1, true)
+			or string.find(lowerRaw, "kotl ", 1, true)
+			or string.find(lowerRaw, "jukari", 1, true)
+			or string.find(lowerRaw, "kurak", 1, true)
+			or string.find(lowerRaw, "barrab", 1, true)
+			or string.find(lowerRaw, "barako", 1, true)
+			or string.find(lowerRaw, "urali", 1, true)
+			or string.find(lowerRaw, "sakkhra", 1, true) then
+			isCreature = true
+		end
+	end
+
 	-- 4. Check CreaturesDB & Animal lookup
 	if TF.WildAnimalNames[lowerRaw] then
 		isCreature = true
@@ -624,6 +710,7 @@ function TF.GetMobileClassification(mobileId, rawNameStr, noto)
 	local entry = {
 		noto         = noto,
 		rawNameStr   = rawNameStr,
+		hasRace      = hasRace,
 		expiresAt    = now + TF.CLASS_CACHE_TTL,
 		isSummon     = isSummon,
 		isControlled = isControlled,
@@ -755,16 +842,19 @@ function TF.Evaluate(mobileId, notoString, maxDistance, allowTownNpc, allowInvul
 		return false
 	end
 
-	local hasPaperdoll = false
-	if statusData and (statusData.HasPaperdoll == true or statusData.HasPaperdoll == 1) then
-		hasPaperdoll = true
-	end
-
+	-- Note: UOSA WindowData.MobileStatus does NOT expose HasPaperdoll (only WindowData.CurrentTarget does),
+	-- and short 0x11 status packets leave statusData.Race == 0 for other players until their paperdoll is opened.
 	local isSummon   = cls.isSummon
-	local isCreature = cls.isCreature or cls.isTownNpc or cls.isQuestGiver or cls.isGuard or cls.isHumanoid
+	local isCreature = cls.isCreature or cls.isTownNpc or cls.isQuestGiver or cls.isGuard or cls.isHumanoid or cls.isAnimal
 	if not isSummon and not isCreature then
-		if isOtherPet or not hasPaperdoll then
+		if isOtherPet then
 			isCreature = true
+		else
+			local facet   = (WindowData and WindowData.PlayerLocation and tonumber(WindowData.PlayerLocation.facet)) or 0
+			local raceVal = (statusData and tonumber(statusData.Race)) or 0
+			if facet ~= 0 and raceVal <= 0 and (noto == 7 or noto == 4) then
+				isCreature = true
+			end
 		end
 	end
 
@@ -1272,19 +1362,19 @@ function TF.EnsureWindowCreated()
 	-- 2. Preset Buttons Bar (Y = 68, H = 26)
 	UI.CreateLabel(win, win .. "PresetTitle", {
 		text      = "プリセット:",
-		x         = 14,
+		x         = 12,
 		y         = 73,
-		width     = 64,
+		width     = 56,
 		height    = 18,
 		color     = T.TextSecondary or { r = 156, g = 172, b = 194 },
-		fontScale = 0.70,
+		fontScale = 0.68,
 	})
 
 	TF.PresetButtons = {}
-	local px = 76
+	local px = 68
 	for i = 1, #TF.Presets do
 		local p = TF.Presets[i]
-		local btnW = 80
+		local btnW = tonumber(p.width) or 72
 		local btnName = win .. "PresetBtn_" .. p.id
 		UI.CreateButton(win, btnName, {
 			text      = p.label,
@@ -1293,24 +1383,24 @@ function TF.EnsureWindowCreated()
 			width     = btnW,
 			height    = 24,
 			style     = "default",
-			fontScale = 0.65,
+			fontScale = 0.62,
 			tooltip   = p.tip,
 			onClick   = function()
 				TF.ApplyPreset(p.noto)
 			end,
 		})
 		TF.PresetButtons[p.id] = btnName
-		px = px + btnW + 4
+		px = px + btnW + 3
 	end
 
 	UI.CreateButton(win, win .. "AllOnBtn", {
 		text      = "全ON",
-		x         = px + 2,
+		x         = px + 1,
 		y         = 68,
-		width     = 42,
+		width     = 36,
 		height    = 24,
 		style     = "ghost",
-		fontScale = 0.65,
+		fontScale = 0.62,
 		tooltip   = "すべての対象カテゴリをONにします",
 		onClick   = function()
 			TF.SetAllCheckboxes(1)
@@ -1318,12 +1408,12 @@ function TF.EnsureWindowCreated()
 	})
 	UI.CreateButton(win, win .. "AllOffBtn", {
 		text      = "全OFF",
-		x         = px + 46,
+		x         = px + 39,
 		y         = 68,
-		width     = 44,
+		width     = 39,
 		height    = 24,
 		style     = "ghost",
-		fontScale = 0.65,
+		fontScale = 0.62,
 		tooltip   = "すべてのチェックをOFFにします",
 		onClick   = function()
 			TF.SetAllCheckboxes(0)

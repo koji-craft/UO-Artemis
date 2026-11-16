@@ -20,13 +20,8 @@ function UO_DefaultWindow.Initialize()
 	WindowSetAlpha(SystemData.ActiveWindow.name.."_UO_DefaultWindowBackground", 0.8);
 end
 
-Interface = Interface or {}
-Interface.OnCloseCallBack = Interface.OnCloseCallBack or {}
-Interface.DestroyWindowOnClose = Interface.DestroyWindowOnClose or {}
-
 function UO_DefaultWindow.CloseDialog()
-	local activeDialog = WindowUtils and WindowUtils.GetActiveDialog and WindowUtils.GetActiveDialog()
-	if not activeDialog then return end
+	local activeDialog = WindowUtils.GetActiveDialog()
 	
 	if ContainerWindow then
 		-- Prevent right-click looting an item (OnRButtonDown) from closing the container on OnRButtonUp if the slot disappears under cursor
@@ -41,28 +36,21 @@ function UO_DefaultWindow.CloseDialog()
 			end
 		end
 
-		local id = WindowGetId(activeDialog)
-		if id and id ~= 0 and ((ContainerWindow.IsPlayerPrimaryBackpack and ContainerWindow.IsPlayerPrimaryBackpack(id)) or (ContainerWindow.PlayerBackpack and ContainerWindow.PlayerBackpack ~= 0 and id == ContainerWindow.PlayerBackpack)) then
-			if ContainerWindow.PendingReopen then
-				ContainerWindow.PendingReopen[id] = nil
-			end
-			if ContainerWindow.SetBackpackOpenState then
-				ContainerWindow.SetBackpackOpenState(false)
-			else
-				Interface.BackpackOpen = false
-				Interface.SaveBoolean( "BackpackOpen", Interface.BackpackOpen )
-			end
+		local id = WindowGetId(activeDialog)	
+		if id and id == ContainerWindow.PlayerBackpack then
+			Interface.BackpackOpen = false
+			Interface.SaveBoolean( "BackpackOpen", Interface.BackpackOpen )
 		end
 	end
 	
 	--If the On Close Callback is not nil that means the window has a call back function they want to run before
 	--the window closes
-	if( Interface.OnCloseCallBack and Interface.OnCloseCallBack[activeDialog] ~= nil) then
+	if( Interface.OnCloseCallBack[activeDialog] ~= nil) then
 		Interface.OnCloseCallBack[activeDialog]()
 	end
 	
 	if DoesWindowNameExist( activeDialog ) then
-		if( Interface.DestroyWindowOnClose and Interface.DestroyWindowOnClose[activeDialog] ~= nil ) then
+		if( Interface.DestroyWindowOnClose[activeDialog] ~= nil ) then
 			DestroyWindow(activeDialog)
 		else
 			WindowSetShowing(activeDialog, false)

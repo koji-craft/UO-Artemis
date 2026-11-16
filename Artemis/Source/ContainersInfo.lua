@@ -158,49 +158,39 @@ ContainersInfo.LegacyContentLabelLocation = {
 
 
 function ContainersInfo.GetGump(id,defaultGump)
-	local wasRegistered = (WindowData.ObjectInfo[id] ~= nil)
-	if not wasRegistered then
+	if not WindowData.ObjectInfo[id] then
 		RegisterWindowData(WindowData.ObjectInfo.Type, id)
-	end
-	local function CleanupTempObjectInfo()
-		if not wasRegistered and WindowData.ObjectInfo[id] ~= nil and UnregisterWindowData then
-			pcall(UnregisterWindowData, WindowData.ObjectInfo.Type, id)
-		end
 	end
 
 	if (id == ContainerWindow.PlayerBackpack) then
-		if(SystemData.Settings.GameOptions.myLegacyBackpackType == SystemData.Settings.LegacyBackpackStyle.LEGACY_BACKPACK_SUEDE)then
-			CleanupTempObjectInfo()
+		if(SystemData.Settings.GameOptions.myLegacyBackpackType == SystemData.Settings.LegacyBackpackStyle.LEGACY_BACKPACK_SUEDE)then			
 			return ContainerWindow.SUEDE_BACKPACK			
 		end
 
-		if(SystemData.Settings.GameOptions.myLegacyBackpackType == SystemData.Settings.LegacyBackpackStyle.LEGACY_BACKPACK_POLAR_BEAR)then
-			CleanupTempObjectInfo()
+		if(SystemData.Settings.GameOptions.myLegacyBackpackType == SystemData.Settings.LegacyBackpackStyle.LEGACY_BACKPACK_POLAR_BEAR)then			
 			return ContainerWindow.POLAR_BEAR_BACKPACK			
 		end
 
-		if(SystemData.Settings.GameOptions.myLegacyBackpackType == SystemData.Settings.LegacyBackpackStyle.LEGACY_BACKPACK_GHOUL_SKIN)then
-			CleanupTempObjectInfo()
+		if(SystemData.Settings.GameOptions.myLegacyBackpackType == SystemData.Settings.LegacyBackpackStyle.LEGACY_BACKPACK_GHOUL_SKIN)then			
 			return ContainerWindow.GHOUL_SKIN_BACKPACK			
 		end
 	end
 
-	if WindowData.ContainerWindow[id] and WindowData.ContainerWindow[id].isCorpse then
-		CleanupTempObjectInfo()
+	--Debug.Print(WindowData.ObjectInfo[id].objectType)
+	--Debug.Print(WindowData.ContainerWindow[id].gumpNum )
+	--Debug.Print("----------")
+	if WindowData.ContainerWindow[id].isCorpse then
 		return ContainersInfo.DefaultCorpse, "corpse" -- coffin gump
 	end
 	if WindowData.ObjectInfo[id] then
-		local objType = WindowData.ObjectInfo[id].objectType
 		for i = 1, #ContainersInfo.Data do
 			local val = ContainersInfo.Data[i]
 			for k = 1, #val.ItemsId do
-				if val.ItemsId[k] == objType then
-					CleanupTempObjectInfo()
+				if val.ItemsId[k] == WindowData.ObjectInfo[id].objectType then
 					return val.GumpId, val.name, val.Texture
 				end
 			end
 		end
 	end
-	CleanupTempObjectInfo()
 	return defaultGump 
 end

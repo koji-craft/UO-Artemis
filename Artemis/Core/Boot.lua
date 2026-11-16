@@ -155,7 +155,14 @@ end
 
 function Interface.ItemUseRequest()
 	if GameData and GameData.UseRequests and GameData.UseRequests.UseItem and GameData.UseRequests.UseItem ~= 0 then
-		Interface.LastItem = GameData.UseRequests.UseItem
+		local usedId = GameData.UseRequests.UseItem
+		Interface.LastItem = usedId
+		if Artemis and Artemis.RunebookManager and Artemis.RunebookManager.OnBookItemUsed then
+			pcall(Artemis.RunebookManager.OnBookItemUsed, usedId)
+		end
+		if Artemis and Artemis.TreasureHuntNavi and Artemis.TreasureHuntNavi.TrackItemUseForBooks then
+			pcall(Artemis.TreasureHuntNavi.TrackItemUseForBooks, usedId)
+		end
 	end
 end
 
@@ -392,6 +399,27 @@ function Interface.CreatePlayWindowSet()
 				GenericGump.FixGarbledLabels()
 			end
 		end)
+	end
+
+	-- Register 1Hz Wall-Clock Synchronizer via C++ GetCurrentDateTime()
+	local function SyncSystemClock()
+		if GetCurrentDateTime then
+			local ok, ts, yyyy, mm, dd, h, m, s = pcall(GetCurrentDateTime)
+			if ok and ts then
+				Interface.Clock = Interface.Clock or {}
+				Interface.Clock.Timestamp = tonumber(ts) or 0
+				Interface.Clock.YYYY      = 1900 + (tonumber(yyyy) or 0)
+				Interface.Clock.MM        = 1 + (tonumber(mm) or 0)
+				Interface.Clock.DD        = tonumber(dd) or 1
+				Interface.Clock.h         = tonumber(h) or 0
+				Interface.Clock.m         = tonumber(m) or 0
+				Interface.Clock.s         = tonumber(s) or 0
+			end
+		end
+	end
+	SyncSystemClock()
+	if Artemis.Scheduler then
+		Artemis.Scheduler.Register("SystemClockSync", "slow", SyncSystemClock)
 	end
 
 	Artemis.Log("Artemis v" .. tostring(Artemis.Version) .. " Kernel & Combat HUD initialized.")

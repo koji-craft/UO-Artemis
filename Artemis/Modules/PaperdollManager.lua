@@ -754,6 +754,9 @@ function PaperdollWindow.Shutdown()
     if id == playerId and DoesWindowNameExist(windowName) and not (Artemis and Artemis._SuppressTemplateCloseSave) then
         PaperdollWindow.SavePlayerPaperdollPosition(windowName)
     end
+    if Artemis and Artemis.OneOnReferee and Artemis.OneOnReferee.OnPaperdollShutdown then
+        pcall(Artemis.OneOnReferee.OnPaperdollShutdown, id, windowName)
+    end
 
     if PaperdollWindow.RegisteredSlotObjects[id] then
         local toRelease = PaperdollWindow.RegisteredSlotObjects[id]
@@ -1902,6 +1905,12 @@ end
 function PaperdollWindow.SlotLButtonDown(flags, x, y)
     local slotIndex, paperdollId, dialog = PaperdollWindow.ResolveSlotAndPaperdoll()
     if not paperdollId or paperdollId == 0 or not slotIndex or slotIndex == 0 then return end
+
+    if OneOnReferee and OneOnReferee.PendingTargetSide and OneOnReferee.TryInterceptUIClick then
+        if OneOnReferee.TryInterceptUIClick(paperdollId) then
+            return
+        end
+    end
 
     local pdData = WindowData.Paperdoll and WindowData.Paperdoll[paperdollId]
     local slotId = (pdData and pdData[slotIndex] and pdData[slotIndex].slotId) or 0
@@ -4523,6 +4532,12 @@ function PaperdollWindow.OnPaperdollTextureLButtonDown(flags)
     local paperdollId, slotId = PaperdollWindow.GetMouseSlotId()
     if not paperdollId or paperdollId == 0 then return end
     local windowName = "PaperdollWindow" .. paperdollId
+
+    if OneOnReferee and OneOnReferee.PendingTargetSide and OneOnReferee.TryInterceptUIClick then
+        if OneOnReferee.TryInterceptUIClick(paperdollId) then
+            return
+        end
+    end
 
     if WindowData.Cursor and WindowData.Cursor.target == true and slotId ~= 0 then
         local needUnreg = not WindowData.ObjectInfo[slotId]

@@ -678,6 +678,9 @@ function TM.ApplyAllLiveWindows()
 	if Shopkeeper and Shopkeeper.ApplyTheme then
 		pcall(Shopkeeper.ApplyTheme)
 	end
+	if TradeWindow and TradeWindow.ApplyAllOpenThemes then
+		pcall(TradeWindow.ApplyAllOpenThemes)
+	end
 	if Artemis.SystemMonitor and Artemis.SystemMonitor.RebuildClusterLayout then
 		pcall(Artemis.SystemMonitor.RebuildClusterLayout)
 	end

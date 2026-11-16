@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Interface xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../Interface.xsd">
 	<Windows>
-		<!-- Invisible Event Listener for Journal / System Text & Item Property Updates -->
+		<!-- Invisible Event Listener for Journal / System Text & Target Cursor Events -->
 		<Window name="TreasureHuntNaviEventListener" movable="false" handleinput="false" savesettings="false" layer="background">
 			<Size>
 				<AbsPoint x="1" y="1" />
@@ -23,7 +23,7 @@
 		<!-- Reusable Isometric Tile Marker Template (3-Category Ground Markers: Treasure / Nest / Fishing) -->
 		<Window name="TreasureHuntNaviMarkerTemplate" movable="false" handleinput="false" savesettings="false" layer="background">
 			<Size>
-				<AbsPoint x="64" y="42" />
+				<AbsPoint x="68" y="42" />
 			</Size>
 			<Windows>
 				<DynamicImage name="$parentTile" texture="ui_iso_tile_marker" handleinput="false" popable="false" filtering="true">
@@ -37,9 +37,9 @@
 					</Anchors>
 					<TexCoords x="0" y="0" />
 				</DynamicImage>
-				<Label name="$parentLabel" font="UO_Chat_UMEGOTHIC_14PT" maxchars="24" textalign="center" handleinput="false" wordwrap="false" popable="false">
+				<Label name="$parentLabel" font="UO_DefaultText" maxchars="24" textalign="center" handleinput="false" wordwrap="false" popable="false">
 					<Size>
-						<AbsPoint x="64" y="16" />
+						<AbsPoint x="68" y="18" />
 					</Size>
 					<Anchors>
 						<Anchor point="bottom" relativePoint="bottom" relativeTo="$parent">
@@ -79,7 +79,7 @@
 		<!-- Active Target Tile Ground Beacon Effect (Click-Through) -->
 		<Window name="TreasureHuntNaviGroundEffect" movable="false" handleinput="false" savesettings="false" layer="background">
 			<Size>
-				<AbsPoint x="168" y="120" />
+				<AbsPoint x="180" y="120" />
 			</Size>
 			<Windows>
 				<DynamicImage name="$parentTileOutline" texture="ui_iso_tile_marker" handleinput="false" popable="false" filtering="true">
@@ -106,7 +106,7 @@
 				</DynamicImage>
 				<FullResizeImage name="$parentBadgeBg" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
 					<Size>
-						<AbsPoint x="156" y="34" />
+						<AbsPoint x="172" y="36" />
 					</Size>
 					<Anchors>
 						<Anchor point="top" relativePoint="top" relativeTo="$parent">
@@ -114,9 +114,9 @@
 						</Anchor>
 					</Anchors>
 				</FullResizeImage>
-				<Label name="$parentLabel" font="UO_Chat_UMEGOTHIC_14PT" maxchars="32" textalign="center" handleinput="false" wordwrap="false" popable="false">
+				<Label name="$parentLabel" font="UO_DefaultText" maxchars="36" textalign="center" handleinput="false" wordwrap="false" popable="false">
 					<Size>
-						<AbsPoint x="152" y="17" />
+						<AbsPoint x="168" y="18" />
 					</Size>
 					<Anchors>
 						<Anchor point="top" relativePoint="top" relativeTo="$parentBadgeBg">
@@ -125,9 +125,9 @@
 					</Anchors>
 					<Color r="255" g="230" b="90" />
 				</Label>
-				<Label name="$parentCoordLabel" font="UO_Chat_UMEGOTHIC_14PT" maxchars="36" textalign="center" handleinput="false" wordwrap="false" popable="false">
+				<Label name="$parentCoordLabel" font="UO_DefaultText" maxchars="40" textalign="center" handleinput="false" wordwrap="false" popable="false">
 					<Size>
-						<AbsPoint x="152" y="16" />
+						<AbsPoint x="168" y="17" />
 					</Size>
 					<Anchors>
 						<Anchor point="bottom" relativePoint="bottom" relativeTo="$parentBadgeBg">
@@ -142,7 +142,7 @@
 		<!-- World Map Candidate Pin Template (For Showing #1/#2/#3 Nearest Runes/Devices on MapImage) -->
 		<Window name="TreasureHuntNaviWorldRoutePinTemplate" movable="false" handleinput="false" savesettings="false" layer="overlay">
 			<Size>
-				<AbsPoint x="148" y="32" />
+				<AbsPoint x="160" y="32" />
 			</Size>
 			<Windows>
 				<FullResizeImage name="$parentDot" inherits="ArtemisLineTemplate" handleinput="false">
@@ -157,7 +157,7 @@
 				</FullResizeImage>
 				<FullResizeImage name="$parentBg" inherits="ArtemisSolidRectTemplate" handleinput="false">
 					<Size>
-						<AbsPoint x="144" y="16" />
+						<AbsPoint x="156" y="17" />
 					</Size>
 					<Anchors>
 						<Anchor point="bottom" relativePoint="bottom" relativeTo="$parent">
@@ -165,9 +165,9 @@
 						</Anchor>
 					</Anchors>
 				</FullResizeImage>
-				<Label name="$parentLabel" font="UO_Chat_UMEGOTHIC_14PT" maxchars="36" textalign="center" handleinput="false" wordwrap="false" popable="false">
+				<Label name="$parentLabel" font="UO_DefaultText" maxchars="40" textalign="center" handleinput="false" wordwrap="false" popable="false">
 					<Size>
-						<AbsPoint x="140" y="16" />
+						<AbsPoint x="152" y="17" />
 					</Size>
 					<Anchors>
 						<Anchor point="center" relativePoint="center" relativeTo="$parentBg">
@@ -179,11 +179,30 @@
 			</Windows>
 		</Window>
 
-		<!-- Fixed 6-Row Pool Row Container Template (Zero ScrollWindow) -->
-		<Window name="TreasureHuntNaviRowContainerTemplate" movable="false" handleinput="true" savesettings="false">
+		<!-- Page-Switched 5-Row Map List Area Template (Wheel Page Turn, Zero Scrollbar) -->
+		<Window name="TreasureHuntNaviListAreaTemplate" movable="false" handleinput="true" savesettings="false">
 			<Size>
-				<AbsPoint x="530" y="30" />
+				<AbsPoint x="796" y="166" />
 			</Size>
+			<EventHandlers>
+				<EventHandler event="OnMouseWheel" function="TreasureHuntNavi.OnListMouseWheel" />
+			</EventHandlers>
 		</Window>
+
+		<!-- Row Left-Side Select Button Template (Inherits ArtemisFlatButtonTemplate + Wheel Page Turn) -->
+		<Button name="TreasureHuntNaviRowSelectBtnTemplate" inherits="ArtemisFlatButtonTemplate" layer="popup" handleinput="true" draganddrop="true" font="UO_DefaultText" textalign="center">
+			<Size>
+				<AbsPoint x="598" y="28" />
+			</Size>
+			<EventHandlers>
+				<EventHandler event="OnLButtonDown" function="Artemis.UI.OnButtonLButtonDown" />
+				<EventHandler event="OnLButtonUp" function="Artemis.UI.OnButtonLButtonUp" />
+				<EventHandler event="OnLButtonDblClk" function="Artemis.UI.OnButtonLButtonDblClk" />
+				<EventHandler event="OnRButtonUp" function="Artemis.UI.OnButtonRButtonUp" />
+				<EventHandler event="OnMouseOver" function="Artemis.UI.OnButtonMouseOver" />
+				<EventHandler event="OnMouseOverEnd" function="Artemis.UI.OnButtonMouseOverEnd" />
+				<EventHandler event="OnMouseWheel" function="TreasureHuntNavi.OnListMouseWheel" />
+			</EventHandlers>
+		</Button>
 	</Windows>
 </Interface>

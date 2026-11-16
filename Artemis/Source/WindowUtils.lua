@@ -71,9 +71,6 @@ end
 
 function WindowUtils.BeginResize( windowName, anchorCorner, minX, minY, lockRatio, endCallback )
     --Debug.Print("WindowUtils.BeginResize: "..tostring(windowName)..", "..tostring(anchorCorner)..", "..tostring(minX)..", "..tostring(minY)..", "..tostring(lockRatio)..", "..tostring(endCallback) )
-    if ( Artemis and Artemis.UILock ) then
-        return
-    end
     if ( WindowUtils.resizing ) then
         return
     end
@@ -154,9 +151,9 @@ function WindowUtils.GetTopmostDialog(wndName)
 	repeat
 		wnd = parent
 		parent = WindowGetParent(wnd)
-		if( parent == nil or parent == "" or parent == wnd ) then
+		if( parent == nil ) then
 		    --Debug.Print("WindowUtils.GetTopmostDialog: someone's parent is nil or empty!") 
-		    return wnd
+		    return
 		end
 	until (parent == "Root") 
 	
@@ -239,9 +236,6 @@ end
 function WindowUtils.RestoreWindowPosition(window, trackSize, alias, ignoreBounds)	
 	local windowPositions = SystemData.Settings.Interface.WindowPositions
 	local index = nil
-	if Artemis and Artemis.UILock then
-		ignoreBounds = true
-	end
 
 	--if no explicit alias, then use actual window name:
 	if not alias then
@@ -334,13 +328,6 @@ function WindowUtils.SaveWindowPosition(window, closing, alias)
 
 	-- always save the position if its in the list
 	if( WindowUtils.openWindows[alias] == true) then
-		if Artemis and Artemis.UILock and not Artemis._AllowPositionSaveDuringLock then
-			if( closing == true or closing == nil ) then
-				WindowUtils.openWindows[alias] = nil
-				WindowUtils.trackSize[alias] = nil
-			end
-			return
-		end
 		--Debug.Print("saving " .. alias)
 		local x, y = WindowGetScreenPosition(window)
 		local scale = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1
@@ -839,148 +826,39 @@ function SnapUtils.ComputeAnchorScreenPositions( windowName )
 
 end
 
-function SnapUtils.EnsureSnapPreviewWindow( windowName )
-    local scale = WindowGetScale(windowName) or 1.0
-    if not DoesWindowNameExist("SnapWindow") then
-        CreateWindowFromTemplate("SnapWindow", "ArtemisSnapPreviewTemplate", "Root")
-        if not DoesWindowNameExist("SnapWindow") then
-            CreateWindowFromTemplate("SnapWindow", "ArtemisCardTemplate", "Root")
-        end
-    end
-    if DoesWindowNameExist("SnapWindow") then
-        WindowSetMovable("SnapWindow", false)
-        WindowSetHandleInput("SnapWindow", false)
-        if DoesWindowNameExist("SnapWindowFill") then
-            WindowSetTintColor("SnapWindowFill", 35, 190, 255)
-            WindowSetAlpha("SnapWindowFill", 0.06)
-        end
-        if DoesWindowNameExist("SnapWindowBorder") then
-            WindowSetAlpha("SnapWindowBorder", 0.0)
-        end
-        if DoesWindowNameExist("SnapWindowBG") then
-            WindowSetTintColor("SnapWindowBG", 35, 190, 255)
-            WindowSetAlpha("SnapWindowBG", 0.06)
-        end
-        if DoesWindowNameExist("SnapWindowAccent") then
-            WindowSetAlpha("SnapWindowAccent", 0.0)
-        end
-
-        -- Guarantee 4 crisp 3px cyan outline edges even if XML was not reloaded
-        local edgeDefs = {
-            { name = "SnapWindowTop",    w = 10, h = 3, p1 = "topleft",     p2 = "topright" },
-            { name = "SnapWindowBottom", w = 10, h = 3, p1 = "bottomleft",  p2 = "bottomright" },
-            { name = "SnapWindowLeft",   w = 3,  h = 10, p1 = "topleft",    p2 = "bottomleft" },
-            { name = "SnapWindowRight",  w = 3,  h = 10, p1 = "topright",   p2 = "bottomright" },
-        }
-        for _, ed in ipairs(edgeDefs) do
-            if not DoesWindowNameExist(ed.name) then
-                CreateWindowFromTemplate(ed.name, "ArtemisOverlayRectTemplate", "SnapWindow")
-                if DoesWindowNameExist(ed.name) then
-                    WindowSetDimensions(ed.name, ed.w, ed.h)
-                    WindowClearAnchors(ed.name)
-                    WindowAddAnchor(ed.name, ed.p1, "SnapWindow", ed.p1, 0, 0)
-                    WindowAddAnchor(ed.name, ed.p2, "SnapWindow", ed.p2, 0, 0)
-                end
-            end
-            if DoesWindowNameExist(ed.name) then
-                WindowSetTintColor(ed.name, 56, 230, 255)
-                WindowSetAlpha(ed.name, 0.95)
-            end
-        end
-
-        WindowSetScale("SnapWindow", scale)
-        WindowUtils.CopySize( windowName, "SnapWindow", 0, 0 )
-        WindowSetShowing("SnapWindow", false)
-    end
-end
-
-function SnapUtils.AttachToMovingWindow( windowName )
-    if not windowName or not DoesWindowNameExist(windowName) then
-        return
-    end
-    if Artemis and Artemis.ControlBar and Artemis.ControlBar.SyncSnappableWindows then
-        Artemis.ControlBar.SyncSnappableWindows()
-    end
-    SnapUtils.SnappableWindows[windowName] = true
-    SnapUtils.EnsureSnapPreviewWindow(windowName)
-    SnapUtils.CurWindow = windowName
-end
-
 function SnapUtils.StartWindowSnap( windowName )
 	if ( not Interface.EnableSnapping) then
 		WindowSetMoving(windowName,true)
 		return 
 	end
-    SnapUtils.AttachToMovingWindow(windowName)
-	SnapUtils._InStartSnap = true
+    --Debug.Print("SnapUtils.StartWindowSnap: "..tostring(windowName))
+    local scale = WindowGetScale(windowName)
+    if (not DoesWindowNameExist("SnapWindow") ) then
+		CreateWindowFromTemplate("SnapWindow", "SnapWindowTemplate", "Root")
+    end
+    WindowSetScale("SnapWindow", scale)
+    WindowUtils.CopySize( windowName, "SnapWindow", 0, 0 )
+    WindowSetShowing("SnapWindow",false)
+    
+	local x,y = WindowGetScreenPosition("SnapWindow")
+	local w,h = WindowGetDimensions("SnapWindow")
+
+    
+	SnapUtils.CurWindow = windowName
 	WindowSetMoving(windowName,true)
-	SnapUtils._InStartSnap = false
 end
 
 function SnapUtils.EndWindowSnap( windowName )
-    local targetWin = SnapUtils.CurWindow or windowName
-    local didSnap = false
-    if( SnapUtils.SnapWindow and targetWin and DoesWindowNameExist(targetWin) and DoesWindowNameExist("SnapWindow") and WindowGetShowing("SnapWindow") ) then
-        WindowUtils.CopyScreenPosition( "SnapWindow", targetWin, 0, 0)
-        didSnap = true
+    --Debug.Print("SnapUtils.EndWindowSnap: "..tostring(windowName))
+    
+    if( SnapUtils.SnapWindow and DoesWindowNameExist(SnapUtils.CurWindow) ) then
+        WindowUtils.CopyScreenPosition( "SnapWindow", SnapUtils.CurWindow, 0, 0)
     end
     SnapUtils.SnapWindow = nil
-    if DoesWindowNameExist("SnapWindow") then
-        WindowSetShowing("SnapWindow", false)
-    end
-    if targetWin and DoesWindowNameExist(targetWin) then
-        if Artemis and Artemis.ClampToScreen and Artemis.ControlBar and Artemis.ControlBar.ClampWindowToScreen then
-            pcall(Artemis.ControlBar.ClampWindowToScreen, targetWin)
-            didSnap = true
-        end
-        if didSnap then
-            if Artemis and Artemis.UI and Artemis.UI.Windows and Artemis.UI.Windows[targetWin] and Artemis.UI.SaveWindowPos then
-                pcall(Artemis.UI.SaveWindowPos, targetWin)
-            end
-            if WindowUtils and WindowUtils.openWindows and WindowUtils.SaveWindowPosition then
-                WindowUtils.openWindows[targetWin] = true
-                pcall(WindowUtils.SaveWindowPosition, targetWin, false, targetWin)
-            end
-        end
-    end
+    DestroyWindow("SnapWindow")
 end
 
 function SnapUtils.SnapUpdate( timePassed )
-    if Artemis and Artemis.ControlBar and Artemis.ControlBar.SyncSnappableWindows then
-        Artemis.ControlBar.SyncSnappableWindows()
-    end
-
-    -- Block C++ native movable="true" windows when Global UI Lock is ON
-    if Artemis and Artemis.UILock then
-        for wName, _ in pairs(SnapUtils.SnappableWindows) do
-            if wName ~= "ArtemisViewportPanel" and wName ~= "ArtemisConsoleWindow" and DoesWindowNameExist(wName) and WindowGetMoving(wName) then
-                if Artemis._RawWindowSetMoving then
-                    Artemis._RawWindowSetMoving(wName, false)
-                else
-                    WindowSetMoving(wName, false)
-                end
-                if Artemis.ControlBar and Artemis.ControlBar.RestoreAllWindowPositions then
-                    Artemis.ControlBar.RestoreAllWindowPositions()
-                end
-                return
-            end
-        end
-    end
-
-    -- Always switch to whichever window is actively moving right now
-    if Interface and Interface.EnableSnapping then
-        if SnapUtils.CurWindow and (not DoesWindowNameExist(SnapUtils.CurWindow) or not WindowGetMoving(SnapUtils.CurWindow)) then
-            SnapUtils.EndWindowSnap( SnapUtils.CurWindow )
-            SnapUtils.CurWindow = nil
-        end
-        for wName, _ in pairs(SnapUtils.SnappableWindows) do
-            if wName ~= "SnapWindow" and wName ~= SnapUtils.CurWindow and DoesWindowNameExist(wName) and WindowGetMoving(wName) then
-                SnapUtils.AttachToMovingWindow(wName)
-                break
-            end
-        end
-    end
-
     if( SnapUtils.CurWindow ) then
 		if( WindowGetMoving(SnapUtils.CurWindow) == false or DoesWindowNameExist(SnapUtils.CurWindow) == false ) then
 		    SnapUtils.EndWindowSnap( SnapUtils.CurWindow )
@@ -988,192 +866,51 @@ function SnapUtils.SnapUpdate( timePassed )
 		else
 		    SnapUtils.FindSnap()
 	    end
-    elseif DoesWindowNameExist("SnapWindow") and WindowGetShowing("SnapWindow") then
-        WindowSetShowing("SnapWindow", false)
     end 
 end
 
 function SnapUtils.FindSnap()
-    local curWin = SnapUtils.CurWindow
-    if not curWin or not DoesWindowNameExist(curWin) then
-        return false
-    end
-
-    local uiScale = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
-    local sw = (SystemData and SystemData.screenResolution and SystemData.screenResolution.x) or 1920
-    local sh = (SystemData and SystemData.screenResolution and SystemData.screenResolution.y) or 1080
-
-    local curX, curY = WindowGetScreenPosition(curWin)
-    local curW, curH = WindowGetDimensions(curWin)
-    local curScale   = WindowGetScale(curWin) or uiScale
-    local w1 = (tonumber(curW) or 0) * curScale
-    local h1 = (tonumber(curH) or 0) * curScale
-    if w1 <= 4 or h1 <= 4 then
-        return false
-    end
-
-    local left1   = curX
-    local top1    = curY
-    local right1  = curX + w1
-    local bottom1 = curY + h1
-    local cx1     = curX + w1 * 0.5
-    local cy1     = curY + h1 * 0.5
-
-    local function isAllowedPos(nx, ny)
-        if Artemis and Artemis.ClampToScreen then
-            if nx < -2 or ny < -2 or (nx + w1) > (sw + 2) or (ny + h1) > (sh + 2) then
-                return false
-            end
-        end
-        return true
-    end
-
-    local maxPointDist   = 28
-    local maxEdgeDist    = 24
-    local alignThreshold = 22
-    local screenEdgeDist = 16
-
-    local bestScore = 99999
-    local bestX     = nil
-    local bestY     = nil
-    local bestWin   = nil
-
-    local anchorPositions = SnapUtils.ComputeAnchorScreenPositions(curWin)
-
-    for windowName, _ in pairs(SnapUtils.SnappableWindows) do
-        if not DoesWindowNameExist(windowName) then
-            SnapUtils.SnappableWindows[windowName] = nil
-        elseif windowName ~= curWin and windowName ~= "SnapWindow" and WindowGetShowing(windowName) then
-            -- 1. Corner & Center Point Snap (SNAP_PAIRS)
-            local comparePositions = SnapUtils.ComputeAnchorScreenPositions(windowName)
-            for _, snapPair in ipairs(SnapUtils.SNAP_PAIRS) do
-                local dist = SnapUtils.GetAnchorDistance(anchorPositions, snapPair[1], comparePositions, snapPair[2])
-                if dist <= maxPointDist and dist < bestScore then
-                    local dx = comparePositions[snapPair[2]].x - anchorPositions[snapPair[1]].x
-                    local dy = comparePositions[snapPair[2]].y - anchorPositions[snapPair[1]].y
-                    local nx = left1 + dx
-                    local ny = top1 + dy
-                    if isAllowedPos(nx, ny) then
-                        bestScore = dist
-                        bestX     = nx
-                        bestY     = ny
-                        bestWin   = windowName
-                    end
+    local maxSnapDistance = 20
+    local anchorPositions = SnapUtils.ComputeAnchorScreenPositions(SnapUtils.CurWindow)
+    local distance = maxSnapDistance + 1
+    SnapUtils.SnapWindow = nil
+    SnapUtils.SnapIndex = nil
+    
+    for windowName,_ in pairs(SnapUtils.SnappableWindows) do
+        if( windowName ~= SnapUtils.CurWindow )
+        then          
+            local comparePositions = SnapUtils.ComputeAnchorScreenPositions(windowName)            
+            
+            for index, snapPair in ipairs( SnapUtils.SNAP_PAIRS )
+            do
+                local dist = SnapUtils.GetAnchorDistance( anchorPositions, snapPair[1], comparePositions, snapPair[2] )
+                
+                -- If the distance between the anchors is within the snap threshold, save the value
+                if( (dist <= maxSnapDistance) and (dist < distance) and WindowGetShowing(windowName) )
+                then
+                    distance = dist
+                    SnapUtils.SnapWindow = windowName
+                    SnapUtils.SnapIndex = index
                 end
-            end
-
-            -- 2. Continuous Edge Sliding Snap (works anywhere along the touching edge, even for different window sizes!)
-            local left2, top2 = WindowGetScreenPosition(windowName)
-            local rw2, rh2    = WindowGetDimensions(windowName)
-            local sc2         = WindowGetScale(windowName) or uiScale
-            local w2          = (tonumber(rw2) or 0) * sc2
-            local h2          = (tonumber(rh2) or 0) * sc2
-
-            if w2 > 4 and h2 > 4 then
-                local right2  = left2 + w2
-                local bottom2 = top2 + h2
-                local cx2     = left2 + w2 * 0.5
-                local cy2     = top2 + h2 * 0.5
-
-                -- Vertical overlap -> check Left/Right edge touch
-                local vOverlap = math.min(bottom1, bottom2) - math.max(top1, top2)
-                if vOverlap >= -16 then
-                    local hCandidates = {
-                        { dist = math.abs(left1 - right2), nx = right2 },
-                        { dist = math.abs(right1 - left2), nx = left2 - w1 },
-                    }
-                    for _, hc in ipairs(hCandidates) do
-                        local score = hc.dist + 2 -- slight priority to exact corner snap when tied
-                        if hc.dist <= maxEdgeDist and score < bestScore then
-                            local ny = top1
-                            if math.abs(top1 - top2) <= alignThreshold then
-                                ny = top2
-                            elseif math.abs(bottom1 - bottom2) <= alignThreshold then
-                                ny = bottom2 - h1
-                            elseif math.abs(cy1 - cy2) <= alignThreshold then
-                                ny = cy2 - h1 * 0.5
-                            end
-                            if isAllowedPos(hc.nx, ny) then
-                                bestScore = score
-                                bestX     = hc.nx
-                                bestY     = ny
-                                bestWin   = windowName
-                            end
-                        end
-                    end
-                end
-
-                -- Horizontal overlap -> check Top/Bottom edge touch
-                local hOverlap = math.min(right1, right2) - math.max(left1, left2)
-                if hOverlap >= -16 then
-                    local vCandidates = {
-                        { dist = math.abs(top1 - bottom2), ny = bottom2 },
-                        { dist = math.abs(bottom1 - top2), ny = top2 - h1 },
-                    }
-                    for _, vc in ipairs(vCandidates) do
-                        local score = vc.dist + 2
-                        if vc.dist <= maxEdgeDist and score < bestScore then
-                            local nx = left1
-                            if math.abs(left1 - left2) <= alignThreshold then
-                                nx = left2
-                            elseif math.abs(right1 - right2) <= alignThreshold then
-                                nx = right2 - w1
-                            elseif math.abs(cx1 - cx2) <= alignThreshold then
-                                nx = cx2 - w1 * 0.5
-                            end
-                            if isAllowedPos(nx, vc.ny) then
-                                bestScore = score
-                                bestX     = nx
-                                bestY     = vc.ny
-                                bestWin   = windowName
-                            end
-                        end
-                    end
-                end
-            end
+           end
         end
     end
-
-    -- 3. Screen Border Snap (4 edges of the client window)
-    if not bestWin then
-        local sx = left1
-        local sy = top1
-        local snappedScreen = false
-        if math.abs(left1) <= screenEdgeDist then
-            sx = 0
-            snappedScreen = true
-        elseif math.abs(right1 - sw) <= screenEdgeDist then
-            sx = sw - w1
-            snappedScreen = true
-        end
-        if math.abs(top1) <= screenEdgeDist then
-            sy = 0
-            snappedScreen = true
-        elseif math.abs(bottom1 - sh) <= screenEdgeDist then
-            sy = sh - h1
-            snappedScreen = true
-        end
-        if snappedScreen and isAllowedPos(sx, sy) then
-            bestX   = sx
-            bestY   = sy
-            bestWin = "Root"
-        end
-    end
-
-    SnapUtils.SnapWindow = bestWin
-    if bestWin and bestX and bestY and DoesWindowNameExist("SnapWindow") then
-        local uiX = math.floor((bestX / uiScale) + 0.5)
-        local uiY = math.floor((bestY / uiScale) + 0.5)
-        WindowClearAnchors("SnapWindow")
-        WindowAddAnchor("SnapWindow", "topleft", "Root", "topleft", uiX, uiY)
+    
+    if( SnapUtils.SnapWindow ) then
         WindowSetShowing("SnapWindow", true)
+        
+        local anchorPt   = SnapUtils.SNAP_PAIRS[ SnapUtils.SnapIndex][2]
+        local anchorToPt = SnapUtils.SNAP_PAIRS[ SnapUtils.SnapIndex][1]
+
+        -- Anchor the SnapFrame to it's anchor point.
+        WindowClearAnchors("SnapWindow")
+        WindowAddAnchor( "SnapWindow", SnapUtils.ANCHOR_POINTS[anchorPt].name, SnapUtils.SnapWindow, SnapUtils.ANCHOR_POINTS[anchorToPt].name, 0, 0 )
+        
         return true
     else
-        if DoesWindowNameExist("SnapWindow") then
-            WindowSetShowing("SnapWindow", false)
-        end
+        WindowSetShowing("SnapWindow", false)
     end
-
+    
     return false
 end
 
@@ -1295,7 +1032,7 @@ function WindowUtils.Aplpha(x, y, delta)
 			WindowSetAlpha("OrangeDockspot", endscale)
 			WindowSetFontAlpha("OrangeDockspot", endscale)
 		elseif (windowname == "MapWindow") then
-			if (MapWindow and MapWindow.Big) then
+			if (MapWindow.Big) then
 				windowname = "MapWindowBig"
 			else
 				windowname = "MapWindow"
@@ -1421,7 +1158,7 @@ function WindowUtils.Scale(x, y, delta)
 				MobilesOnScreen.BarScale = endscale				
 				MobilesOnScreen.isDirty= true
 			elseif (windowname == "MapWindow") then
-				if (MapWindow and MapWindow.Big) then
+				if (MapWindow.Big) then
 					windowname = "MapWindowBig"
 				else
 					windowname = "MapWindow"
@@ -1498,7 +1235,7 @@ function WindowUtils.LoadAlpha( windowname )
 		end
 		
 		
-		if (MapWindow and MapWindow.Big and windowname == "MapWindow") then
+		if (MapWindow.Big and windowname == "MapWindow") then
 			windowname = "MapWindowBig"
 		end
 		local scale = Interface.LoadNumber( windowname.."ALP", -5 )
@@ -1607,7 +1344,7 @@ function WindowUtils.LoadScale( windowname, default )
 		end
 		
 		
-		if (MapWindow and MapWindow.Big and windowname == "MapWindow") then
+		if (MapWindow.Big and windowname == "MapWindow") then
 			windowname = "MapWindowBig"
 		end
 		local scale = Interface.LoadNumber( windowname.."SC", -5 )

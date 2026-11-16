@@ -19,10 +19,13 @@
 SmartRelogin = SmartRelogin or {}
 local SR = SmartRelogin
 
+SR.BUILD_VERSION          = "SR-v2.7"
 SR.ACCOUNTS_FILE          = "UserInterface/Artemis/artemis_accounts.dat"
 SR.ACCOUNTS_FILE_FALLBACK = "logs/artemis_accounts.dat"
 SR.SESSION_FILE           = "UserInterface/Artemis/artemis_session.dat"
 SR.SESSION_FILE_FALLBACK  = "logs/artemis_session.dat"
+SR.STREAMER_FILE          = "UserInterface/Artemis/artemis_streamer.dat"
+SR.DIAG_FILE              = "UserInterface/Artemis/artemis_relogin_diag.dat"
 SR.DROPDOWN_PAGE_SIZE     = 6
 SR.RETRY_INTERVAL         = 4.5
 SR.RETRY_MAX_ATTEMPTS     = 13
@@ -36,6 +39,19 @@ SR.MemorySessions            = SR.MemorySessions or {}
 SR.AuthenticatedKeysInWindow = SR.AuthenticatedKeysInWindow or {}
 SR.DeletedAccountIds         = SR.DeletedAccountIds or {}
 SR.InvalidatedPassIds        = SR.InvalidatedPassIds or {}
+SR.KnownDiskAccountsById     = SR.KnownDiskAccountsById or {}
+SR.KnownDiskSessionsByKey    = SR.KnownDiskSessionsByKey or {}
+SR.KnownDiskAccountsOrder    = SR.KnownDiskAccountsOrder or {}
+SR.DiagLogLines              = SR.DiagLogLines or {}
+SR.DiagStats                 = SR.DiagStats or {
+	acctPLines = 0,
+	acctFLines = 0,
+	sessPLines = 0,
+	sessFLines = 0,
+	acctCount  = 0,
+	pwCount    = 0,
+	lastErr    = "",
+}
 SR.DropdownOpen              = false
 SR.DropdownPage              = 1
 SR.FramedButtons             = {}
@@ -45,6 +61,9 @@ SR.PendingCharBannerText     = nil
 SR.AwaitingCharEntry         = false
 SR.LastAttemptShardId        = nil
 SR.LastAttemptCharSlot       = nil
+SR._ManualBlankRequested     = false
+SR._UserClearedMaskedPassFor = nil
+SR._StageAcctEnteredElapsed  = 0
 
 SR.AutoNav = {
 	active      = false,
@@ -83,11 +102,17 @@ local SESSION_CIPHER_KEY = { 0x9B, 0x4E, 0xD7, 0x63, 0xA5, 0x2F, 0xC8, 0x81 }
 -- 1. UTF-8 / WString / Hex / Dynamic Seed XOR Utilities
 ----------------------------------------------------------------
 function SR.W(str)
-	if Login and Login.W then
-		return Login.W(str)
-	end
 	if type(str) == "wstring" then return str end
+	if Login and Login.W then
+		return Login.W(tostring(str or ""))
+	end
 	return StringToWString(tostring(str or ""))
+end
+
+function SR.ToWString(val)
+	if val == nil then return L"" end
+	if type(val) == "wstring" then return val end
+	return StringToWString(tostring(val))
 end
 
 function SR.NormalizeString(val)
@@ -108,17 +133,45 @@ function SR.NormalizeString(val)
 end
 
 function SR.SetEditBoxTextSync(editName, wVal)
-	if wVal == nil then
-		wVal = L""
-	elseif type(wVal) == "string" then
-		wVal = StringToWString(wVal)
-	end
+	wVal = SR.ToWString(wVal)
 	if DoesWindowNameExist and DoesWindowNameExist(editName) and TextEditBoxSetText then
 		pcall(TextEditBoxSetText, editName, wVal)
 	end
 	if _G and type(_G[editName]) == "table" then
 		_G[editName].Text = wVal
 	end
+end
+
+function SR.SetLastUserNameSetting(idStr)
+	if not (UserData and UserData.Settings and UserData.Settings.Login) then
+		return
+	end
+	local s = tostring(idStr or "")
+	pcall(function()
+		if type(UserData.Settings.Login.lastUserName) == "wstring" then
+			UserData.Settings.Login.lastUserName = SR.ToWString(s)
+		else
+			UserData.Settings.Login.lastUserName = s
+		end
+	end)
+end
+
+function SR.GetLiveEditBoxWString(editName)
+	-- Always trust C++ TextEditBoxGetText (including L""!) when the EditBox window exists,
+	-- because C++ TextEditBoxSetText(name, L"") clears the visual EditBox without clearing _G[name].Text.
+	if DoesWindowNameExist and DoesWindowNameExist(editName) and TextEditBoxGetText then
+		local ok, res = pcall(TextEditBoxGetText, editName)
+		if ok and type(res) == "wstring" then
+			if _G and type(_G[editName]) == "table" then
+				_G[editName].Text = res
+			end
+			return res
+		end
+	end
+	if _G and type(_G[editName]) == "table" and type(_G[editName].Text) == "wstring" then
+		return _G[editName].Text
+	end
+	return L""
 end
 
 function SR.BitXor16(a, b)
@@ -136,6 +189,26 @@ function SR.BitXor16(a, b)
 		if a == 0 and b == 0 then break end
 	end
 	return res
+end
+
+function SR.SplitByPipe(str)
+	local fields = {}
+	if type(str) ~= "string" or str == "" then
+		return fields
+	end
+	local len = string.len(str)
+	local startPos = 1
+	while startPos <= len + 1 do
+		local sepPos = string.find(str, "|", startPos, true)
+		if sepPos then
+			fields[#fields + 1] = string.sub(str, startPos, sepPos - 1)
+			startPos = sepPos + 1
+		else
+			fields[#fields + 1] = string.sub(str, startPos, len)
+			break
+		end
+	end
+	return fields
 end
 
 function SR.EncodePlainHex(str)
@@ -271,12 +344,35 @@ function SR.ReadLinesFromSingleFile(logName, filePath)
 		for i = 0, count - 1 do
 			local okEntry, _, _, textW = pcall(TextLogGetEntry, logName, i)
 			if okEntry and textW and textW ~= L"" then
-				out[#out + 1] = WStringToString(textW)
+				local lineStr = string.gsub(WStringToString(textW), "[\r\n]+$", "")
+				if lineStr ~= "" then
+					out[#out + 1] = lineStr
+				end
 			end
 		end
 	end
 	pcall(TextLogDestroy, logName)
 	return out
+end
+
+function SR.WriteLinesToSingleFile(logName, filePath, lines)
+	if not filePath or filePath == "" or type(lines) ~= "table" then return false end
+	if not (TextLogCreate and TextLogSetIncrementalSaving and TextLogAddEntry and TextLogDestroy) then
+		return false
+	end
+	pcall(TextLogDestroy, logName)
+	pcall(TextLogCreate, logName, 512)
+	if TextLogSetShowTimestamp then pcall(TextLogSetShowTimestamp, logName, false) end
+	if TextLogSetShowLogName then pcall(TextLogSetShowLogName, logName, false) end
+	if TextLogSetShowFilterName then pcall(TextLogSetShowFilterName, logName, false) end
+	pcall(TextLogSetEnabled, logName, true)
+	pcall(TextLogClear, logName)
+	pcall(TextLogSetIncrementalSaving, logName, true, filePath)
+	for _, line in ipairs(lines) do
+		pcall(TextLogAddEntry, logName, 1, StringToWString(line))
+	end
+	pcall(TextLogDestroy, logName)
+	return true
 end
 
 function SR.ReadRawLinesFromStore(logName, primaryPath, fallbackPath)
@@ -292,27 +388,163 @@ function SR.WriteRawLinesToStore(logName, primaryPath, fallbackPath, lines)
 	if not (TextLogCreate and TextLogSetIncrementalSaving and TextLogAddEntry and TextLogDestroy) then
 		return false
 	end
+	SR.WriteLinesToSingleFile(logName .. "P", primaryPath, lines)
+	SR.WriteLinesToSingleFile(logName .. "F", fallbackPath, lines)
+	return true
+end
 
-	local function writeOne(suffix, filePath)
-		if not filePath or filePath == "" then return end
-		local ln = logName .. suffix
+function SR.LogDiag(tag, detail)
+	local line = string.format("DIAG|%s|%s|%s", tostring(SR.BUILD_VERSION), tostring(tag or "EVT"), tostring(detail or ""))
+	SR.DiagLogLines[#SR.DiagLogLines + 1] = line
+	if #SR.DiagLogLines > 60 then
+		table.remove(SR.DiagLogLines, 1)
+	end
+	if TextLogCreate and TextLogSetIncrementalSaving and TextLogAddEntry and TextLogDestroy then
+		local ln = "ArtemisReloginDiag"
 		pcall(TextLogDestroy, ln)
-		pcall(TextLogCreate, ln, 512)
-		if TextLogSetShowTimestamp then pcall(TextLogSetShowTimestamp, ln, false) end
+		pcall(TextLogCreate, ln, 128)
+		if TextLogSetShowTimestamp then pcall(TextLogSetShowTimestamp, ln, true) end
 		if TextLogSetShowLogName then pcall(TextLogSetShowLogName, ln, false) end
 		if TextLogSetShowFilterName then pcall(TextLogSetShowFilterName, ln, false) end
 		pcall(TextLogSetEnabled, ln, true)
 		pcall(TextLogClear, ln)
-		pcall(TextLogSetIncrementalSaving, ln, true, filePath)
-		for _, line in ipairs(lines) do
-			pcall(TextLogAddEntry, ln, 1, StringToWString(line))
+		pcall(TextLogSetIncrementalSaving, ln, true, SR.DIAG_FILE)
+		for _, dl in ipairs(SR.DiagLogLines) do
+			pcall(TextLogAddEntry, ln, 1, SR.ToWString(dl))
 		end
 		pcall(TextLogDestroy, ln)
 	end
+end
 
-	writeOne("P", primaryPath)
-	writeOne("F", fallbackPath)
-	return true
+function SR.RecordDiagError(whereTag, errObj)
+	local msg = tostring(errObj or "unknown")
+	SR.DiagStats.lastErr = string.format("%s: %s", tostring(whereTag or "ERR"), msg)
+	SR.LogDiag("ERROR", SR.DiagStats.lastErr)
+	if SR.UpdateBuildVersionStamp then
+		pcall(SR.UpdateBuildVersionStamp)
+	end
+end
+
+function SR.ExtractCleanSlmLines(rawLines)
+	local clean = {}
+	for _, rawLine in ipairs(rawLines or {}) do
+		local pos = string.find(rawLine, "SLM|", 1, true)
+		if pos then
+			local slm = string.gsub(string.sub(rawLine, pos), "[\r\n%s]+$", "")
+			if slm ~= "" then
+				clean[#clean + 1] = slm
+			end
+		end
+	end
+	return clean
+end
+
+function SR.SyncStreamerWaypointFlag()
+	if UOSetWaypointTypeDisplayInfo and Login and Login.STREAMER_MAGIC_OFFSET then
+		local slot = tonumber(Login.StreamerActiveAcctSlot) or 1
+		if slot < 1 then slot = 1 end
+		local modeBit = (Login.StreamerMode == true) and 1 or 0
+		local val = Login.STREAMER_MAGIC_OFFSET + (slot * 2) + modeBit
+		pcall(UOSetWaypointTypeDisplayInfo, 14, "ATLAS", val, true)
+	end
+end
+
+function SR.ApplyStreamerLinesToLogin(rawLines)
+	if not Login or type(rawLines) ~= "table" or #rawLines == 0 then
+		return false
+	end
+	local appliedState = false
+	for _, rawLine in ipairs(rawLines) do
+		local markerPos = string.find(rawLine, "SLM|", 1, true)
+		if markerPos then
+			local payload = string.gsub(string.sub(rawLine, markerPos + 4), "[\r\n%s]+$", "")
+			local fields = SR.SplitByPipe(payload)
+			local recType = fields[1]
+			if recType == "RESET" and Login.InitEmptyStreamerTable then
+				Login.InitEmptyStreamerTable()
+			elseif recType == "STATE" then
+				Login.StreamerMode = (tonumber(fields[2]) == 1)
+				appliedState = true
+				local actSlot = tonumber(fields[3]) or 1
+				if actSlot >= 1 and actSlot <= (Login.MAX_STREAMER_ACCOUNTS or 8) then
+					Login.StreamerActiveAcctSlot = actSlot
+				end
+				local shId = tonumber(fields[4])
+				if shId and shId >= 0 then
+					Login.StreamerCfgEditShardId = shId
+				end
+			elseif recType == "SHARD" then
+				local shId = tonumber(fields[2])
+				local shName = fields[3]
+				if shId and shId >= 0 and shName and shName ~= "" and Login.LearnedShards then
+					Login.LearnedShards[shId] = shName
+				end
+			elseif recType == "ACCT" then
+				local slot = tonumber(fields[2])
+				if slot and slot >= 1 and slot <= (Login.MAX_STREAMER_ACCOUNTS or 8) and Login.StreamerAccounts and Login.StreamerAccounts[slot] then
+					local acct = Login.StreamerAccounts[slot]
+					if Login.DecodeWStringHex then acct.alias = Login.DecodeWStringHex(fields[3], slot * 11 + 1) end
+					if Login.DecodeStringHex then acct.realId = Login.DecodeStringHex(fields[4], slot * 11 + 2) end
+					if Login.DecodeStringHex then acct.password = Login.DecodeStringHex(fields[5], slot * 11 + 3) end
+				end
+			elseif recType == "CHAR" then
+				local slot = tonumber(fields[2])
+				local shardId = tonumber(fields[3])
+				local charSlotNum = tonumber(fields[4])
+				if slot and slot >= 1 and slot <= (Login.MAX_STREAMER_ACCOUNTS or 8)
+					and shardId and shardId >= 0
+					and charSlotNum and charSlotNum >= 1 and charSlotNum <= (Login.MAX_STREAMER_CHARS or 7)
+					and Login.GetCharacterSlotRecord then
+					local saltBase = slot * 100 + (shardId % 50) * 10 + charSlotNum
+					local rec = Login.GetCharacterSlotRecord(slot, shardId, charSlotNum, true)
+					if rec then
+						if Login.DecodeWStringHex then rec.alias = Login.DecodeWStringHex(fields[5], saltBase + 1) end
+						if Login.DecodeWStringHex then rec.realName = Login.DecodeWStringHex(fields[6], saltBase + 2) end
+					end
+				end
+			end
+		end
+	end
+
+	if Login.MigrateOrphanCharacterAliases and Login.StreamerAccounts then
+		for s = 1, (Login.MAX_STREAMER_ACCOUNTS or 8) do
+			local acct = Login.StreamerAccounts[s]
+			if acct and acct.shards then
+				for shId, shardSlots in pairs(acct.shards) do
+					local hasReal = false
+					for c = 1, (Login.MAX_STREAMER_CHARS or 7) do
+						if shardSlots[c] and shardSlots[c].realName and shardSlots[c].realName ~= L"" then
+							hasReal = true
+							break
+						end
+					end
+					if hasReal then
+						pcall(Login.MigrateOrphanCharacterAliases, s, shId)
+					end
+				end
+			end
+		end
+	end
+	return appliedState
+end
+
+function SR.MirrorStreamerDataToPrimary()
+	if not Login then return end
+	local srcPath = Login.STREAMER_DATA_FILE or "logs/StreamerLogin.dat"
+	local cleanLines = SR.ExtractCleanSlmLines(SR.ReadLinesFromSingleFile("ArtemisSlmMirrorSrc", srcPath))
+	if #cleanLines == 0 then
+		cleanLines = {
+			"SLM|RESET|1",
+			string.format(
+				"SLM|STATE|%d|%d|%d",
+				(Login.StreamerMode == true) and 1 or 0,
+				tonumber(Login.StreamerActiveAcctSlot) or 1,
+				tonumber(Login.StreamerCfgEditShardId) or 16
+			),
+		}
+	end
+	SR.WriteLinesToSingleFile("ArtemisSlmMirrorDst", SR.STREAMER_FILE, cleanLines)
+	SR.SyncStreamerWaypointFlag()
 end
 
 function SR.IsStreamerSlotPlaceholder(idStr)
@@ -332,10 +564,7 @@ function SR.ParseAccountLines(rawLines)
 		if markerPos then
 			local payload = string.sub(rawLine, markerPos + 4)
 			payload = string.gsub(payload, "[\r\n%s]+$", "")
-			local fields = {}
-			for token in string.gmatch(payload, "([^|]+)") do
-				table.insert(fields, token)
-			end
+			local fields = SR.SplitByPipe(payload)
 			local recType = fields[1]
 			if recType == "RESET" then
 				itemsById = {}
@@ -439,6 +668,8 @@ end
 function SR.ReadMergedAccountsFromDisk()
 	local pLines = SR.ReadLinesFromSingleFile("ArtemisAcctLoadP", SR.ACCOUNTS_FILE)
 	local fLines = SR.ReadLinesFromSingleFile("ArtemisAcctLoadF", SR.ACCOUNTS_FILE_FALLBACK)
+	SR.DiagStats.acctPLines = #pLines
+	SR.DiagStats.acctFLines = #fLines
 
 	local pMap, pOrder, pStateId, pStateShard, pTs, pTombs = SR.ParseAccountLines(pLines)
 	local fMap, fOrder, fStateId, fStateShard, fTs, fTombs = SR.ParseAccountLines(fLines)
@@ -488,6 +719,47 @@ function SR.ReadMergedAccountsFromDisk()
 			mergedMap[idStr] = rec
 			mergedList[#mergedList + 1] = rec
 			differed = true
+		end
+	end
+
+	-- Merge monotonic in-RAM disk union cache so transient 2-window file sharing locks
+	-- can never drop an account, memo, or encrypted password already seen in this VM.
+	for _, idStr in ipairs(SR.KnownDiskAccountsOrder) do
+		local kRec = SR.KnownDiskAccountsById[idStr]
+		if kRec and not isTombstoned(idStr, kRec) then
+			if mergedMap[idStr] then
+				local prev = mergedMap[idStr]
+				local combined = SR.MergeAccountRecords(prev, kRec)
+				if (prev.memoW or L"") ~= (combined.memoW or L"")
+					or tostring(prev.encPassHex or "-") ~= tostring(combined.encPassHex or "-") then
+					differed = true
+				end
+				mergedMap[idStr] = combined
+				for idx, item in ipairs(mergedList) do
+					if item.id == idStr then
+						mergedList[idx] = combined
+						break
+					end
+				end
+			else
+				local copyRec = SR.MergeAccountRecords(kRec, nil)
+				mergedMap[idStr] = copyRec
+				mergedList[#mergedList + 1] = copyRec
+				differed = true
+			end
+		end
+	end
+
+	for delId, _ in pairs(tombs) do
+		SR.KnownDiskAccountsById[delId] = nil
+		SR.KnownDiskSessionsByKey[delId] = nil
+	end
+	for _, item in ipairs(mergedList) do
+		if item and item.id and item.id ~= "" then
+			if not SR.KnownDiskAccountsById[item.id] then
+				SR.KnownDiskAccountsOrder[#SR.KnownDiskAccountsOrder + 1] = item.id
+			end
+			SR.KnownDiskAccountsById[item.id] = SR.MergeAccountRecords(item, SR.KnownDiskAccountsById[item.id])
 		end
 	end
 
@@ -557,17 +829,46 @@ function SR.LoadRegisteredAccounts()
 		end
 	end
 
-	if SR.LastSelectedAccountId == "" and sessLastMeta and sessLastMeta.key ~= ""
+	-- Sync LastSelectedAccountId with session store LAST metadata when session store was updated
+	-- more recently (e.g. after logging out from a second account in-game via SmartLogout.lua).
+	if sessLastMeta and sessLastMeta.key ~= ""
 		and not SR.IsStreamerSlotPlaceholder(sessLastMeta.key)
 		and not SR.DeletedAccountIds[sessLastMeta.key]
 		and not (tombs and tombs[sessLastMeta.key]) then
-		SR.LastSelectedAccountId = sessLastMeta.key
-		SR.LastSelectedShardId = tonumber(sessLastMeta.shardId) or -1
+		local curSelItem = (SR.LastSelectedAccountId ~= "") and mergedMap[SR.LastSelectedAccountId] or nil
+		local curSelTs = curSelItem and (tonumber(curSelItem.lastUsed) or 0) or 0
+		local sessKeyRec = sessEntries and sessEntries[sessLastMeta.key] or nil
+		local sessKeyTs = sessKeyRec and (tonumber(sessKeyRec.updatedAt) or 0) or 0
+		if SR.LastSelectedAccountId == "" or sessKeyTs > curSelTs then
+			if SR.LastSelectedAccountId ~= sessLastMeta.key then
+				SR.LastSelectedAccountId = sessLastMeta.key
+				hydrated = true
+			end
+			local sh = tonumber(sessLastMeta.shardId) or -1
+			if sh >= 0 and SR.LastSelectedShardId ~= sh then
+				SR.LastSelectedShardId = sh
+				hydrated = true
+			end
+		end
 	end
 
+	SR.DiagStats.acctCount = #SR.RegisteredAccounts
 	if (differed or hydrated) and #SR.RegisteredAccounts > 0 then
 		SR.SaveRegisteredAccounts()
 	end
+	local pwLoaded = SR.CountSavedPasswords and SR.CountSavedPasswords() or 0
+	SR.LogDiag(
+		"LOAD_ACCT",
+		string.format(
+			"pLines=%d fLines=%d accts=%d pw=%d sel=%s shard=%d",
+			SR.DiagStats.acctPLines or 0,
+			SR.DiagStats.acctFLines or 0,
+			#SR.RegisteredAccounts,
+			pwLoaded,
+			tostring(SR.LastSelectedAccountId or ""),
+			tonumber(SR.LastSelectedShardId) or -1
+		)
+	)
 end
 
 function SR.SaveRegisteredAccounts()
@@ -648,13 +949,23 @@ function SR.SaveRegisteredAccounts()
 			)
 		end
 	end
+	lines[#lines + 1] = "AAC|END|1"
 
-	return SR.WriteRawLinesToStore(
+	SR.DiagStats.acctCount = #SR.RegisteredAccounts
+	local wrote = SR.WriteRawLinesToStore(
 		"ArtemisAcctSaver",
 		SR.ACCOUNTS_FILE,
 		SR.ACCOUNTS_FILE_FALLBACK,
 		lines
 	)
+	SR.LogDiag(
+		"SAVE_ACCT",
+		string.format("accts=%d sel=%s lines=%d", #SR.RegisteredAccounts, tostring(SR.LastSelectedAccountId or ""), #lines)
+	)
+	if SR.UpdateBuildVersionStamp then
+		pcall(SR.UpdateBuildVersionStamp)
+	end
+	return wrote
 end
 
 function SR.FindRegisteredAccount(accountId)
@@ -722,6 +1033,13 @@ function SR.UpsertRegisteredAccount(accountId, memoW, shardId, plainPassword, ex
 	if shardId ~= nil and tonumber(shardId) and tonumber(shardId) >= 0 then
 		SR.LastSelectedShardId = tonumber(shardId)
 	end
+	local savedItem = SR.FindRegisteredAccount(idStr)
+	if savedItem then
+		if not SR.KnownDiskAccountsById[idStr] then
+			SR.KnownDiskAccountsOrder[#SR.KnownDiskAccountsOrder + 1] = idStr
+		end
+		SR.KnownDiskAccountsById[idStr] = SR.MergeAccountRecords(savedItem, SR.KnownDiskAccountsById[idStr])
+	end
 	SR.SaveRegisteredAccounts()
 	return true
 end
@@ -747,10 +1065,7 @@ function SR.ParseSessionLines(rawLines)
 		if markerPos then
 			local payload = string.sub(rawLine, markerPos + 4)
 			payload = string.gsub(payload, "[\r\n%s]+$", "")
-			local fields = {}
-			for token in string.gmatch(payload, "([^|]+)") do
-				table.insert(fields, token)
-			end
+			local fields = SR.SplitByPipe(payload)
 			local recType = fields[1]
 			if recType == "RESET" then
 				entries = {}
@@ -793,6 +1108,8 @@ end
 function SR.ReadMergedSessionFromDisk()
 	local pLines = SR.ReadLinesFromSingleFile("ArtemisSessLoadP", SR.SESSION_FILE)
 	local fLines = SR.ReadLinesFromSingleFile("ArtemisSessLoadF", SR.SESSION_FILE_FALLBACK)
+	SR.DiagStats.sessPLines = #pLines
+	SR.DiagStats.sessFLines = #fLines
 
 	local pEntries, pMeta, pTs = SR.ParseSessionLines(pLines)
 	local fEntries, fMeta, fTs = SR.ParseSessionLines(fLines)
@@ -813,6 +1130,31 @@ function SR.ReadMergedSessionFromDisk()
 		if not entries[k] then
 			entries[k] = fRec
 			differed = true
+		end
+	end
+
+	-- Merge monotonic in-RAM session union cache so transient 2-window file locks never drop sessions
+	for k, kRec in pairs(SR.KnownDiskSessionsByKey) do
+		if k ~= "" and not SR.DeletedAccountIds[k] and not SR.InvalidatedPassIds[k] then
+			local cur = entries[k]
+			if not cur then
+				entries[k] = kRec
+				differed = true
+			elseif (tonumber(kRec.updatedAt) or 0) > (tonumber(cur.updatedAt) or 0) then
+				entries[k] = kRec
+				differed = true
+			end
+		end
+	end
+	for k, _ in pairs(SR.DeletedAccountIds) do
+		SR.KnownDiskSessionsByKey[k] = nil
+	end
+	for k, _ in pairs(SR.InvalidatedPassIds) do
+		SR.KnownDiskSessionsByKey[k] = nil
+	end
+	for k, rec in pairs(entries) do
+		if k ~= "" and type(rec) == "table" and rec.cipherHex and rec.cipherHex ~= "-" then
+			SR.KnownDiskSessionsByKey[k] = rec
 		end
 	end
 
@@ -898,6 +1240,7 @@ function SR.SaveSessionStore(entries, lastMeta)
 	table.sort(keys)
 	for _, k in ipairs(keys) do
 		local rec = mergedEntries[k]
+		SR.KnownDiskSessionsByKey[k] = rec
 		lines[#lines + 1] = string.format(
 			"ASS|SESS|%s|%d|%s|%s|%s|%d|%d",
 			SR.EncodePlainHex(k),
@@ -909,13 +1252,23 @@ function SR.SaveSessionStore(entries, lastMeta)
 			tonumber(rec.updatedAt) or 0
 		)
 	end
+	lines[#lines + 1] = "ASS|END|1"
 
-	return SR.WriteRawLinesToStore(
+	SR.DiagStats.pwCount = #keys
+	local wrote = SR.WriteRawLinesToStore(
 		"ArtemisSessWriterLG",
 		SR.SESSION_FILE,
 		SR.SESSION_FILE_FALLBACK,
 		lines
 	)
+	SR.LogDiag(
+		"SAVE_SESS",
+		string.format("keys=%d last=%s lines=%d", #keys, tostring(finalMeta and finalMeta.key or ""), #lines)
+	)
+	if SR.UpdateBuildVersionStamp then
+		pcall(SR.UpdateBuildVersionStamp)
+	end
+	return wrote
 end
 
 function SR.BuildEncryptedRecord(uiKey, realAccount, password, nextTarget, shardId)
@@ -999,10 +1352,12 @@ function SR.InvalidateAccountSession(uiKey, realAccount)
 	if k ~= "" then
 		SR.MemorySessions[k] = nil
 		SR.InvalidatedPassIds[k] = true
+		SR.KnownDiskSessionsByKey[k] = nil
 	end
 	if r ~= "" then
 		SR.MemorySessions[r] = nil
 		SR.InvalidatedPassIds[r] = true
+		SR.KnownDiskSessionsByKey[r] = nil
 	end
 	if SR.LastVerifiedAuth and (SR.LastVerifiedAuth.uiKey == k or SR.LastVerifiedAuth.realAccount == r) then
 		SR.LastVerifiedAuth = nil
@@ -1022,7 +1377,67 @@ function SR.InvalidateAccountSession(uiKey, realAccount)
 	end
 end
 
+function SR.ClearExitSignalFiles()
+	SR.WriteRawLinesToStore(
+		"ArtemisLoginExitSig",
+		"UserInterface/Artemis/artemis_exit_req.dat",
+		"logs/artemis_exit_req.dat",
+		{ "ASS_IDLE" }
+	)
+end
+
+function SR.CheckSafeExitAcked()
+	local pLines = SR.ReadLinesFromSingleFile("ArtemisLoginExitChkP", "UserInterface/Artemis/artemis_exit_req.dat")
+	for _, line in ipairs(pLines) do
+		if string.find(line, "ASS_ACK", 1, true) or string.find(line, "ASS_IDLE", 1, true) then
+			return true
+		end
+	end
+	local fLines = SR.ReadLinesFromSingleFile("ArtemisLoginExitChkF", "logs/artemis_exit_req.dat")
+	for _, line in ipairs(fLines) do
+		if string.find(line, "ASS_ACK", 1, true) or string.find(line, "ASS_IDLE", 1, true) then
+			return true
+		end
+	end
+	if #pLines == 0 and #fLines == 0 then
+		return true
+	end
+	return false
+end
+
+function SR.RequestSafeExitGame()
+	if SR._SafeExitPending then
+		return true
+	end
+	SR._SafeExitPending = true
+	pcall(SR.PersistDraftOnExitGame)
+
+	local ts = SR.GetNowTimestamp()
+	local sw = (SystemData and SystemData.screenResolution and tonumber(SystemData.screenResolution.x)) or 0
+	local sh = (SystemData and SystemData.screenResolution and tonumber(SystemData.screenResolution.y)) or 0
+	SR._SafeExitNonce = (tonumber(SR._SafeExitNonce) or 0) + 1
+	local payload = string.format("ASS_EXIT|%d|%d|%d|-|L%d", ts, sw, sh, SR._SafeExitNonce)
+
+	local wrote = SR.WriteRawLinesToStore(
+		"ArtemisLoginExitSig",
+		"UserInterface/Artemis/artemis_exit_req.dat",
+		"logs/artemis_exit_req.dat",
+		{ payload }
+	)
+	if not wrote then
+		SR._SafeExitPending = false
+		if SR._OrigBroadcastEvent and SystemData and SystemData.Events and SystemData.Events.EXIT_GAME then
+			SR._OrigBroadcastEvent(SystemData.Events.EXIT_GAME)
+		end
+		return false
+	end
+
+	SR._SafeExitTimer = 0.85
+	return true
+end
+
 function SR.SanitizeColdBootSessionTargets()
+	pcall(SR.ClearExitSignalFiles)
 	local entries, lastMeta = SR.LoadSessionStore()
 	local changed = false
 	for _, rec in pairs(entries) do
@@ -1038,21 +1453,15 @@ end
 
 function SR.PersistDraftOnExitGame()
 	-- Preserve saved accounts, encrypted passwords, and memos across client restarts!
-	-- IMPORTANT: Only update already-registered accounts on exit so unauthenticated typos
-	-- typed into Username are never auto-saved into the account list.
+	-- If both a valid ID and a real password were typed, save them; otherwise only update
+	-- selection for already-registered accounts so unauthenticated typos aren't auto-added.
 	if Login and Login.CurLoginStage == Login.STAGE_ACCOUNTPASSWORD and not Login.StreamerMode then
 		local curId = SR.GetTypedUsername()
-		if curId ~= "" and not SR.IsStreamerSlotPlaceholder(curId) and SR.FindRegisteredAccount(curId) ~= nil then
-			local rawPass = ""
-			if Login.GetEditBoxWString then
-				rawPass = SR.NormalizeString(Login.GetEditBoxWString("Password"))
-			elseif DoesWindowNameExist("Password") and TextEditBoxGetText then
-				local ok, v = pcall(TextEditBoxGetText, "Password")
-				if ok and v then rawPass = SR.NormalizeString(v) end
-			end
+		if curId ~= "" and not SR.IsStreamerSlotPlaceholder(curId) then
+			local rawPass = SR.NormalizeString(SR.GetLiveEditBoxWString("Password"))
 			if rawPass ~= "" and rawPass ~= Login.STREAMER_DUMMY_PASS then
 				SR.CommitAuthenticatedSession(curId, curId, rawPass, nil)
-			elseif SR.LastSelectedAccountId ~= curId then
+			elseif SR.FindRegisteredAccount(curId) ~= nil and SR.LastSelectedAccountId ~= curId then
 				SR.LastSelectedAccountId = curId
 				SR.SaveRegisteredAccounts()
 			end
@@ -1405,16 +1814,7 @@ end
 -- 5. Account Dropdown & Registration UI (STAGE_ACCOUNTPASSWORD)
 ----------------------------------------------------------------
 function SR.GetTypedUsername()
-	if Login and Login.GetEditBoxWString then
-		return SR.NormalizeString(Login.GetEditBoxWString("Username"))
-	end
-	if DoesWindowNameExist("Username") and TextEditBoxGetText then
-		local ok, val = pcall(TextEditBoxGetText, "Username")
-		if ok and val then
-			return SR.NormalizeString(val)
-		end
-	end
-	return ""
+	return SR.NormalizeString(SR.GetLiveEditBoxWString("Username"))
 end
 
 function SR.SetTransientSubHint(msgStr, r, g, b)
@@ -1426,30 +1826,135 @@ function SR.SetTransientSubHint(msgStr, r, g, b)
 	}
 end
 
+function SR.CountSavedPasswords()
+	local pwIds = {}
+	for _, item in ipairs(SR.RegisteredAccounts or {}) do
+		if item and item.id and item.id ~= "" and not SR.DeletedAccountIds[item.id] and not SR.InvalidatedPassIds[item.id] then
+			if (tonumber(item.encSeed) or 0) > 0 and item.encPassHex and item.encPassHex ~= "-" then
+				local p = SR.DecryptWithSeed(item.encPassHex, tonumber(item.encSeed))
+				if p and p ~= "" then
+					pwIds[item.id] = true
+				end
+			end
+		end
+	end
+	for k, rec in pairs(SR.KnownDiskSessionsByKey or {}) do
+		if k ~= "" and not SR.DeletedAccountIds[k] and not SR.InvalidatedPassIds[k] and not SR.IsStreamerSlotPlaceholder(k) then
+			local realId, p = SR.DecodeSessionRecord(rec)
+			if realId and p and p ~= "" then
+				pwIds[realId] = true
+			end
+		end
+	end
+	for k, mem in pairs(SR.MemorySessions or {}) do
+		if k ~= "" and mem and mem.realAccount and mem.realAccount ~= "" and mem.password and mem.password ~= "" and not SR.IsStreamerSlotPlaceholder(mem.realAccount) then
+			pwIds[mem.realAccount] = true
+		end
+	end
+	local n = 0
+	for _ in pairs(pwIds) do
+		n = n + 1
+	end
+	SR.DiagStats.pwCount = n
+	SR.DiagStats.acctCount = #(SR.RegisteredAccounts or {})
+	return n
+end
+
+function SR.BuildComboDiagTooltip()
+	local pwCnt = SR.CountSavedPasswords()
+	local acctCnt = #(SR.RegisteredAccounts or {})
+	local curId = SR.GetTypedUsername()
+	local regItem = (curId ~= "" and SR.FindRegisteredAccount(curId)) or nil
+	local hasMemo = (regItem and regItem.memoW and regItem.memoW ~= L"") and "あり" or "なし"
+	local statusLine = (SR.DiagStats.lastErr and SR.DiagStats.lastErr ~= "")
+		and ("ERR: " .. SR.DiagStats.lastErr)
+		or "読込OK"
+	return string.format(
+		"登録済みアカウント一覧（プルダウン）を開閉します\n[Artemis %s | %s]\n・登録アカウント: %d件 / PW保持: %d件 (現在IDメモ: %s)\n・accounts.dat: Primary %d行 / Fallback %d行\n・session.dat: Primary %d行 / Fallback %d行\n・診断ログ: %s",
+		tostring(SR.BUILD_VERSION),
+		statusLine,
+		acctCnt,
+		pwCnt,
+		hasMemo,
+		tonumber(SR.DiagStats.acctPLines) or 0,
+		tonumber(SR.DiagStats.acctFLines) or 0,
+		tonumber(SR.DiagStats.sessPLines) or 0,
+		tonumber(SR.DiagStats.sessFLines) or 0,
+		tostring(SR.DIAG_FILE)
+	)
+end
+
+function SR.UpdateBuildVersionStamp()
+	if not (DoesWindowNameExist and DoesWindowNameExist("LoginBuildVersion")) then
+		return
+	end
+	if DoesWindowNameExist("LoginBuild") then
+		pcall(WindowSetDimensions, "LoginBuild", 560, 32)
+	end
+	pcall(WindowSetDimensions, "LoginBuildVersion", 560, 32)
+
+	local pwCnt = SR.CountSavedPasswords()
+	local acctCnt = #(SR.RegisteredAccounts or {})
+
+	if SR.DiagStats.lastErr and SR.DiagStats.lastErr ~= "" then
+		local shortErr = SR.TruncateAscii(SR.DiagStats.lastErr, 42)
+		LabelSetText("LoginBuildVersion", SR.W(string.format("[%s ERR] %s", SR.BUILD_VERSION, shortErr)))
+		LabelSetTextColor("LoginBuildVersion", 255, 115, 115)
+	else
+		local verStr = ""
+		if GetBuildVersion then
+			local ok, v1, v2, v3, v4 = pcall(GetBuildVersion)
+			if ok and v1 ~= nil then
+				verStr = string.format("%s.%s.%s.%s | ", tostring(v1), tostring(v2), tostring(v3), tostring(v4))
+			end
+		end
+		local labelStr = string.format("%sArtemis %s [登録:%d/PW:%d]", verStr, SR.BUILD_VERSION, acctCnt, pwCnt)
+		LabelSetText("LoginBuildVersion", SR.W(labelStr))
+		LabelSetTextColor("LoginBuildVersion", 215, 235, 255)
+	end
+
+	if SR.FramedButtons and SR.FramedButtons["SmartReloginComboBtn"] then
+		SR.FramedButtons["SmartReloginComboBtn"].tooltip = SR.BuildComboDiagTooltip()
+	end
+end
+
 function SR.ResolvePreferredStartupAccountId()
-	if SR.LastSelectedAccountId and SR.LastSelectedAccountId ~= "" and not SR.IsStreamerSlotPlaceholder(SR.LastSelectedAccountId) then
-		return SR.LastSelectedAccountId
-	end
+	local entries, lastMeta = SR.LoadSessionStore()
+	local selId = (SR.LastSelectedAccountId and not SR.IsStreamerSlotPlaceholder(SR.LastSelectedAccountId) and not SR.DeletedAccountIds[SR.LastSelectedAccountId])
+		and SR.LastSelectedAccountId or ""
+	local metaId = (lastMeta and type(lastMeta.key) == "string" and lastMeta.key ~= "" and not SR.IsStreamerSlotPlaceholder(lastMeta.key) and not SR.DeletedAccountIds[lastMeta.key])
+		and lastMeta.key or ""
 
-	local _, lastMeta = SR.LoadSessionStore()
-	if lastMeta and type(lastMeta.key) == "string" and lastMeta.key ~= "" and not SR.IsStreamerSlotPlaceholder(lastMeta.key) then
-		return lastMeta.key
+	if selId ~= "" and metaId ~= "" and selId ~= metaId then
+		local selItem = SR.FindRegisteredAccount(selId)
+		local selTs = selItem and (tonumber(selItem.lastUsed) or 0) or 0
+		local metaRec = entries and entries[metaId] or nil
+		local metaTs = metaRec and (tonumber(metaRec.updatedAt) or 0) or 0
+		if metaTs > selTs then
+			return metaId
+		end
+		return selId
 	end
-
-	local typed = SR.GetTypedUsername()
-	if typed ~= "" and not SR.IsStreamerSlotPlaceholder(typed) then
-		return typed
-	end
+	if selId ~= "" then return selId end
+	if metaId ~= "" then return metaId end
 
 	if UserData and UserData.Settings and UserData.Settings.Login then
 		local lastUser = SR.NormalizeString(UserData.Settings.Login.lastUserName)
-		if lastUser ~= "" and not SR.IsStreamerSlotPlaceholder(lastUser) then
-			return lastUser
+		if lastUser ~= "" and not SR.IsStreamerSlotPlaceholder(lastUser)
+			and not SR.DeletedAccountIds[lastUser] then
+			if #SR.RegisteredAccounts == 0 or SR.FindRegisteredAccount(lastUser) ~= nil or (entries and entries[lastUser] ~= nil) then
+				return lastUser
+			end
 		end
 	end
 
 	if #SR.RegisteredAccounts > 0 and SR.RegisteredAccounts[1].id and SR.RegisteredAccounts[1].id ~= "" then
 		return SR.RegisteredAccounts[1].id
+	end
+
+	local typed = SR.GetTypedUsername()
+	if typed ~= "" and not SR.IsStreamerSlotPlaceholder(typed) then
+		return typed
 	end
 
 	return ""
@@ -1459,14 +1964,12 @@ function SR.ApplyAccountToLoginFields(accountId, focusTarget, persistSelection)
 	local idStr = SR.NormalizeString(accountId)
 	if idStr == "" or Login.StreamerMode then return end
 
+	SR._ManualBlankRequested = false
+	SR._UserClearedMaskedPassFor = nil
 	SR.TransientSubHint = nil
 	SR._LastObservedTypedUser = idStr
 	SR.SetEditBoxTextSync("Username", StringToWString(idStr))
-	if UserData and UserData.Settings and UserData.Settings.Login then
-		pcall(function()
-			UserData.Settings.Login.lastUserName = idStr
-		end)
-	end
+	SR.SetLastUserNameSetting(idStr)
 
 	if persistSelection then
 		SR.LastSelectedAccountId = idStr
@@ -1483,12 +1986,14 @@ function SR.ApplyAccountToLoginFields(accountId, focusTarget, persistSelection)
 	local _, sessPass = SR.GetSessionCredentialsForKey(idStr)
 	if sessPass and sessPass ~= "" then
 		SR.ActiveMaskedAccount = idStr
+		SR._LastObservedPassText = Login.STREAMER_DUMMY_PASS
 		SR.SetEditBoxTextSync("Password", StringToWString(Login.STREAMER_DUMMY_PASS))
 		if focusTarget ~= false and DoesWindowNameExist("LoginWindow") then
 			WindowAssignFocus("LoginWindow", true)
 		end
 	else
 		SR.ActiveMaskedAccount = nil
+		SR._LastObservedPassText = ""
 		SR.SetEditBoxTextSync("Password", L"")
 		if focusTarget ~= false and DoesWindowNameExist("Password") then
 			WindowAssignFocus("Password", true)
@@ -1496,6 +2001,90 @@ function SR.ApplyAccountToLoginFields(accountId, focusTarget, persistSelection)
 	end
 
 	SR.RefreshAccountStageUI()
+	SR.UpdateBuildVersionStamp()
+	local regNow = (idStr ~= "" and SR.FindRegisteredAccount(idStr)) or nil
+	local memoLen = (regNow and regNow.memoW and wstring.len(regNow.memoW)) or 0
+	SR.LogDiag(
+		"APPLY_ACCT",
+		string.format(
+			"user=%s passLen=%d memoLen=%d",
+			tostring(idStr),
+			string.len(tostring(SR._LastObservedPassText or "")),
+			memoLen
+		)
+	)
+end
+
+function SR.RestoreSavedCredentialsToLoginUI(assignFocus, forcePreferredAccount)
+	if not Login or Login.StreamerMode or SR.AutoNav.active or SR.RetryState.active then
+		return
+	end
+	if not SR._AccountsLoadedOnce or #SR.RegisteredAccounts == 0 then
+		SR.LoadRegisteredAccounts()
+		SR._AccountsLoadedOnce = true
+	end
+
+	local curId = SR.GetTypedUsername()
+	if not SR._ManualBlankRequested then
+		if forcePreferredAccount or curId == "" or SR.IsStreamerSlotPlaceholder(curId) then
+			local prefId = SR.ResolvePreferredStartupAccountId()
+			if prefId ~= "" then
+				curId = prefId
+				SR.SetEditBoxTextSync("Username", StringToWString(curId))
+				SR.SetLastUserNameSetting(curId)
+			end
+		end
+	end
+
+	SR._LastObservedTypedUser = curId
+	if curId ~= "" then
+		local _, sessPass = SR.GetSessionCredentialsForKey(curId)
+		local curPass = SR.NormalizeString(SR.GetLiveEditBoxWString("Password"))
+		if sessPass and sessPass ~= "" then
+			if (curPass == "" and SR._UserClearedMaskedPassFor ~= curId) or curPass == Login.STREAMER_DUMMY_PASS then
+				SR.ActiveMaskedAccount = curId
+				SR._LastObservedPassText = Login.STREAMER_DUMMY_PASS
+				SR.SetEditBoxTextSync("Password", StringToWString(Login.STREAMER_DUMMY_PASS))
+			else
+				SR._LastObservedPassText = curPass
+			end
+			if assignFocus and Login.CurLoginStage == Login.STAGE_ACCOUNTPASSWORD and DoesWindowNameExist("LoginWindow") then
+				WindowAssignFocus("LoginWindow", true)
+			end
+		else
+			if curPass == Login.STREAMER_DUMMY_PASS then
+				SR.ActiveMaskedAccount = nil
+				SR._LastObservedPassText = ""
+				SR.SetEditBoxTextSync("Password", L"")
+			else
+				SR._LastObservedPassText = curPass
+			end
+			if assignFocus and Login.CurLoginStage == Login.STAGE_ACCOUNTPASSWORD and DoesWindowNameExist("Password") then
+				WindowAssignFocus("Password", true)
+			end
+		end
+	else
+		SR._LastObservedPassText = ""
+		if assignFocus and Login.CurLoginStage == Login.STAGE_ACCOUNTPASSWORD and DoesWindowNameExist("Username") then
+			WindowAssignFocus("Username", true)
+		end
+	end
+
+	SR.RefreshAccountStageUI()
+	SR.UpdateBuildVersionStamp()
+	local regNow = (curId ~= "" and SR.FindRegisteredAccount(curId)) or nil
+	local memoLen = (regNow and regNow.memoW and wstring.len(regNow.memoW)) or 0
+	SR.LogDiag(
+		"RESTORE_UI",
+		string.format(
+			"stage=%s user=%s passLen=%d memoLen=%d accts=%d",
+			tostring(Login.CurLoginStage),
+			tostring(curId),
+			string.len(tostring(SR._LastObservedPassText or "")),
+			memoLen,
+			#SR.RegisteredAccounts
+		)
+	)
 end
 
 SR.INLINE_COMBO_WIDGETS = {
@@ -1812,6 +2401,8 @@ function SR.ToggleDropdown()
 	if SR.DropdownOpen then
 		SR.CloseDropdown()
 	else
+		SR.LoadRegisteredAccounts()
+		SR._AccountsLoadedOnce = true
 		SR.DropdownOpen = true
 		SR.DropdownPage = 1
 		SR.SyncComboArrowUI()
@@ -1832,9 +2423,12 @@ end
 
 function SR.OnStartNewAccountInput()
 	SR.CloseDropdown()
+	SR._ManualBlankRequested = true
+	SR._UserClearedMaskedPassFor = nil
 	SR.TransientSubHint = nil
 	SR.ActiveMaskedAccount = nil
 	SR._LastObservedTypedUser = ""
+	SR._LastObservedPassText = ""
 	SR.SetEditBoxTextSync("Username", L"")
 	SR.SetEditBoxTextSync("Password", L"")
 	SR.RefreshAccountStageUI()
@@ -2050,12 +2644,10 @@ function SR.OnMemoSaveConfirm()
 		SR.CloseMemoModal()
 		return
 	end
-	local memoW = L""
-	if Login and Login.GetEditBoxWString then
-		memoW = Login.GetEditBoxWString("SmartReloginMemoEdit")
-	elseif DoesWindowNameExist("SmartReloginMemoEdit") and TextEditBoxGetText then
-		local ok, v = pcall(TextEditBoxGetText, "SmartReloginMemoEdit")
-		if ok and v then memoW = v end
+	SR._ManualBlankRequested = false
+	local memoW = SR.GetLiveEditBoxWString("SmartReloginMemoEdit")
+	if Login and Login.TrimWString then
+		memoW = Login.TrimWString(memoW)
 	end
 
 	local curShard = nil
@@ -2063,16 +2655,12 @@ function SR.OnMemoSaveConfirm()
 		curShard = tonumber(UserData.Settings.Login.lastShardSelected)
 	end
 
-	local rawPass = ""
-	if Login and Login.GetEditBoxWString then
-		rawPass = SR.NormalizeString(Login.GetEditBoxWString("Password"))
-	elseif DoesWindowNameExist("Password") and TextEditBoxGetText then
-		local ok, pv = pcall(TextEditBoxGetText, "Password")
-		if ok and pv then rawPass = SR.NormalizeString(pv) end
-	end
+	local rawPass = SR.NormalizeString(SR.GetLiveEditBoxWString("Password"))
 	if rawPass ~= "" and rawPass ~= Login.STREAMER_DUMMY_PASS then
 		SR.CommitAuthenticatedSession(targetId, targetId, rawPass, curShard)
 		SR.ActiveMaskedAccount = targetId
+		SR._UserClearedMaskedPassFor = nil
+		SR._LastObservedPassText = Login.STREAMER_DUMMY_PASS
 		SR.SetEditBoxTextSync("Password", StringToWString(Login.STREAMER_DUMMY_PASS))
 	end
 
@@ -2084,6 +2672,11 @@ function SR.OnMemoSaveConfirm()
 		SR.SetTransientSubHint("✓ IDを保存しました", 120, 255, 170)
 	end
 	SR.RefreshAccountStageUI()
+	SR.UpdateBuildVersionStamp()
+	SR.LogDiag(
+		"SAVE_MEMO",
+		string.format("user=%s memoLen=%d", tostring(targetId), (memoW and wstring.len(memoW)) or 0)
+	)
 end
 
 function SR.DeleteCurrentAccountFromList()
@@ -2098,6 +2691,8 @@ function SR.DeleteCurrentAccountFromList()
 
 	SR.DeletedAccountIds[curId] = math.max(SR.GetNowTimestamp(), 1)
 	SR.InvalidatedPassIds[curId] = math.max(SR.GetNowTimestamp(), 1)
+	SR.KnownDiskAccountsById[curId] = nil
+	SR.KnownDiskSessionsByKey[curId] = nil
 
 	if idx then
 		table.remove(SR.RegisteredAccounts, idx)
@@ -2115,11 +2710,7 @@ function SR.DeleteCurrentAccountFromList()
 		SR._LastObservedTypedUser = ""
 		SR.SetEditBoxTextSync("Username", L"")
 		SR.SetEditBoxTextSync("Password", L"")
-		if UserData and UserData.Settings and UserData.Settings.Login then
-			pcall(function()
-				UserData.Settings.Login.lastUserName = ""
-			end)
-		end
+		SR.SetLastUserNameSetting("")
 		SR.SaveRegisteredAccounts()
 		local entries = SR.LoadSessionStore()
 		SR.SaveSessionStore(entries, { key = "", shardId = -1 })
@@ -2442,6 +3033,20 @@ function SR.Update(timePassed)
 	local dt = tonumber(timePassed) or 0
 	if dt <= 0 then return end
 
+	if SR._SafeExitPending then
+		SR._SafeExitTimer = (tonumber(SR._SafeExitTimer) or 0) - dt
+		if SR._SafeExitTimer <= 0 then
+			SR._SafeExitPending = false
+			if not SR.CheckSafeExitAcked() then
+				pcall(SR.ClearExitSignalFiles)
+				if SR._OrigBroadcastEvent and SystemData and SystemData.Events and SystemData.Events.EXIT_GAME then
+					SR._OrigBroadcastEvent(SystemData.Events.EXIT_GAME)
+				end
+			end
+		end
+		return
+	end
+
 	-- A. Auto-Skip Navigation State Machine
 	if SR.AutoNav.active then
 		if SR.AutoNav.phase == "START_LOGIN" then
@@ -2508,58 +3113,96 @@ function SR.Update(timePassed)
 	-- C. Stage-Entry Sync (e.g. cold-boot STAGE_SPLASH -> STAGE_ACCOUNTPASSWORD) & 5Hz Dirty Check
 	if SR._LastSyncedStage ~= Login.CurLoginStage then
 		SR._LastSyncedStage = Login.CurLoginStage
-		if Login.CurLoginStage == Login.STAGE_ACCOUNTPASSWORD and not Login.StreamerMode then
-			if #SR.RegisteredAccounts == 0 then
-				SR.LoadRegisteredAccounts()
+		if Login.CurLoginStage == Login.STAGE_ACCOUNTPASSWORD then
+			SR._StageAcctEnteredElapsed = 0
+			if not Login.StreamerMode then
+				SR.RestoreSavedCredentialsToLoginUI(true, false)
 			end
-			local curId = SR.GetTypedUsername()
-			if curId == "" or SR.IsStreamerSlotPlaceholder(curId) then
-				local prefId = SR.ResolvePreferredStartupAccountId()
-				if prefId ~= "" then
-					SR.ApplyAccountToLoginFields(prefId, true, false)
-					curId = prefId
-				end
-			elseif curId ~= "" then
-				local curPassText = Login.GetEditBoxWString and SR.NormalizeString(Login.GetEditBoxWString("Password")) or ""
-				local _, sessPass = SR.GetSessionCredentialsForKey(curId)
-				if sessPass and sessPass ~= "" and curPassText == "" then
-					SR.ActiveMaskedAccount = curId
-					SR.SetEditBoxTextSync("Password", StringToWString(Login.STREAMER_DUMMY_PASS))
-					if DoesWindowNameExist("LoginWindow") then
-						WindowAssignFocus("LoginWindow", true)
-					end
-				end
-			end
-			SR.RefreshAccountStageUI()
 		end
+		SR.UpdateBuildVersionStamp()
 	end
 
 	if Login.CurLoginStage == Login.STAGE_ACCOUNTPASSWORD and not Login.StreamerMode then
+		SR._StageAcctEnteredElapsed = (SR._StageAcctEnteredElapsed or 0) + dt
 		SR._AcctWatchAccum = (SR._AcctWatchAccum or 0) + dt
 		if SR._AcctWatchAccum >= 0.20 then
 			SR._AcctWatchAccum = 0
 			local curTyped = SR.GetTypedUsername()
+			local curPassText = SR.NormalizeString(SR.GetLiveEditBoxWString("Password"))
+			local inEarlySettling = (SR._StageAcctEnteredElapsed < 0.80)
+
+			-- Self-heal if C++ EditBox reset Username or Password during stage/window show transition
+			if inEarlySettling and not SR._ManualBlankRequested then
+				if curTyped == "" then
+					local prefId = SR.ResolvePreferredStartupAccountId()
+					if prefId ~= "" then
+						SR.LogDiag("HEAL_USER", prefId)
+						SR.RestoreSavedCredentialsToLoginUI(false, true)
+						return
+					end
+				else
+					local _, sPass = SR.GetSessionCredentialsForKey(curTyped)
+					if sPass and sPass ~= "" and curPassText == "" and SR._UserClearedMaskedPassFor ~= curTyped then
+						SR.LogDiag("HEAL_PASS", curTyped)
+						SR.RestoreSavedCredentialsToLoginUI(false, false)
+						return
+					end
+				end
+			end
+
+			if curTyped ~= "" then
+				SR._ManualBlankRequested = false
+			end
 			if curTyped ~= SR._LastObservedTypedUser then
 				SR._LastObservedTypedUser = curTyped
+				SR._UserClearedMaskedPassFor = nil
 				SR.TransientSubHint = nil
 				if SR.DropdownOpen then
 					SR.CloseDropdown()
-				end
-				local curPassText = ""
-				if Login.GetEditBoxWString then
-					curPassText = SR.NormalizeString(Login.GetEditBoxWString("Password"))
 				end
 				local _, sessPass = SR.GetSessionCredentialsForKey(curTyped)
 				if sessPass and sessPass ~= "" then
 					if curPassText == "" or curPassText == Login.STREAMER_DUMMY_PASS then
 						SR.ActiveMaskedAccount = curTyped
+						curPassText = Login.STREAMER_DUMMY_PASS
 						SR.SetEditBoxTextSync("Password", StringToWString(Login.STREAMER_DUMMY_PASS))
 					end
 				elseif curPassText == Login.STREAMER_DUMMY_PASS then
 					SR.ActiveMaskedAccount = nil
+					curPassText = ""
 					SR.SetEditBoxTextSync("Password", L"")
 				end
+				SR._LastObservedPassText = curPassText
 				SR.RefreshAccountStageUI()
+				SR.UpdateBuildVersionStamp()
+			elseif curPassText ~= SR._LastObservedPassText then
+				if SR._LastObservedPassText == Login.STREAMER_DUMMY_PASS and curPassText == "" then
+					local passFocused = true
+					if WindowHasFocus then
+						local okF, fVal = pcall(WindowHasFocus, "Password")
+						if okF then passFocused = (fVal == true) end
+					end
+					if (not inEarlySettling) and passFocused then
+						SR._UserClearedMaskedPassFor = curTyped
+						SR.ActiveMaskedAccount = nil
+						SR._LastObservedPassText = curPassText
+					else
+						local _, sPass = SR.GetSessionCredentialsForKey(curTyped)
+						if sPass and sPass ~= "" and not SR._ManualBlankRequested then
+							SR.ActiveMaskedAccount = curTyped
+							SR._LastObservedPassText = Login.STREAMER_DUMMY_PASS
+							SR.SetEditBoxTextSync("Password", StringToWString(Login.STREAMER_DUMMY_PASS))
+						else
+							SR._LastObservedPassText = curPassText
+						end
+					end
+				elseif curPassText ~= "" and curPassText ~= Login.STREAMER_DUMMY_PASS then
+					SR._UserClearedMaskedPassFor = curTyped
+					SR.ActiveMaskedAccount = nil
+					SR._LastObservedPassText = curPassText
+				else
+					SR._LastObservedPassText = curPassText
+				end
 			end
 		end
 	end
@@ -3077,13 +3720,78 @@ function SR.InstallHooks()
 		SR._OrigBroadcastEvent = BroadcastEvent
 		BroadcastEvent = function(eventId, ...)
 			if SystemData and SystemData.Events and eventId == SystemData.Events.EXIT_GAME then
+				if SR.RequestSafeExitGame then
+					SR.RequestSafeExitGame()
+					return
+				end
 				pcall(SR.PersistDraftOnExitGame)
 			end
 			return SR._OrigBroadcastEvent(eventId, ...)
 		end
 	end
 
-	-- 2. Hook InterfaceLogin.Update
+	-- 2. Fix Login.GetEditBoxWString so cleared C++ EditBoxes (L"") never read stale _G[name].Text,
+	--    and mirror StreamerLogin.dat to UserInterface/Artemis/artemis_streamer.dat (UAC-safe!)
+	if Login.GetEditBoxWString then
+		Login.GetEditBoxWString = function(editName)
+			local rawW = SR.GetLiveEditBoxWString(editName)
+			if Login.TrimWString then
+				return Login.TrimWString(rawW)
+			end
+			return rawW
+		end
+	end
+
+	if Login.LoadStreamerData then
+		local origLoadStreamerData = Login.LoadStreamerData
+		Login.LoadStreamerData = function(...)
+			origLoadStreamerData(...)
+			local fbPath = Login.STREAMER_DATA_FILE or "logs/StreamerLogin.dat"
+			local fLines = SR.ReadLinesFromSingleFile("ArtemisSlmChkF", fbPath)
+			local pLines = SR.ReadLinesFromSingleFile("ArtemisSlmChkP", SR.STREAMER_FILE)
+
+			if #fLines == 0 and #pLines > 0 then
+				SR.ApplyStreamerLinesToLogin(pLines)
+				local cleanP = SR.ExtractCleanSlmLines(pLines)
+				if #cleanP > 0 then
+					SR.WriteLinesToSingleFile("ArtemisSlmSyncF", fbPath, cleanP)
+				end
+			elseif #fLines > 0 then
+				-- Apply via SR.SplitByPipe because Login.lua:2186 string.gmatch yields 0 tokens in UOSA LuaPlus
+				SR.ApplyStreamerLinesToLogin(fLines)
+				if #pLines == 0 then
+					SR.MirrorStreamerDataToPrimary()
+				else
+					SR.SyncStreamerWaypointFlag()
+				end
+			elseif #fLines == 0 and #pLines == 0 then
+				-- Prevent stale UserSettings.xml Waypoint 14 (icon="2001") from forcing StreamerMode=true
+				-- into an empty "Account 1" state when no StreamerLogin.dat exists!
+				local hasConfiguredSlot = false
+				for s = 1, (Login.MAX_STREAMER_ACCOUNTS or 8) do
+					local a = Login.StreamerAccounts and Login.StreamerAccounts[s]
+					if a and a.realId and a.realId ~= "" then
+						hasConfiguredSlot = true
+						break
+					end
+				end
+				if Login.StreamerMode and not hasConfiguredSlot then
+					Login.StreamerMode = false
+				end
+				SR.MirrorStreamerDataToPrimary()
+			end
+		end
+	end
+
+	if Login.SaveStreamerData then
+		local origSaveStreamerData = Login.SaveStreamerData
+		Login.SaveStreamerData = function(...)
+			origSaveStreamerData(...)
+			SR.MirrorStreamerDataToPrimary()
+		end
+	end
+
+	-- 2b. Hook InterfaceLogin.Update
 	local origInterfaceLoginUpdate = InterfaceLogin.Update
 	InterfaceLogin.Update = function(timePassed)
 		if origInterfaceLoginUpdate then
@@ -3095,22 +3803,36 @@ function SR.InstallHooks()
 	-- 3. Hook Login.Initialize
 	local origLoginInitialize = Login.Initialize
 	Login.Initialize = function(...)
+		SR.LogDiag("INIT_BEGIN", "isLoginBefore=" .. tostring(IsLoginBefore and IsLoginBefore() or false))
+		-- Load registered accounts FIRST so SR.RegisteredAccounts is populated in RAM
+		-- before SanitizeColdBootSessionTargets / LoadSessionStore runs.
+		local okLoad, errLoad = pcall(SR.LoadRegisteredAccounts)
+		if not okLoad then
+			SR.RecordDiagError("LoadRegisteredAccounts", errLoad)
+		end
+		SR._AccountsLoadedOnce = true
+
 		-- Cold-start: keep saved accounts, memos & encrypted PWs intact; reset only stale auto-nav targets
 		if not (IsLoginBefore and IsLoginBefore()) and not SR._ColdBootSanitized then
 			SR._ColdBootSanitized = true
 			SR.MemorySessions = {}
 			SR.AuthenticatedKeysInWindow = {}
-			SR.SanitizeColdBootSessionTargets()
+			local okSan, errSan = pcall(SR.SanitizeColdBootSessionTargets)
+			if not okSan then
+				SR.RecordDiagError("SanitizeColdBoot", errSan)
+			end
 		end
 
-		SR.LoadRegisteredAccounts()
 		local prefStartupId = ""
-		if not Login.StreamerMode and not (IsLoginBefore and IsLoginBefore()) then
-			prefStartupId = SR.ResolvePreferredStartupAccountId()
-			if prefStartupId ~= "" and UserData and UserData.Settings and UserData.Settings.Login then
-				pcall(function()
-					UserData.Settings.Login.lastUserName = prefStartupId
-				end)
+		if not (IsLoginBefore and IsLoginBefore()) then
+			local okPref, resPref = pcall(SR.ResolvePreferredStartupAccountId)
+			if okPref and type(resPref) == "string" then
+				prefStartupId = resPref
+			elseif not okPref then
+				SR.RecordDiagError("ResolvePreferredStartup", resPref)
+			end
+			if prefStartupId ~= "" then
+				SR.SetLastUserNameSetting(prefStartupId)
 			end
 		end
 
@@ -3118,13 +3840,24 @@ function SR.InstallHooks()
 		SR._PrevStreamerMode = (Login.StreamerMode == true)
 		SR.InitWindowsAndButtons()
 
+		-- Login.lua:316 calls StringToWString(UserData.Settings.Login.lastUserName) on a wstring,
+		-- which returns nil in UOSA.exe; explicitly populate Username EditBox right here!
+		if not Login.StreamerMode and prefStartupId ~= "" then
+			SR.SetEditBoxTextSync("Username", SR.ToWString(prefStartupId))
+		end
+
 		local startedAuto = SR.CheckPostLogoutAutoNavigation()
 		if not startedAuto then
-			if not Login.StreamerMode and prefStartupId ~= "" then
-				SR.ApplyAccountToLoginFields(prefStartupId, false, false)
+			if not Login.StreamerMode and Login.CurLoginStage == Login.STAGE_ACCOUNTPASSWORD then
+				local okRest, errRest = pcall(SR.RestoreSavedCredentialsToLoginUI, true, true)
+				if not okRest then
+					SR.RecordDiagError("InitRestoreUI", errRest)
+				end
 			end
 			SR.SyncStageAuxiliaryWidgets(Login.CurLoginStage)
 		end
+		SR.UpdateBuildVersionStamp()
+		SR.LogDiag("INIT_DONE", "stage=" .. tostring(Login.CurLoginStage) .. " pref=" .. tostring(prefStartupId))
 	end
 
 	-- 4. Hook Login.SetStage
@@ -3132,44 +3865,34 @@ function SR.InstallHooks()
 	Login.SetStage = function(curStage, ...)
 		origSetStage(curStage, ...)
 		SR.SyncStageAuxiliaryWidgets(curStage)
+		SR.UpdateBuildVersionStamp()
 	end
 
 	-- 5. Hook STAGE_ACCOUNTPASSWORD.Initialize & StreamerMode toggle
 	local origAcctStageInit = Login.LoginStages[Login.STAGE_ACCOUNTPASSWORD].Initialize
 	Login.LoginStages[Login.STAGE_ACCOUNTPASSWORD].Initialize = function(...)
-		if #SR.RegisteredAccounts == 0 then
-			SR.LoadRegisteredAccounts()
+		SR._StageAcctEnteredElapsed = 0
+		local okLoad, errLoad = pcall(SR.LoadRegisteredAccounts)
+		if not okLoad then
+			SR.RecordDiagError("StageLoadAcct", errLoad)
 		end
+		SR._AccountsLoadedOnce = true
 		origAcctStageInit(...)
 		SR._PrevStreamerMode = (Login.StreamerMode == true)
+		SR._ManualBlankRequested = false
+		SR._UserClearedMaskedPassFor = nil
+		local forcePref = (not SR._InitialAccountStageApplied) or (Login.LastLoginStage == Login.STAGE_SPLASH)
+		SR._InitialAccountStageApplied = true
 		if not Login.StreamerMode then
-			local curId = SR.GetTypedUsername()
-			if curId == "" or SR.IsStreamerSlotPlaceholder(curId) then
-				local prefId = SR.ResolvePreferredStartupAccountId()
-				if prefId ~= "" then
-					curId = prefId
-					SR.SetEditBoxTextSync("Username", StringToWString(curId))
-					if UserData and UserData.Settings and UserData.Settings.Login then
-						pcall(function()
-							UserData.Settings.Login.lastUserName = curId
-						end)
-					end
-				end
+			local okRest, errRest = pcall(SR.RestoreSavedCredentialsToLoginUI, true, forcePref)
+			if not okRest then
+				SR.RecordDiagError("StageRestoreUI", errRest)
 			end
-			SR._LastObservedTypedUser = curId
-			if curId ~= "" then
-				local _, sessPass = SR.GetSessionCredentialsForKey(curId)
-				if sessPass and sessPass ~= "" then
-					SR.ActiveMaskedAccount = curId
-					SR.SetEditBoxTextSync("Password", StringToWString(Login.STREAMER_DUMMY_PASS))
-					if DoesWindowNameExist("LoginWindow") then
-						WindowAssignFocus("LoginWindow", true)
-					end
-				end
-			end
+		else
+			SR.RefreshAccountStageUI()
 		end
-		SR.RefreshAccountStageUI()
 		SR.SyncStreamerBarUI()
+		SR.UpdateBuildVersionStamp()
 	end
 
 	local origApplyStreamerAcctUI = Login.ApplyStreamerAccountStageUI
@@ -3178,32 +3901,17 @@ function SR.InstallHooks()
 		origApplyStreamerAcctUI(...)
 		SR._PrevStreamerMode = (Login.StreamerMode == true)
 		if not Login.StreamerMode then
-			local curId = SR.GetTypedUsername()
-			if wasStreamer or curId == "" or SR.IsStreamerSlotPlaceholder(curId) then
-				local prefId = SR.ResolvePreferredStartupAccountId()
-				if prefId ~= "" then
-					curId = prefId
-					SR.SetEditBoxTextSync("Username", StringToWString(curId))
-					if UserData and UserData.Settings and UserData.Settings.Login then
-						pcall(function()
-							UserData.Settings.Login.lastUserName = curId
-						end)
-					end
-				elseif wasStreamer then
-					curId = ""
-					SR.SetEditBoxTextSync("Username", L"")
-				end
+			if wasStreamer then
+				SR._ManualBlankRequested = false
+				SR._UserClearedMaskedPassFor = nil
 			end
-			SR._LastObservedTypedUser = curId
-			if curId ~= "" then
-				local _, sessPass = SR.GetSessionCredentialsForKey(curId)
-				if sessPass and sessPass ~= "" then
-					SR.ActiveMaskedAccount = curId
-					SR.SetEditBoxTextSync("Password", StringToWString(Login.STREAMER_DUMMY_PASS))
-				end
+			SR.RestoreSavedCredentialsToLoginUI(false, wasStreamer)
+			if wasStreamer and SR.GetTypedUsername() == "" then
+				SR.SetEditBoxTextSync("Username", L"")
 			end
+		else
+			SR.RefreshAccountStageUI()
 		end
-		SR.RefreshAccountStageUI()
 		SR.SyncStreamerBarUI()
 	end
 
@@ -3234,15 +3942,17 @@ function SR.InstallHooks()
 
 	local origResolveCredentials = Login.ResolveLoginCredentials
 	Login.ResolveLoginCredentials = function(userW, passW)
-		if Login.GetEditBoxWString then
-			local liveUserW = Login.GetEditBoxWString("Username")
-			local livePassW = Login.GetEditBoxWString("Password")
-			if SR.NormalizeString(liveUserW) ~= "" then
-				userW = liveUserW
-			end
-			if SR.NormalizeString(livePassW) ~= "" then
-				passW = livePassW
-			end
+		local liveUserW = SR.GetLiveEditBoxWString("Username")
+		local livePassW = SR.GetLiveEditBoxWString("Password")
+		if Login.TrimWString then
+			liveUserW = Login.TrimWString(liveUserW)
+			livePassW = Login.TrimWString(livePassW)
+		end
+		if SR.NormalizeString(liveUserW) ~= "" then
+			userW = liveUserW
+		end
+		if SR.NormalizeString(livePassW) ~= "" then
+			passW = livePassW
 		end
 
 		local trimmedUiUser = SR.NormalizeString(userW)
@@ -3269,10 +3979,14 @@ function SR.InstallHooks()
 			local _, sessPass = SR.GetSessionCredentialsForKey(finalId)
 			if sessPass and sessPass ~= "" then
 				finalPass = sessPass
+				SR.ActiveMaskedAccount = finalId
+				SR._LastObservedPassText = Login.STREAMER_DUMMY_PASS
 				SR.SetEditBoxTextSync("Password", StringToWString(Login.STREAMER_DUMMY_PASS))
 			elseif rawPass == Login.STREAMER_DUMMY_PASS then
 				-- Account changed manually while dummy bullets remained: clear & prevent wrong PW submission
 				finalPass = ""
+				SR.ActiveMaskedAccount = nil
+				SR._LastObservedPassText = ""
 				SR.SetEditBoxTextSync("Password", L"")
 			end
 		end
@@ -3295,7 +4009,6 @@ function SR.InstallHooks()
 				SR.PendingAuth.password,
 				nil
 			)
-			SR.TouchRegisteredAccountUsage(SR.PendingAuth.realAccount, nil)
 		end
 		if Login.LearnShardListFromServer then
 			pcall(Login.LearnShardListFromServer)
@@ -3369,6 +4082,16 @@ function SR.InstallHooks()
 			return
 		end
 
+		-- Persist shard selection immediately upon reaching Character Select as well
+		local arrivedShardId = Login.LoginStages[Login.STAGE_SERVERSELECT] and Login.LoginStages[Login.STAGE_SERVERSELECT].CurShardNum
+		if (arrivedShardId == nil or arrivedShardId < 0) and UserData and UserData.Settings and UserData.Settings.Login then
+			arrivedShardId = tonumber(UserData.Settings.Login.lastShardSelected)
+		end
+		local realAcct, realPass, uiKey = SR.GetActiveCredentials()
+		if realAcct and realPass and arrivedShardId and arrivedShardId >= 0 then
+			SR.CommitAuthenticatedSession(uiKey or realAcct, realAcct, realPass, arrivedShardId)
+		end
+
 		-- Auto-Skip CHAR_SELECT arrival
 		if SR.AutoNav.active then
 			local banner = SR.AutoNav.bannerAfter
@@ -3404,7 +4127,6 @@ function SR.InstallHooks()
 			local realAcct, realPass, uiKey = SR.GetActiveCredentials()
 			if realAcct and realPass then
 				SR.CommitAuthenticatedSession(uiKey or realAcct, realAcct, realPass, shardId)
-				SR.TouchRegisteredAccountUsage(realAcct, shardId)
 			end
 		end
 		return origStartGame(...)
@@ -3435,8 +4157,9 @@ function SR.InstallHooks()
 				local curId = SR.GetTypedUsername()
 				if curId ~= "" then
 					local _, sessPass = SR.GetSessionCredentialsForKey(curId)
-					if sessPass and sessPass ~= "" then
+					if sessPass and sessPass ~= "" and SR._UserClearedMaskedPassFor ~= curId then
 						SR.ActiveMaskedAccount = curId
+						SR._LastObservedPassText = Login.STREAMER_DUMMY_PASS
 						SR.SetEditBoxTextSync("Password", StringToWString(Login.STREAMER_DUMMY_PASS))
 						if DoesWindowNameExist("LoginWindow") then
 							WindowAssignFocus("LoginWindow", true)
@@ -3461,13 +4184,18 @@ function SR.InstallHooks()
 			end
 		end
 
-		-- Only invalidate cached PW on genuine credential rejection:
-		--   code == 0 (Invalid Account) or code == 3 (Bad Password),
-		-- NEVER on code == 2 ("Account already in use" right after client exit),
-		-- 9 (char transfer), 15..18, or 254/255 (timeout/comm error)!
-		if (code == 0 or code == 3) and SR.PendingAuth and SR.PendingAuth.password ~= "" then
-			SR.InvalidateAccountSession(SR.PendingAuth.uiKey, SR.PendingAuth.realAccount)
+		-- Never auto-delete saved disk credentials on LOGIN_FAILED!
+		-- Unauthenticated typos were never written to disk in the first place
+		-- (CommitAuthenticatedSession only runs after HandleUpdateShardList succeeds),
+		-- whereas 2-window online collisions / rapid relogin / transient auth rejections
+		-- would otherwise destroy previously authenticated passwords!
+		-- Explicit deletion is exclusively via [削除] (DeleteCurrentAccountFromList).
+		if code == 0 or code == 3 then
 			SR.ActiveMaskedAccount = nil
+			local failedId = SR.GetTypedUsername()
+			if failedId ~= "" then
+				SR._UserClearedMaskedPassFor = failedId
+			end
 		end
 
 		SR.CancelAllAutomatedFlows(false)
@@ -3479,10 +4207,12 @@ function SR.InstallHooks()
 					local _, sessPass = SR.GetSessionCredentialsForKey(curId)
 					if sessPass and sessPass ~= "" then
 						SR.ActiveMaskedAccount = curId
+						SR._LastObservedPassText = Login.STREAMER_DUMMY_PASS
 						SR.SetEditBoxTextSync("Password", StringToWString(Login.STREAMER_DUMMY_PASS))
 					end
 				end
 			else
+				SR._LastObservedPassText = ""
 				SR.SetEditBoxTextSync("Password", L"")
 			end
 			SR.RefreshAccountStageUI()

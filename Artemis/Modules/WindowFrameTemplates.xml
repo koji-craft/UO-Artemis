@@ -1,0 +1,463 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Interface xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../Interface.xsd">
+
+  <Windows>
+    <!-- Base Flat Solid Rectangle Primitive (16x16 pure flat white texture, zero mobileBar stripes) -->
+    <FullResizeImage name="ArtemisSlotRectTemplate" texture="artemis_white_fill" layer="background" handleinput="false">
+      <Sizes>
+        <TopLeft x="0" y="0" />
+        <Middle x="16" y="16" />
+        <BottomRight x="0" y="0" />
+      </Sizes>
+      <TexCoords>
+        <TopLeft x="0" y="0" />
+        <TopCenter x="0" y="0" />
+        <TopRight x="16" y="0" />
+        <MiddleLeft x="0" y="0" />
+        <MiddleCenter x="0" y="0" />
+        <MiddleRight x="16" y="0" />
+        <BottomLeft x="0" y="16" />
+        <BottomCenter x="0" y="16" />
+        <BottomRight x="16" y="16" />
+      </TexCoords>
+    </FullResizeImage>
+
+    <!-- Per-Theme 6px Horizontal Stripe Overlay Primitive (hidden on smooth Beige parchment, subtle on Blue/Green/Red/Purple) -->
+    <FullResizeImage name="ArtemisSlotStripeTemplate" texture="artemis_stripe_overlay" layer="background" handleinput="false">
+      <Sizes>
+        <TopLeft x="0" y="0" />
+        <Middle x="16" y="6" />
+        <BottomRight x="0" y="0" />
+      </Sizes>
+      <TexCoords>
+        <TopLeft x="0" y="0" />
+        <TopCenter x="0" y="0" />
+        <TopRight x="16" y="0" />
+        <MiddleLeft x="0" y="0" />
+        <MiddleCenter x="0" y="0" />
+        <MiddleRight x="16" y="0" />
+        <BottomLeft x="0" y="6" />
+        <BottomCenter x="0" y="6" />
+        <BottomRight x="16" y="6" />
+      </TexCoords>
+    </FullResizeImage>
+
+    <!-- ================================================================
+         Artemis Pure Native Slot Template (44x44)
+         Matches Paperdoll (ItemSlotButtonDef) & SA Grid (GridViewSocketTemplate) 1:1.
+         Zero legacy Default UI textures (no Slot_Button, no Button_Frame_01).
+         ================================================================ -->
+    <Button name="ActionButtonDef" draganddrop="true">
+      <Size>
+        <AbsPoint x="44" y="44" />
+      </Size>
+      <Windows>
+        <!-- Outer 1px Border (44x44, tinted by TargetType or default steel-blue #44566C in Lua) -->
+        <FullResizeImage name="$parentOverlay" inherits="ArtemisSlotRectTemplate" handleinput="false" layer="background">
+          <Anchors>
+            <Anchor point="topleft" relativePoint="topleft" />
+            <Anchor point="bottomright" relativePoint="bottomright" />
+          </Anchors>
+        </FullResizeImage>
+
+        <!-- Inner Dark Slate Fill (42x42, inset by 1px so $parentOverlay forms a crisp 1px border) -->
+        <FullResizeImage name="$parentSlotBg" inherits="ArtemisSlotRectTemplate" handleinput="false" layer="background">
+          <Anchors>
+            <Anchor point="topleft" relativePoint="topleft">
+              <AbsPoint x="1" y="1" />
+            </Anchor>
+            <Anchor point="bottomright" relativePoint="bottomright">
+              <AbsPoint x="-1" y="-1" />
+            </Anchor>
+          </Anchors>
+        </FullResizeImage>
+
+        <!-- Per-Theme Subtle Horizontal Stripe Layer over SlotBg -->
+        <FullResizeImage name="$parentSlotBgStripe" inherits="ArtemisSlotStripeTemplate" handleinput="false" layer="background">
+          <Anchors>
+            <Anchor point="topleft" relativePoint="topleft" relativeTo="$parentSlotBg" />
+            <Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parentSlotBg" />
+          </Anchors>
+        </FullResizeImage>
+
+        <!-- Radial Spotlight Gradient Backdrop (42x42, same as Paperdoll & SA Grid) -->
+        <DynamicImage name="$parentSquareIconBG" texture="slot_grad_bg" texturescale="0.65625" handleinput="false" layer="background">
+          <Size>
+            <AbsPoint x="42" y="42" />
+          </Size>
+          <Anchors>
+            <Anchor point="center" relativePoint="center" relativeTo="">
+              <AbsPoint x="0" y="0" />
+            </Anchor>
+          </Anchors>
+          <TexCoords x="0" y="0" />
+          <Color r="187" g="203" b="227" a="255" />
+        </DynamicImage>
+
+        <!-- Main Action / Item / Spell Icon (42x42 inside the 1px border) -->
+        <DynamicImage name="$parentSquareIcon" texturescale="0.65625" handleinput="false" layer="default">
+          <Size>
+            <AbsPoint x="42" y="42" />
+          </Size>
+          <Anchors>
+            <Anchor point="center" relativePoint="center" relativeTo="">
+              <AbsPoint x="0" y="0" />
+            </Anchor>
+          </Anchors>
+        </DynamicImage>
+
+        <!-- Multi-Filter Color Tint Overlay (Range/Mana/Stock/Cast) -->
+        <FullResizeImage name="$parentFilterTint" inherits="ArtemisSlotRectTemplate" handleinput="false" layer="secondary" alpha="0.0">
+          <Size>
+            <AbsPoint x="42" y="42" />
+          </Size>
+          <Anchors>
+            <Anchor point="center" relativePoint="center" relativeTo="">
+              <AbsPoint x="0" y="0" />
+            </Anchor>
+          </Anchors>
+        </FullResizeImage>
+
+        <!-- Cooldown Vertical Curtain Filter -->
+        <FullResizeImage name="$parentFilterCooldown" inherits="ArtemisSlotRectTemplate" handleinput="false" layer="secondary" alpha="0.0">
+          <Size>
+            <AbsPoint x="42" y="42" />
+          </Size>
+          <Anchors>
+            <Anchor point="bottom" relativePoint="bottom" relativeTo="">
+              <AbsPoint x="0" y="-1" />
+            </Anchor>
+          </Anchors>
+        </FullResizeImage>
+
+        <!-- Compat Placeholders -->
+        <FullResizeImage name="$parentDisabled" inherits="ArtemisSlotRectTemplate" handleinput="false" layer="secondary" alpha="0.0">
+          <Size>
+            <AbsPoint x="42" y="42" />
+          </Size>
+          <Anchors>
+            <Anchor point="center" relativePoint="center" relativeTo="">
+              <AbsPoint x="0" y="0" />
+            </Anchor>
+          </Anchors>
+        </FullResizeImage>
+
+        <FullResizeImage name="$parentDivider" inherits="ArtemisSlotRectTemplate" handleinput="false" layer="default" alpha="0.0">
+          <Size>
+            <AbsPoint x="2" y="44" />
+          </Size>
+          <Anchors>
+            <Anchor point="left" relativePoint="left" />
+          </Anchors>
+        </FullResizeImage>
+
+        <FullResizeImage name="$parentAlert" inherits="ArtemisSlotRectTemplate" handleinput="false" layer="secondary" alpha="0.0">
+          <Size>
+            <AbsPoint x="42" y="42" />
+          </Size>
+          <Anchors>
+            <Anchor point="center" relativePoint="center" relativeTo="">
+              <AbsPoint x="0" y="0" />
+            </Anchor>
+          </Anchors>
+        </FullResizeImage>
+
+        <!-- Hotkey Pill Background -->
+        <FullResizeImage name="$parentHotkeyBackground" inherits="ArtemisSlotRectTemplate" handleinput="false" layer="secondary" alpha="0.0">
+          <Size>
+            <AbsPoint x="26" y="13" />
+          </Size>
+          <Anchors>
+            <Anchor point="topright" relativePoint="topright">
+              <AbsPoint x="-1" y="1" />
+            </Anchor>
+          </Anchors>
+        </FullResizeImage>
+
+        <!-- Quantity / Stack / Charges Label -->
+        <Label name="$parentQuantity" font="UO_Default_Outline_Text" maxchars="6" textalign="left" autoresize="true" wordwrap="false" layer="popup" handleinput="false">
+          <Size>
+            <AbsPoint x="40" y="15" />
+          </Size>
+          <Anchors>
+            <Anchor point="bottomleft" relativePoint="bottomleft">
+              <AbsPoint x="3" y="-2" />
+            </Anchor>
+          </Anchors>
+          <Color r="255" g="255" b="255" a="255" />
+        </Label>
+
+        <!-- Cooldown Timer Label -->
+        <Label name="$parentBandageTime" font="UO_Default_Outline_Text" maxchars="6" textalign="center" autoresize="true" wordwrap="false" layer="popup" handleinput="false">
+          <Size>
+            <AbsPoint x="44" y="16" />
+          </Size>
+          <Anchors>
+            <Anchor point="center" relativePoint="center">
+              <AbsPoint x="0" y="0" />
+            </Anchor>
+          </Anchors>
+          <Color r="255" g="220" b="60" a="255" />
+        </Label>
+
+        <!-- Player Stats Bold 4-Way Outlined Readout (secondary = black outline/shadow, popup = original foreground layer) -->
+        <Label name="$parentStatsOutL" font="UO_GoldButtonText" maxchars="12" textalign="center" autoresize="false" wordwrap="false" layer="secondary" handleinput="false">
+          <Size>
+            <AbsPoint x="42" y="20" />
+          </Size>
+          <Anchors>
+            <Anchor point="center" relativePoint="center">
+              <AbsPoint x="-1" y="-3" />
+            </Anchor>
+          </Anchors>
+          <Color r="0" g="0" b="0" a="255" />
+        </Label>
+
+        <Label name="$parentStatsOutR" font="UO_GoldButtonText" maxchars="12" textalign="center" autoresize="false" wordwrap="false" layer="secondary" handleinput="false">
+          <Size>
+            <AbsPoint x="42" y="20" />
+          </Size>
+          <Anchors>
+            <Anchor point="center" relativePoint="center">
+              <AbsPoint x="1" y="-3" />
+            </Anchor>
+          </Anchors>
+          <Color r="0" g="0" b="0" a="255" />
+        </Label>
+
+        <Label name="$parentStatsOutU" font="UO_GoldButtonText" maxchars="12" textalign="center" autoresize="false" wordwrap="false" layer="secondary" handleinput="false">
+          <Size>
+            <AbsPoint x="42" y="20" />
+          </Size>
+          <Anchors>
+            <Anchor point="center" relativePoint="center">
+              <AbsPoint x="0" y="-4" />
+            </Anchor>
+          </Anchors>
+          <Color r="0" g="0" b="0" a="255" />
+        </Label>
+
+        <Label name="$parentStatsOutD" font="UO_GoldButtonText" maxchars="12" textalign="center" autoresize="false" wordwrap="false" layer="secondary" handleinput="false">
+          <Size>
+            <AbsPoint x="42" y="20" />
+          </Size>
+          <Anchors>
+            <Anchor point="center" relativePoint="center">
+              <AbsPoint x="0" y="-2" />
+            </Anchor>
+          </Anchors>
+          <Color r="0" g="0" b="0" a="255" />
+        </Label>
+
+        <Label name="$parentStatsShadow" font="UO_GoldButtonText" maxchars="12" textalign="center" autoresize="false" wordwrap="false" layer="secondary" handleinput="false">
+          <Size>
+            <AbsPoint x="42" y="20" />
+          </Size>
+          <Anchors>
+            <Anchor point="center" relativePoint="center">
+              <AbsPoint x="1" y="-2" />
+            </Anchor>
+          </Anchors>
+          <Color r="0" g="0" b="0" a="255" />
+        </Label>
+
+        <Label name="$parentStats" font="UO_GoldButtonText" maxchars="12" textalign="center" autoresize="false" wordwrap="false" layer="popup" handleinput="false">
+          <Size>
+            <AbsPoint x="42" y="20" />
+          </Size>
+          <Anchors>
+            <Anchor point="center" relativePoint="center">
+              <AbsPoint x="0" y="-3" />
+            </Anchor>
+          </Anchors>
+          <Color r="255" g="255" b="255" a="255" />
+        </Label>
+
+        <Label name="$parentStatsTop" font="UO_Default_Outline_Text" maxchars="10" textalign="center" autoresize="false" wordwrap="false" layer="popup" handleinput="false">
+          <Size>
+            <AbsPoint x="42" y="14" />
+          </Size>
+          <Anchors>
+            <Anchor point="bottom" relativePoint="bottom">
+              <AbsPoint x="0" y="-14" />
+            </Anchor>
+          </Anchors>
+          <Color r="255" g="255" b="255" a="255" />
+        </Label>
+
+        <Label name="$parentStatsBottom" font="UO_Default_Outline_Text" maxchars="10" textalign="center" autoresize="false" wordwrap="false" layer="popup" handleinput="false">
+          <Size>
+            <AbsPoint x="42" y="14" />
+          </Size>
+          <Anchors>
+            <Anchor point="bottom" relativePoint="bottom">
+              <AbsPoint x="0" y="-1" />
+            </Anchor>
+          </Anchors>
+          <Color r="205" g="226" b="250" a="255" />
+        </Label>
+
+        <!-- Hotkey Binding Label -->
+        <Label name="$parentHotkey" font="UO_Default_Outline_Text" maxchars="6" textalign="right" layer="popup" handleinput="false">
+          <Size>
+            <AbsPoint x="42" y="15" />
+          </Size>
+          <Anchors>
+            <Anchor point="topright" relativePoint="topright">
+              <AbsPoint x="-3" y="1" />
+            </Anchor>
+          </Anchors>
+          <Color r="245" g="229" b="0" a="255" />
+        </Label>
+      </Windows>
+    </Button>
+
+    <Button name="EquipActionButtonDef" draganddrop="true">
+      <Size>
+        <AbsPoint x="44" y="44" />
+      </Size>
+      <Windows>
+        <FullResizeImage name="$parentOverlay" inherits="ArtemisSlotRectTemplate" handleinput="false" layer="background">
+          <Anchors>
+            <Anchor point="topleft" relativePoint="topleft" />
+            <Anchor point="bottomright" relativePoint="bottomright" />
+          </Anchors>
+        </FullResizeImage>
+        <FullResizeImage name="$parentSlotBg" inherits="ArtemisSlotRectTemplate" handleinput="false" layer="background">
+          <Anchors>
+            <Anchor point="topleft" relativePoint="topleft">
+              <AbsPoint x="1" y="1" />
+            </Anchor>
+            <Anchor point="bottomright" relativePoint="bottomright">
+              <AbsPoint x="-1" y="-1" />
+            </Anchor>
+          </Anchors>
+        </FullResizeImage>
+        <DynamicImage name="$parentSquareIcon" texturescale="0.65625" handleinput="false" layer="default">
+          <Size>
+            <AbsPoint x="42" y="42" />
+          </Size>
+          <Anchors>
+            <Anchor point="center" relativePoint="center" relativeTo="">
+              <AbsPoint x="0" y="0" />
+            </Anchor>
+          </Anchors>
+        </DynamicImage>
+      </Windows>
+    </Button>
+
+    <Button name="DefaultButton" />
+
+    <Label name="DefaultWindowTitle" font="UO_Title" maxchars="64" textalign="center" layer="background">
+      <Size>
+        <AbsPoint x="350" y="30" />
+      </Size>
+      <Anchors>
+        <Anchor point="top" relativePoint="top">
+          <AbsPoint y="8" />
+        </Anchor>
+      </Anchors>
+      <Color r="255" g="255" b="255" a="255" />
+    </Label>
+
+    <Label name="DefaultWindowSubTitle" font="UO_Subtitle" maxchars="64" textalign="center">
+      <Color r="255" g="255" b="255" a="255" />
+    </Label>
+
+    <Button name="GreenTextButton" inherits="DefaultButton" font="UO_GoldButtonText">
+      <Size>
+        <AbsPoint x="216" y="32" />
+      </Size>
+      <TextColors>
+        <Normal r="166" g="187" b="120" a="255" />
+        <NormalHighlit r="166" g="187" b="120" a="255" />
+        <Pressed r="166" g="187" b="120" a="255" />
+        <PressedHighlit r="166" g="187" b="120" a="255" />
+        <Disabled r="166" g="187" b="120" a="255" />
+      </TextColors>
+    </Button>
+
+    <Button name="DefaultTextButton" inherits="DefaultButton" font="UO_GoldButtonText">
+      <Size>
+        <AbsPoint x="200" y="32" />
+      </Size>
+      <TextColors>
+        <Normal r="255" g="255" b="255" a="255" />
+        <NormalHighlit r="250" g="213" b="63" a="255" />
+        <Pressed r="250" g="213" b="63" a="255" />
+        <PressedHighlit r="250" g="213" b="63" a="255" />
+        <Disabled r="92" g="92" b="92" a="255" />
+      </TextColors>
+    </Button>
+
+    <Button name="IconTextButton" inherits="DefaultButton">
+      <Size>
+        <AbsPoint x="200" y="20" />
+      </Size>
+      <Windows>
+        <DynamicImage name="$parentIcon" handleinput="false" layer="background">
+          <Size>
+            <AbsPoint x="16" y="16" />
+          </Size>
+          <Anchors>
+            <Anchor point="left" relativePoint="left">
+              <AbsPoint x="0" y="0" />
+            </Anchor>
+          </Anchors>
+        </DynamicImage>
+        <Button name="$parentText" font="UO_GoldButtonText" textalign="left" handleinput="false">
+          <Size>
+            <AbsPoint x="160" y="20" />
+          </Size>
+          <Anchors>
+            <Anchor point="left" relativePoint="left">
+              <AbsPoint x="20" y="2" />
+            </Anchor>
+          </Anchors>
+          <TextColors>
+            <Normal r="255" g="255" b="255" a="255" />
+            <NormalHighlit r="250" g="213" b="63" a="255" />
+            <Pressed r="250" g="213" b="63" a="255" />
+            <PressedHighlit r="250" g="213" b="63" a="255" />
+            <Disabled r="92" g="92" b="92" a="255" />
+          </TextColors>
+        </Button>
+      </Windows>
+    </Button>
+
+    <Button name="IconTextButtonWhite" inherits="DefaultButton">
+      <Size>
+        <AbsPoint x="200" y="25" />
+      </Size>
+      <Windows>
+        <DynamicImage name="$parentIcon" handleinput="false" layer="background">
+          <Size>
+            <AbsPoint x="16" y="16" />
+          </Size>
+          <Anchors>
+            <Anchor point="left" relativePoint="left">
+              <AbsPoint x="0" y="0" />
+            </Anchor>
+          </Anchors>
+        </DynamicImage>
+        <Button name="$parentText" font="UO_GoldButtonText" textalign="left" handleinput="false">
+          <Size>
+            <AbsPoint x="160" y="20" />
+          </Size>
+          <Anchors>
+            <Anchor point="left" relativePoint="left">
+              <AbsPoint x="20" y="2" />
+            </Anchor>
+          </Anchors>
+          <TextColors>
+            <Normal r="255" g="255" b="255" a="255" />
+            <NormalHighlit r="250" g="213" b="63" a="255" />
+            <Pressed r="250" g="213" b="63" a="255" />
+            <PressedHighlit r="250" g="213" b="63" a="255" />
+            <Disabled r="92" g="92" b="92" a="255" />
+          </TextColors>
+        </Button>
+      </Windows>
+    </Button>
+  </Windows>
+</Interface>

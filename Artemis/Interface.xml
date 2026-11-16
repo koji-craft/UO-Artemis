@@ -16,7 +16,7 @@
 	<Include file="Source/UO_DefaultWindow.xml" />
 	<Include file="Source/VerticalScrollBarTemplates.xml" />
 	<Include file="Source/HorizontalScrollBarTemplates.xml" />
-	<Include file="Source/WindowFrameTemplates.xml" />
+	<Include file="Modules/WindowFrameTemplates.xml" />
 	<Include file="Source/legacy-ui-templates.xml" />
 	<Include file="Source/StatusBarTemplates.xml" />
 	<Include file="Source/Cooldown.xml" />
@@ -28,14 +28,15 @@
 	<Include file="Source/UO_StandardDialog.xml" />
 	<Include file="Source/GenericGump.xml" />
 	<Include file="Source/LegacyRunebook.xml" />
-	<Include file="Source/Generic/SingleLineTextEntry.xml" />
 	<Include file="Source/Generic/NewPlayerInstruction.xml" />
 	<Include file="Source/Generic/TwoButtonDialog.xml" />
 	<Include file="Source/BookTemplate.xml" />
 	<Include file="Source/ResizeWindow.xml" />
-	<Include file="Source/RenameWindow.xml" />
 	<Include file="Source/PropertiesInfo.xml" />
-	<!-- Source/Hotbar.xml, Source/CharacterAbilities.xml, Source/ActionsWindow.xml, Source/OverheadText.xml, Source/DamageWindow.xml, Source/ObjectHandle.xml, Source/Spellbook.xml, Source/SkillsInfo.xml, Source/SkillsTracker.xml, Source/SkillsWindow.xml, Source/ActionEditWindow.xml, Source/MacroWindow.xml, Source/MacroEditWindow.xml & Source/MacroPickerWindow.xml are preserved untouched as Default UI originals -->
+	<!-- Source/WindowFrameTemplates.xml, Source/Generic/SingleLineTextEntry.xml, Source/RenameWindow.xml, Source/TradeWindow.xml, Source/Hotbar.xml, Source/CharacterAbilities.xml, Source/ActionsWindow.xml, Source/OverheadText.xml, Source/DamageWindow.xml, Source/ObjectHandle.xml, Source/Spellbook.xml, Source/SkillsInfo.xml, Source/SkillsTracker.xml, Source/SkillsWindow.xml, Source/ActionEditWindow.xml, Source/MacroWindow.xml, Source/MacroEditWindow.xml & Source/MacroPickerWindow.xml are preserved untouched as Default UI originals -->
+	<Include file="Modules/SingleLineTextEntry.xml" />
+	<Include file="Modules/RenameWindow.xml" />
+	<Include file="Modules/TradeWindow.xml" />
 	<Include file="Modules/Hotbar.xml" />
 	<Include file="Modules/OverheadText.xml" />
 	<Include file="Modules/DamageWindow.xml" />
@@ -95,6 +96,7 @@
 		<Script file="Source/ResizeWindow.lua" />
 		<Script file="Source/Generic/SingleLineTextEntry.lua" />
 		<Script file="Source/RenameWindow.lua" />
+		<Script file="Source/TradeWindow.lua" />
 		<Script file="Source/Actions.lua" />
 		<Script file="Source/ActionEditWindow.lua" />
 		<Script file="Source/ActionsWindow.lua" />
@@ -113,6 +115,13 @@
 		<Script file="Source/ObjectHandle.lua" />
 
 		<!-- Priority Overrides of Default UI Modules (Source/* kept untouched) -->
+		<Script file="Modules/WindowUtils.lua" />
+		<Script file="Modules/UO_DefaultWindow.lua" />
+		<Script file="Modules/ContainersInfo.lua" />
+		<Script file="Modules/LegacyRunebook.lua" />
+		<Script file="Modules/SingleLineTextEntry.lua" />
+		<Script file="Modules/RenameWindow.lua" />
+		<Script file="Modules/TradeWindow.lua" />
 		<Script file="Modules/AbilitiesInfo.lua" />
 		<Script file="Modules/ActionEditWindow.lua" />
 		<Script file="Modules/ActionsWindow.lua" />

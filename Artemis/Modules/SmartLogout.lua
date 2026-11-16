@@ -32,16 +32,24 @@ local SL = Artemis.SmartLogout
 SL.WindowName            = "ArtemisSmartLogoutWindow"
 SL.IdleWarnWindowName    = "ArtemisIdleWarnWindow"
 SL.DisconnectWindowName  = "ArtemisDisconnectWindow"
-SL.SESSION_FILE          = "UserInterface/Artemis/artemis_session.dat"
-SL.SESSION_FILE_FALLBACK = "logs/artemis_session.dat"
+SL.SESSION_FILE           = "UserInterface/Artemis/artemis_session.dat"
+SL.SESSION_FILE_FALLBACK  = "logs/artemis_session.dat"
+SL.STREAMER_FILE          = "UserInterface/Artemis/artemis_streamer.dat"
+SL.STREAMER_FILE_FALLBACK = "logs/StreamerLogin.dat"
+SL.EXIT_REQ_FILE          = "UserInterface/Artemis/artemis_exit_req.dat"
+SL.EXIT_REQ_FILE_FALLBACK = "logs/artemis_exit_req.dat"
 SL.IDLE_WARN_MODE_KEY    = "Artemis_IdleWarnMode"
 SL.DISCONNECT_STYLE_KEY  = "Artemis_DisconnectStyle"
 
 SL.AutoLogoutTarget      = nil
 SL.IsExitingGame         = false
+SL._ExitSessionCleared   = false
+SL._SafeExitPending      = false
+SL._SafeExitDeadline     = 0
 SL.OwnAccountKey         = ""
 SL.OwnShardId            = -1
 SL.OwnSession            = nil
+SL.KnownDiskSessionsByKey = SL.KnownDiskSessionsByKey or {}
 SL._LastBarKey           = nil
 SL._LastPopupSec         = nil
 SL._LastPopupMode        = nil
@@ -101,6 +109,26 @@ function SL.NormalizeString(val)
 	s = string.gsub(s, "^%s+", "")
 	s = string.gsub(s, "%s+$", "")
 	return s
+end
+
+function SL.SplitByPipe(str)
+	local fields = {}
+	if type(str) ~= "string" or str == "" then
+		return fields
+	end
+	local len = string.len(str)
+	local startPos = 1
+	while startPos <= len + 1 do
+		local sepPos = string.find(str, "|", startPos, true)
+		if sepPos then
+			fields[#fields + 1] = string.sub(str, startPos, sepPos - 1)
+			startPos = sepPos + 1
+		else
+			fields[#fields + 1] = string.sub(str, startPos, len)
+			break
+		end
+	end
+	return fields
 end
 
 function SL.EncodePlainHex(str)
@@ -181,7 +209,10 @@ function SL.ReadLinesFromSingleFile(logName, filePath)
 		for i = 0, count - 1 do
 			local okEntry, _, _, textW = pcall(TextLogGetEntry, logName, i)
 			if okEntry and textW and textW ~= L"" then
-				out[#out + 1] = WStringToString(textW)
+				local lineStr = string.gsub(WStringToString(textW), "[\r\n]+$", "")
+				if lineStr ~= "" then
+					out[#out + 1] = lineStr
+				end
 			end
 		end
 	end
@@ -235,10 +266,7 @@ function SL.ParseSessionLines(rawLines)
 		if markerPos then
 			local payload = string.sub(rawLine, markerPos + 4)
 			payload = string.gsub(payload, "[\r\n%s]+$", "")
-			local fields = {}
-			for token in string.gmatch(payload, "([^|]+)") do
-				table.insert(fields, token)
-			end
+			local fields = SL.SplitByPipe(payload)
 			local recType = fields[1]
 			if recType == "RESET" then
 				entries = {}
@@ -299,6 +327,29 @@ function SL.ReadMergedSessionFromDisk()
 		if not entries[k] then
 			entries[k] = fRec
 			differed = true
+		end
+	end
+
+	-- Merge in-RAM session cache if primary file was temporarily locked (#pLines == 0)
+	-- or for this window's own authenticated account, while respecting explicit deletions on Login UI.
+	for k, kRec in pairs(SL.KnownDiskSessionsByKey) do
+		if k ~= "" and (#pLines == 0 or k == SL.OwnAccountKey) then
+			local cur = entries[k]
+			if not cur then
+				entries[k] = kRec
+				differed = true
+			elseif (tonumber(kRec.updatedAt) or 0) > (tonumber(cur.updatedAt) or 0) then
+				entries[k] = kRec
+				differed = true
+			end
+		end
+	end
+	if #pLines > 0 then
+		SL.KnownDiskSessionsByKey = {}
+	end
+	for k, rec in pairs(entries) do
+		if k ~= "" and type(rec) == "table" and rec.cipherHex and rec.cipherHex ~= "-" then
+			SL.KnownDiskSessionsByKey[k] = rec
 		end
 	end
 
@@ -366,6 +417,7 @@ function SL.SaveSessionStore(entries, lastMeta)
 	table.sort(keys)
 	for _, k in ipairs(keys) do
 		local rec = mergedEntries[k]
+		SL.KnownDiskSessionsByKey[k] = rec
 		lines[#lines + 1] = string.format(
 			"ASS|SESS|%s|%d|%s|%s|%s|%d|%d",
 			SL.EncodePlainHex(k),
@@ -377,6 +429,7 @@ function SL.SaveSessionStore(entries, lastMeta)
 			tonumber(rec.updatedAt) or 0
 		)
 	end
+	lines[#lines + 1] = "ASS|END|1"
 
 	return SL.WriteRawLinesToStore(
 		"ArtemisSessWriterIG",
@@ -449,6 +502,10 @@ end
 function SL.ClearCurrentSessionOnExit()
 	SL.IsExitingGame = true
 	SL.AutoLogoutTarget = nil
+	if SL._ExitSessionCleared then
+		return
+	end
+	SL._ExitSessionCleared = true
 
 	-- Preserve saved accounts & encrypted passwords across client restarts;
 	-- only clear pending auto-skip targets (nextTarget -> "NONE").
@@ -477,6 +534,77 @@ function SL.ClearCurrentSessionOnExit()
 	if changed then
 		SL.SaveSessionStore(entries, lastMeta)
 	end
+end
+
+function SL.ClearExitSignalFiles()
+	SL.WriteRawLinesToStore("ArtemisExitSig", SL.EXIT_REQ_FILE, SL.EXIT_REQ_FILE_FALLBACK, { "ASS_IDLE" })
+end
+
+function SL.CheckSafeExitAcked()
+	local pLines = SL.ReadLinesFromSingleFile("ArtemisExitChkP", SL.EXIT_REQ_FILE)
+	for _, line in ipairs(pLines) do
+		if string.find(line, "ASS_ACK", 1, true) or string.find(line, "ASS_IDLE", 1, true) then
+			return true
+		end
+	end
+	local fLines = SL.ReadLinesFromSingleFile("ArtemisExitChkF", SL.EXIT_REQ_FILE_FALLBACK)
+	for _, line in ipairs(fLines) do
+		if string.find(line, "ASS_ACK", 1, true) or string.find(line, "ASS_IDLE", 1, true) then
+			return true
+		end
+	end
+	if #pLines == 0 and #fLines == 0 then
+		return true
+	end
+	return false
+end
+
+function SL.PreparePreExitState()
+	pcall(SL.ClearCurrentSessionOnExit)
+	if BuffDebuff and BuffDebuff.ClearSavedState then
+		BuffDebuff.IsShuttingDown = true
+		pcall(BuffDebuff.ClearSavedState)
+	end
+	if WindowUtils and WindowUtils.SendWindowSettings then
+		pcall(WindowUtils.SendWindowSettings)
+	end
+	if Artemis and Artemis.PreSaveSanitize then
+		pcall(Artemis.PreSaveSanitize)
+	end
+end
+
+function SL.RequestSafeExitGame()
+	if SL._SafeExitPending then
+		return true
+	end
+	SL._SafeExitPending = true
+	SL.PreparePreExitState()
+
+	local ts = SL.GetNowTimestamp()
+	local sw = (SystemData and SystemData.screenResolution and tonumber(SystemData.screenResolution.x)) or 0
+	local sh = (SystemData and SystemData.screenResolution and tonumber(SystemData.screenResolution.y)) or 0
+	local pid = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
+	local charName = ""
+	if pid > 0 and WindowData and WindowData.MobileName and WindowData.MobileName[pid] and WindowData.MobileName[pid].MobName then
+		charName = SL.NormalizeString(WindowData.MobileName[pid].MobName)
+		-- Strip optional title/prefix to get clean core token if needed, or pass full title-inclusive string
+	end
+	local charHex = SL.EncodePlainHex(charName)
+	local nonce = math.floor(((Interface and tonumber(Interface.TimeSinceLogin)) or 0) * 1000)
+	local payload = string.format("ASS_EXIT|%d|%d|%d|%s|%d", ts, sw, sh, charHex, nonce)
+
+	local wrote = SL.WriteRawLinesToStore("ArtemisExitSig", SL.EXIT_REQ_FILE, SL.EXIT_REQ_FILE_FALLBACK, { payload })
+	if not wrote then
+		SL._SafeExitPending = false
+		if SL._OrigBroadcastEvent and SystemData and SystemData.Events and SystemData.Events.EXIT_GAME then
+			SL._OrigBroadcastEvent(SystemData.Events.EXIT_GAME)
+		end
+		return false
+	end
+
+	local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+	SL._SafeExitDeadline = now + 0.85
+	return true
 end
 
 ----------------------------------------------------------------
@@ -1741,6 +1869,22 @@ end
 -- 6. Periodic Tick (0.00ms Idle When Ready & Closed)
 ----------------------------------------------------------------
 function SL.OnTick()
+	-- Safe Exit fallback watcher: waits up to 0.85s for UOUILauncher.exe WM_CLOSE delivery;
+	-- falls back to native EXIT_GAME only if no launcher acknowledged the signal.
+	if SL._SafeExitPending then
+		local now = tonumber(Interface and Interface.TimeSinceLogin) or 0
+		if now >= (SL._SafeExitDeadline or 0) then
+			SL._SafeExitPending = false
+			if not SL.CheckSafeExitAcked() then
+				pcall(SL.ClearExitSignalFiles)
+				if SL._OrigBroadcastEvent and SystemData and SystemData.Events and SystemData.Events.EXIT_GAME then
+					SL._OrigBroadcastEvent(SystemData.Events.EXIT_GAME)
+				end
+			end
+		end
+		return
+	end
+
 	-- Live countdown update for Idle Warning modal ONLY when open (0.00ms when closed)
 	if SL.IdleWarnActive then
 		if DoesWindowNameExist(SL.IdleWarnWindowName) and WindowGetShowing(SL.IdleWarnWindowName) then
@@ -1784,6 +1928,10 @@ function SL.InstallExitGameHook()
 	SL._OrigBroadcastEvent = BroadcastEvent
 	BroadcastEvent = function(eventId, ...)
 		if SystemData and SystemData.Events and eventId == SystemData.Events.EXIT_GAME then
+			if SL.RequestSafeExitGame then
+				SL.RequestSafeExitGame()
+				return
+			end
 			pcall(SL.ClearCurrentSessionOnExit)
 		end
 		return SL._OrigBroadcastEvent(eventId, ...)
@@ -1794,14 +1942,53 @@ end
 -- InterfaceCore.CreatePlayInterface disconnect checks are intercepted cleanly.
 SL.BindRootNetworkEventHandlers()
 
+function SL.SyncStreamerWaypointFromDisk(curKey)
+	if not UOSetWaypointTypeDisplayInfo then return end
+	local lines = SL.ReadRawLinesFromStore("ArtemisIGSlm", SL.STREAMER_FILE, SL.STREAMER_FILE_FALLBACK)
+	local foundState = false
+	local isStreamerOn = false
+	local activeSlot = 1
+
+	for _, rawLine in ipairs(lines or {}) do
+		local pos = string.find(rawLine, "SLM|STATE|", 1, true)
+		if pos then
+			local payload = string.gsub(string.sub(rawLine, pos + 10), "[\r\n%s]+$", "")
+			local mStr, sStr = string.match(payload, "^([^|]+)|([^|]+)")
+			if mStr then
+				foundState = true
+				isStreamerOn = (tonumber(mStr) == 1)
+				local sl = tonumber(sStr) or 1
+				if sl >= 1 and sl <= 8 then activeSlot = sl end
+			end
+		end
+	end
+
+	if not foundState then
+		-- If logged in with a real account ID (not "Account N"), StreamerMode is definitely OFF
+		if type(curKey) == "string" and curKey ~= "" and not string.find(curKey, "^Account %d+$") then
+			foundState = true
+			isStreamerOn = false
+		end
+	end
+
+	if foundState then
+		local val = 2000 + (activeSlot * 2) + (isStreamerOn and 1 or 0)
+		pcall(UOSetWaypointTypeDisplayInfo, 14, "ATLAS", val, true)
+	end
+end
+
 function SL.Initialize()
 	SL.IsExitingGame = false
+	SL._ExitSessionCleared = false
+	SL._SafeExitPending = false
+	SL._SafeExitDeadline = 0
 	SL._PendingLogoutCommitted = false
 	SL.AutoLogoutTarget = nil
 	SL._LastBarKey = nil
 	SL.IdleWarnActive = false
 	SL.IdleWarnIsPreview = false
 
+	pcall(SL.ClearExitSignalFiles)
 	SL.LoadGuardSettings()
 	SL.InstallExitGameHook()
 	SL.BindRootNetworkEventHandlers()
@@ -1815,6 +2002,8 @@ function SL.Initialize()
 	if curShard < 0 and lastMeta and lastMeta.shardId and lastMeta.shardId >= 0 then
 		curShard = lastMeta.shardId
 	end
+
+	pcall(SL.SyncStreamerWaypointFromDisk, curKey)
 
 	SL.OwnAccountKey = curKey
 	SL.OwnShardId = curShard

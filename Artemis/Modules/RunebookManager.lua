@@ -187,25 +187,38 @@ local function GetFacetFromRunebookHue(hue)
 	return RB.FacetPalette.unknown
 end
 
+local function IsAtlasSelectedHighlightRGB(r, g, b)
+	r = tonumber(r) or 0
+	g = tonumber(g) or 0
+	b = tonumber(b) or 0
+	return (r >= 115 and g <= 56 and b <= 45 and r > (g * 2.2))
+end
+
 local function GetFacetFromAtlasRGB(r, g, b)
 	r = tonumber(r) or 0
 	g = tonumber(g) or 0
 	b = tonumber(b) or 0
 
-	-- 1. Trammel Purple (e.g. r=73, g=0, b=146)
-	if b >= 95 and r >= 40 and g < 60 then
-		return RB.FacetPalette.trammel
-	-- 2. Ter Mur Cobalt Blue (e.g. r=0, g=109, b=219)
-	elseif b >= 130 and g >= 55 and r < 60 then
-		return RB.FacetPalette.termur
-	-- 3. Felucca Teal / Turquoise (e.g. r=10, g=90, b=90)
-	elseif g >= 55 and b >= 55 and r < 45 and math.abs(g - b) <= 35 then
+	if IsAtlasSelectedHighlightRGB(r, g, b) then
+		return nil
+	end
+
+	-- 1. Felucca Teal / Turquoise (e.g. r=10, g=90, b=90 or r=32, g=128, b=128)
+	if g >= 40 and b >= 40 and r < (g - 20) and math.abs(g - b) <= 45 then
 		return RB.FacetPalette.felucca
-	-- 4. Tokuno Forest Green (e.g. r=0, g=50, b=0)
-	elseif g >= 38 and r < 45 and b < 45 then
+	-- 2. Tokuno Forest Green (e.g. r=0, g=50, b=0 or r=16, g=112, b=16)
+	elseif g >= 35 and g > (r + 20) and g > (b + 20) then
 		return RB.FacetPalette.tokuno
-	-- 5. Malas Brown / Umber (e.g. r=146, g=73, b=0 or dark gray-brown)
-	elseif r >= 55 and g >= 25 and b < 45 then
+	-- 3. Ter Mur Cobalt / Sky Blue (e.g. r=0, g=109, b=219 or r=32, g=128, b=223)
+	elseif b >= 130 and g >= 55 and r < 60 and b > (g + 35) then
+		return RB.FacetPalette.termur
+	-- 4. Trammel Purple / Deep Blue (e.g. r=73, g=0, b=146 or r=32, g=32, b=223)
+	elseif (b >= 95 and r >= 40 and g < 60) or (b >= 90 and b > (g + 30) and r <= 125) then
+		return RB.FacetPalette.trammel
+	-- 5. Malas Gray / Brown / Umber (e.g. r=107, g=107, b=107 or r=146, g=73, b=0)
+	elseif (math.abs(r - g) <= 18 and math.abs(g - b) <= 18 and r >= 35 and r <= 180)
+		or (r >= 55 and g >= 25 and b < 45)
+	then
 		return RB.FacetPalette.malas
 	end
 	return RB.FacetPalette.malas
@@ -363,16 +376,68 @@ function RB.GetItemObjectType(objId)
 	return 0
 end
 
-function RB.IsBookItemId(objId, isAtlas)
+function RB.ClassifyBookItem(objId)
 	objId = SafeToNumber(objId, 0)
 	if objId <= 0 or IsPlayerSerial(objId) then
-		return false
+		return nil
 	end
 	local oType = RB.GetItemObjectType(objId)
+	if oType == 39958 or oType == 39959 then
+		return "atlas"
+	elseif oType == 8901 then
+		return "runebook"
+	elseif oType > 0 then
+		return "other"
+	end
+
+	if WindowData and WindowData.ItemProperties and RegisterWindowData and not WindowData.ItemProperties[objId] then
+		pcall(RegisterWindowData, WindowData.ItemProperties.Type, objId)
+	end
+	local props = ItemProperties and ItemProperties.GetObjectPropertiesArray and ItemProperties.GetObjectPropertiesArray(objId, "RB_ClassifyBook")
+	if props and props.PropertiesList then
+		for i = 1, #props.PropertiesList do
+			local tid = props.PropertiesTids and SafeToNumber(props.PropertiesTids[i], 0) or 0
+			if tid == 1156443 or tid == 1070966 or tid == 1153540 then
+				RB.KnownItemTypes[objId] = 39958
+				return "atlas"
+			elseif tid == 1041267 or tid == 1028901 then
+				RB.KnownItemTypes[objId] = 8901
+				return "runebook"
+			end
+			local rawW = props.PropertiesList[i]
+			if rawW and rawW ~= L"" then
+				local s = string.lower(Artemis.S(rawW) or "")
+				if string.find(s, "runic atlas", 1, true) or string.find(s, "ルニックアトラス", 1, true) then
+					RB.KnownItemTypes[objId] = 39958
+					return "atlas"
+				elseif string.find(s, "runebook", 1, true) or string.find(s, "ルーンブック", 1, true) then
+					RB.KnownItemTypes[objId] = 8901
+					return "runebook"
+				end
+			end
+		end
+	end
+	return nil
+end
+
+function RB.IsBookItemId(objId, isAtlas)
+	local kind = RB.ClassifyBookItem(objId)
 	if isAtlas then
-		return (oType == 39958 or oType == 39959)
+		return (kind == "atlas")
 	else
-		return (oType == 8901)
+		return (kind == "runebook")
+	end
+end
+
+function RB.IsIncompatibleBookItemId(objId, isAtlas)
+	local kind = RB.ClassifyBookItem(objId)
+	if kind == nil then
+		return false
+	end
+	if isAtlas then
+		return (kind ~= "atlas")
+	else
+		return (kind ~= "runebook")
 	end
 end
 
@@ -383,11 +448,35 @@ function RB.OnItemHovered(itemId, titleW)
 	end
 	RB.LastHoveredItemId   = itemId
 	RB.LastHoveredItemTime = (Interface and Interface.TimeSinceLogin) or 0
-	local oType = RB.GetItemObjectType(itemId)
-	if oType == 8901 then
+	local kind = RB.ClassifyBookItem(itemId)
+	if kind == "runebook" then
 		RB.LastHoveredRunebookId = itemId
-	elseif oType == 39958 or oType == 39959 then
+	elseif kind == "atlas" then
 		RB.LastHoveredAtlasId = itemId
+	end
+end
+
+function RB.OnBookItemUsed(itemId)
+	itemId = SafeToNumber(itemId, 0)
+	if itemId <= 0 or IsPlayerSerial(itemId) then
+		return
+	end
+	local now = (Interface and Interface.TimeSinceLogin) or 0
+	RB.LastUsedItemId   = itemId
+	RB.LastUsedItemTime = now
+	local kind = RB.ClassifyBookItem(itemId)
+	if kind == "runebook" then
+		RB.LastUsedRunebookId   = itemId
+		RB.LastUsedRunebookTime = now
+		RB.LastUsedAtlasTime    = -999
+	elseif kind == "atlas" then
+		RB.LastUsedAtlasId      = itemId
+		RB.LastUsedAtlasTime    = now
+		RB.LastUsedRunebookTime = -999
+	else
+		-- Clear stale typed book timestamps so locked-down ground books never inherit a previous backpack book's serial
+		RB.LastUsedRunebookTime = -999
+		RB.LastUsedAtlasTime    = -999
 	end
 end
 
@@ -395,20 +484,26 @@ function RB.ResolveBookObjectId(state)
 	if not state then
 		return 0
 	end
+	local now = (Interface and Interface.TimeSinceLogin) or 0
 
-	-- 1. If state.bookObjectId is already a verified book item, keep it
+	-- 1. Keep current bookObjectId if already verified for this exact book type
 	local currentId = SafeToNumber(state.bookObjectId, 0)
 	if currentId > 0 and RB.IsBookItemId(currentId, state.isAtlas) then
 		return currentId
 	end
 
-	-- 2. Check known hovered/used item candidates with strict book objectType verification
+	-- 2. Check verified book/atlas candidates (strictly matching Runebook vs Runic Atlas)
+	local recentTypedUsed = state.isAtlas
+		and (((now - (RB.LastUsedAtlasTime or -999)) <= 6.0) and SafeToNumber(RB.LastUsedAtlasId, 0) or 0)
+		or (((now - (RB.LastUsedRunebookTime or -999)) <= 6.0) and SafeToNumber(RB.LastUsedRunebookId, 0) or 0)
+
 	local candidates = {
-		state.isAtlas and RB.LastHoveredAtlasId or RB.LastHoveredRunebookId,
+		(not state.isAtlas and state.rbData and SafeToNumber(state.rbData.objectID, 0)) or 0,
+		recentTypedUsed,
+		state.isAtlas and SafeToNumber(RB.LastHoveredAtlasId, 0) or SafeToNumber(RB.LastHoveredRunebookId, 0),
 		Interface and SafeToNumber(Interface.LastItem, 0) or 0,
 		(WindowData and WindowData.ItemProperties and SafeToNumber(WindowData.ItemProperties.CurrentHover, 0)) or 0,
-		RB.LastHoveredItemId,
-		(not state.isAtlas and state.rbData and SafeToNumber(state.rbData.objectID, 0)) or 0,
+		SafeToNumber(RB.LastHoveredItemId, 0),
 	}
 	for _, cand in ipairs(candidates) do
 		cand = SafeToNumber(cand, 0)
@@ -418,7 +513,23 @@ function RB.ResolveBookObjectId(state)
 		end
 	end
 
-	-- 3. Scan all open containers (Player Backpack first, then any open sub-containers)
+	-- 3. Fallback ONLY for locked-down ground books whose ObjectInfo is not in any open container
+	--    (never accept a known Runebook serial for an Atlas or vice versa, and never steal a random backpack book!)
+	if currentId > 0 and not IsPlayerSerial(currentId) and not RB.IsIncompatibleBookItemId(currentId, state.isAtlas) then
+		return currentId
+	end
+	if (now - (RB.LastUsedItemTime or -999)) <= 5.0 then
+		local usedCand = SafeToNumber(RB.LastUsedItemId, 0)
+		if usedCand > 0 and not IsPlayerSerial(usedCand) and not RB.IsIncompatibleBookItemId(usedCand, state.isAtlas) then
+			state.bookObjectId = usedCand
+			return usedCand
+		end
+	end
+
+	return 0
+end
+
+local function FindFallbackBookForReopen(isAtlas)
 	local bpId = (ContainerWindow and SafeToNumber(ContainerWindow.PlayerBackpack, 0)) or 0
 	if bpId <= 0 and WindowData and WindowData.PlayerStatus and WindowData.Paperdoll then
 		local pid = SafeToNumber(WindowData.PlayerStatus.PlayerId, 0)
@@ -439,9 +550,9 @@ function RB.ResolveBookObjectId(state)
 				local oType     = SafeToNumber(item.objectType, 0)
 				if itemObjId > 0 and oType > 0 then
 					RB.KnownItemTypes[itemObjId] = oType
-					if state.isAtlas and (oType == 39958 or oType == 39959) then
+					if isAtlas and (oType == 39958 or oType == 39959) then
 						return itemObjId
-					elseif not state.isAtlas and oType == 8901 then
+					elseif not isAtlas and oType == 8901 then
 						return itemObjId
 					end
 				end
@@ -453,45 +564,27 @@ function RB.ResolveBookObjectId(state)
 	if WindowData and WindowData.ContainerWindow then
 		if bpId > 0 and WindowData.ContainerWindow[bpId] then
 			local foundId = ScanContainerForBook(WindowData.ContainerWindow[bpId])
-			if foundId > 0 then
-				state.bookObjectId = foundId
-				return foundId
-			end
+			if foundId > 0 then return foundId end
 		end
 		for cId, cData in pairs(WindowData.ContainerWindow) do
 			if cId ~= bpId and type(cData) == "table" then
 				local foundId = ScanContainerForBook(cData)
-				if foundId > 0 then
-					state.bookObjectId = foundId
-					return foundId
-				end
+				if foundId > 0 then return foundId end
 			end
 		end
 	end
 
-	-- 4. Scan Hotbar slots (1..12) for a registered Runebook or Runic Atlas item
 	if UserActionGetId then
 		for hId = 1, 12 do
 			for sIdx = 1, 12 do
 				local ok, actId = pcall(UserActionGetId, hId, sIdx, 0)
 				actId = ok and SafeToNumber(actId, 0) or 0
-				if actId > 0 and RB.IsBookItemId(actId, state.isAtlas) then
-					state.bookObjectId = actId
+				if actId > 0 and RB.IsBookItemId(actId, isAtlas) then
 					return actId
 				end
 			end
 		end
 	end
-
-	-- 5. Fallback for locked-down ground books whose ObjectInfo is not in a container
-	if currentId > 0 and not IsPlayerSerial(currentId) then
-		return currentId
-	end
-	if RB.LastHoveredItemId > 0 and not IsPlayerSerial(RB.LastHoveredItemId) then
-		state.bookObjectId = RB.LastHoveredItemId
-		return state.bookObjectId
-	end
-
 	return 0
 end
 
@@ -504,6 +597,9 @@ function RB.TryUseBookItem(state, forceImmediate)
 		return false
 	end
 	local bookObjId = RB.ResolveBookObjectId(state)
+	if (not bookObjId or bookObjId <= 0) and state.pendingReopen then
+		bookObjId = FindFallbackBookForReopen(state.isAtlas)
+	end
 	if bookObjId and bookObjId > 0 and not IsPlayerSerial(bookObjId) then
 		state.lastUseAttemptTime = now
 		if Interface then
@@ -622,18 +718,28 @@ local function HideRawGumpWindow(rawWin)
 end
 
 local function PressRawGumpButton(rawWin, btnWin)
-	if not rawWin or not btnWin then
+	if not btnWin or btnWin == "" or not DoesWindowNameExist(btnWin) then
 		return false
 	end
-	if not DoesWindowNameExist(rawWin) or not DoesWindowNameExist(btnWin) then
+	if not GenericGumpOnClicked then
 		return false
 	end
-	local gumpId = WindowGetId(btnWin)
-	if not gumpId or gumpId == 0 then
-		gumpId = WindowGetId(rawWin)
+	-- Match GumpsParsing.PressButton: resolve Gump ID from top-level rawWin FIRST, then btnWin, then GetTopmostDialog
+	local gumpId = 0
+	if rawWin and rawWin ~= "" and DoesWindowNameExist(rawWin) and WindowGetId then
+		gumpId = WindowGetId(rawWin) or 0
 	end
-	if gumpId and gumpId ~= 0 and GenericGumpOnClicked then
-		GenericGumpOnClicked(gumpId, btnWin)
+	if (not gumpId or gumpId == 0) and WindowGetId then
+		gumpId = WindowGetId(btnWin) or 0
+	end
+	if (not gumpId or gumpId == 0) and WindowUtils and WindowUtils.GetTopmostDialog and WindowGetId then
+		local topWin = WindowUtils.GetTopmostDialog(btnWin)
+		if topWin and topWin ~= "" and DoesWindowNameExist(topWin) then
+			gumpId = WindowGetId(topWin) or 0
+		end
+	end
+	if gumpId and gumpId ~= 0 then
+		pcall(GenericGumpOnClicked, gumpId, btnWin)
 		return true
 	end
 	return false
@@ -1995,9 +2101,41 @@ function RB.OpenRunebook(rbSelf)
 		return
 	end
 
+	-- Clean up any superseded LEGACY_Runebook_GUMP windows so stale Runebooks never linger in knownWindows
+	if LegacyRunebook and type(LegacyRunebook.knownWindows) == "table" then
+		local staleWins = {}
+		for kWin, kSelf in pairs(LegacyRunebook.knownWindows) do
+			if kWin ~= rbSelf.windowName then
+				if type(kSelf) == "table" then
+					kSelf.broadcastHasBeenSent = true
+				end
+				table.insert(staleWins, kWin)
+			end
+		end
+		for _, oldWin in ipairs(staleWins) do
+			if LegacyRunebook.DestroyWindow then
+				pcall(LegacyRunebook.DestroyWindow, oldWin)
+			end
+		end
+	end
+
+	-- Close any open Runic Atlas window so Runebook and Runic Atlas never overlap or collide
+	if RB.AtlasState and not RB.AtlasState.waitingForTextEntry then
+		local atlasShown = (RB.AtlasState.winName and DoesWindowNameExist(RB.AtlasState.winName) and WindowGetShowing(RB.AtlasState.winName))
+			or (RB.AtlasState.rawWindowName and DoesWindowNameExist(RB.AtlasState.rawWindowName))
+		if atlasShown then
+			RB.CloseBook(RB.AtlasState)
+		end
+	end
+
 	local now = (Interface and Interface.TimeSinceLogin) or 0
 	local state = RB.RunebookState
-	local isRefreshCycle = (state.waitingForTextEntry or state.pendingReopen ~= nil or now < (state.expectRefreshUntil or 0))
+	local recentUsedRb = ((now - (RB.LastUsedRunebookTime or -999)) <= 5.0) and SafeToNumber(RB.LastUsedRunebookId, 0) or 0
+	local recentUsedAny = ((now - (RB.LastUsedItemTime or -999)) <= 4.5) and SafeToNumber(RB.LastUsedItemId, 0) or 0
+	local switchedToNewRb = (recentUsedRb > 0 and recentUsedRb ~= SafeToNumber(state.bookObjectId, 0))
+		or (recentUsedRb <= 0 and recentUsedAny > 0 and not RB.IsIncompatibleBookItemId(recentUsedAny, false) and recentUsedAny ~= SafeToNumber(state.bookObjectId, 0))
+	local isRefreshCycle = (not switchedToNewRb)
+		and (state.waitingForTextEntry or state.pendingReopen ~= nil or now < (state.expectRefreshUntil or 0))
 
 	state.rawWindowName       = rbSelf.windowName
 	state.rbData              = rbSelf
@@ -2006,12 +2144,14 @@ function RB.OpenRunebook(rbSelf)
 	state.expectRefreshUntil  = 0
 
 	if not isRefreshCycle or not state.bookObjectId or state.bookObjectId <= 0 or not RB.IsBookItemId(state.bookObjectId, false) then
+		state.bookObjectId = 0
 		local freshCandidates = {
 			SafeToNumber(rbSelf.objectID, 0),
-			RB.LastHoveredRunebookId,
+			recentUsedRb,
+			SafeToNumber(RB.LastHoveredRunebookId, 0),
 			Interface and SafeToNumber(Interface.LastItem, 0) or 0,
 			(WindowData and WindowData.ItemProperties and SafeToNumber(WindowData.ItemProperties.CurrentHover, 0)) or 0,
-			RB.LastHoveredItemId,
+			SafeToNumber(RB.LastHoveredItemId, 0),
 		}
 		for _, cand in ipairs(freshCandidates) do
 			if cand and cand > 0 and RB.IsBookItemId(cand, false) then
@@ -2023,6 +2163,7 @@ function RB.OpenRunebook(rbSelf)
 			RB.ResolveBookObjectId(state)
 		end
 	end
+	state.bookId = state.bookObjectId
 
 	local curC = rbSelf.stringData and rbSelf.stringData[19] or L"0"
 	local maxC = rbSelf.stringData and rbSelf.stringData[20] or L"0"
@@ -2032,16 +2173,32 @@ function RB.OpenRunebook(rbSelf)
 
 	state.slots = {}
 	local firstValidSlot = nil
+	local activeCount    = 0
+	local sawEmpty       = false
+	local hasGap         = false
 
 	for i = 1, 16 do
 		local rawNameW   = (rbSelf.stringData and rbSelf.stringData[2 + i]) or L"Empty"
 		local cleanNameW = CleanWString(rawNameW)
-		local asciiStr   = WStringToString(cleanNameW)
-		local isEmpty    = (asciiStr == "Empty" or cleanNameW == L"")
+		local utf8Name   = string.gsub(Artemis.S(cleanNameW) or "", "^%s*(.-)%s*$", "%1")
+		local lowName    = string.lower(utf8Name)
+		local isEmpty    = (utf8Name == "" or lowName == "empty" or lowName == "nowhere" or utf8Name == "空" or utf8Name == "空き")
 		local hue        = (rbSelf.textHueData and rbSelf.textHueData[i]) or 0
 		local facet      = GetFacetFromRunebookHue(hue)
 		local coordsW    = (rbSelf.stringData and rbSelf.stringData[23 + i]) or L""
 		coordsW          = CleanWString(coordsW)
+
+		if isEmpty then
+			sawEmpty = true
+		else
+			activeCount = activeCount + 1
+			if sawEmpty then
+				hasGap = true
+			end
+			if coordsW == L"" and hasGap and rbSelf.stringData and rbSelf.stringData[23 + activeCount] then
+				coordsW = CleanWString(rbSelf.stringData[23 + activeCount])
+			end
+		end
 
 		state.slots[i] = {
 			index   = i,
@@ -2099,27 +2256,79 @@ local function GetChildOffset(childWin, parentWin)
 	if not childWin or not DoesWindowNameExist(childWin) then
 		return 0, 0
 	end
-	if WindowGetAnchor then
-		local ok, _, _, _, ax, ay = pcall(WindowGetAnchor, childWin, 1)
-		if ok and ax ~= nil and ay ~= nil and (ax ~= 0 or ay ~= 0) then
-			return tonumber(ax) or 0, tonumber(ay) or 0
-		end
-	end
-	if WindowGetOffsetFromParent then
-		local ok, ox, oy = pcall(WindowGetOffsetFromParent, childWin)
-		if ok and ox ~= nil and oy ~= nil and (ox ~= 0 or oy ~= 0) then
-			return tonumber(ox) or 0, tonumber(oy) or 0
-		end
-	end
+	-- GenericGumpItem buttons/labels have no XML anchors (ax==0, ay==0).
+	-- Always prefer laid-out screen-position delta (sx - px) / scale first!
 	if WindowGetScreenPosition and parentWin and DoesWindowNameExist(parentWin) then
 		local scale = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
 		local sx, sy = WindowGetScreenPosition(childWin)
 		local px, py = WindowGetScreenPosition(parentWin)
 		if sx and sy and px and py then
-			return (sx - px) / scale, (sy - py) / scale
+			local dx = (sx - px) / scale
+			local dy = (sy - py) / scale
+			if (dx > 0.5 or dy > 0.5) and dx >= -20 and dx <= 1200 and dy >= -20 and dy <= 1200 then
+				return dx, dy
+			end
+		end
+	end
+	if WindowGetAnchor then
+		local ok, _, _, _, ax, ay = pcall(WindowGetAnchor, childWin, 1)
+		if ok and ax ~= nil and ay ~= nil and ((tonumber(ax) or 0) > 0 or (tonumber(ay) or 0) > 0) then
+			return tonumber(ax) or 0, tonumber(ay) or 0
+		end
+	end
+	if WindowGetOffsetFromParent then
+		local ok, ox, oy = pcall(WindowGetOffsetFromParent, childWin)
+		if ok and ox ~= nil and oy ~= nil and ((tonumber(ox) or 0) > 0 or (tonumber(oy) or 0) > 0) then
+			return tonumber(ox) or 0, tonumber(oy) or 0
 		end
 	end
 	return 0, 0
+end
+
+local function IsEmptyRuneLabelW(txtW, tid)
+	tid = tonumber(tid) or 0
+	if tid == 1011297 or tid == 1062722 then
+		return true
+	end
+	if not txtW or txtW == L"" then
+		return true
+	end
+	local s = string.gsub(Artemis.S(txtW) or "", "^%s*(.-)%s*$", "%1")
+	if s == "" then
+		return true
+	end
+	local low = string.lower(s)
+	return (low == "empty" or low == "nowhere" or s == "空" or s == "空き")
+end
+
+local function IsSextantCoordLabelW(txtW)
+	if not txtW or txtW == L"" then
+		return false, false
+	end
+	local s = string.gsub(Artemis.S(txtW) or "", "^%s*(.-)%s*$", "%1")
+	if s == "" then
+		return false, false
+	end
+	local low = string.lower(s)
+	if low == "nowhere" then
+		return false, true
+	end
+	if string.find(s, "%d+%s*/%s*%d+") then
+		return false, false
+	end
+	local norm = (GenericGump and GenericGump.WStringToAsciiNormalized and GenericGump.WStringToAsciiNormalized(txtW)) or s
+	norm = string.gsub(norm, "\194\176", "o ")
+	norm = string.gsub(norm, "\194\186", "o ")
+	norm = string.gsub(norm, "度", "o ")
+	norm = string.gsub(norm, "゜", "o ")
+	norm = string.gsub(norm, "分", "'")
+	norm = string.gsub(norm, "’", "'")
+	norm = string.gsub(norm, "′", "'")
+	-- Match both standard (14o 32'S, 55o 12'E) and 0-minute-omitted (14o S, 55o 12'E / 14o S, 55o E) Sextant formats
+	if string.find(norm, "%d+%s*[oO%.%:]+%s*%d*%s*'*%s*[nNsS]%s*[,%s]+%s*%d+%s*[oO%.%:]+%s*%d*%s*'*%s*[eEwW]") then
+		return true, false
+	end
+	return false, false
 end
 
 local function ClassifyAtlasActionLabel(txtW, tid)
@@ -2138,7 +2347,7 @@ local function ClassifyAtlasActionLabel(txtW, tid)
 	if not txtW or txtW == L"" then
 		return nil
 	end
-	local s = Artemis.S(txtW)
+	local s = string.gsub(Artemis.S(txtW) or "", "^%s*(.-)%s*$", "%1")
 	local low = string.lower(s)
 
 	local tidMap = {
@@ -2160,24 +2369,50 @@ local function ClassifyAtlasActionLabel(txtW, tid)
 		end
 	end
 
-	if string.find(low, "rename book", 1, true) or wstring.find(txtW, Artemis.W("書名変更"), 1, true) then
+	if string.find(low, "rename book", 1, true)
+		or string.find(s, "本の名前変更", 1, true)
+		or string.find(s, "書名変更", 1, true)
+	then
 		return "RENAME_BOOK"
-	elseif string.find(low, "move up", 1, true) or wstring.find(txtW, Artemis.W("上へ"), 1, true) then
+	elseif string.find(low, "move up", 1, true)
+		or string.find(s, "上へ移動", 1, true)
+		or s == "上へ"
+	then
 		return "MOVE_UP"
-	elseif string.find(low, "move down", 1, true) or wstring.find(txtW, Artemis.W("下へ"), 1, true) then
+	elseif string.find(low, "move down", 1, true)
+		or string.find(s, "下へ移動", 1, true)
+		or s == "下へ"
+	then
 		return "MOVE_DOWN"
-	elseif string.find(low, "rename rune", 1, true) or wstring.find(txtW, Artemis.W("名前を変更"), 1, true) then
+	elseif string.find(low, "rename rune", 1, true)
+		or string.find(s, "ルーンの名前変更", 1, true)
+		or string.find(s, "名前を変更", 1, true)
+	then
 		return "RENAME_RUNE"
-	elseif string.find(low, "drop rune", 1, true) or wstring.find(txtW, Artemis.W("ルーンを取る"), 1, true) then
+	elseif string.find(low, "drop rune", 1, true)
+		or string.find(s, "ルーンの取り外し", 1, true)
+		or string.find(s, "ルーンを取る", 1, true)
+	then
 		return "DROP_RUNE"
-	elseif string.find(low, "default", 1, true) or wstring.find(txtW, Artemis.W("デフォルト"), 1, true) then
+	elseif string.find(low, "set default", 1, true)
+		or low == "default"
+		or string.find(s, "デフォルト", 1, true)
+	then
 		return "SET_DEFAULT"
-	elseif string.find(low, "sacred", 1, true) then
+	elseif string.find(low, "sacred journey", 1, true)
+		or s == "神聖な旅"
+		or string.find(s, "^神聖な旅%s*[%(（]")
+	then
 		return "SACRED_JOURNEY"
-	elseif string.find(low, "gate", 1, true) then
+	elseif string.find(low, "gate travel", 1, true)
+		or s == "ゲートトラベル"
+		or string.find(s, "^ゲートトラベル%s*[%(（]")
+	then
 		return "GATE_TRAVEL"
-	elseif string.find(low, "recall", 1, true) then
-		if string.find(low, "charge", 1, true) or wstring.find(txtW, Artemis.W("チャージ"), 1, true) then
+	elseif low == "recall" or string.find(low, "^recall%s*[%(（]")
+		or s == "リコール" or string.find(s, "^リコール%s*[%(（]")
+	then
+		if string.find(low, "charge", 1, true) or string.find(s, "チャージ", 1, true) then
 			return "RECALL_CHARGE"
 		else
 			return "RECALL_SPELL"
@@ -2192,13 +2427,25 @@ local function IsRunicAtlasWindow(topWin, gumpID, gumpData)
 	if not topWin or topWin == "" or not DoesWindowNameExist(topWin) then
 		return false
 	end
-	if string.find(topWin, "LEGACY_Runebook", 1, true) then
+	if string.find(topWin, "LEGACY_Runebook", 1, true)
+		or string.find(topWin, "ArtemisRunebook", 1, true)
+		or string.find(topWin, "ArtemisRunicAtlas", 1, true)
+		or string.find(topWin, "CourseMap", 1, true)
+	then
 		return false
 	end
-	if tonumber(gumpID) == 498 then
+	local numGumpId = tonumber(gumpID) or 0
+	if numGumpId == 89 or numGumpId == 9311 then
+		return false
+	end
+	if numGumpId == 498 then
+		return true
+	end
+	if GenericGump and GenericGump.GumpsList and tonumber(GenericGump.GumpsList[topWin]) == 498 then
 		return true
 	end
 
+	-- Custom-shard non-498 Runic Atlas fallback: require >=18 buttons (16 rune gems + management/spell buttons)
 	local btnCount = 0
 	if GenericGump and GenericGump.ButtonsByWindow and GenericGump.ButtonsByWindow[topWin] then
 		btnCount = #GenericGump.ButtonsByWindow[topWin]
@@ -2208,7 +2455,7 @@ local function IsRunicAtlasWindow(topWin, gumpID, gumpData)
 			btnCount = btnCount + 1
 		end
 	end
-	if btnCount < 10 then
+	if btnCount < 18 then
 		return false
 	end
 
@@ -2216,7 +2463,9 @@ local function IsRunicAtlasWindow(topWin, gumpID, gumpData)
 	if gumpData and gumpData.Labels then
 		for _, lData in pairs(gumpData.Labels) do
 			local tid = type(lData) == "table" and tonumber(lData.tid) or 0
-			if tid == 1011299 or tid == 1011298 or tid == 1011300 or tid == 1077594 or tid == 1077595 or tid == 1165802 or tid == 1165803 then
+			if tid == 1061632 or tid == 1061837 then
+				matchScore = matchScore + 3
+			elseif tid == 1011299 or tid == 1011298 or tid == 1011300 or tid == 1077594 or tid == 1077595 or tid == 1165802 or tid == 1165803 then
 				matchScore = matchScore + 2
 			end
 		end
@@ -2238,7 +2487,7 @@ local function IsRunicAtlasWindow(topWin, gumpID, gumpData)
 		end
 	end
 
-	return (matchScore >= 2)
+	return (matchScore >= 3)
 end
 
 -- Discover any active Runic Atlas GenericGump window across GumpData.Gumps AND GenericGump.LabelsByWindow
@@ -2247,7 +2496,13 @@ function RB.FindActiveRunicAtlas()
 	if GumpData and GumpData.Gumps and GumpData.Gumps[498] then
 		local gd = GumpData.Gumps[498]
 		local w = gd.windowName
-		if w and w ~= "" and WindowUtils and WindowUtils.GetTopmostDialog then
+		if (not w or w == "" or not DoesWindowNameExist(w)) then
+			local rawChild = (gd.Labels and gd.Labels[1] and gd.Labels[1].windowName)
+				or (gd.Images and gd.Images[1] and gd.Images[1].windowName)
+			if rawChild and rawChild ~= "" and DoesWindowNameExist(rawChild) then
+				w = (WindowUtils and WindowUtils.GetTopmostDialog and WindowUtils.GetTopmostDialog(rawChild)) or rawChild
+			end
+		elseif WindowUtils and WindowUtils.GetTopmostDialog then
 			w = WindowUtils.GetTopmostDialog(w) or w
 		end
 		if w and w ~= "" and DoesWindowNameExist(w) then
@@ -2278,15 +2533,15 @@ function RB.FindActiveRunicAtlas()
 		end
 	end
 
-	-- 3. Check GenericGump.LabelsByWindow directly (completely independent of GumpData.Gumps)
+	-- 3. Check GenericGump.LabelsByWindow directly (never default unknown gId to 498!)
 	if GenericGump and GenericGump.LabelsByWindow then
 		for topWin, _ in pairs(GenericGump.LabelsByWindow) do
 			local resolvedWin = (WindowUtils and WindowUtils.GetTopmostDialog and WindowUtils.GetTopmostDialog(topWin)) or topWin
 			if resolvedWin and resolvedWin ~= "" and DoesWindowNameExist(resolvedWin) then
-				local gId = (GenericGump.GumpsList and GenericGump.GumpsList[resolvedWin]) or WindowGetId(resolvedWin) or 498
-				local gd  = (GumpData and GumpData.Gumps and GumpData.Gumps[gId]) or nil
+				local gId = (GenericGump.GumpsList and GenericGump.GumpsList[resolvedWin]) or WindowGetId(resolvedWin) or 0
+				local gd  = (gId ~= 0 and GumpData and GumpData.Gumps and GumpData.Gumps[gId]) or nil
 				if IsRunicAtlasWindow(resolvedWin, gId, gd) then
-					return resolvedWin, gId, gd
+					return resolvedWin, (gId ~= 0 and gId or 498), gd
 				end
 			end
 		end
@@ -2302,10 +2557,10 @@ function RB.FindActiveRunicAtlas()
 				local topWin = WindowUtils.GetTopmostDialog(btnWin)
 				if topWin and topWin ~= "" and not checkedDialogs[topWin] and DoesWindowNameExist(topWin) then
 					checkedDialogs[topWin] = true
-					local gId = (GenericGump.GumpsList and GenericGump.GumpsList[topWin]) or WindowGetId(topWin) or 498
-					local gd  = (GumpData and GumpData.Gumps and GumpData.Gumps[gId]) or nil
+					local gId = (GenericGump.GumpsList and GenericGump.GumpsList[topWin]) or WindowGetId(topWin) or 0
+					local gd  = (gId ~= 0 and GumpData and GumpData.Gumps and GumpData.Gumps[gId]) or nil
 					if IsRunicAtlasWindow(topWin, gId, gd) then
-						return topWin, gId, gd
+						return topWin, (gId ~= 0 and gId or 498), gd
 					end
 				end
 			end
@@ -2313,6 +2568,57 @@ function RB.FindActiveRunicAtlas()
 	end
 
 	return nil, nil, nil
+end
+
+local function IsGumpChildVisible(winName)
+	if not winName or winName == "" or not DoesWindowNameExist(winName) then
+		return false
+	end
+	if WindowGetShowing then
+		local ok, vis = pcall(WindowGetShowing, winName)
+		if ok and vis == false then
+			return false
+		end
+	end
+	return true
+end
+
+function RB.ComputeAtlasSignature(atlasWin)
+	if not atlasWin or atlasWin == "" or not DoesWindowNameExist(atlasWin) then
+		return ""
+	end
+	local sigParts = { atlasWin }
+	if GenericGump and GenericGump.LabelsByWindow and GenericGump.LabelsByWindow[atlasWin] then
+		for _, tv in ipairs(GenericGump.LabelsByWindow[atlasWin]) do
+			local wn = (type(tv) == "table" and tv.windowName) or (type(tv) == "string" and tv) or nil
+			if wn and DoesWindowNameExist(wn) and IsGumpChildVisible(wn) then
+				local lw = DoesWindowNameExist(wn .. "ChildLabel") and (wn .. "ChildLabel") or wn
+				local t  = LabelGetText(lw)
+				if t and t ~= L"" then
+					table.insert(sigParts, Artemis.S(CleanWString(t)))
+				end
+			end
+		end
+	end
+	if GenericGump and GenericGump.ButtonsByWindow and GenericGump.ButtonsByWindow[atlasWin] then
+		local bList = GenericGump.ButtonsByWindow[atlasWin]
+		local visBtns = {}
+		for _, bw in ipairs(bList) do
+			if bw and DoesWindowNameExist(bw) and IsGumpChildVisible(bw) then
+				table.insert(visBtns, bw)
+			end
+		end
+		table.insert(sigParts, "B" .. tostring(#visBtns) .. "/" .. tostring(#bList))
+		if visBtns[1] then
+			local bx1, by1 = GetChildOffset(visBtns[1], atlasWin)
+			table.insert(sigParts, string.format("%s@%d,%d", tostring(visBtns[1]), math.floor(bx1), math.floor(by1)))
+		end
+		if visBtns[#visBtns] then
+			local bxN, byN = GetChildOffset(visBtns[#visBtns], atlasWin)
+			table.insert(sigParts, string.format("%s@%d,%d", tostring(visBtns[#visBtns]), math.floor(bxN), math.floor(byN)))
+		end
+	end
+	return table.concat(sigParts, "|")
 end
 
 function RB.OnRunicAtlasUpdated(gumpID, gumpData, explicitRawWin)
@@ -2334,10 +2640,190 @@ function RB.OnRunicAtlasUpdated(gumpID, gumpData, explicitRawWin)
 		return
 	end
 
+	-- Ensure rawWin is marked showing (with alpha 0 so it never flashes) so UOSA C++ computes child screen positions!
+	WindowSetAlpha(rawWin, 0.0)
+	WindowSetFontAlpha(rawWin, 0.0)
+	if not WindowGetShowing(rawWin) then
+		WindowSetShowing(rawWin, true)
+	end
+
 	local now = (Interface and Interface.TimeSinceLogin) or 0
 	local state = RB.AtlasState
-	local isNewRawWin = (state.rawWindowName ~= rawWin)
-	local isRefreshCycle = (state.waitingForTextEntry or state.pendingReopen ~= nil or state.waitingForSelectSync or now < (state.expectRefreshUntil or 0))
+
+	-- 1. Collect all unique visible labels & buttons in rawWin FIRST and verify C++ layout readiness BEFORE mutating state!
+	local function GatherGumpWidgets(requireVisible)
+		local lMap   = {}
+		local lList  = {}
+		local bSeen  = {}
+		local bList  = {}
+		local bMaxY  = 0
+
+		local function AddLabelCandidate(wName, tid)
+			if not wName or wName == "" or wName == rawWin then return end
+			local posWin = string.gsub(wName, "ChildLabel$", "")
+			if not DoesWindowNameExist(posWin) then
+				posWin = wName
+			end
+			if not DoesWindowNameExist(posWin) or posWin == rawWin then
+				return
+			end
+			if requireVisible and not IsGumpChildVisible(posWin) then
+				return
+			end
+			local lblWin = DoesWindowNameExist(posWin .. "ChildLabel") and (posWin .. "ChildLabel") or wName
+			if not DoesWindowNameExist(lblWin) or lblWin == rawWin then
+				return
+			end
+
+			local existing = lMap[posWin]
+			if existing then
+				if tid and not existing.tid then
+					existing.tid = tid
+				end
+				return
+			end
+
+			local lx, ly   = GetChildOffset(posWin, rawWin)
+			local rawTxt   = LabelGetText(lblWin) or L""
+			local cleanTxt = CleanWString(rawTxt)
+			local r, g, b  = 45, 25, 10
+			if LabelGetTextColor then
+				local ok, cr, cg, cb = pcall(LabelGetTextColor, lblWin)
+				if ok and cr then
+					r, g, b = cr, cg, cb
+				end
+			end
+
+			local entry = {
+				posWin = posWin,
+				lblWin = lblWin,
+				x      = lx,
+				y      = ly,
+				textW  = cleanTxt,
+				r      = r,
+				g      = g,
+				b      = b,
+				tid    = tid,
+				paired = false,
+			}
+			lMap[posWin] = entry
+			table.insert(lList, entry)
+		end
+
+		if GenericGump and GenericGump.LabelsByWindow and GenericGump.LabelsByWindow[rawWin] then
+			for idx, tv in ipairs(GenericGump.LabelsByWindow[rawWin]) do
+				local wn     = (type(tv) == "table" and tv.windowName) or (type(tv) == "string" and tv) or nil
+				local lEntry = gumpData and gumpData.Labels and gumpData.Labels[idx]
+				local tid    = (type(lEntry) == "table" and lEntry.tid) or nil
+				if wn and wn ~= rawWin then
+					AddLabelCandidate(wn, tid)
+				end
+			end
+		end
+		if GenericGump and GenericGump.KnownLabelWindows and WindowUtils and WindowUtils.GetTopmostDialog then
+			for lblWin, _ in pairs(GenericGump.KnownLabelWindows) do
+				if not DoesWindowNameExist(lblWin) then
+					GenericGump.KnownLabelWindows[lblWin] = nil
+				elseif WindowUtils.GetTopmostDialog(lblWin) == rawWin then
+					AddLabelCandidate(lblWin, nil)
+				end
+			end
+		end
+		if gumpData and gumpData.Labels then
+			for _, lData in pairs(gumpData.Labels) do
+				if type(lData) == "table" and lData.windowName and lData.windowName ~= rawWin then
+					AddLabelCandidate(lData.windowName, lData.tid)
+				end
+			end
+		end
+
+		local function AddButtonCandidate(bWin)
+			if not bWin or bWin == "" or bWin == rawWin or bSeen[bWin] or not DoesWindowNameExist(bWin) then
+				return
+			end
+			if requireVisible and not IsGumpChildVisible(bWin) then
+				return
+			end
+			bSeen[bWin] = true
+			local bx, by = GetChildOffset(bWin, rawWin)
+			if by > bMaxY then
+				bMaxY = by
+			end
+			table.insert(bList, {
+				btnWin = bWin,
+				x      = bx,
+				y      = by,
+			})
+		end
+
+		if GenericGump and GenericGump.ButtonsByWindow and GenericGump.ButtonsByWindow[rawWin] then
+			for _, bWin in ipairs(GenericGump.ButtonsByWindow[rawWin]) do
+				if type(bWin) == "string" then
+					AddButtonCandidate(bWin)
+				end
+			end
+		end
+		if GenericGump and GenericGump.KnownButtonWindows and WindowUtils and WindowUtils.GetTopmostDialog then
+			for bWin, _ in pairs(GenericGump.KnownButtonWindows) do
+				if not DoesWindowNameExist(bWin) then
+					GenericGump.KnownButtonWindows[bWin] = nil
+				elseif WindowUtils.GetTopmostDialog(bWin) == rawWin then
+					AddButtonCandidate(bWin)
+				end
+			end
+		end
+		if gumpData and gumpData.Buttons then
+			for _, bWin in pairs(gumpData.Buttons) do
+				if type(bWin) == "string" then
+					AddButtonCandidate(bWin)
+				end
+			end
+		end
+
+		return lList, bList, bMaxY
+	end
+
+	local labelList, btnList, maxBtnY = GatherGumpWidgets(true)
+	if #btnList == 0 then
+		labelList, btnList, maxBtnY = GatherGumpWidgets(false)
+	end
+
+	-- PRE-LAYOUT GUARD:
+	-- On Frame 0 (inside GumpsParsing.MainParsingCheck before ShowHide/C++ layout pass), GenericGumpItem
+	-- children still report (x=0, y=0). Do NOT move rawWin off-screen or overwrite state/signature yet —
+	-- let C++ complete layout on this frame (invisible at alpha=0) and parse cleanly on the next FastTick!
+	if #btnList == 0 or maxBtnY < 44 then
+		state.lastSignature = ""
+		return
+	end
+
+	-- Close any open Runebook window so Runebook and Runic Atlas never overlap or collide
+	if RB.RunebookState and not RB.RunebookState.waitingForTextEntry then
+		local rbShown = (RB.RunebookState.winName and DoesWindowNameExist(RB.RunebookState.winName) and WindowGetShowing(RB.RunebookState.winName))
+			or (RB.RunebookState.rawWindowName and DoesWindowNameExist(RB.RunebookState.rawWindowName))
+		if rbShown then
+			RB.CloseBook(RB.RunebookState)
+		end
+	end
+
+	-- Detect if the user just double-clicked a DIFFERENT Runic Atlas item!
+	local recentUsedAtlas = ((now - (RB.LastUsedAtlasTime or -999)) <= 4.5) and SafeToNumber(RB.LastUsedAtlasId, 0) or 0
+	local recentUsedAny   = ((now - (RB.LastUsedItemTime or -999)) <= 4.5) and SafeToNumber(RB.LastUsedItemId, 0) or 0
+	local switchedToNewBook = (recentUsedAtlas > 0 and recentUsedAtlas ~= SafeToNumber(state.bookObjectId, 0))
+		or (recentUsedAtlas <= 0 and recentUsedAny > 0 and not RB.IsIncompatibleBookItemId(recentUsedAny, true) and recentUsedAny ~= SafeToNumber(state.bookObjectId, 0))
+	if switchedToNewBook then
+		state.bookObjectId       = (recentUsedAtlas > 0) and recentUsedAtlas or recentUsedAny
+		state.pageSpread         = 1
+		state.selectedSlot       = nil
+		state.selectingSlot      = nil
+		state.serverSelectedSlot = nil
+		state.waitingForSelectSync = false
+		state.waitingForPageSync = false
+		state.expectRefreshUntil = 0
+	end
+
+	local isRefreshCycle = (not switchedToNewBook)
+		and (state.waitingForTextEntry or state.pendingReopen ~= nil or state.waitingForSelectSync or state.waitingForPageSync or now < (state.expectRefreshUntil or 0))
 
 	if not isRefreshCycle then
 		state.selectingSlot      = nil
@@ -2348,15 +2834,22 @@ function RB.OnRunicAtlasUpdated(gumpID, gumpData, explicitRawWin)
 	state.gumpID              = gumpID or 498
 	state.pendingReopen       = nil
 	state.waitingForTextEntry = false
+	state.waitingForPageSync  = false
 	state.expectRefreshUntil  = 0
 
 	if not isRefreshCycle or not state.bookObjectId or state.bookObjectId <= 0 or not RB.IsBookItemId(state.bookObjectId, true) then
+		if not isRefreshCycle then
+			state.bookObjectId = 0
+		end
 		local freshCandidates = {
 			(gumpData and SafeToNumber(gumpData.objectID, 0)) or 0,
-			RB.LastHoveredAtlasId,
+			recentUsedAtlas,
+			-- Only fall back to hover candidates if we don't already have an active open Atlas ID,
+			-- so moving the mouse over another Atlas in the backpack never hijacks the open book's ID!
+			(not state.bookObjectId or state.bookObjectId <= 0) and SafeToNumber(RB.LastHoveredAtlasId, 0) or 0,
 			Interface and SafeToNumber(Interface.LastItem, 0) or 0,
-			(WindowData and WindowData.ItemProperties and SafeToNumber(WindowData.ItemProperties.CurrentHover, 0)) or 0,
-			RB.LastHoveredItemId,
+			(not state.bookObjectId or state.bookObjectId <= 0) and ((WindowData and WindowData.ItemProperties and SafeToNumber(WindowData.ItemProperties.CurrentHover, 0)) or 0) or 0,
+			(not state.bookObjectId or state.bookObjectId <= 0) and SafeToNumber(RB.LastHoveredItemId, 0) or 0,
 		}
 		for _, cand in ipairs(freshCandidates) do
 			if cand and cand > 0 and RB.IsBookItemId(cand, true) then
@@ -2368,142 +2861,46 @@ function RB.OnRunicAtlasUpdated(gumpID, gumpData, explicitRawWin)
 			RB.ResolveBookObjectId(state)
 		end
 	end
+	state.bookId = state.bookObjectId
 
-	-- 1. Collect all unique labels in rawWin BEFORE moving rawWin off-screen
-	local labelMap  = {}
-	local labelList = {}
-
-	local function AddLabelCandidate(wName, tid)
-		if not wName or wName == "" or wName == rawWin then return end
-		local posWin = string.gsub(wName, "ChildLabel$", "")
-		if not DoesWindowNameExist(posWin) then
-			posWin = wName
-		end
-		if not DoesWindowNameExist(posWin) or posWin == rawWin then
-			return
-		end
-		local lblWin = DoesWindowNameExist(posWin .. "ChildLabel") and (posWin .. "ChildLabel") or wName
-		if not DoesWindowNameExist(lblWin) or lblWin == rawWin then
-			return
-		end
-
-		local existing = labelMap[posWin]
-		if existing then
-			if tid and not existing.tid then
-				existing.tid = tid
-			end
-			return
-		end
-
-		local lx, ly   = GetChildOffset(posWin, rawWin)
-		local rawTxt   = LabelGetText(lblWin) or L""
-		local cleanTxt = CleanWString(rawTxt)
-		local r, g, b  = 45, 25, 10
-		if LabelGetTextColor then
-			local ok, cr, cg, cb = pcall(LabelGetTextColor, lblWin)
-			if ok and cr then
-				r, g, b = cr, cg, cb
-			end
-		end
-
-		local entry = {
-			posWin = posWin,
-			lblWin = lblWin,
-			x      = lx,
-			y      = ly,
-			textW  = cleanTxt,
-			r      = r,
-			g      = g,
-			b      = b,
-			tid    = tid,
-			paired = false,
-		}
-		labelMap[posWin] = entry
-		table.insert(labelList, entry)
-	end
-
-	if GenericGump and GenericGump.LabelsByWindow and GenericGump.LabelsByWindow[rawWin] then
-		for idx, tv in ipairs(GenericGump.LabelsByWindow[rawWin]) do
-			local wn     = (type(tv) == "table" and tv.windowName) or (type(tv) == "string" and tv) or nil
-			local lEntry = gumpData and gumpData.Labels and gumpData.Labels[idx]
-			local tid    = (type(lEntry) == "table" and lEntry.tid) or nil
-			if wn and wn ~= rawWin then
-				AddLabelCandidate(wn, tid)
+	-- Pre-scan labels for the Sextant coordinate line (or "Nowhere" placeholder) so upper 16 rune rows
+	-- and lower action buttons are separated cleanly even when a page has < 8 runes in a column!
+	local preCoordsW = L""
+	local coordLblY  = nil
+	for _, lbl in ipairs(labelList) do
+		if lbl.textW ~= L"" then
+			local isCoord, isNowhere = IsSextantCoordLabelW(lbl.textW)
+			if isCoord then
+				preCoordsW   = lbl.textW
+				lbl.isCoords = true
+				if lbl.y and lbl.y > 0 then
+					coordLblY = lbl.y
+				end
+				break
+			elseif isNowhere and not coordLblY then
+				lbl.isCoords = true
+				if lbl.y and lbl.y > 0 then
+					coordLblY = lbl.y
+				end
 			end
 		end
 	end
-	if GenericGump and GenericGump.KnownLabelWindows and WindowUtils and WindowUtils.GetTopmostDialog then
-		for lblWin, _ in pairs(GenericGump.KnownLabelWindows) do
-			if not DoesWindowNameExist(lblWin) then
-				GenericGump.KnownLabelWindows[lblWin] = nil
-			elseif WindowUtils.GetTopmostDialog(lblWin) == rawWin then
-				AddLabelCandidate(lblWin, nil)
-			end
-		end
-	end
-	if gumpData and gumpData.Labels then
-		for _, lData in pairs(gumpData.Labels) do
-			if type(lData) == "table" and lData.windowName and lData.windowName ~= rawWin then
-				AddLabelCandidate(lData.windowName, lData.tid)
-			end
-		end
-	end
+	local splitY = (coordLblY and coordLblY > 80) and (coordLblY - 6) or 192
 
-	-- 2. Collect all unique buttons in rawWin BEFORE moving rawWin off-screen
-	local btnSeen = {}
-	local btnList = {}
-
-	local function AddButtonCandidate(bWin)
-		if not bWin or bWin == "" or bWin == rawWin or btnSeen[bWin] or not DoesWindowNameExist(bWin) then
-			return
-		end
-		btnSeen[bWin] = true
-		local bx, by = GetChildOffset(bWin, rawWin)
-		table.insert(btnList, {
-			btnWin = bWin,
-			x      = bx,
-			y      = by,
-		})
-	end
-
-	if GenericGump and GenericGump.ButtonsByWindow and GenericGump.ButtonsByWindow[rawWin] then
-		for _, bWin in ipairs(GenericGump.ButtonsByWindow[rawWin]) do
-			if type(bWin) == "string" then
-				AddButtonCandidate(bWin)
-			end
-		end
-	end
-	if GenericGump and GenericGump.KnownButtonWindows and WindowUtils and WindowUtils.GetTopmostDialog then
-		for bWin, _ in pairs(GenericGump.KnownButtonWindows) do
-			if not DoesWindowNameExist(bWin) then
-				GenericGump.KnownButtonWindows[bWin] = nil
-			elseif WindowUtils.GetTopmostDialog(bWin) == rawWin then
-				AddButtonCandidate(bWin)
-			end
-		end
-	end
-	if gumpData and gumpData.Buttons then
-		for _, bWin in pairs(gumpData.Buttons) do
-			if type(bWin) == "string" then
-				AddButtonCandidate(bWin)
-			end
-		end
-	end
-
-	-- Compute dynamic horizontal spine midpoint (midX)
+	-- Compute dynamic horizontal spine midpoint (midX) across all body buttons (y = 44..340)
 	local midX = 195
 	local minBodyX, maxBodyX = 9999, 0
 	for _, b in ipairs(btnList) do
-		if b.y >= 42 and b.y <= 220 then
+		if b.y >= 44 and b.y <= 340 then
 			if b.x < minBodyX then minBodyX = b.x end
 			if b.x > maxBodyX then maxBodyX = b.x end
 		end
 	end
-	if maxBodyX > minBodyX + 60 then
-		midX = (minBodyX + maxBodyX) * 0.5
+	if maxBodyX > minBodyX + 80 then
+		midX = math.max(150, math.min(210, (minBodyX + maxBodyX) * 0.5))
 	end
 
-	-- 3. Separate Header Buttons (y < 42) from Left/Right Body Buttons (y >= 42)
+	-- 3. Separate Header Buttons (y < 44) from Left/Right Body Buttons (y >= 44)
 	local actionButtons = {}
 	local leftBodyBtns  = {}
 	local rightBodyBtns = {}
@@ -2513,7 +2910,7 @@ function RB.OnRunicAtlasUpdated(gumpID, gumpData, explicitRawWin)
 		local bestScore = 99999
 		local isRightCol = (bx >= midX)
 		for _, lbl in ipairs(labelList) do
-			if not lbl.paired and ((lbl.x >= midX) == isRightCol) then
+			if not lbl.paired and not lbl.isCoords and ((lbl.x >= midX) == isRightCol) then
 				local dy = math.abs(lbl.y - by)
 				local dx = lbl.x - bx
 				if dy <= 16 and dx >= -8 and dx <= (maxDx or 75) then
@@ -2528,23 +2925,57 @@ function RB.OnRunicAtlasUpdated(gumpID, gumpData, explicitRawWin)
 		return best
 	end
 
+	local headerBtns = {}
 	for _, b in ipairs(btnList) do
-		if b.y < 42 then
-			local lbl    = FindClosestRowLabel(b.x, b.y, 75)
-			local actKey = lbl and ClassifyAtlasActionLabel(lbl.textW, lbl.tid) or nil
-			if actKey == "RENAME_BOOK" or (b.x >= midX and b.x < midX + 110 and lbl) then
-				if lbl then lbl.paired = true end
-				actionButtons["RENAME_BOOK"] = b.btnWin
-			elseif b.x < midX then
-				actionButtons["PREV_PAGE"] = b.btnWin
-			else
-				actionButtons["NEXT_PAGE"] = b.btnWin
-			end
+		if b.y < 44 then
+			table.insert(headerBtns, b)
 		else
 			if b.x < midX then
 				table.insert(leftBodyBtns, b)
 			else
 				table.insert(rightBodyBtns, b)
+			end
+		end
+	end
+
+	-- Match RENAME_BOOK from the label side first (restricting to x = 68..234 so top-left PREV_PAGE at x ~ 24 is never stolen!)
+	local usedHeaderBtns = {}
+	for _, lbl in ipairs(labelList) do
+		if not lbl.paired and not lbl.isCoords and lbl.y < 52 then
+			local actKey = ClassifyAtlasActionLabel(lbl.textW, lbl.tid)
+			if actKey == "RENAME_BOOK" then
+				local bestBtn   = nil
+				local bestScore = 99999
+				for _, b in ipairs(headerBtns) do
+					if not usedHeaderBtns[b.btnWin] and b.x >= 68 and b.x < 235 then
+						local dy = math.abs(lbl.y - b.y)
+						local dx = lbl.x - b.x
+						if dy <= 18 and dx >= -12 and dx <= 65 then
+							local score = dy * 10 + math.abs(dx)
+							if score < bestScore then
+								bestScore = score
+								bestBtn   = b
+							end
+						end
+					end
+				end
+				if bestBtn then
+					lbl.paired = true
+					actionButtons["RENAME_BOOK"]   = bestBtn.btnWin
+					usedHeaderBtns[bestBtn.btnWin] = true
+				end
+				break
+			end
+		end
+	end
+	for _, b in ipairs(headerBtns) do
+		if not usedHeaderBtns[b.btnWin] then
+			if b.x >= 235 then
+				actionButtons["NEXT_PAGE"] = b.btnWin
+			elseif b.x >= 0 and b.x <= 85 then
+				actionButtons["PREV_PAGE"] = b.btnWin
+			elseif not actionButtons["RENAME_BOOK"] then
+				actionButtons["RENAME_BOOK"] = b.btnWin
 			end
 		end
 	end
@@ -2557,26 +2988,31 @@ function RB.OnRunicAtlasUpdated(gumpID, gumpData, explicitRawWin)
 	local rightRuneBtns   = {}
 	local rightActionBtns = {}
 
-	for idx, b in ipairs(leftBodyBtns) do
-		if idx <= 8 then
-			table.insert(leftRuneBtns, b)
-		else
+	-- Split Upper Rune Buttons (y < splitY & non-action label) from Bottom Action Buttons (y >= splitY or bottom action label)
+	for _, b in ipairs(leftBodyBtns) do
+		local probeLbl = FindClosestRowLabel(b.x, b.y, 82)
+		local probeAct = probeLbl and ClassifyAtlasActionLabel(probeLbl.textW, probeLbl.tid) or nil
+		if b.y >= splitY or (b.y >= 184 and probeAct ~= nil) or #leftRuneBtns >= 8 then
 			table.insert(leftActionBtns, b)
+		else
+			table.insert(leftRuneBtns, b)
 		end
 	end
 
-	for idx, b in ipairs(rightBodyBtns) do
-		if idx <= 8 then
-			table.insert(rightRuneBtns, b)
-		else
+	for _, b in ipairs(rightBodyBtns) do
+		local probeLbl = FindClosestRowLabel(b.x, b.y, 82)
+		local probeAct = probeLbl and ClassifyAtlasActionLabel(probeLbl.textW, probeLbl.tid) or nil
+		if b.y >= splitY or (b.y >= 184 and probeAct ~= nil) or #rightRuneBtns >= 8 then
 			table.insert(rightActionBtns, b)
+		else
+			table.insert(rightRuneBtns, b)
 		end
 	end
 
 	-- Pair Left Bottom Action Buttons (Fallback: 1=SET_DEFAULT, 2=DROP_RUNE, 3=RENAME_RUNE)
 	local leftFallbackOrder = { "SET_DEFAULT", "DROP_RUNE", "RENAME_RUNE" }
 	for idx, b in ipairs(leftActionBtns) do
-		local lbl    = FindClosestRowLabel(b.x, b.y, 80)
+		local lbl    = FindClosestRowLabel(b.x, b.y, 85)
 		local actKey = lbl and ClassifyAtlasActionLabel(lbl.textW, lbl.tid) or nil
 		if lbl then lbl.paired = true end
 		if not actKey then
@@ -2589,7 +3025,7 @@ function RB.OnRunicAtlasUpdated(gumpID, gumpData, explicitRawWin)
 
 	-- Pair Right Bottom Action Buttons (Fallback: 1=MOVE_UP, 2=MOVE_DOWN, then match spells by label)
 	for idx, b in ipairs(rightActionBtns) do
-		local lbl    = FindClosestRowLabel(b.x, b.y, 80)
+		local lbl    = FindClosestRowLabel(b.x, b.y, 85)
 		local actKey = lbl and ClassifyAtlasActionLabel(lbl.textW, lbl.tid) or nil
 		if lbl then lbl.paired = true end
 		if not actKey then
@@ -2615,52 +3051,96 @@ function RB.OnRunicAtlasUpdated(gumpID, gumpData, explicitRawWin)
 	end
 
 	-- Pair the 16 Rune Buttons (1..8 Left, 9..16 Right) with their Labels
+	state.slotFacetCache = state.slotFacetCache or {}
+	local spreadKeyPrefix = tostring(state.bookObjectId or 0) .. ":" .. tostring(state.pageSpread or 1) .. ":"
+	local highlightedSlot = nil
 	local slots = {}
 	for i = 1, 16 do
 		local b = (i <= 8) and leftRuneBtns[i] or rightRuneBtns[i - 8]
 		if b then
-			local lbl = FindClosestRowLabel(b.x, b.y, 75)
+			local lbl = FindClosestRowLabel(b.x, b.y, 80)
 			if lbl then
 				lbl.paired = true
 			end
-			local nameW    = (lbl and lbl.textW) or L""
-			local asciiStr = WStringToString(nameW)
-			local isEmpty  = (asciiStr == "Empty" or nameW == L"")
-			local facet    = lbl and GetFacetFromAtlasRGB(lbl.r, lbl.g, lbl.b) or RB.FacetPalette.unknown
-			slots[i] = {
-				index   = i,
-				btnWin  = b.btnWin,
-				nameW   = nameW,
-				isEmpty = isEmpty,
-				facet   = facet,
-			}
+			local nameW   = (lbl and lbl.textW) or L""
+			local isEmpty = IsEmptyRuneLabelW(nameW, lbl and lbl.tid)
+				or (lbl ~= nil and ClassifyAtlasActionLabel(nameW, lbl.tid) ~= nil)
+			if isEmpty then
+				slots[i] = {
+					index               = i,
+					btnWin              = nil,
+					nameW               = L"Empty",
+					isEmpty             = true,
+					facet               = RB.FacetPalette.unknown,
+					isSelectedHighlight = false,
+				}
+			else
+				local isSelHi = (lbl ~= nil and IsAtlasSelectedHighlightRGB(lbl.r, lbl.g, lbl.b))
+				if isSelHi and not highlightedSlot then
+					highlightedSlot = i
+				end
+				local cKey  = spreadKeyPrefix .. tostring(i) .. ":" .. Artemis.S(nameW)
+				local facet = lbl and GetFacetFromAtlasRGB(lbl.r, lbl.g, lbl.b) or nil
+				if facet then
+					state.slotFacetCache[cKey] = facet
+				elseif isSelHi and state.slotFacetCache[cKey] then
+					facet = state.slotFacetCache[cKey]
+				end
+				facet = facet or RB.FacetPalette.unknown
+				slots[i] = {
+					index               = i,
+					btnWin              = b.btnWin,
+					nameW               = nameW,
+					isEmpty             = false,
+					facet               = facet,
+					rawR                = lbl and lbl.r or nil,
+					rawG                = lbl and lbl.g or nil,
+					rawB                = lbl and lbl.b or nil,
+					isSelectedHighlight = isSelHi,
+				}
+			end
 		else
 			slots[i] = {
-				index   = i,
-				btnWin  = nil,
-				nameW   = L"Empty",
-				isEmpty = true,
-				facet   = RB.FacetPalette.unknown,
+				index               = i,
+				btnWin              = nil,
+				nameW               = L"Empty",
+				isEmpty             = true,
+				facet               = RB.FacetPalette.unknown,
+				isSelectedHighlight = false,
 			}
 		end
 	end
 
 	-- Collect Unpaired Labels (Charges at top-left, Coords at mid-left, Selected Rune Name at bottom-left)
-	local lastLeftRuneY = (#leftRuneBtns > 0) and leftRuneBtns[#leftRuneBtns].y or 200
-	local firstLeftActY = (#leftActionBtns > 0) and leftActionBtns[1].y or 280
-	local lastLeftActY  = (#leftActionBtns > 0) and leftActionBtns[#leftActionBtns].y or 330
+	local lastLeftRuneY = (#leftRuneBtns > 0) and leftRuneBtns[#leftRuneBtns].y or 180
+	local firstLeftActY = (#leftActionBtns > 0) and leftActionBtns[1].y or 215
+	local lastLeftActY  = (#leftActionBtns > 0) and leftActionBtns[#leftActionBtns].y or 275
 
 	local headerLabels = {}
-	local coordsW      = L""
+	local coordsW      = preCoordsW
 	local selNameLbl   = nil
 
 	for _, lbl in ipairs(labelList) do
 		if not lbl.paired and lbl.textW ~= L"" then
-			if lbl.y < 42 and lbl.x < midX then
+			if lbl.y < 44 and lbl.x < midX and not lbl.isCoords then
 				table.insert(headerLabels, lbl)
-			elseif lbl.x < midX and lbl.y > (lastLeftRuneY + 8) and lbl.y < (firstLeftActY - 4) then
-				coordsW = lbl.textW
-			elseif lbl.x < midX and lbl.y > (lastLeftActY + 8) then
+			elseif coordsW == L""
+				and lbl.x < midX
+				and lbl.y > (lastLeftRuneY + 4)
+				and lbl.y < (firstLeftActY - 4)
+				and not IsEmptyRuneLabelW(lbl.textW, lbl.tid)
+				and ClassifyAtlasActionLabel(lbl.textW, lbl.tid) == nil
+			then
+				local isC, _ = IsSextantCoordLabelW(lbl.textW)
+				if isC then
+					coordsW = lbl.textW
+				end
+			elseif lbl.x < midX
+				and lbl.y > math.max(splitY + 18, lastLeftActY + 6)
+				and not lbl.isCoords
+				and not IsEmptyRuneLabelW(lbl.textW, lbl.tid)
+				and ClassifyAtlasActionLabel(lbl.textW, lbl.tid) == nil
+			then
 				selNameLbl = lbl
 			end
 		end
@@ -2682,12 +3162,24 @@ function RB.OnRunicAtlasUpdated(gumpID, gumpData, explicitRawWin)
 		chargesText = "残り: -- / --"
 	end
 
-	local serverSelNameW = (selNameLbl and selNameLbl.textW) or L""
+	local serverSelNameW = (selNameLbl and not IsEmptyRuneLabelW(selNameLbl.textW, selNameLbl.tid)) and selNameLbl.textW or L""
 	local serverSelFacet = selNameLbl and GetFacetFromAtlasRGB(selNameLbl.r, selNameLbl.g, selNameLbl.b) or nil
 
-	if state.waitingForSelectSync and state.selectingSlot then
-		state.serverSelectedSlot = state.selectingSlot
+	if highlightedSlot then
+		state.serverSelectedSlot = highlightedSlot
 		state.selectingSlot      = nil
+		if not state.selectedSlot then
+			state.selectedSlot = highlightedSlot
+		end
+	elseif state.waitingForSelectSync and state.selectingSlot then
+		local candIdx  = state.selectingSlot
+		state.selectingSlot = nil
+		local candSlot = slots[candIdx]
+		if candSlot and not candSlot.isEmpty then
+			if serverSelNameW == L"" or candSlot.nameW == serverSelNameW then
+				state.serverSelectedSlot = candIdx
+			end
+		end
 	end
 
 	if serverSelNameW ~= L"" then
@@ -2709,6 +3201,11 @@ function RB.OnRunicAtlasUpdated(gumpID, gumpData, explicitRawWin)
 		end
 	end
 
+	if state.serverSelectedSlot and slots[state.serverSelectedSlot] and slots[state.serverSelectedSlot].facet == RB.FacetPalette.unknown and serverSelFacet then
+		slots[state.serverSelectedSlot].facet = serverSelFacet
+	end
+
+	state.bookId              = state.bookObjectId
 	state.slots               = slots
 	state.actionButtons       = actionButtons
 	state.chargesText         = chargesText
@@ -2716,8 +3213,11 @@ function RB.OnRunicAtlasUpdated(gumpID, gumpData, explicitRawWin)
 	state.serverSelNameW      = serverSelNameW
 	state.serverSelFacetColor = serverSelFacet and serverSelFacet.text or nil
 	state.facetText           = (serverSelFacet and serverSelFacet.name) or ""
+	state.lastSignature       = RB.ComputeAtlasSignature(rawWin)
 
-	if state.selectedSlot and state.slots[state.selectedSlot] and not state.slots[state.selectedSlot].isEmpty then
+	if state.serverSelectedSlot and state.slots[state.serverSelectedSlot] and not state.slots[state.serverSelectedSlot].isEmpty then
+		state.slots[state.serverSelectedSlot].coordsW = coordsW
+	elseif state.selectedSlot and state.slots[state.selectedSlot] and not state.slots[state.selectedSlot].isEmpty and serverSelNameW == state.slots[state.selectedSlot].nameW then
 		state.slots[state.selectedSlot].coordsW = coordsW
 	end
 
@@ -2860,6 +3360,7 @@ function RB.OnPageButtonClicked(state, pageActionKey)
 	state.serverSelectedSlot   = nil
 	state.pendingActionKey     = nil
 	state.waitingForSelectSync = false
+	state.waitingForPageSync   = true
 	state.expectRefreshUntil   = (Interface.TimeSinceLogin or 0) + 2.5
 	state.rawWindowName        = nil
 	state.lastSignature        = ""
@@ -3023,6 +3524,7 @@ function RB.CloseBook(state)
 	state.selectingSlot           = nil
 	state.serverSelectedSlot      = nil
 	state.waitingForSelectSync    = false
+	state.waitingForPageSync      = false
 	state.waitingForTextEntry     = false
 	state.pendingReopen           = nil
 	state.queuedSelectAfterReopen = nil
@@ -3046,8 +3548,13 @@ function RB.CloseBook(state)
 		end
 	else
 		local rawWin = state.rawWindowName
+		local rbData = state.rbData or (rawWin and LegacyRunebook and LegacyRunebook.knownWindows and LegacyRunebook.knownWindows[rawWin]) or nil
 		state.rawWindowName = nil
 		state.rbData        = nil
+		if rbData and not rbData.broadcastHasBeenSent and UO_GenericGump and UO_GenericGump.broadcastButtonPress then
+			pcall(UO_GenericGump.broadcastButtonPress, 0, rbData)
+			rbData.broadcastHasBeenSent = true
+		end
 		if rawWin and DoesWindowNameExist(rawWin) and LegacyRunebook and LegacyRunebook.DestroyWindow then
 			pcall(LegacyRunebook.DestroyWindow, rawWin)
 		end
@@ -3137,33 +3644,9 @@ function RB.OnFastTick()
 		if GenericGump and GenericGump.HasPendingLabels and GenericGump.FixGarbledLabels then
 			pcall(GenericGump.FixGarbledLabels)
 		end
-		local sigParts = { atlasWin }
-		if GenericGump and GenericGump.LabelsByWindow and GenericGump.LabelsByWindow[atlasWin] then
-			for _, tv in ipairs(GenericGump.LabelsByWindow[atlasWin]) do
-				local wn = (type(tv) == "table" and tv.windowName) or (type(tv) == "string" and tv) or nil
-				if wn and DoesWindowNameExist(wn) then
-					local lw = DoesWindowNameExist(wn .. "ChildLabel") and (wn .. "ChildLabel") or wn
-					local t  = LabelGetText(lw)
-					if t and t ~= L"" then
-						table.insert(sigParts, Artemis.S(CleanWString(t)))
-					end
-				end
-			end
-		end
-		if GenericGump and GenericGump.ButtonsByWindow and GenericGump.ButtonsByWindow[atlasWin] then
-			local bList = GenericGump.ButtonsByWindow[atlasWin]
-			table.insert(sigParts, "B" .. tostring(#bList))
-			if bList[1] then
-				table.insert(sigParts, tostring(bList[1]))
-			end
-			if bList[#bList] then
-				table.insert(sigParts, tostring(bList[#bList]))
-			end
-		end
-		local sig = table.concat(sigParts, "|")
+		local sig = RB.ComputeAtlasSignature(atlasWin)
 		local renameBtnDead = aState.actionButtons and aState.actionButtons["RENAME_BOOK"] and not DoesWindowNameExist(aState.actionButtons["RENAME_BOOK"])
 		if sig ~= aState.lastSignature or aState.rawWindowName ~= atlasWin or renameBtnDead or not DoesWindowNameExist(aState.winName) or not WindowGetShowing(aState.winName) then
-			aState.lastSignature = sig
 			RB.OnRunicAtlasUpdated(atlasGumpId, atlasGump, atlasWin)
 		elseif DoesWindowNameExist(aState.winName) and WindowGetShowing(aState.winName) then
 			HideRawGumpWindow(atlasWin)

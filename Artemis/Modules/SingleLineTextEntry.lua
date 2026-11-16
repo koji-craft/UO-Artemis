@@ -1,8 +1,8 @@
 ----------------------------------------------------------------
 -- Artemis Server-Driven Single-Line Text Entry Dialog
--- File: Source/Generic/SingleLineTextEntry.lua
+-- File: Modules/SingleLineTextEntry.lua
 --
--- Replaces the legacy Default UI SingleLineTextEntry (GumpID 686)
+-- Priority override for Source/Generic/SingleLineTextEntry.lua (GumpID 686)
 -- used for Runebook/Runic Atlas renaming, Rune marking, Pet/Vendor
 -- renaming, House signs, Engraving tools, etc.
 --
@@ -16,10 +16,10 @@
 --    immediately on submit/cancel.
 ----------------------------------------------------------------
 
-SingleLineTextEntry = SingleLineTextEntry or {}
-SingleLineTextEntry_GumpData = SingleLineTextEntry_GumpData or {}
-SingleLineTextEntry.Instances = SingleLineTextEntry.Instances or {}
-SingleLineTextEntry.ActiveWindowName = SingleLineTextEntry.ActiveWindowName or nil
+SingleLineTextEntry = {}
+SingleLineTextEntry_GumpData = {}
+SingleLineTextEntry.Instances = {}
+SingleLineTextEntry.ActiveWindowName = nil
 SingleLineTextEntry.DEFAULT_MAX_CHARS = 200
 
 local function W(str)

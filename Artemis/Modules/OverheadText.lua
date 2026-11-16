@@ -238,6 +238,32 @@ local function FitCenteredLabel(lbl, wText, maxW, minW, minH, padX)
 	return finalW, finalH
 end
 
+local function ApplyLabelColorGuaranteed(lbl, r, g, b)
+	if not lbl or not DoesWindowNameExist(lbl) then
+		return
+	end
+	r = tonumber(r) or 215
+	g = tonumber(g) or 222
+	b = tonumber(b) or 232
+	-- Force UOSA C++ Label::SetTextColor (0x008F5455) past its (m_textColor == newColor) early-return
+	-- guard when LabelSetFont (0x008F597D) has recreated m_textRenderer with default white (255,255,255).
+	LabelSetTextColor(lbl, (r == 1) and 2 or 1, g, b)
+	LabelSetTextColor(lbl, r, g, b)
+end
+
+local function ResolveNameColorRGB(mobileId, notoIdx)
+	if Interface and mobileId == Interface.CurrentHonor then
+		return 192, 108, 255
+	end
+	if NameColor and NameColor.TextColors then
+		local c = NameColor.TextColors[notoIdx] or NameColor.TextColors[1]
+		if c then
+			return tonumber(c.r) or 215, tonumber(c.g) or 222, tonumber(c.b) or 232
+		end
+	end
+	return 215, 222, 232
+end
+
 local function RefitExistingNameLabel(mobileId, nameSlot)
 	if not nameSlot or not DoesWindowNameExist(nameSlot) then
 		return
@@ -247,9 +273,12 @@ local function RefitExistingNameLabel(mobileId, nameSlot)
 		return
 	end
 	local cr, cg, cb = LabelGetTextColor(nameSlot)
-	local _, nameH   = FitCenteredLabel(nameSlot, txt, 420, 64, 26, 36)
 	if cr and cg and cb then
-		LabelSetTextColor(nameSlot, cr, cg, cb)
+		ApplyLabelColorGuaranteed(nameSlot, cr, cg, cb)
+	end
+	local _, nameH = FitCenteredLabel(nameSlot, txt, 420, 64, 26, 36)
+	if cr and cg and cb then
+		ApplyLabelColorGuaranteed(nameSlot, cr, cg, cb)
 	end
 	local nCache = OverheadText.NameAnchorCache[mobileId]
 	if nCache then
@@ -611,7 +640,7 @@ local function ResolveMobileNotoriety(mobileId)
 	local nData = WindowData and WindowData.MobileName and WindowData.MobileName[mobileId]
 	if nData and nData.Notoriety ~= nil then
 		local n = (tonumber(nData.Notoriety) or 0) + 1
-		if n > 1 or (nData.MobName ~= nil and nData.MobName ~= L"") then
+		if n > 1 then
 			return n
 		end
 	end
@@ -620,6 +649,15 @@ local function ResolveMobileNotoriety(mobileId)
 		local n = (tonumber(mStat.Notoriety) or 0) + 1
 		if n > 1 then
 			return n
+		end
+	end
+	if Artemis and Artemis.DataStore and Artemis.DataStore.GetMobileStatus then
+		local dsStat = Artemis.DataStore.GetMobileStatus(mobileId, false)
+		if dsStat and dsStat.Notoriety ~= nil then
+			local n = (tonumber(dsStat.Notoriety) or 0) + 1
+			if n > 1 then
+				return n
+			end
 		end
 	end
 	return 1
@@ -685,6 +723,12 @@ local function InspectMobilePropsForNPC(mobileId)
 		local wBarkeep = W("バーテンダー")
 		local wSteward = W("執事")
 		local wManneq  = W("マネキン")
+		local wTame1   = W("（ペット）")
+		local wTame2   = W("(ペット)")
+		local wBond1   = W("（親愛化）")
+		local wBond2   = W("(親愛化)")
+		local wSum1    = W("（召喚）")
+		local wSum2    = W("(召喚)")
 		for i = 1, #data.PropertiesList do
 			local wLine = data.PropertiesList[i]
 			if wLine then
@@ -694,6 +738,12 @@ local function InspectMobilePropsForNPC(mobileId)
 					or wstring.find(wLine, wBarkeep)
 					or wstring.find(wLine, wSteward)
 					or wstring.find(wLine, wManneq)
+					or wstring.find(wLine, wTame1)
+					or wstring.find(wLine, wTame2)
+					or wstring.find(wLine, wBond1)
+					or wstring.find(wLine, wBond2)
+					or wstring.find(wLine, wSum1)
+					or wstring.find(wLine, wSum2)
 				) then
 					OverheadText.PropsChecked[mobileId] = "npc"
 					return true, true
@@ -761,25 +811,37 @@ function OverheadText.GetMobileGroup(mobileId)
 		return "npc"
 	end
 
-	-- Monsters & Animals always have Race == 0 in MobileStatus
-	if mStat and mStat.Race ~= nil and (tonumber(mStat.Race) or 0) == 0 then
-		CleanupPendingPropsCheck(mobileId)
-		OverheadText.GroupCache[mobileId] = "npc"
-		OverheadText.GroupFinal[mobileId] = true
-		return "npc"
-	end
+	-- NOTE: Never reject mStat.Race == 0 as "npc"!
+	-- In UO's protocol, the short 0x11 status packet sent for other players on screen does NOT
+	-- include Race (so mStat.Race is 0 for all other players until their paperdoll is opened).
+	local nData    = WindowData and WindowData.MobileName and WindowData.MobileName[mobileId]
+	local rawWName = (nData and nData.MobName ~= nil and nData.MobName ~= L"") and nData.MobName
+		or (mStat and mStat.MobName ~= nil and mStat.MobName ~= L"" and mStat.MobName)
+		or nil
 
-	-- 3. Name, Notoriety & Async ItemProperties checks for Humanoid mobiles (Race 1..3)
-	-- IMPORTANT: Never finalize a Human/Elf/Gargoyle mobile as "player" while MobName is still
-	-- empty (L"") or Notoriety is still NONE (1) on Frame 0 before the Name packet arrives!
-	local nData = WindowData and WindowData.MobileName and WindowData.MobileName[mobileId]
-	if nData and nData.MobName ~= nil and nData.MobName ~= L"" then
-		local rawStr  = WStringToString(nData.MobName) or ""
+	if rawWName then
+		local rawStr  = WStringToString(rawWName) or ""
 		local trimmed = string.gsub(rawStr, "^%s*(.-)%s*$", "%1")
 		local low     = string.lower(trimmed)
 
 		if low ~= "" then
-			if string.sub(low, 1, 2) == "a "
+			local isKnownCreature = false
+			if CreaturesDB then
+				if CreaturesDB[low] ~= nil then
+					isKnownCreature = true
+				elseif CreaturesDB.Birds then
+					local strippedA = string.gsub(low, "^an? ", "")
+					if CreaturesDB.Birds[strippedA] then
+						isKnownCreature = true
+					end
+				end
+			end
+			if not isKnownCreature and TargetFilter and TargetFilter.WildAnimalNames and TargetFilter.WildAnimalNames[low] then
+				isKnownCreature = true
+			end
+
+			if isKnownCreature
+				or string.sub(low, 1, 2) == "a "
 				or string.sub(low, 1, 3) == "an "
 				or string.sub(low, 1, 4) == "the "
 				or string.find(low, " the ", 1, true)
@@ -800,9 +862,15 @@ function OverheadText.GetMobileGroup(mobileId)
 				or string.find(low, "urali", 1, true)
 				or string.find(low, "sakkhra", 1, true)
 				or (wstring and wstring.find and (
-					wstring.find(nData.MobName, W("ベンダー"))
-					or wstring.find(nData.MobName, W("マネキン"))
-					or wstring.find(nData.MobName, W("執事"))
+					wstring.find(rawWName, W("ベンダー"))
+					or wstring.find(rawWName, W("マネキン"))
+					or wstring.find(rawWName, W("執事"))
+					or wstring.find(rawWName, W("（ペット）"))
+					or wstring.find(rawWName, W("(ペット)"))
+					or wstring.find(rawWName, W("（親愛化）"))
+					or wstring.find(rawWName, W("(親愛化)"))
+					or wstring.find(rawWName, W("（召喚）"))
+					or wstring.find(rawWName, W("(召喚)"))
 				)) then
 				CleanupPendingPropsCheck(mobileId)
 				OverheadText.GroupCache[mobileId] = "npc"
@@ -827,10 +895,11 @@ function OverheadText.GetMobileGroup(mobileId)
 			return "npc"
 		end
 
-		if mStat and mStat.Race ~= nil and NameColor and NameColor.Notoriety and noto ~= NameColor.Notoriety.NONE then
-			-- In non-Felucca facets (facet ~= 0), Murderer (7) and CanAttack Grey (4) humanoids are Monsters/NPCs
-			local facet = (WindowData and WindowData.PlayerLocation and tonumber(WindowData.PlayerLocation.facet)) or 0
-			if facet ~= 0 and (noto == NameColor.Notoriety.MURDERER or noto == NameColor.Notoriety.CANATTACK) then
+		if NameColor and NameColor.Notoriety and noto ~= NameColor.Notoriety.NONE then
+			-- In non-Felucca facets (facet ~= 0), Murderer (7) and CanAttack Grey (4) non-Race>0 mobiles are Monsters/NPCs
+			local facet   = (WindowData and WindowData.PlayerLocation and tonumber(WindowData.PlayerLocation.facet)) or 0
+			local raceVal = (mStat and tonumber(mStat.Race)) or 0
+			if facet ~= 0 and raceVal <= 0 and (noto == NameColor.Notoriety.MURDERER or noto == NameColor.Notoriety.CANATTACK) then
 				CleanupPendingPropsCheck(mobileId)
 				OverheadText.GroupCache[mobileId] = "npc"
 				OverheadText.GroupFinal[mobileId] = true
@@ -842,6 +911,21 @@ function OverheadText.GetMobileGroup(mobileId)
 			end
 			return "player"
 		end
+
+		-- Name has arrived and passed all monster/NPC checks, but Notoriety is still settling (NONE):
+		-- provisionally treat as "player" (without locking GroupFinal) so player names never fade out as NPCs.
+		OverheadText.GroupCache[mobileId] = "player"
+		return "player"
+	end
+
+	-- Before MobName arrives on Frame 0, if Notoriety is already Innocent/Friend/Enemy, provisionally treat as "player"
+	if NameColor and NameColor.Notoriety and (
+		noto == NameColor.Notoriety.INNOCENT
+		or noto == NameColor.Notoriety.FRIEND
+		or noto == NameColor.Notoriety.ENEMY
+	) then
+		OverheadText.GroupCache[mobileId] = "player"
+		return "player"
 	end
 
 	return OverheadText.GroupCache[mobileId] or "npc"
@@ -2187,7 +2271,7 @@ function OverheadText.Initialize()
 
 	RegisterWindowData(WindowData.MobileName.Type, mobileId)
 	local playerId = GetPlayerId()
-	if mobileId ~= playerId and (OverheadText.GroupSettings.player.hpBar or OverheadText.GroupSettings.npc.hpBar) then
+	if mobileId ~= playerId then
 		EnsureMobileStatusSubscription(mobileId)
 	end
 
@@ -2289,9 +2373,18 @@ end
 function OverheadText.HandleMobileStatusUpdate()
 	local id = WindowData and WindowData.UpdateInstanceId
 	if not id or not OverheadText.ActiveIdList[id] then return end
-	if not OverheadText.GroupFinal[id] then
-		OverheadText.GetMobileGroup(id)
+
+	local prevGroup = OverheadText.GroupCache[id]
+	local newGroup  = OverheadText.GetMobileGroup(id)
+	local cData     = OverheadText.ChatData[id]
+	local mode      = GetEffectiveNameMode(id)
+
+	if newGroup ~= prevGroup
+		or (mode == 2 and (not cData or not cData.showName or OverheadText.ActiveFadeIds[id] ~= nil or not OverheadText.MobileNameSlot[id]))
+		or (mode <= 0 and cData and cData.showName) then
 		OverheadText.ApplyNamePolicy(id)
+	elseif cData and cData.showName then
+		OverheadText.UpdateName(id)
 	end
 	OverheadText.UpdateStatusBars(id)
 end
@@ -2299,6 +2392,10 @@ end
 function OverheadText.HandleHealthBarColorUpdate()
 	local id = WindowData and WindowData.UpdateInstanceId
 	if not id or not OverheadText.ActiveIdList[id] then return end
+	local cData = OverheadText.ChatData[id]
+	if cData and cData.showName then
+		OverheadText.UpdateName(id)
+	end
 	OverheadText.UpdateStatusBars(id)
 end
 
@@ -2389,7 +2486,7 @@ local function CheckQuestMarkerOnce(mobileId, data)
 		OverheadText.QuestMarkers[mobileId] = -1
 		return
 	end
-	local noto = (tonumber(data.Notoriety) or 0) + 1
+	local noto = ResolveMobileNotoriety(mobileId)
 	if noto ~= NameColor.Notoriety.INVULNERABLE and noto ~= NameColor.Notoriety.INNOCENT then
 		OverheadText.QuestMarkers[mobileId] = -1
 		return
@@ -2484,6 +2581,7 @@ function OverheadText.UpdateName(mobileId)
 
 	local playerId = GetPlayerId()
 	local data     = WindowData and WindowData.MobileName and WindowData.MobileName[mobileId] or nil
+	local mStat    = WindowData and WindowData.MobileStatus and WindowData.MobileStatus[mobileId] or nil
 
 	if cData.showName == false then
 		ReleaseNameSlot(mobileId)
@@ -2493,7 +2591,14 @@ function OverheadText.UpdateName(mobileId)
 		return
 	end
 
-	if data and data.MobName ~= nil and data.MobName ~= L"" then
+	local rawMobName = (data and data.MobName ~= nil and data.MobName ~= L"") and data.MobName
+		or (mStat and mStat.MobName ~= nil and mStat.MobName ~= L"" and mStat.MobName)
+		or nil
+
+	if rawMobName then
+		if data and (data.MobName == nil or data.MobName == L"") then
+			data.MobName = rawMobName
+		end
 		CheckQuestMarkerOnce(mobileId, data)
 
 		local labelName = AcquireNameSlot(mobileId)
@@ -2512,8 +2617,13 @@ function OverheadText.UpdateName(mobileId)
 		WindowSetShowing(labelName, shouldShow)
 		WindowSetFontAlpha(labelName, OverheadText.FadeTimeId[mobileId] or 1.0)
 
-		local display  = OverheadText.ChangelingNameCheck(data, windowName, mobileId, true) or data.MobName
+		local notoIdx      = ResolveMobileNotoriety(mobileId)
+		local nr, ng, nb   = ResolveNameColorRGB(mobileId, notoIdx)
+		ApplyLabelColorGuaranteed(labelName, nr, ng, nb)
+
+		local display  = (data and OverheadText.ChangelingNameCheck(data, windowName, mobileId, true)) or rawMobName
 		local _, nameH = FitCenteredLabel(labelName, display, 420, 64, 26, 36)
+		ApplyLabelColorGuaranteed(labelName, nr, ng, nb)
 
 		local nCache = OverheadText.NameAnchorCache[mobileId]
 		if not nCache then
@@ -2526,16 +2636,9 @@ function OverheadText.UpdateName(mobileId)
 		WindowSetScale(windowName, OverheadText.OverhedTextSize)
 		WindowSetDimensions(windowName, OverheadText.HOST_WIN_W, OverheadText.HOST_WIN_H)
 
-		local notoIdx = (tonumber(data.Notoriety) or 0) + 1
-		if Interface and mobileId == Interface.CurrentHonor then
-			LabelSetTextColor(labelName, 192, 108, 255)
-		elseif NameColor and NameColor.UpdateLabelNameColor then
-			NameColor.UpdateLabelNameColor(labelName, notoIdx)
-		end
-
 		OverheadText.NameParsed[mobileId] = true
 		OverheadText.UpdateOverheadAnchors(mobileId)
-	elseif mobileId ~= playerId and data == nil then
+	elseif mobileId ~= playerId and data == nil and mStat == nil then
 		ReleaseBarHolder(mobileId)
 		ReleaseNameSlot(mobileId)
 		DestroyWindow(windowName)
@@ -2684,7 +2787,17 @@ function OverheadText.Update(timePassed)
 					elseif (now - (tonumber(reqTime) or now)) >= 2.0 then
 						CleanupPendingPropsCheck(mobileId)
 						OverheadText.PropsChecked[mobileId] = "timeout"
+						OverheadText.GroupFinal[mobileId]   = nil
+						local newGroup = OverheadText.GetMobileGroup(mobileId)
 						OverheadText.GroupFinal[mobileId]   = true
+						if newGroup ~= prevGroup or GetEffectiveNameMode(mobileId) == 2 then
+							if newGroup == "npc" then
+								OverheadText.HideCastBar(mobileId)
+							end
+							OverheadText.ApplyNamePolicy(mobileId)
+							OverheadText.UpdateStatusBars(mobileId)
+							OverheadText.UpdateOverheadAnchors(mobileId)
+						end
 					end
 				end
 			end

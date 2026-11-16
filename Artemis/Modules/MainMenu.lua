@@ -146,6 +146,10 @@ function MainMenuWindow.OnExitGame()
 		return
 	end
 	MainMenuWindow.HideMenu()
+	if Artemis.SmartLogout and Artemis.SmartLogout.RequestSafeExitGame then
+		Artemis.SmartLogout.RequestSafeExitGame()
+		return
+	end
 	if Artemis.SmartLogout and Artemis.SmartLogout.ClearCurrentSessionOnExit then
 		pcall(Artemis.SmartLogout.ClearCurrentSessionOnExit)
 	end

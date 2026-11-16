@@ -811,6 +811,14 @@ function GumpsParsing.MainParsingCheck(timePassed)
 				GumpsParsing.ToShow[gumpID] = 0
 			elseif GumpsParsing.GumpMaps[gumpID].name == "RunicAtlas" then
 				GumpsParsing.ToShow[gumpID] = 1
+				local rawAtlasWin = GumpData.Gumps[gumpID] and GumpData.Gumps[gumpID].windowName
+				if rawAtlasWin and rawAtlasWin ~= "" and DoesWindowNameExist(rawAtlasWin) then
+					WindowSetAlpha(rawAtlasWin, 0.0)
+					WindowSetFontAlpha(rawAtlasWin, 0.0)
+					if not WindowGetShowing(rawAtlasWin) then
+						WindowSetShowing(rawAtlasWin, true)
+					end
+				end
 				if Artemis and Artemis.RunebookManager and Artemis.RunebookManager.OnRunicAtlasUpdated then
 					pcall(Artemis.RunebookManager.OnRunicAtlasUpdated, gumpID, GumpData.Gumps[gumpID])
 				end

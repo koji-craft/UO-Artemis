@@ -14,10 +14,10 @@
 --   25-step normalized CurrentHealth == 0 while alive) & instant
 --   0% KO confirmation within 16 tiles on ghost transition, while
 --   ignoring Hide/Invis/SmokeBomb/Recall disappearance.
--- - Canonical PaperdollManager slot tracking (Right=4/1, Left=5/2,
---   Bracelet=8/14, Ring=9/8) with fixed label pools, 2.0s gold swap
---   glow, safe IsMobile+dist<=18 PD request guard, and staggered
---   queueing so dual P1/P2 opens never collide.
+-- - UOSA C++ native Paperdoll / EquipmentData 4-slot tracking
+--   (Right=4/1, Left=10/2, Ring=5/8, Bracelet=9/14) with fixed label
+--   pools, 2.0s gold swap glow, safe IsMobile+dist<=18 PD request guard,
+--   and staggered queueing so dual P1/P2 opens never collide.
 -- - Non-destructive Modern PD (336x500) integration: P1/P2 PD pos
 --   memory, 3-attribute spell speech bubbles above Talisman slot 12,
 --   heavy-hit micro-shake, KO ease-out flip + WINNER / R.I.P. FX,
@@ -68,7 +68,13 @@ local function GetPlayerId()
 end
 
 local function GetClockHMS()
-	if Interface and Interface.Clock and Interface.Clock.h then
+	if GetCurrentDateTime then
+		local ok, _, _, _, _, h, m, s = pcall(GetCurrentDateTime)
+		if ok and h ~= nil then
+			return string.format("%02d:%02d:%02d", tonumber(h) or 0, tonumber(m) or 0, tonumber(s) or 0)
+		end
+	end
+	if Interface and Interface.Clock and (tonumber(Interface.Clock.Timestamp) or 0) > 0 then
 		return string.format("%02d:%02d:%02d",
 			tonumber(Interface.Clock.h) or 0,
 			tonumber(Interface.Clock.m) or 0,
@@ -89,6 +95,18 @@ local function GetClockHMS()
 end
 
 local function GetDateStampForFile()
+	if GetCurrentDateTime then
+		local ok, _, yyyy, mm, dd, h, m, s = pcall(GetCurrentDateTime)
+		if ok and yyyy ~= nil then
+			return string.format("%04d-%02d-%02d %02d-%02d-%02d",
+				1900 + (tonumber(yyyy) or 126),
+				1 + (tonumber(mm) or 0),
+				tonumber(dd) or 1,
+				tonumber(h) or 0,
+				tonumber(m) or 0,
+				tonumber(s) or 0)
+		end
+	end
 	if GetTodaysDate then
 		local ok, m, d, y = pcall(GetTodaysDate)
 		if ok and y and m and d then
@@ -127,9 +145,9 @@ OOR.BAR_TRACK_H        = 24
 OOR.SUB_TRACK_W        = 276
 OOR.SUB_TRACK_H        = 8
 
-OOR.EQUIP_W            = 316
+OOR.EQUIP_W            = 356
 OOR.EQUIP_H            = 426
-OOR.PROP_LINES_POOL    = 4 -- Fixed pre-allocated property labels per slot (4 * 4 = 16 fixed labels)
+OOR.PROP_LINES_POOL    = 24 -- Fixed pre-allocated property labels per slot (4 * 24 = 96 fixed labels, zero cutoff!)
 
 OOR.SET_W              = 500
 OOR.SET_H              = 404
@@ -162,14 +180,22 @@ OOR.CTX_DRAG_MAIN_ACT  = 57523
 OOR.CTX_SPAWN_START_HB = 57524
 OOR.CTX_SPAWN_MAIN_HB  = 57525
 OOR.CTX_RESET_BUBBLE   = 57526
+OOR.CTX_CLEAR_P1       = 57527
+OOR.CTX_CLEAR_P2       = 57528
+OOR.CTX_MANUAL_P1      = 57529
+OOR.CTX_MANUAL_P2      = 57530
 OOR.CTX_SCALE_BASE     = 57600 -- + pct (70..130)
+OOR.CTX_PICK_P1_BASE   = 57700 -- + idx (1..30)
+OOR.CTX_PICK_P2_BASE   = 57800 -- + idx (1..30)
 
--- Canonical UO_Artemis PaperdollManager.lua Slot Mapping (§5.4)
+-- UOSA C++ Native WindowData.Paperdoll & EquipmentData Slot Mapping
+-- (Verified against Source/ActionEditWindow.lua:27-33 & Source/PaperdollWindow.xml.
+--  Note: EQPOS_RWRIST=15 is SA's internal Face layer and MUST NOT be read as Bracelet!)
 OOR.EQUIP_SLOTS = {
-	{ uiIdx = 1, key = "right",    label = "右手・主武器",   short = "右手", pdSlot = 4, eqPos = 1  },
-	{ uiIdx = 2, key = "left",     label = "左手・盾/両手",  short = "左手", pdSlot = 5, eqPos = 2  },
-	{ uiIdx = 3, key = "bracelet", label = "ブレスレット",   short = "腕輪", pdSlot = 8, eqPos = 14 },
-	{ uiIdx = 4, key = "ring",     label = "指輪 (リング)",  short = "指輪", pdSlot = 9, eqPos = 8  },
+	{ uiIdx = 1, key = "right",    label = "右手",         short = "右手",         pdSlot = 4,  eqPos = 1  },
+	{ uiIdx = 2, key = "left",     label = "左手",         short = "左手",         pdSlot = 10, eqPos = 2  },
+	{ uiIdx = 3, key = "ring",     label = "指輪",         short = "指輪",         pdSlot = 5,  eqPos = 8  },
+	{ uiIdx = 4, key = "bracelet", label = "ブレスレット", short = "ブレスレット", pdSlot = 9,  eqPos = 14 },
 }
 
 OOR.COLORS = {
@@ -274,9 +300,9 @@ OOR.Settings = {
 	SayAnnounce      = false,
 	AutoSaveLog      = true,
 	BubbleOffX1      = 0,
-	BubbleOffY1      = -100,
+	BubbleOffY1      = 0,
 	BubbleOffX2      = 0,
-	BubbleOffY2      = -100,
+	BubbleOffY2      = 0,
 	PDP1X            = -1,
 	PDP1Y            = -1,
 	PDP2X            = -1,
@@ -295,6 +321,10 @@ local function CreateEmptyFighter(side)
 		everSeenAlive    = false,
 		needsResync      = false,
 		userClosedPD     = false,
+		inPDRange        = false,
+		pdReopenTries    = 0,
+		pdNextTryAt      = 0,
+		pdCustomDelay    = nil,
 		lastPDReqAt      = -10,
 		recentHpRef      = 100,
 		recentHpTime     = 0,
@@ -335,14 +365,15 @@ OOR.Match = {
 OOR.PendingTargetSide  = nil
 OOR.CandidatePairIdx   = 0
 OOR.PendingPDOpens     = {} -- Array of { side, mobId, fireAt }
+OOR.LastAnyPDReqAt     = -10
 OOR.RegisteredMobiles  = {} -- [mobId] = true (tracked by OOR)
 OOR.RegisteredObjects  = {} -- [itemId] = true (tracked by OOR)
 OOR.RegisteredItemProp = {} -- [itemId] = true (tracked by OOR)
 
 -- Animation & Bubble Runtime Pools (Fixed 2-slot pools, zero dynamic growth!)
 OOR.Bubbles = {
-	[1] = { active = false, mobId = 0, expireAt = 0, fadeStart = 0, dragging = false, dragStartMX = 0, dragStartMY = 0, baseOffX = 0, baseOffY = -100 },
-	[2] = { active = false, mobId = 0, expireAt = 0, fadeStart = 0, dragging = false, dragStartMX = 0, dragStartMY = 0, baseOffX = 0, baseOffY = -100 },
+	[1] = { active = false, mobId = 0, expireAt = 0, fadeStart = 0, dragging = false, dragStartMX = 0, dragStartMY = 0, baseOffX = 0, baseOffY = 0, lastAX = nil, lastAY = nil, lastScale = nil },
+	[2] = { active = false, mobId = 0, expireAt = 0, fadeStart = 0, dragging = false, dragStartMX = 0, dragStartMY = 0, baseOffX = 0, baseOffY = 0, lastAX = nil, lastAY = nil, lastScale = nil },
 }
 
 OOR.PDShakes = {
@@ -437,10 +468,10 @@ function OOR.SaveAllSettings()
 	SaveBool("Artemis_OOR_IncludeSelf",   st.IncludeSelfAuto)
 	SaveBool("Artemis_OOR_SayAnnounce",   st.SayAnnounce)
 	SaveBool("Artemis_OOR_AutoSaveLog",   st.AutoSaveLog)
-	SaveNum("Artemis_OOR_BubX1",          st.BubbleOffX1 or 0)
-	SaveNum("Artemis_OOR_BubY1",          st.BubbleOffY1 or -100)
-	SaveNum("Artemis_OOR_BubX2",          st.BubbleOffX2 or 0)
-	SaveNum("Artemis_OOR_BubY2",          st.BubbleOffY2 or -100)
+	SaveNum("Artemis_OOR_BubHeadX1",      st.BubbleOffX1 or 0)
+	SaveNum("Artemis_OOR_BubHeadY1",      st.BubbleOffY1 or 0)
+	SaveNum("Artemis_OOR_BubHeadX2",      st.BubbleOffX2 or 0)
+	SaveNum("Artemis_OOR_BubHeadY2",      st.BubbleOffY2 or 0)
 	SaveNum("Artemis_OOR_PDP1_X",         st.PDP1X or -1)
 	SaveNum("Artemis_OOR_PDP1_Y",         st.PDP1Y or -1)
 	SaveNum("Artemis_OOR_PDP2_X",         st.PDP2X or -1)
@@ -468,10 +499,10 @@ function OOR.LoadAllSettings()
 	st.IncludeSelfAuto  = LoadBool("Artemis_OOR_IncludeSelf",   false)
 	st.SayAnnounce      = LoadBool("Artemis_OOR_SayAnnounce",   false)
 	st.AutoSaveLog      = LoadBool("Artemis_OOR_AutoSaveLog",   true)
-	st.BubbleOffX1      = LoadNum("Artemis_OOR_BubX1",          0)
-	st.BubbleOffY1      = LoadNum("Artemis_OOR_BubY1",          -100)
-	st.BubbleOffX2      = LoadNum("Artemis_OOR_BubX2",          0)
-	st.BubbleOffY2      = LoadNum("Artemis_OOR_BubY2",          -100)
+	st.BubbleOffX1      = LoadNum("Artemis_OOR_BubHeadX1",      0)
+	st.BubbleOffY1      = LoadNum("Artemis_OOR_BubHeadY1",      0)
+	st.BubbleOffX2      = LoadNum("Artemis_OOR_BubHeadX2",      0)
+	st.BubbleOffY2      = LoadNum("Artemis_OOR_BubHeadY2",      0)
 	st.PDP1X            = LoadNum("Artemis_OOR_PDP1_X",         -1)
 	st.PDP1Y            = LoadNum("Artemis_OOR_PDP1_Y",         -1)
 	st.PDP2X            = LoadNum("Artemis_OOR_PDP2_X",         -1)
@@ -540,28 +571,48 @@ end
 function OOR.RegisterMobileDataSafe(mobId)
 	mobId = tonumber(mobId) or 0
 	if mobId <= 0 or not WindowData then return end
-	if WindowData.MobileName and not WindowData.MobileName[mobId] then
-		pcall(RegisterWindowData, WindowData.MobileName.Type, mobId)
+	if not OOR.RegisteredMobiles[mobId] then
+		if WindowData.MobileName then
+			pcall(RegisterWindowData, WindowData.MobileName.Type, mobId)
+		end
+		if WindowData.MobileStatus then
+			pcall(RegisterWindowData, WindowData.MobileStatus.Type, mobId)
+		end
+		if WindowData.Paperdoll then
+			pcall(RegisterWindowData, WindowData.Paperdoll.Type, mobId)
+		end
+		OOR.RegisteredMobiles[mobId] = true
+	else
+		if WindowData.MobileName and not WindowData.MobileName[mobId] then
+			pcall(RegisterWindowData, WindowData.MobileName.Type, mobId)
+		end
+		if WindowData.MobileStatus and not WindowData.MobileStatus[mobId] then
+			pcall(RegisterWindowData, WindowData.MobileStatus.Type, mobId)
+		end
+		if WindowData.Paperdoll and not WindowData.Paperdoll[mobId] then
+			pcall(RegisterWindowData, WindowData.Paperdoll.Type, mobId)
+		end
 	end
-	if WindowData.MobileStatus and not WindowData.MobileStatus[mobId] then
-		pcall(RegisterWindowData, WindowData.MobileStatus.Type, mobId)
-	end
-	if mobId ~= GetPlayerId() and WindowData.Paperdoll and not WindowData.Paperdoll[mobId] then
-		pcall(RegisterWindowData, WindowData.Paperdoll.Type, mobId)
-	end
-	OOR.RegisteredMobiles[mobId] = true
 end
 
 function OOR.RegisterItemDataSafe(itemId)
 	itemId = tonumber(itemId) or 0
 	if itemId <= 0 or not WindowData then return end
-	if WindowData.ObjectInfo and not WindowData.ObjectInfo[itemId] then
+	if not OOR.RegisteredObjects[itemId] then
+		if WindowData.ObjectInfo then
+			pcall(RegisterWindowData, WindowData.ObjectInfo.Type, itemId)
+			OOR.RegisteredObjects[itemId] = true
+		end
+	elseif WindowData.ObjectInfo and not WindowData.ObjectInfo[itemId] then
 		pcall(RegisterWindowData, WindowData.ObjectInfo.Type, itemId)
-		OOR.RegisteredObjects[itemId] = true
 	end
-	if WindowData.ItemProperties and not WindowData.ItemProperties[itemId] then
+	if not OOR.RegisteredItemProp[itemId] then
+		if WindowData.ItemProperties then
+			pcall(RegisterWindowData, WindowData.ItemProperties.Type, itemId)
+			OOR.RegisteredItemProp[itemId] = true
+		end
+	elseif WindowData.ItemProperties and not WindowData.ItemProperties[itemId] then
 		pcall(RegisterWindowData, WindowData.ItemProperties.Type, itemId)
-		OOR.RegisteredItemProp[itemId] = true
 	end
 end
 
@@ -650,7 +701,22 @@ function OOR.GetSideForMobile(mobId)
 	return nil
 end
 
--- Safe Staggered Paperdoll Request (§5.4: NEVER call RequestContextMenu off-screen/invisible!)
+local function IsCursorOrMenuBusy()
+	if OOR.PendingTargetSide ~= nil then return true end
+	if WindowData and WindowData.Cursor and WindowData.Cursor.target == true then return true end
+	if SystemData and SystemData.DragItem and SystemData.DragItem.DragType
+		and SystemData.DragItem.DragType ~= SystemData.DragItem.TYPE_NONE then
+		return true
+	end
+	if DoesWindowNameExist("ContextMenu") and WindowGetShowing("ContextMenu") then
+		return true
+	end
+	return false
+end
+
+-- Safe Staggered & Auto-Reopening Paperdoll Reconciler (§5.4 / §5.5:
+-- NEVER calls RequestContextMenu off-screen/invisible, and reliably reopens PD whenever
+-- a registered/auto-detected character steps back within <= 18 tiles or reveals from Hide/Invis!)
 function OOR.QueueSafePaperdollOpen(side, delaySec)
 	local f = OOR.Fighters[side]
 	if not f or f.mobId <= 0 or not OOR.Settings.AutoOpenPD or f.userClosedPD then
@@ -661,50 +727,140 @@ function OOR.QueueSafePaperdollOpen(side, delaySec)
 		OOR.ApplySavedPaperdollPos(side, pdWin)
 		return
 	end
-	local targetTime = NowTime() + (tonumber(delaySec) or 0.05)
-	for i = #OOR.PendingPDOpens, 1, -1 do
-		if OOR.PendingPDOpens[i].side == side then
-			table.remove(OOR.PendingPDOpens, i)
+	f.inPDRange     = false
+	f.pdReopenTries = 0
+	f.pdCustomDelay = tonumber(delaySec) or ((side == 1) and 0.15 or 0.80)
+	f.pdNextTryAt   = 0
+end
+
+function OOR.EnsureFighterPaperdoll(side, now)
+	local f = OOR.Fighters[side]
+	if not f or f.mobId <= 0 or not OOR.Settings.AutoOpenPD or f.userClosedPD or f.isDead then
+		return
+	end
+	now = now or NowTime()
+
+	local mobId = f.mobId
+	local pdWin = "PaperdollWindow" .. tostring(mobId)
+	if DoesWindowNameExist(pdWin) then
+		if not WindowGetShowing(pdWin) then
+			WindowSetShowing(pdWin, true)
+		end
+		f.inPDRange     = true
+		f.pdReopenTries = 0
+		f.pdNextTryAt   = 0
+		return
+	end
+
+	-- Self paperdoll reopen
+	if mobId == GetPlayerId() then
+		if now >= (f.pdNextTryAt or 0) and (f.pdReopenTries or 0) < 4 and not IsCursorOrMenuBusy() then
+			local delay = f.pdCustomDelay
+			if delay and delay > 0 then
+				f.pdCustomDelay = nil
+				f.pdNextTryAt   = now + delay
+				return
+			end
+			f.pdReopenTries = (f.pdReopenTries or 0) + 1
+			f.lastPDReqAt   = now
+			f.pdNextTryAt   = now + 1.80
+			if UserActionUseItem then
+				pcall(UserActionUseItem, mobId, true)
+			end
+		end
+		return
+	end
+
+	-- Other PC paperdoll reopen: strictly require IsMobile == true AND distance 0..18 tiles!
+	local vis  = (IsMobile ~= nil) and (IsMobile(mobId) == true)
+	local dist = (GetDistanceFromPlayer and GetDistanceFromPlayer(mobId)) or -1
+	local canOpenNow = vis and (dist >= 0 and dist <= 18)
+
+	if not canOpenNow then
+		-- Reset range state whenever fighter steps beyond 18 tiles or hides/teleports off-screen
+		-- so returning within <= 18 tiles ALWAYS triggers a fresh staggered reopen!
+		f.inPDRange     = false
+		f.pdReopenTries = 0
+		f.pdNextTryAt   = 0
+		return
+	end
+
+	if not f.inPDRange then
+		f.inPDRange     = true
+		f.pdReopenTries = 0
+		local delay     = f.pdCustomDelay or ((side == 1) and 0.18 or 0.85)
+		f.pdCustomDelay = nil
+		f.pdNextTryAt   = now + delay
+		OOR.RegisterMobileDataSafe(mobId)
+		OOR.SyncFighterEquipment(side, OOR.Match.state == OOR.STATE_RUNNING)
+		return
+	end
+
+	if now >= (f.pdNextTryAt or 0) and (f.pdReopenTries or 0) < 5 then
+		if IsCursorOrMenuBusy() then
+			return
+		end
+		-- Global >= 0.72s spacing so P1 and P2 never overwrite WindowData.ContextMenu singleton!
+		if (now - (OOR.LastAnyPDReqAt or -10)) < 0.72 or (now - (f.lastPDReqAt or -10)) < 1.80 then
+			return
+		end
+		f.pdReopenTries    = (f.pdReopenTries or 0) + 1
+		f.lastPDReqAt      = now
+		OOR.LastAnyPDReqAt = now
+		f.pdNextTryAt      = now + 2.00
+		if ContextMenu and ContextMenu.RequestContextAction then
+			local openCode = (ContextMenu.DefaultValues and ContextMenu.DefaultValues.OpenPaperdoll) or 520
+			pcall(ContextMenu.RequestContextAction, mobId, openCode)
 		end
 	end
-	table.insert(OOR.PendingPDOpens, { side = side, mobId = f.mobId, fireAt = targetTime })
 end
 
 function OOR.StepPendingPDOpens()
-	if #OOR.PendingPDOpens == 0 then return end
 	local now = NowTime()
-	for i = #OOR.PendingPDOpens, 1, -1 do
-		local req = OOR.PendingPDOpens[i]
-		if now >= req.fireAt then
-			table.remove(OOR.PendingPDOpens, i)
-			local f = OOR.Fighters[req.side]
-			if f and f.mobId == req.mobId and OOR.Settings.AutoOpenPD and not f.userClosedPD then
-				local mobId = f.mobId
-				local pdWin = "PaperdollWindow" .. tostring(mobId)
-				if not DoesWindowNameExist(pdWin) and (now - (f.lastPDReqAt or -10)) >= 2.2 then
-					if mobId == GetPlayerId() then
-						f.lastPDReqAt = now
-						if UserActionUseItem then
-							pcall(UserActionUseItem, mobId, true)
-						end
-					else
-						local vis  = (IsMobile ~= nil) and (IsMobile(mobId) == true)
-						local dist = (GetDistanceFromPlayer and GetDistanceFromPlayer(mobId)) or -1
-						if vis and dist >= 0 and dist <= 18 then
-							f.lastPDReqAt = now
-							if ContextMenu and ContextMenu.RequestContextAction then
-								local openCode = (ContextMenu.DefaultValues and ContextMenu.DefaultValues.OpenPaperdoll) or 520
-								pcall(ContextMenu.RequestContextAction, mobId, openCode)
-							end
-						end
-					end
-				end
-			end
+	if OOR.Fighters[1].mobId > 0 then OOR.EnsureFighterPaperdoll(1, now) end
+	if OOR.Fighters[2].mobId > 0 then OOR.EnsureFighterPaperdoll(2, now) end
+end
+
+-- Split an extra-long single property line cleanly instead of truncating trailing numbers/percentages
+local function PushWrappedPropLine(outLines, rawLine, maxHalfUnits)
+	local ws = W(rawLine)
+	local n  = (wstring and wstring.len and wstring.len(ws)) or 0
+	if n <= 0 then return end
+
+	local units = 0
+	local splitIdx = nil
+	for i = 1, n do
+		local cp = wstring.byte(ws, i) or 0
+		if (cp >= 0x20 and cp <= 0x7E) or (cp >= 0xFF61 and cp <= 0xFF9F) then
+			units = units + 1.0
+		elseif cp > 0 then
+			units = units + 2.0
 		end
+		if not splitIdx and units > maxHalfUnits then
+			splitIdx = math.max(1, i - 1)
+			break
+		end
+	end
+
+	if not splitIdx then
+		if #outLines < OOR.PROP_LINES_POOL then
+			table.insert(outLines, rawLine)
+		end
+		return
+	end
+
+	local head = S(wstring.sub(ws, 1, splitIdx))
+	local tail = S(wstring.sub(ws, splitIdx + 1))
+	tail = string.gsub(tail, "^%s+", "")
+	if #outLines < OOR.PROP_LINES_POOL then
+		table.insert(outLines, head)
+	end
+	if tail ~= "" and #outLines < OOR.PROP_LINES_POOL then
+		table.insert(outLines, tail)
 	end
 end
 
--- Extract clean item name & up to 4 key property summary lines for the fixed label pool
+-- Extract clean item name & ALL equipment property lines (up to OOR.PROP_LINES_POOL = 24)
 local function ExtractItemNameAndSummary(itemId)
 	itemId = tonumber(itemId) or 0
 	if itemId <= 0 then
@@ -734,17 +890,25 @@ local function ExtractItemNameAndSummary(itemId)
 					local ok, cw = pcall(WindowUtils.translateMarkup, lw)
 					if ok and cw then lineStr = S(cw) end
 				end
+				-- Preserve multi-line <BR> tags inside a single cliloc entry before stripping markup
+				lineStr = string.gsub(lineStr, "<[Bb][Rr]%s*/?>", "\n")
 				lineStr = string.gsub(lineStr, "<[^>]+>", "")
-				lineStr = string.gsub(lineStr, "^%s+", "")
-				lineStr = string.gsub(lineStr, "%s+$", "")
-				if lineStr ~= ""
-					and not string.find(lineStr, "^Weight:")
-					and not string.find(lineStr, "^重さ:")
-					and not string.find(lineStr, "^Blessed")
-					and not string.find(lineStr, "^Insured")
-					and not string.find(lineStr, "^ブレス")
-					and not string.find(lineStr, "^保険") then
-					table.insert(lines, lineStr)
+				for subLine in string.gmatch(lineStr, "[^\r\n]+") do
+					if #lines >= OOR.PROP_LINES_POOL then
+						break
+					end
+					subLine = string.gsub(subLine, "^%s+", "")
+					subLine = string.gsub(subLine, "%s+$", "")
+					if subLine ~= ""
+						and not string.find(subLine, "^Weight:")
+						and not string.find(subLine, "^重さ[:：]?")
+						and not string.find(subLine, "^重量[:：]?")
+						and not string.find(subLine, "^Blessed$")
+						and not string.find(subLine, "^Insured$")
+						and not string.find(subLine, "^ブレス$")
+						and not string.find(subLine, "^保険$") then
+						PushWrappedPropLine(lines, subLine, 50)
+					end
 				end
 			end
 		end
@@ -763,6 +927,27 @@ local function ExtractItemNameAndSummary(itemId)
 		itemName = string.format("Item #%d", itemId)
 	end
 	return itemName, lines
+end
+
+local function ClassifyEquipPropColor(lineStr)
+	local s = tostring(lineStr or "")
+	if string.find(s, "呪") or string.find(s, "短命") or string.find(s, "アンティーク")
+		or string.find(s, "Cursed") or string.find(s, "Brittle") or string.find(s, "Antique") then
+		return { r = 255, g = 148, b = 158 }
+	end
+	if string.find(s, "追加効果") or string.find(s, "リーチ") or string.find(s, "特効") or string.find(s, "エリア")
+		or string.find(s, "^Hit ") or string.find(s, "Leech") or string.find(s, "Slayer") then
+		return { r = 255, g = 210, b = 128 }
+	end
+	if (string.find(s, "%+%d+") and (string.find(s, "%[") or string.find(s, "スキル") or string.find(s, "Skill"))) then
+		return { r = 145, g = 228, b = 255 }
+	end
+	if string.find(s, "^高品質") or string.find(s, "練成") or string.find(s, "^耐久") or string.find(s, "^必要")
+		or string.find(s, "片手武器") or string.find(s, "両手武器") or string.find(s, "^スキル:")
+		or string.find(s, "^Exceptional") or string.find(s, "Imbued") or string.find(s, "^Durability") then
+		return { r = 154, g = 170, b = 192 }
+	end
+	return { r = 212, g = 228, b = 248 }
 end
 
 -- Strict Hue Zero-Guard Item Icon Renderer (GEMINI.md Rule #5)
@@ -820,10 +1005,10 @@ function OOR.SyncFighterEquipment(side, allowSwapLog)
 	for uiIdx = 1, 4 do
 		local def   = OOR.EQUIP_SLOTS[uiIdx]
 		local newId = 0
-		if isSelf and eqSlots and eqSlots[def.eqPos] then
+		if isSelf and eqSlots and def.eqPos and eqSlots[def.eqPos] ~= nil then
+			-- Authoritative self equipment layer (0 = empty, >0 = equipped item serial)
 			newId = tonumber(eqSlots[def.eqPos].objectId) or 0
-		end
-		if newId == 0 and pdData and pdData[def.pdSlot] then
+		elseif pdData and pdData[def.pdSlot] then
 			newId = tonumber(pdData[def.pdSlot].slotId) or 0
 		end
 
@@ -917,8 +1102,14 @@ function OOR.PollFighterHealth(side)
 
 		if not vis then
 			-- Hide / Stealth / Invis / SmokeBomb / Recall out: freeze last valid HP, NEVER false-KO!
-			f.isVisible   = false
-			f.needsResync = true
+			if f.isVisible and OOR.Match.state ~= OOR.STATE_FINISHED then
+				f.subBannerText  = "視界外 / 潜伏中 (最終HP保持)"
+				f.subBannerColor = { r = 175, g = 188, b = 208 }
+			end
+			f.isVisible     = false
+			f.needsResync   = true
+			f.inPDRange     = false
+			f.pdReopenTries = 0
 			return
 		end
 
@@ -927,7 +1118,11 @@ function OOR.PollFighterHealth(side)
 			f.needsResync = false
 			OOR.RegisterMobileDataSafe(mobId)
 			OOR.SyncFighterEquipment(side, OOR.Match.state == OOR.STATE_RUNNING)
-			OOR.QueueSafePaperdollOpen(side, (side == 1) and 0.10 or 0.75)
+			OOR.QueueSafePaperdollOpen(side, (side == 1) and 0.18 or 0.85)
+			if OOR.Match.state ~= OOR.STATE_FINISHED then
+				f.subBannerText  = "再検出 - 監視・PD再同期"
+				f.subBannerColor = (side == 1) and OOR.COLORS.P1Name or OOR.COLORS.P2Name
+			end
 		end
 
 		local ms        = WindowData and WindowData.MobileStatus and WindowData.MobileStatus[mobId]
@@ -1208,7 +1403,9 @@ function OOR.ResetAll()
 	OOR.StopAllFXAndRestorePD()
 	OOR.HideSpellBubble(1)
 	OOR.HideSpellBubble(2)
-	OOR.PendingTargetSide = nil
+	if OOR.PendingTargetSide then
+		OOR.CancelManualSelect(true)
+	end
 	OOR.PendingPDOpens    = {}
 
 	OOR.Fighters[1] = CreateEmptyFighter(1)
@@ -1277,14 +1474,139 @@ function OOR.AssignFighter(side, mobId, staggerPDDelay)
 	return true
 end
 
+function OOR.ClearFighter(side)
+	if side ~= 1 and side ~= 2 then return end
+	OOR.StopFXForSide(side)
+	OOR.HideSpellBubble(side)
+	OOR.Fighters[side] = CreateEmptyFighter(side)
+	OOR.SweepUnusedRegistrations()
+	OOR.RefreshEquipWindow(side)
+	OOR.RefreshHUD(true)
+end
+
+-- Resolve any clicked 3D mobile, HP bar, Paperdoll owner, or equipped item to its mobile serial ID
+function OOR.ResolveClickedMobileId(rawId)
+	rawId = tonumber(rawId) or 0
+	if rawId <= 0 then return 0 end
+
+	local selfId = GetPlayerId()
+	if rawId == selfId then
+		return selfId
+	end
+
+	local mountedId = (EquipmentData and WindowData and WindowData.PlayerEquipmentSlot
+		and WindowData.PlayerEquipmentSlot[EquipmentData.EQPOS_RIDING]
+		and tonumber(WindowData.PlayerEquipmentSlot[EquipmentData.EQPOS_RIDING].objectId)) or 0
+	if mountedId > 0 and rawId == mountedId and selfId > 0 then
+		return selfId
+	end
+
+	if (IsMobile and IsMobile(rawId) == true)
+		or (WindowData and WindowData.MobileName and WindowData.MobileName[rawId] ~= nil)
+		or (WindowData and WindowData.MobileStatus and WindowData.MobileStatus[rawId] ~= nil) then
+		return rawId
+	end
+
+	-- If user clicked an equipped item or backpack on a Paperdoll, resolve to that Paperdoll's owner mobileId
+	if WindowData and WindowData.Paperdoll then
+		for mobId, pd in pairs(WindowData.Paperdoll) do
+			if type(mobId) == "number" and mobId > 0 and type(pd) == "table" then
+				if tonumber(pd.backpackId) == rawId then
+					return mobId
+				end
+				for slot = 1, 20 do
+					local entry = pd[slot]
+					if type(entry) == "table" and tonumber(entry.slotId) == rawId then
+						return mobId
+					end
+				end
+			end
+		end
+	end
+
+	-- If user clicked one of self's equipped items
+	if selfId > 0 and WindowData and WindowData.PlayerEquipmentSlot then
+		for _, eqEntry in pairs(WindowData.PlayerEquipmentSlot) do
+			if type(eqEntry) == "table" and tonumber(eqEntry.objectId) == rawId then
+				return selfId
+			end
+		end
+	end
+
+	return 0
+end
+
+local function UnregisterClientTargetEventSafe()
+	if WindowUnregisterEventHandler and SystemData and SystemData.Events and SystemData.Events.TARGET_SEND_ID_CLIENT then
+		pcall(WindowUnregisterEventHandler, "Root", SystemData.Events.TARGET_SEND_ID_CLIENT)
+	end
+end
+
+function OOR.CancelManualSelect(silentCursor)
+	local side = OOR.PendingTargetSide
+	OOR.PendingTargetSide = nil
+	UnregisterClientTargetEventSafe()
+	if not silentCursor then
+		local cancelFn = OOR._OrigLeftClkTarget or HandleSingleLeftClkTarget
+		if cancelFn then
+			pcall(cancelFn, 0)
+		end
+	end
+	if side and OOR.Fighters[side] then
+		OOR.Fighters[side].subBannerText  = "選択をキャンセルしました"
+		OOR.Fighters[side].subBannerColor = { r = 175, g = 185, b = 200 }
+	end
+	OOR.RefreshHUD(true)
+end
+
+function OOR.CompleteManualSelect(mobId)
+	local side = OOR.PendingTargetSide
+	if not side then return false end
+	local resolved = OOR.ResolveClickedMobileId(mobId)
+	if resolved <= 0 then
+		return false
+	end
+	OOR.PendingTargetSide = nil
+	UnregisterClientTargetEventSafe()
+	OOR.AssignFighter(side, resolved, 0.08)
+	return true
+end
+
+-- Intercept clicks on Artemis UI windows (MobileHealthBar, TargetHUD, PlayerHUD, PaperdollWindow, etc.)
+function OOR.TryInterceptUIClick(mobId)
+	if not OOR.PendingTargetSide then return false end
+	local resolved = OOR.ResolveClickedMobileId(mobId)
+	if resolved <= 0 then return false end
+
+	local side = OOR.PendingTargetSide
+	OOR.PendingTargetSide = nil
+	UnregisterClientTargetEventSafe()
+
+	local cancelFn = OOR._OrigLeftClkTarget or HandleSingleLeftClkTarget
+	if cancelFn then
+		pcall(cancelFn, 0)
+	end
+	OOR.AssignFighter(side, resolved, 0.08)
+	return true
+end
+
 function OOR.BeginManualSelect(side)
+	if OOR.PendingTargetSide == side then
+		OOR.CancelManualSelect(false)
+		return
+	end
 	OOR.PendingTargetSide = side
 	local f = OOR.Fighters[side]
 	if f then
-		f.subBannerText  = string.format("▶ P%d に登録するキャラクターをクリック...", side)
+		f.subBannerText  = string.format("▶ P%d の対象をクリック (右クリ:一覧選択)", side)
 		f.subBannerColor = OOR.COLORS.VerdictGold
 	end
 	OOR.RefreshHUD(true)
+
+	if WindowRegisterEventHandler and SystemData and SystemData.Events and SystemData.Events.TARGET_SEND_ID_CLIENT then
+		UnregisterClientTargetEventSafe()
+		pcall(WindowRegisterEventHandler, "Root", SystemData.Events.TARGET_SEND_ID_CLIENT, "OneOnReferee.OnTargetInfoReceived")
+	end
 	if RequestTargetInfo then
 		pcall(RequestTargetInfo)
 	end
@@ -1294,14 +1616,24 @@ function OOR.OnTargetInfoReceived()
 	local side = OOR.PendingTargetSide
 	if not side then return end
 	OOR.PendingTargetSide = nil
+	UnregisterClientTargetEventSafe()
 
-	local tid = WindowData and WindowData.Cursor and tonumber(WindowData.Cursor.targetId) or 0
-	if tid > 0 and ((IsMobile and IsMobile(tid)) or tid == GetPlayerId()) then
-		OOR.AssignFighter(side, tid, 0.08)
+	-- UOSA C++ RequestTargetInfo() stores the clicked serial in SystemData.RequestInfo.ObjectId!
+	local rawId = (SystemData and SystemData.RequestInfo and tonumber(SystemData.RequestInfo.ObjectId))
+		or (WindowData and WindowData.Cursor and tonumber(WindowData.Cursor.targetId))
+		or 0
+
+	local mobId = OOR.ResolveClickedMobileId(rawId)
+	if mobId > 0 then
+		OOR.AssignFighter(side, mobId, 0.08)
 	else
 		local f = OOR.Fighters[side]
 		if f then
-			f.subBannerText  = "選択キャンセル（有効なPCをクリックしてください）"
+			if rawId == 0 then
+				f.subBannerText = "選択をキャンセルしました"
+			else
+				f.subBannerText = "無効な対象です (PCをクリックしてください)"
+			end
 			f.subBannerColor = { r = 175, g = 185, b = 200 }
 		end
 		OOR.RefreshHUD(true)
@@ -1362,8 +1694,9 @@ function OOR.CollectArenaPCCandidates()
 					local nameData = WindowData and WindowData.MobileName and WindowData.MobileName[id]
 					local statData = WindowData and WindowData.MobileStatus and WindowData.MobileStatus[id]
 					local noto = tonumber((nameData and nameData.Notoriety) or (statData and statData.Notoriety) or 1) or 1
-					local cls = (TF and TF.GetMobileClassification) and TF.GetMobileClassification(id, noto, nameData) or nil
-					local rawLow = string.lower((cls and cls.rawNameStr) or OOR.ResolveMobileName(id))
+					local rawName = OOR.ResolveMobileName(id)
+					local cls = (TF and TF.GetMobileClassification) and TF.GetMobileClassification(id, rawName, noto + 1) or nil
+					local rawLow = string.lower((cls and cls.rawNameStr) or rawName)
 					local isMannequin = string.find(rawLow, "mannequin", 1, true)
 						or string.find(rawLow, "steward", 1, true)
 						or string.find(rawLow, "マネキン", 1, true)
@@ -1471,18 +1804,34 @@ function OOR.ApplySavedPaperdollPos(side, pdWin)
 	if not pdWin or not DoesWindowNameExist(pdWin) then return end
 	local sx = (side == 1) and OOR.Settings.PDP1X or OOR.Settings.PDP2X
 	local sy = (side == 1) and OOR.Settings.PDP1Y or OOR.Settings.PDP2Y
-	if sx and sy and sx >= 0 and sy >= 0 and sx < 3000 and sy < 2000 then
-		OOR._SuppressPDMove = true
-		WindowClearAnchors(pdWin)
-		WindowAddAnchor(pdWin, "topleft", "Root", "topleft", sx, sy)
-		OOR._SuppressPDMove = false
+	if not (sx and sy and sx >= 0 and sy >= 0 and sx < 3000 and sy < 2000) then
+		-- Assign clean non-overlapping left/right initial positions for P1 and P2 PDs if never moved yet
+		local scale = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
+		local resX  = (SystemData and SystemData.screenResolution and tonumber(SystemData.screenResolution.x)) or 1600
+		local scrW  = math.floor(resX / scale + 0.5)
+		sx = (side == 1) and 28 or math.max(380, scrW - 364)
+		sy = 196
+		if side == 1 then
+			OOR.Settings.PDP1X, OOR.Settings.PDP1Y = sx, sy
+		else
+			OOR.Settings.PDP2X, OOR.Settings.PDP2Y = sx, sy
+		end
+		OOR.SaveAllSettings()
 	end
+	OOR._SuppressPDMove = true
+	WindowClearAnchors(pdWin)
+	WindowAddAnchor(pdWin, "topleft", "Root", "topleft", sx, sy)
+	OOR._SuppressPDMove = false
 end
 
 function OOR.OnPaperdollOpened(mobId, windowName)
 	local side = OOR.GetSideForMobile(mobId)
 	if not side then return end
-	OOR.Fighters[side].userClosedPD = false
+	local f = OOR.Fighters[side]
+	f.userClosedPD  = false
+	f.inPDRange     = true
+	f.pdReopenTries = 0
+	f.pdNextTryAt   = 0
 	OOR.ApplySavedPaperdollPos(side, windowName or ("PaperdollWindow" .. tostring(mobId)))
 	OOR.SyncFighterEquipment(side, OOR.Match.state == OOR.STATE_RUNNING)
 end
@@ -1498,6 +1847,20 @@ function OOR.OnPaperdollClosedByUser(mobId)
 	if not side then return end
 	-- Respect manual close [X] so AutoOpenPD never nags or forces reopen during this match!
 	OOR.Fighters[side].userClosedPD = true
+	OOR.HideSpellBubble(side)
+end
+
+function OOR.OnPaperdollShutdown(mobId, windowName)
+	local side = OOR.GetSideForMobile(mobId)
+	if not side then return end
+	local f = OOR.Fighters[side]
+	-- Save last position before UOSA C++ destroys an off-screen/hidden character's PD
+	if not f.userClosedPD and windowName and DoesWindowNameExist(windowName) then
+		OOR.OnPaperdollMoved(windowName)
+		f.inPDRange     = false
+		f.pdReopenTries = 0
+		f.pdNextTryAt   = 0
+	end
 	OOR.HideSpellBubble(side)
 end
 
@@ -1574,14 +1937,83 @@ function OOR.AnchorBubbleToPD(side)
 	if not DoesWindowNameExist(pdWin) or not WindowGetShowing(pdWin) then
 		return false
 	end
-	local talismanSlot = pdWin .. "ItemSlotButton12"
-	local offX = (side == 1) and (OOR.Settings.BubbleOffX1 or 0) or (OOR.Settings.BubbleOffX2 or 0)
-	local offY = (side == 1) and (OOR.Settings.BubbleOffY1 or -100) or (OOR.Settings.BubbleOffY2 or -100)
-	WindowClearAnchors(bWin)
-	if DoesWindowNameExist(talismanSlot) then
-		WindowAddAnchor(bWin, "top", talismanSlot, "top", offX, offY)
+
+	local pdSX, pdSY = WindowGetScreenPosition(pdWin)
+	if not pdSX or not pdSY then
+		return false
+	end
+
+	local pdScale = (WindowGetScale and tonumber(WindowGetScale(pdWin)))
+		or (PaperdollWindow and PaperdollWindow.GetWindowScale and PaperdollWindow.GetWindowScale())
+		or 1.0
+	if pdScale <= 0 then pdScale = 1.0 end
+
+	local avatarScale = (PaperdollWindow and PaperdollWindow.GetAvatarScale and PaperdollWindow.GetAvatarScale()) or 0.8
+	local mobData = WindowData and WindowData.MobileStatus and WindowData.MobileStatus[f.mobId]
+	local race    = (mobData and tonumber(mobData.Race)) or 1
+	local gender  = (mobData and tonumber(mobData.Gender)) or 0
+	local texData = SystemData and SystemData.PaperdollTexture and SystemData.PaperdollTexture[f.mobId]
+
+	-- Exact avatar head-crown coordinates inside UO_Artemis PaperdollWindow (336x500):
+	-- Avatar feet baseline is fixed at local y = 430 (500 - 70).
+	-- In SA 3D PaperdollTexture, face center is ~379..396*avatarScale above feet and head crown is ~414..431*avatarScale above feet.
+	local headCrownFromFeet = 414
+	if texData and tonumber(texData.IsLegacy) == 1 then
+		headCrownFromFeet = 198
+	elseif race == 3 and gender == 1 then
+		headCrownFromFeet = 431
+	elseif gender == 1 then
+		headCrownFromFeet = 424
+	elseif race == 3 then
+		headCrownFromFeet = 412
+	end
+	local headLocalY = math.max(8, math.floor(430 - headCrownFromFeet * avatarScale + 0.5))
+
+	local raceAdjX = 5
+	if race == 3 then
+		raceAdjX = (gender == 1) and -10 or 0
 	else
-		WindowAddAnchor(bWin, "top", pdWin, "top", offX, offY + 34)
+		raceAdjX = (gender == 1) and -5 or 5
+	end
+	local headLocalOffsetX = math.floor(raceAdjX - ((gender == 1) and 0 or 11) * avatarScale + 0.5)
+
+	local offX = (side == 1) and (OOR.Settings.BubbleOffX1 or 0) or (OOR.Settings.BubbleOffX2 or 0)
+	local offY = (side == 1) and (OOR.Settings.BubbleOffY1 or 0) or (OOR.Settings.BubbleOffY2 or 0)
+
+	local bScale = math.max(0.50, 0.82 * pdScale)
+	local headTipSX = pdSX + (168 + headLocalOffsetX + offX) * pdScale
+	local headTipSY = pdSY + (headLocalY + offY) * pdScale
+
+	-- Place OneOnRefereeSpellBubbleTemplate (256x96) so its bottom pointer tip (128, 92) points directly at the avatar's head:
+	local bLeftSX = headTipSX - 128 * bScale
+	local bTopSY  = headTipSY - 92 * bScale
+	if SystemData and SystemData.screenResolution then
+		local resX = tonumber(SystemData.screenResolution.x) or 0
+		local resY = tonumber(SystemData.screenResolution.y) or 0
+		if resX > 0 then
+			bLeftSX = math.max(2, math.min(bLeftSX, math.max(2, resX - 256 * bScale - 2)))
+		end
+		if resY > 0 then
+			bTopSY = math.max(2, math.min(bTopSY, math.max(2, resY - 96 * bScale - 2)))
+		end
+	end
+
+	local uiScale = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
+	local ax = math.floor(bLeftSX / uiScale + 0.5)
+	local ay = math.floor(bTopSY  / uiScale + 0.5)
+
+	local bState = OOR.Bubbles[side]
+	if not bState or bState.lastScale ~= bScale then
+		WindowSetScale(bWin, bScale)
+		if bState then bState.lastScale = bScale end
+	end
+	if not bState or bState.lastAX ~= ax or bState.lastAY ~= ay then
+		WindowClearAnchors(bWin)
+		WindowAddAnchor(bWin, "topleft", "Root", "topleft", ax, ay)
+		if bState then
+			bState.lastAX = ax
+			bState.lastAY = ay
+		end
 	end
 	return true
 end
@@ -1589,7 +2021,11 @@ end
 function OOR.ShowSpellBubble(side, powerWords, spellName, spellId, castDur)
 	if not OOR.Settings.SpellBubbles then return end
 	OOR.EnsureBubbleAndFXPools()
-	local bWin = OOR.BUBBLE_WIN_PREFIX .. tostring(side)
+	local bWin   = OOR.BUBBLE_WIN_PREFIX .. tostring(side)
+	local bState = OOR.Bubbles[side]
+	if bState then
+		bState.lastAX, bState.lastAY, bState.lastScale = nil, nil, nil
+	end
 	if not OOR.AnchorBubbleToPD(side) then
 		return
 	end
@@ -1608,13 +2044,11 @@ function OOR.ShowSpellBubble(side, powerWords, spellName, spellId, castDur)
 
 	local now = NowTime()
 	local dur = math.max(0.85, math.min(5.0, (tonumber(castDur) or 1.5) + 0.55))
-	local bState = OOR.Bubbles[side]
 	bState.active    = true
 	bState.mobId     = OOR.Fighters[side].mobId
 	bState.fadeStart = now + dur - 0.30
 	bState.expireAt  = now + dur
 
-	WindowSetScale(bWin, 0.88 * (OOR.Settings.Scale or 1.0))
 	WindowSetAlpha(bWin, 1.0)
 	WindowSetShowing(bWin, true)
 end
@@ -1631,7 +2065,7 @@ function OOR.HideSpellBubble(side)
 	end
 end
 
--- Draggable Spell Bubble Offset Handlers (saves custom offset relative to Talisman Slot 12)
+-- Draggable Spell Bubble Offset Handlers (saves custom offset relative to PD avatar head)
 function OOR.OnBubbleLButtonDown()
 	local bWin = SystemData and SystemData.ActiveWindow and SystemData.ActiveWindow.name
 	local side = bWin and WindowGetId(bWin) or 0
@@ -1641,7 +2075,7 @@ function OOR.OnBubbleLButtonDown()
 	bState.dragStartMX = (SystemData.MousePosition and tonumber(SystemData.MousePosition.x)) or 0
 	bState.dragStartMY = (SystemData.MousePosition and tonumber(SystemData.MousePosition.y)) or 0
 	bState.baseOffX    = (side == 1) and (OOR.Settings.BubbleOffX1 or 0) or (OOR.Settings.BubbleOffX2 or 0)
-	bState.baseOffY    = (side == 1) and (OOR.Settings.BubbleOffY1 or -100) or (OOR.Settings.BubbleOffY2 or -100)
+	bState.baseOffY    = (side == 1) and (OOR.Settings.BubbleOffY1 or 0) or (OOR.Settings.BubbleOffY2 or 0)
 end
 
 function OOR.OnBubbleLButtonUp()
@@ -1659,13 +2093,16 @@ function OOR.OnBubbleRButtonUp()
 	if side ~= 1 and side ~= 2 then return end
 	if ContextMenu and ContextMenu.CreateLuaContextMenuItemWithString then
 		ContextMenu.CleanUp()
-		ContextMenu.CreateLuaContextMenuItemWithString(W("吹き出し位置をタリスマン上(初期位置)へ戻す"), 0, OOR.CTX_RESET_BUBBLE, side, false)
+		ContextMenu.CreateLuaContextMenuItemWithString(W("吹き出し位置を頭上(初期位置)へ戻す"), 0, OOR.CTX_RESET_BUBBLE, side, false)
 		ContextMenu.ActivateLuaContextMenu(function(code, paramSide)
 			if code == OOR.CTX_RESET_BUBBLE then
 				if paramSide == 1 then
-					OOR.Settings.BubbleOffX1, OOR.Settings.BubbleOffY1 = 0, -100
+					OOR.Settings.BubbleOffX1, OOR.Settings.BubbleOffY1 = 0, 0
 				else
-					OOR.Settings.BubbleOffX2, OOR.Settings.BubbleOffY2 = 0, -100
+					OOR.Settings.BubbleOffX2, OOR.Settings.BubbleOffY2 = 0, 0
+				end
+				if OOR.Bubbles[paramSide] then
+					OOR.Bubbles[paramSide].lastAX = nil
 				end
 				OOR.SaveAllSettings()
 				OOR.AnchorBubbleToPD(paramSide)
@@ -1913,9 +2350,13 @@ function OOR.StepAnimationsAndBubbles(dt)
 			if b.dragging and SystemData and SystemData.MousePosition then
 				local mx = tonumber(SystemData.MousePosition.x) or b.dragStartMX
 				local my = tonumber(SystemData.MousePosition.y) or b.dragStartMY
-				local scale = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
-				local nx = math.floor(b.baseOffX + (mx - b.dragStartMX) / scale + 0.5)
-				local ny = math.floor(b.baseOffY + (my - b.dragStartMY) / scale + 0.5)
+				local pdWin = "PaperdollWindow" .. tostring(OOR.Fighters[side].mobId or 0)
+				local pdScale = (DoesWindowNameExist(pdWin) and WindowGetScale and tonumber(WindowGetScale(pdWin)))
+					or (PaperdollWindow and PaperdollWindow.GetWindowScale and PaperdollWindow.GetWindowScale())
+					or 1.0
+				if pdScale <= 0 then pdScale = 1.0 end
+				local nx = math.floor(b.baseOffX + (mx - b.dragStartMX) / pdScale + 0.5)
+				local ny = math.floor(b.baseOffY + (my - b.dragStartMY) / pdScale + 0.5)
 				if side == 1 then
 					OOR.Settings.BubbleOffX1, OOR.Settings.BubbleOffY1 = nx, ny
 				else
@@ -2050,14 +2491,14 @@ function OOR.ExportMatchLog()
 		"------------------------------------------------------------",
 		string.format("[Player 1] %s (ID: %d)  |  最終HP: %d%%  |  最低到達HP: %d%% (最大減少 -%d%%)%s",
 			p1.name, p1.mobId, p1.hpPct, p1.minHPPct, 100 - p1.minHPPct, p1.isDead and " [DEAD]" or ""),
-		string.format("  装備: 右手=%s / 左手=%s / 腕輪=%s / 指輪=%s",
+		string.format("  装備: 右手=%s / 左手=%s / 指輪=%s / ブレスレット=%s",
 			p1.equipNames[1] ~= "" and p1.equipNames[1] or "なし",
 			p1.equipNames[2] ~= "" and p1.equipNames[2] or "なし",
 			p1.equipNames[3] ~= "" and p1.equipNames[3] or "なし",
 			p1.equipNames[4] ~= "" and p1.equipNames[4] or "なし"),
 		string.format("[Player 2] %s (ID: %d)  |  最終HP: %d%%  |  最低到達HP: %d%% (最大減少 -%d%%)%s",
 			p2.name, p2.mobId, p2.hpPct, p2.minHPPct, 100 - p2.minHPPct, p2.isDead and " [DEAD]" or ""),
-		string.format("  装備: 右手=%s / 左手=%s / 腕輪=%s / 指輪=%s",
+		string.format("  装備: 右手=%s / 左手=%s / 指輪=%s / ブレスレット=%s",
 			p2.equipNames[1] ~= "" and p2.equipNames[1] or "なし",
 			p2.equipNames[2] ~= "" and p2.equipNames[2] or "なし",
 			p2.equipNames[3] ~= "" and p2.equipNames[3] or "なし",
@@ -2277,7 +2718,74 @@ function OOR.AppendSlotContextMenu(param, actionId)
 	ContextMenu.CreateLuaContextMenuItemWithString(W(camLbl), 0, OOR.CTX_TOGGLE_AUTOCAM, param, OOR.Settings.AutoCamera == true)
 	ContextMenu.CreateLuaContextMenuItemWithString(W("◆ タイマー切替 (現在: " .. curTmDisp .. ")"), 0, 0, param, false, timerSub)
 	ContextMenu.CreateLuaContextMenuItemWithString(W("■ P1・P2・タイマーをすべてリセット"), 0, OOR.CTX_RESET_ALL, param, false)
-	ContextMenu.CreateLuaContextMenuItemWithString(W("⚙ OneOnレフリー設定を開く"), 0, OOR.CTX_OPEN_SETTINGS, param, false)
+	ContextMenu.CreateLuaContextMenuItemWithString(W("◆ OneOnレフリー設定を開く"), 0, OOR.CTX_OPEN_SETTINGS, param, false)
+end
+
+OOR.PickMenuMap = {}
+
+function OOR.OpenFighterSelectMenu(side)
+	if not ContextMenu or not ContextMenu.CreateLuaContextMenuItemWithString then return end
+	if OOR.PendingTargetSide then
+		OOR.CancelManualSelect(false)
+	end
+	ContextMenu.CleanUp()
+	OOR.PickMenuMap = {}
+
+	local baseCode = (side == 1) and OOR.CTX_PICK_P1_BASE or OOR.CTX_PICK_P2_BASE
+	local manualCode = (side == 1) and OOR.CTX_MANUAL_P1 or OOR.CTX_MANUAL_P2
+	local clearCode  = (side == 1) and OOR.CTX_CLEAR_P1 or OOR.CTX_CLEAR_P2
+
+	ContextMenu.CreateLuaContextMenuItemWithString(
+		W(string.format("▶ カーソルで P%d のキャラクターを選択...", side)),
+		0, manualCode, 0, false
+	)
+
+	local added = {}
+	local count = 0
+	local function pushCandidate(mobId, prefixStr)
+		mobId = tonumber(mobId) or 0
+		if mobId <= 0 or added[mobId] or count >= 24 then return end
+		added[mobId] = true
+		count = count + 1
+		local code = baseCode + count
+		OOR.PickMenuMap[code] = mobId
+		OOR.RegisterMobileDataSafe(mobId)
+		local nm = OOR.ResolveMobileName(mobId)
+		local curMark = (OOR.Fighters[side].mobId == mobId)
+		local label = prefixStr and (prefixStr .. nm) or nm
+		ContextMenu.CreateLuaContextMenuItemWithString(W(label), 0, code, 0, curMark)
+	end
+
+	-- 1. Current Target (if valid mobile)
+	local curTarg = TargetWindow and tonumber(TargetWindow.TargetId) or 0
+	if curTarg > 0 and OOR.ResolveClickedMobileId(curTarg) > 0 then
+		pushCandidate(OOR.ResolveClickedMobileId(curTarg), "◎ 現在ターゲット: ")
+	end
+
+	-- 2. Nearby Arena PCs
+	local pcs = OOR.CollectArenaPCCandidates()
+	for i = 1, #pcs do
+		local c = pcs[i]
+		if c and c.id and c.id ~= GetPlayerId() then
+			local d = tonumber(c.dist) or 0
+			pushCandidate(c.id, string.format("◆ 周囲PC (%dm): ", d))
+		end
+	end
+
+	-- 3. Self Player
+	local selfId = GetPlayerId()
+	if selfId > 0 then
+		pushCandidate(selfId, "★ 自分自身: ")
+	end
+
+	if OOR.Fighters[side].mobId > 0 then
+		ContextMenu.CreateLuaContextMenuItemWithString(
+			W(string.format("✕ P%d の登録を解除", side)),
+			0, clearCode, 0, false
+		)
+	end
+
+	ContextMenu.ActivateLuaContextMenu(OOR.HandleContextMenuReturnCode)
 end
 
 function OOR.HandleContextMenuReturnCode(returnCode, param)
@@ -2287,6 +2795,30 @@ function OOR.HandleContextMenuReturnCode(returnCode, param)
 		return true
 	elseif code == OOR.CTX_AUTO_REGISTER then
 		OOR.AutoRegisterArenaPair(false)
+		return true
+	elseif code == OOR.CTX_MANUAL_P1 then
+		OOR.BeginManualSelect(1)
+		return true
+	elseif code == OOR.CTX_MANUAL_P2 then
+		OOR.BeginManualSelect(2)
+		return true
+	elseif code == OOR.CTX_CLEAR_P1 then
+		OOR.ClearFighter(1)
+		return true
+	elseif code == OOR.CTX_CLEAR_P2 then
+		OOR.ClearFighter(2)
+		return true
+	elseif code > OOR.CTX_PICK_P1_BASE and code <= OOR.CTX_PICK_P1_BASE + 40 then
+		local mobId = OOR.PickMenuMap and OOR.PickMenuMap[code]
+		if mobId and mobId > 0 then
+			OOR.AssignFighter(1, mobId, 0.08)
+		end
+		return true
+	elseif code > OOR.CTX_PICK_P2_BASE and code <= OOR.CTX_PICK_P2_BASE + 40 then
+		local mobId = OOR.PickMenuMap and OOR.PickMenuMap[code]
+		if mobId and mobId > 0 then
+			OOR.AssignFighter(2, mobId, 0.08)
+		end
 		return true
 	elseif code == OOR.CTX_TOGGLE_AUTOCAM then
 		OOR.Settings.AutoCamera = not OOR.Settings.AutoCamera
@@ -2404,24 +2936,33 @@ function OOR.BuildEquipWindow(side)
 	local accCol = (side == 1) and OOR.COLORS.P1Border or OOR.COLORS.P2Border
 
 	UI.CreateWindow(wName, {
-		width   = OOR.EQUIP_W,
-		height  = OOR.EQUIP_H,
-		x       = defX,
-		y       = 230,
-		movable = true,
-		savePos = true,
-		layer   = "default",
-		bg      = { r = 10, g = 13, b = 20, a = 0.94 },
-		border  = accCol,
-		accent  = accCol,
-		visible = false,
+		width        = OOR.EQUIP_W,
+		height       = OOR.EQUIP_H,
+		x            = defX,
+		y            = 200,
+		movable      = true,
+		savePos      = true,
+		layer        = "default",
+		bg           = { r = 10, g = 13, b = 20, a = 0.94 },
+		border       = accCol,
+		accent       = accCol,
+		visible      = false,
+		onMouseWheel = function(_, _, _, delta)
+			if not delta or delta == 0 then return end
+			local step = (delta > 0) and 0.05 or -0.05
+			OOR.Settings.Scale = math.max(0.70, math.min(1.30, (OOR.Settings.Scale or 1.0) + step))
+			OOR.SaveAllSettings()
+			OOR.ApplyScale()
+			OOR.RefreshSettingsUI()
+			OOR.RefreshHUD(true)
+		end,
 	})
 
 	UI.CreateLabel(wName, wName .. "Title", {
 		text      = (side == 1) and "◆ P1 4部位リアルタイム装備監視" or "◆ P2 4部位リアルタイム装備監視",
 		x         = 10,
 		y         = 7,
-		width     = 264,
+		width     = OOR.EQUIP_W - 48,
 		height    = 22,
 		fontScale = 0.80,
 		wordWrap  = false,
@@ -2439,14 +2980,23 @@ function OOR.BuildEquipWindow(side)
 		onClick   = function() OOR.HideEquipWindow(side) end,
 	})
 
+	local cardW = OOR.EQUIP_W - 16
+	local propX = 58
+	local propW = cardW - propX - 6 -- 276px (center axis x = 196)
 	local slotRefs = {}
 	for uiIdx = 1, 4 do
-		local def  = OOR.EQUIP_SLOTS[uiIdx]
-		local cy   = 34 + (uiIdx - 1) * 96
+		local def       = OOR.EQUIP_SLOTS[uiIdx]
+		local cy        = 34 + (uiIdx - 1) * 96
+		local isLongTag = (uiIdx == 4) -- "[ブレスレット]" vs "[右手]" / "[左手]" / "[指輪]"
+		local slotTagW  = isLongTag and 84 or 44
+		-- Share the exact same horizontal center axis (x = 196) as the centered property lines below!
+		local itemNameX = isLongTag and 90 or propX
+		local itemNameW = isLongTag and 212 or propW
+
 		local card = UI.CreateCard(wName, wName .. "Slot" .. uiIdx, {
 			x       = 8,
 			y       = cy,
-			width   = OOR.EQUIP_W - 16,
+			width   = cardW,
 			height  = 90,
 			bg      = OOR.COLORS.CardDarkBG,
 			border  = OOR.COLORS.CardBorder,
@@ -2468,12 +3018,12 @@ function OOR.BuildEquipWindow(side)
 			end,
 		})
 
-		-- 48x48 Recessed Icon Box + DynamicImage for TileArt
+		-- 48x48 Recessed Icon Box + DynamicImage for TileArt (hidden when empty so empty slots collapse to 28px!)
 		local iconBox = UI.CreateCard(card, card .. "IconBox", {
 			x      = 6,
-			y      = 22,
-			width  = 50,
-			height = 50,
+			y      = 24,
+			width  = 48,
+			height = 48,
 			bg     = { r = 6, g = 8, b = 14, a = 0.96 },
 			border = { r = 42, g = 54, b = 74, a = 0.90 },
 		})
@@ -2482,37 +3032,41 @@ function OOR.BuildEquipWindow(side)
 		if not DoesWindowNameExist(iconImg) then
 			CreateWindowFromTemplate(iconImg, "ArtemisItemSpriteTemplate", iconBox)
 		end
-		WindowSetDimensions(iconImg, 44, 44)
+		WindowSetDimensions(iconImg, 42, 42)
 		UI.Anchor(iconImg, "center", iconBox, "center", 0, 0)
 		WindowSetShowing(iconImg, false)
 
 		UI.CreateLabel(card, card .. "SlotTag", {
-			text      = "[" .. def.short .. "]",
+			text      = "[" .. def.label .. "]",
 			x         = 6,
 			y         = 4,
-			width     = 54,
+			width     = slotTagW,
 			height    = 16,
 			fontScale = 0.68,
 			wordWrap  = false,
-			color     = { r = 148, g = 168, b = 198 },
+			color     = (side == 1) and OOR.COLORS.P1Name or OOR.COLORS.P2Name,
 		})
 
 		UI.CreateLabel(card, card .. "ItemName", {
 			text      = "（未装備）",
-			x         = 62,
+			x         = itemNameX,
 			y         = 4,
-			width     = 152,
+			width     = itemNameW,
 			height    = 18,
-			fontScale = 0.75,
+			align     = "center",
+			fontScale = 0.74,
 			wordWrap  = false,
 			color     = { r = 244, g = 248, b = 255 },
 		})
+		if LabelSetTextAlign then
+			pcall(LabelSetTextAlign, card .. "ItemName", "center")
+		end
 
 		UI.CreateLabel(card, card .. "SwapTime", {
 			text      = "",
-			x         = 214,
+			x         = cardW - 88,
 			y         = 4,
-			width     = 80,
+			width     = 82,
 			height    = 16,
 			align     = "right",
 			fontScale = 0.66,
@@ -2520,30 +3074,42 @@ function OOR.BuildEquipWindow(side)
 			color     = OOR.COLORS.VerdictGold,
 		})
 
-		-- Fixed 4-Line Property Label Pool (Zero dynamic CreateWindow growth!)
+		-- Fixed 24-Line Centered Property Label Pool per slot (Zero dynamic CreateWindow growth, zero truncation!)
 		local propLabels = {}
 		for pIdx = 1, OOR.PROP_LINES_POOL do
 			local pLbl = card .. "Prop" .. pIdx
 			UI.CreateLabel(card, pLbl, {
 				text      = "",
-				x         = 62,
-				y         = 22 + (pIdx - 1) * 16,
-				width     = 232,
+				x         = propX,
+				y         = 23 + (pIdx - 1) * 16,
+				width     = propW,
 				height    = 16,
+				align     = "center",
 				fontScale = 0.68,
 				wordWrap  = false,
-				color     = { r = 178, g = 204, b = 232 },
+				color     = { r = 212, g = 228, b = 248 },
 			})
+			if LabelSetTextAlign then
+				pcall(LabelSetTextAlign, pLbl, "center")
+			end
+			WindowSetShowing(pLbl, false)
 			propLabels[pIdx] = pLbl
 		end
 
 		slotRefs[uiIdx] = {
-			card       = card,
-			iconImg    = iconImg,
-			itemName   = card .. "ItemName",
-			swapTime   = card .. "SwapTime",
-			propLabels = propLabels,
-			glowActive = false,
+			card         = card,
+			slotTag      = card .. "SlotTag",
+			iconBox      = iconBox,
+			iconImg      = iconImg,
+			itemName     = card .. "ItemName",
+			itemNameX    = itemNameX,
+			itemNameMaxW = itemNameW,
+			swapTime     = card .. "SwapTime",
+			propLabels   = propLabels,
+			glowActive   = false,
+			lastLineStep = 16,
+			lastCardY    = cy,
+			lastCardH    = 90,
 		}
 	end
 
@@ -2559,46 +3125,153 @@ function OOR.RefreshEquipWindow(side)
 		return
 	end
 
-	local f    = OOR.Fighters[side]
-	local refs = OOR.EquipSlotRefs[side]
-	local now  = NowTime()
+	local f     = OOR.Fighters[side]
+	local refs  = OOR.EquipSlotRefs[side]
+	local now   = NowTime()
+	local cardW = OOR.EQUIP_W - 16
+	local propX = 58
+	local propMaxW = cardW - propX - 10
 
 	local hdr = string.format("◆ P%d 装備監視: %s", side, f.name or "未登録")
 	if UI.FitTextToWidth then
-		hdr = UI.FitTextToWidth(hdr, nil, 0.80, 260)
+		hdr = UI.FitTextToWidth(hdr, nil, 0.80, OOR.EQUIP_W - 52)
 	end
 	UI.SetText(wName .. "Title", hdr)
 
+	-- Pass 1: Extract full property lists for all 4 slots so we can compute exact dynamic card & window heights
+	local slotData = {}
 	for uiIdx = 1, 4 do
-		local r      = refs[uiIdx]
 		local itemId = f.equipIds[uiIdx] or 0
+		local itemName, propLines = ExtractItemNameAndSummary(itemId)
+		if itemId > 0 then
+			f.equipNames[uiIdx] = itemName
+			if #propLines == 0 then
+				propLines = { "（プロパティ取得中...）" }
+			end
+		end
+		slotData[uiIdx] = {
+			itemId    = itemId,
+			itemName  = itemName,
+			propLines = propLines,
+		}
+	end
+
+	-- Adaptive line pitch: default crisp 16px; step down gently to 15/14/13px only if screen height is tight
+	local resY      = (SystemData and SystemData.screenResolution and SystemData.screenResolution.y and SystemData.screenResolution.y > 100) and SystemData.screenResolution.y or 1080
+	local winScale  = (WindowGetScale and tonumber(WindowGetScale(wName))) or tonumber(OOR.Settings.Scale) or 1.0
+	if winScale <= 0.1 then winScale = 1.0 end
+	local availUnscaledH = (resY - 24) / winScale
+
+	local function calcTotalHeight(stepPx)
+		local y = 34
+		for uiIdx = 1, 4 do
+			local sd = slotData[uiIdx]
+			local ch = (sd.itemId > 0) and (24 + math.max(52, #sd.propLines * stepPx + 4)) or 28
+			y = y + ch + 6
+		end
+		return y + 2
+	end
+
+	local lineStep = 16
+	for _, candidateStep in ipairs({ 16, 15, 14, 13 }) do
+		lineStep = candidateStep
+		if calcTotalHeight(candidateStep) <= availUnscaledH then
+			break
+		end
+	end
+
+	-- Pass 2: Render each slot card with auto-height (28px compact when empty, full multi-line height when equipped)
+	local curY = 34
+	for uiIdx = 1, 4 do
+		local def    = OOR.EQUIP_SLOTS[uiIdx]
+		local r      = refs[uiIdx]
+		local sd     = slotData[uiIdx]
+		local itemId = sd.itemId
+		local propLines = sd.propLines
+		local nLines = #propLines
+
 		if r and DoesWindowNameExist(r.card) then
 			local isGlowing = (now < (f.slotGlowUntil[uiIdx] or 0))
 			r.glowActive = isGlowing
 			UI.ApplyStyle(r.card .. "BG", isGlowing and OOR.COLORS.SwapGoldBG or OOR.COLORS.CardDarkBG)
 			UI.ApplyStyle(r.card .. "Border", isGlowing and OOR.COLORS.SwapGoldBdr or OOR.COLORS.CardBorder)
 
-			RenderEquipSlotIcon(r.iconImg, itemId)
-
-			local itemName, propLines = ExtractItemNameAndSummary(itemId)
-			if itemId > 0 then
-				f.equipNames[uiIdx] = itemName
+			if r.slotTag and DoesWindowNameExist(r.slotTag) then
+				UI.SetText(r.slotTag, "[" .. def.label .. "]")
 			end
-			local fitName = UI.FitTextToWidth and UI.FitTextToWidth(itemName, nil, 0.75, 148) or itemName
-			UI.SetText(r.itemName, fitName, (itemId > 0) and { r = 244, g = 248, b = 255 } or { r = 128, g = 138, b = 156 })
 
 			local swAt = f.equipSwapAt[uiIdx] or ""
+			local baseNameMaxW = (r.itemNameMaxW or 212) - 6
+			local maxNameW = (swAt ~= "") and math.min(baseNameMaxW, 152) or baseNameMaxW
+			local fitName = UI.FitTextToWidth and UI.FitTextToWidth(sd.itemName, "UO_Chat_UMEGOTHIC_15pt", 0.74, maxNameW) or sd.itemName
+			UI.SetText(r.itemName, fitName, (itemId > 0) and { r = 244, g = 248, b = 255 } or { r = 128, g = 138, b = 156 })
 			UI.SetText(r.swapTime, (swAt ~= "") and ("★" .. swAt) or "")
 
-			for pIdx = 1, OOR.PROP_LINES_POOL do
-				local pLbl = r.propLabels[pIdx]
-				local pTxt = propLines[pIdx]
-				if pTxt and pTxt ~= "" then
-					local fitP = UI.FitTextToWidth and UI.FitTextToWidth(pTxt, nil, 0.68, 226) or pTxt
-					UI.SetText(pLbl, fitP)
-					WindowSetShowing(pLbl, true)
-				else
-					WindowSetShowing(pLbl, false)
+			local cardH = 28
+			if itemId > 0 then
+				if r.iconBox and DoesWindowNameExist(r.iconBox) then
+					WindowSetShowing(r.iconBox, true)
+				end
+				RenderEquipSlotIcon(r.iconImg, itemId)
+
+				local stepChanged = (r.lastLineStep ~= lineStep)
+				r.lastLineStep = lineStep
+
+				for pIdx = 1, OOR.PROP_LINES_POOL do
+					local pLbl = r.propLabels[pIdx]
+					local pTxt = propLines[pIdx]
+					if pTxt and pTxt ~= "" then
+						if stepChanged then
+							UI.Anchor(pLbl, "topleft", r.card, "topleft", propX, 23 + (pIdx - 1) * lineStep)
+						end
+						local fitP = UI.FitTextToWidth and UI.FitTextToWidth(pTxt, "UO_Chat_UMEGOTHIC_15pt", 0.68, propMaxW) or pTxt
+						UI.SetText(pLbl, fitP, ClassifyEquipPropColor(pTxt))
+						WindowSetShowing(pLbl, true)
+					else
+						WindowSetShowing(pLbl, false)
+					end
+				end
+				cardH = 24 + math.max(52, nLines * lineStep + 4)
+			else
+				RenderEquipSlotIcon(r.iconImg, 0)
+				if r.iconBox and DoesWindowNameExist(r.iconBox) then
+					WindowSetShowing(r.iconBox, false)
+				end
+				for pIdx = 1, OOR.PROP_LINES_POOL do
+					WindowSetShowing(r.propLabels[pIdx], false)
+				end
+				cardH = 28
+			end
+
+			if r.lastCardY ~= curY then
+				r.lastCardY = curY
+				UI.Anchor(r.card, "topleft", wName, "topleft", 8, curY)
+			end
+			if r.lastCardH ~= cardH then
+				r.lastCardH = cardH
+				WindowSetDimensions(r.card, cardW, cardH)
+			end
+			curY = curY + cardH + 6
+		end
+	end
+
+	local totalH = math.max(164, curY + 2)
+	WindowSetDimensions(wName, OOR.EQUIP_W, totalH)
+	if UI.Windows and UI.Windows[wName] then
+		UI.Windows[wName].width  = OOR.EQUIP_W
+		UI.Windows[wName].height = totalH
+	end
+
+	-- Keep the bottom of the auto-expanded equipment window inside the visible screen
+	if WindowGetScreenPosition and (not WindowGetMoving or not WindowGetMoving(wName)) then
+		local sx, sy = WindowGetScreenPosition(wName)
+		if sx and sy then
+			local physBottom = sy + totalH * winScale
+			if physBottom > (resY - 8) then
+				local rootScale = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
+				local clampedSy = math.max(8, (resY - 8) - totalH * winScale)
+				if math.abs(clampedSy - sy) >= 2 then
+					UI.Anchor(wName, "topleft", "Root", "topleft", math.floor(sx / rootScale + 0.5), math.floor(clampedSy / rootScale + 0.5))
 				end
 			end
 		end
@@ -2686,8 +3359,9 @@ function OOR.BuildWindow()
 		bg        = { r = 12, g = 36, b = 52, a = 0.95 },
 		border    = OOR.COLORS.P1Border,
 		textColor = OOR.COLORS.P1Name,
-		tooltip   = "クリックして Player 1 (左・シアン側) の対戦者を選択します。",
+		tooltip   = "左クリック: カーソルで Player 1 (左・シアン側) の対戦者を選択 / 右クリック: 周囲PC・ターゲット一覧から即選択",
 		onClick   = function() OOR.BeginManualSelect(1) end,
+		onRClick  = function() OOR.OpenFighterSelectMenu(1) end,
 	})
 
 	UI.CreateButton(OOR.WIN_NAME, OOR.WIN_NAME .. "BtnP1Equip", {
@@ -2909,14 +3583,14 @@ function OOR.BuildWindow()
 		onRClick  = function() OOR.OpenStarDragMenu() end,
 	})
 
-	-- Secondary Control Row: [自動登録] [リセット] [⚙]
+	-- Secondary Control Row: [自動登録] [リセット] [設定]
 	UI.CreateButton(tower, OOR.WIN_NAME .. "BtnAutoReg", {
 		text      = "自動登録",
 		x         = 6,
 		y         = 118,
-		width     = 76,
+		width     = 68,
 		height    = 26,
-		fontScale = 0.72,
+		fontScale = 0.70,
 		style     = "default",
 		tooltip   = "18マス以内のアリーナPCペアを自動抽出してP1・P2へ登録します（再クリックで次のペア候補へ順送り）。",
 		onClick   = function() OOR.AutoRegisterArenaPair(false) end,
@@ -2924,23 +3598,23 @@ function OOR.BuildWindow()
 
 	UI.CreateButton(tower, OOR.WIN_NAME .. "BtnReset", {
 		text      = "リセット",
-		x         = 86,
+		x         = 78,
 		y         = 118,
-		width     = 62,
+		width     = 58,
 		height    = 26,
-		fontScale = 0.72,
+		fontScale = 0.70,
 		style     = "default",
 		tooltip   = "P1・P2の登録とタイマー・演出をすべて初期状態へリセットします。",
 		onClick   = function() OOR.ResetAll() end,
 	})
 
 	UI.CreateButton(tower, OOR.WIN_NAME .. "BtnSettings", {
-		text      = "⚙",
-		x         = 152,
+		text      = "設定",
+		x         = 140,
 		y         = 118,
-		width     = 26,
+		width     = 38,
 		height    = 26,
-		fontScale = 0.78,
+		fontScale = 0.70,
 		style     = "default",
 		tooltip   = "OneOnレフリーの詳細設定ウィンドウを開きます。",
 		onClick   = function() OOR.OpenSettingsWindow() end,
@@ -2983,8 +3657,9 @@ function OOR.BuildWindow()
 		bg        = { r = 52, g = 16, b = 22, a = 0.95 },
 		border    = OOR.COLORS.P2Border,
 		textColor = OOR.COLORS.P2Name,
-		tooltip   = "クリックして Player 2 (右・クリムゾン側) の対戦者を選択します。",
+		tooltip   = "左クリック: カーソルで Player 2 (右・クリムゾン側) の対戦者を選択 / 右クリック: 周囲PC・ターゲット一覧から即選択",
 		onClick   = function() OOR.BeginManualSelect(2) end,
+		onRClick  = function() OOR.OpenFighterSelectMenu(2) end,
 	})
 
 	UI.CreateButton(OOR.WIN_NAME, OOR.WIN_NAME .. "BtnCloseHUD", {
@@ -3148,7 +3823,7 @@ function OOR.RefreshHUD(force)
 	-- 2. Verdict & Center Controls
 	local vStr = OOR.Match.verdictTitle or "STANDBY"
 	if UI.FitTextToWidth then
-		vStr = UI.FitTextToWidth(vStr, nil, 0.72, 170)
+		vStr = UI.FitTextToWidth(vStr, "UO_Chat_UMEGOTHIC_15pt", 0.72, 168)
 	end
 	if vStr ~= rc.verdictStr or force then
 		rc.verdictStr = vStr
@@ -3189,9 +3864,9 @@ function OOR.RefreshHUD(force)
 		if f.mobId > 0 and not f.isVisible and not f.isDead then
 			dispName = dispName .. " [隠密/離脱]"
 		end
-		local maxNameW = (side == 1) and 158 or 134
+		local maxNameW = (side == 1) and 156 or 132
 		if UI.FitTextToWidth then
-			dispName = UI.FitTextToWidth(dispName, nil, 0.84, maxNameW)
+			dispName = UI.FitTextToWidth(dispName, "UO_Chat_UMEGOTHIC_15pt", 0.84, maxNameW)
 		end
 		if dispName ~= pCache.name then
 			pCache.name = dispName
@@ -3248,7 +3923,7 @@ function OOR.RefreshHUD(force)
 
 		local subTxt = f.subBannerText or "待機中"
 		if UI.FitTextToWidth then
-			subTxt = UI.FitTextToWidth(subTxt, nil, 0.72, OOR.BAR_FRAME_W - 20)
+			subTxt = UI.FitTextToWidth(subTxt, "UO_Chat_UMEGOTHIC_15pt", 0.72, OOR.BAR_FRAME_W - 26)
 		end
 		if subTxt ~= pCache.subTxt or force then
 			pCache.subTxt = subTxt
@@ -3278,6 +3953,7 @@ function OOR.ApplyScale()
 					WindowSetScale(r.iconImg, sc)
 				end
 			end
+			OOR.RefreshEquipWindow(1)
 		end
 		if DoesWindowNameExist(OOR.EQUIP_WIN_P2) then
 			UI.SetWindowScale(OOR.EQUIP_WIN_P2, sc, true)
@@ -3287,6 +3963,7 @@ function OOR.ApplyScale()
 					WindowSetScale(r.iconImg, sc)
 				end
 			end
+			OOR.RefreshEquipWindow(2)
 		end
 	end
 end
@@ -3679,21 +4356,42 @@ function OOR.Initialize()
 			end
 			if WindowData.PlayerEquipmentSlot and WindowData.PlayerEquipmentSlot.Event then
 				WindowRegisterEventHandler(OOR.EVENT_WIN, WindowData.PlayerEquipmentSlot.Event, "OneOnReferee.OnPlayerEquipSlotEvent")
-				-- Ensure self Bracelet (14) and Ring (8) slots are registered if self is ever monitored
-				pcall(RegisterWindowData, WindowData.PlayerEquipmentSlot.Type, 14)
+				-- Ensure self Right(1), Left(2), Ring(8), Bracelet(14) slots are registered (never 15, which is SA Face!)
+				pcall(RegisterWindowData, WindowData.PlayerEquipmentSlot.Type, 1)
+				pcall(RegisterWindowData, WindowData.PlayerEquipmentSlot.Type, 2)
 				pcall(RegisterWindowData, WindowData.PlayerEquipmentSlot.Type, 8)
+				pcall(RegisterWindowData, WindowData.PlayerEquipmentSlot.Type, 14)
+			end
+			if WindowData.ObjectInfo and WindowData.ObjectInfo.Event then
+				WindowRegisterEventHandler(OOR.EVENT_WIN, WindowData.ObjectInfo.Event, "OneOnReferee.OnItemPropsDataEvent")
 			end
 			if WindowData.ItemProperties and WindowData.ItemProperties.Event then
 				WindowRegisterEventHandler(OOR.EVENT_WIN, WindowData.ItemProperties.Event, "OneOnReferee.OnItemPropsDataEvent")
 			end
 		end
 		if SystemData and SystemData.Events then
-			if SystemData.Events.TARGET_SEND_ID_CLIENT then
-				WindowRegisterEventHandler(OOR.EVENT_WIN, SystemData.Events.TARGET_SEND_ID_CLIENT, "OneOnReferee.OnTargetInfoReceived")
-			end
 			if SystemData.Events.TARGET_CURSOR then
 				WindowRegisterEventHandler(OOR.EVENT_WIN, SystemData.Events.TARGET_CURSOR, "OneOnReferee.OnTargetCursor")
 			end
+		end
+	end
+
+	-- Safely hook HandleSingleLeftClkTarget once so clicking any HP bar / Target HUD / ObjectHandle
+	-- while OneOnReferee manual selection is active resolves and assigns P1/P2 reliably!
+	if not OOR._HookedLeftClkTarget and type(HandleSingleLeftClkTarget) == "function" then
+		OOR._HookedLeftClkTarget = true
+		local origLeftClk = HandleSingleLeftClkTarget
+		OOR._OrigLeftClkTarget = origLeftClk
+		HandleSingleLeftClkTarget = function(targetId, ...)
+			if OOR.PendingTargetSide and targetId and (tonumber(targetId) or 0) > 0 then
+				local resolved = OOR.ResolveClickedMobileId(tonumber(targetId) or 0)
+				if resolved > 0 then
+					OOR.CompleteManualSelect(resolved)
+					pcall(origLeftClk, 0) -- Clear C++ RequestTargetInfo cursor cleanly after assigning
+					return
+				end
+			end
+			return origLeftClk(targetId, ...)
 		end
 	end
 
@@ -3734,15 +4432,15 @@ function OOR.Update(dt)
 	if not OOR.Initialized then return end
 	dt = tonumber(dt) or 0.016
 
-	local hudVis    = DoesWindowNameExist(OOR.WIN_NAME) and WindowGetShowing(OOR.WIN_NAME)
-	local eqVis     = OOR.IsEquipWindowVisible(1) or OOR.IsEquipWindowVisible(2)
-	local isRun     = (OOR.Match.state == OOR.STATE_RUNNING)
-	local hasAnim   = OOR.Bubbles[1].active or OOR.Bubbles[2].active
+	local hudVis     = DoesWindowNameExist(OOR.WIN_NAME) and WindowGetShowing(OOR.WIN_NAME)
+	local eqVis      = OOR.IsEquipWindowVisible(1) or OOR.IsEquipWindowVisible(2)
+	local isRun      = (OOR.Match.state == OOR.STATE_RUNNING)
+	local hasFighter = (OOR.Fighters[1].mobId > 0) or (OOR.Fighters[2].mobId > 0)
+	local hasAnim    = OOR.Bubbles[1].active or OOR.Bubbles[2].active
 		or OOR.PDShakes[1].active or OOR.PDShakes[2].active
 		or OOR.FXStates[1].active or OOR.FXStates[2].active
-		or (#OOR.PendingPDOpens > 0)
 
-	if not hudVis and not eqVis and not isRun and not hasAnim and not OOR.Settings.AutoCamera then
+	if not hudVis and not eqVis and not isRun and not hasFighter and not hasAnim and not OOR.Settings.AutoCamera then
 		return -- 0.00ms pure sleep!
 	end
 
@@ -3759,7 +4457,6 @@ function OOR.Update(dt)
 
 	-- 2. Smooth animation & bubble ticks (60fps only while active)
 	if hasAnim then
-		OOR.StepPendingPDOpens()
 		OOR.StepAnimationsAndBubbles(dt)
 	end
 
@@ -3768,19 +4465,25 @@ function OOR.Update(dt)
 		OOR.StepAutoCamera(dt)
 	end
 
-	-- 4. Lightweight 10Hz health/KO safety check & dirty-cached HUD/Equip refresh
+	-- 4. Lightweight 10Hz health/KO safety check, PD auto-reopen & dirty-cached HUD/Equip refresh
 	OOR.FastTickAcc = (OOR.FastTickAcc or 0) + dt
 	if OOR.FastTickAcc >= 0.10 then
 		OOR.FastTickAcc = 0
-		if OOR.Fighters[1].mobId > 0 then OOR.PollFighterHealth(1) end
-		if OOR.Fighters[2].mobId > 0 then OOR.PollFighterHealth(2) end
+		local now = NowTime()
+		if OOR.Fighters[1].mobId > 0 then
+			OOR.PollFighterHealth(1)
+			OOR.EnsureFighterPaperdoll(1, now)
+		end
+		if OOR.Fighters[2].mobId > 0 then
+			OOR.PollFighterHealth(2)
+			OOR.EnsureFighterPaperdoll(2, now)
+		end
 
 		if hudVis then
 			OOR.RefreshHUD(false)
 		end
 
 		-- Clear expired 2.0s swap glow borders cleanly
-		local now = NowTime()
 		for side = 1, 2 do
 			if OOR.IsEquipWindowVisible(side) then
 				local refs = OOR.EquipSlotRefs[side]
