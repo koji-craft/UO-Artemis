@@ -528,21 +528,63 @@ function SR.ApplyStreamerLinesToLogin(rawLines)
 	return appliedState
 end
 
+function SR.BuildStreamerSlmLinesFromMemory()
+	local lines = {
+		"SLM|RESET|1",
+		string.format(
+			"SLM|STATE|%d|%d|%d",
+			(Login and Login.StreamerMode == true) and 1 or 0,
+			tonumber(Login and Login.StreamerActiveAcctSlot) or 1,
+			tonumber(Login and Login.StreamerCfgEditShardId) or 16
+		),
+	}
+	if not Login then return lines end
+
+	if Login.LearnedShards then
+		for shId, shName in pairs(Login.LearnedShards) do
+			if shId and shName and shName ~= "" then
+				lines[#lines + 1] = string.format("SLM|SHARD|%d|%s", shId, shName)
+			end
+		end
+	end
+
+	local maxAccts = Login.MAX_STREAMER_ACCOUNTS or 8
+	local maxChars = Login.MAX_STREAMER_CHARS or 7
+	if Login.StreamerAccounts and Login.EncodeWStringHex and Login.EncodeStringHex then
+		for s = 1, maxAccts do
+			local acct = Login.StreamerAccounts[s]
+			if acct then
+				if (acct.alias and acct.alias ~= L"") or (acct.realId and acct.realId ~= "") or (acct.password and acct.password ~= "") then
+					local encAlias = Login.EncodeWStringHex(acct.alias, s * 11 + 1)
+					local encId    = Login.EncodeStringHex(acct.realId, s * 11 + 2)
+					local encPass  = Login.EncodeStringHex(acct.password, s * 11 + 3)
+					lines[#lines + 1] = string.format("SLM|ACCT|%d|%s|%s|%s", s, encAlias, encId, encPass)
+				end
+				if acct.shards then
+					for shardId, shardSlots in pairs(acct.shards) do
+						for cSlot = 1, maxChars do
+							local rec = shardSlots[cSlot]
+							if rec and ((rec.alias and rec.alias ~= L"") or (rec.realName and rec.realName ~= L"")) then
+								local saltBase = s * 100 + (shardId % 50) * 10 + cSlot
+								local encCAlias = Login.EncodeWStringHex(rec.alias, saltBase + 1)
+								local encCReal  = Login.EncodeWStringHex(rec.realName, saltBase + 2)
+								lines[#lines + 1] = string.format("SLM|CHAR|%d|%d|%d|%s|%s", s, shardId, cSlot, encCAlias, encCReal)
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+	return lines
+end
+
 function SR.MirrorStreamerDataToPrimary()
 	if not Login then return end
+	local memLines = SR.BuildStreamerSlmLinesFromMemory()
 	local srcPath = Login.STREAMER_DATA_FILE or "logs/StreamerLogin.dat"
-	local cleanLines = SR.ExtractCleanSlmLines(SR.ReadLinesFromSingleFile("ArtemisSlmMirrorSrc", srcPath))
-	if #cleanLines == 0 then
-		cleanLines = {
-			"SLM|RESET|1",
-			string.format(
-				"SLM|STATE|%d|%d|%d",
-				(Login.StreamerMode == true) and 1 or 0,
-				tonumber(Login.StreamerActiveAcctSlot) or 1,
-				tonumber(Login.StreamerCfgEditShardId) or 16
-			),
-		}
-	end
+	local fileLines = SR.ExtractCleanSlmLines(SR.ReadLinesFromSingleFile("ArtemisSlmMirrorSrc", srcPath))
+	local cleanLines = (#memLines >= #fileLines) and memLines or fileLines
 	SR.WriteLinesToSingleFile("ArtemisSlmMirrorDst", SR.STREAMER_FILE, cleanLines)
 	SR.SyncStreamerWaypointFlag()
 end
@@ -3749,22 +3791,20 @@ function SR.InstallHooks()
 			local fbPath = Login.STREAMER_DATA_FILE or "logs/StreamerLogin.dat"
 			local fLines = SR.ReadLinesFromSingleFile("ArtemisSlmChkF", fbPath)
 			local pLines = SR.ReadLinesFromSingleFile("ArtemisSlmChkP", SR.STREAMER_FILE)
+			local cleanF = SR.ExtractCleanSlmLines(fLines)
+			local cleanP = SR.ExtractCleanSlmLines(pLines)
 
-			if #fLines == 0 and #pLines > 0 then
+			if #cleanP > 0 and #cleanP >= #cleanF then
 				SR.ApplyStreamerLinesToLogin(pLines)
-				local cleanP = SR.ExtractCleanSlmLines(pLines)
-				if #cleanP > 0 then
+				if #cleanF < #cleanP then
 					SR.WriteLinesToSingleFile("ArtemisSlmSyncF", fbPath, cleanP)
 				end
-			elseif #fLines > 0 then
+				SR.SyncStreamerWaypointFlag()
+			elseif #cleanF > 0 then
 				-- Apply via SR.SplitByPipe because Login.lua:2186 string.gmatch yields 0 tokens in UOSA LuaPlus
 				SR.ApplyStreamerLinesToLogin(fLines)
-				if #pLines == 0 then
-					SR.MirrorStreamerDataToPrimary()
-				else
-					SR.SyncStreamerWaypointFlag()
-				end
-			elseif #fLines == 0 and #pLines == 0 then
+				SR.MirrorStreamerDataToPrimary()
+			elseif #cleanF == 0 and #cleanP == 0 then
 				-- Prevent stale UserSettings.xml Waypoint 14 (icon="2001") from forcing StreamerMode=true
 				-- into an empty "Account 1" state when no StreamerLogin.dat exists!
 				local hasConfiguredSlot = false
