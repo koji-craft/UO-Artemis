@@ -386,6 +386,9 @@ function Interface.CreatePlayWindowSet()
 	if Artemis.MainMenu and Artemis.MainMenu.Initialize then
 		Artemis.SafeCall("MainMenu.Init", Artemis.MainMenu.Initialize)
 	end
+	if Artemis.TestStudio and Artemis.TestStudio.Initialize then
+		Artemis.SafeCall("TestStudio.Init", Artemis.TestStudio.Initialize)
+	end
 	if Artemis.Theme and Artemis.Theme.ApplyAllLiveWindows then
 		Artemis.SafeCall("Theme.ApplyOnBoot", Artemis.Theme.ApplyAllLiveWindows)
 	end

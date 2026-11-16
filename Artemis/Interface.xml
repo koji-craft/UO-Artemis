@@ -166,6 +166,7 @@
 		<Script file="Modules/SettingsMenu.lua" />
 		<Script file="Modules/SmartLogout.lua" />
 		<Script file="Modules/MainMenu.lua" />
+		<Script file="Modules/TestStudio.lua" />
 
 		<!-- Bootstrap Entry Point -->
 		<Script file="Core/Boot.lua" />
