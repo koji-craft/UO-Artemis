@@ -2164,6 +2164,27 @@ function SL.ResolvePlayerStreamerAlias(rawName, mobileId)
 end
 
 Artemis.ResolvePlayerStreamerAlias = SL.ResolvePlayerStreamerAlias
+pcall(SL.SyncStreamerWaypointFromDisk, "")
+
+function SL.RefreshInGameStreamerNameDisplays()
+	if not SL.StreamerModeActive then return end
+	local pid = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
+	if pid > 0 and OverheadText and OverheadText.UpdateName then
+		pcall(OverheadText.UpdateName, pid)
+	end
+	if PaperdollWindow and PaperdollWindow.RefreshAllOpenPaperdolls then
+		pcall(PaperdollWindow.RefreshAllOpenPaperdolls)
+	end
+	if pid > 0 and MobileHealthBar and MobileHealthBar.UpdateName then
+		pcall(MobileHealthBar.UpdateName, pid)
+	end
+	if PartyWindow and PartyWindow.ReflowDock then
+		pcall(PartyWindow.ReflowDock)
+	end
+	if TargetWindow and TargetWindow.UpdateMobile and TargetWindow.TargetId == pid then
+		pcall(TargetWindow.UpdateMobile)
+	end
+end
 
 function SL.Initialize()
 	SL.IsExitingGame = false
@@ -2191,10 +2212,11 @@ function SL.Initialize()
 		curShard = lastMeta.shardId
 	end
 
-	pcall(SL.SyncStreamerWaypointFromDisk, curKey)
-
 	SL.OwnAccountKey = curKey
 	SL.OwnShardId = curShard
+
+	pcall(SL.SyncStreamerWaypointFromDisk, curKey)
+	pcall(SL.RefreshInGameStreamerNameDisplays)
 
 	if curKey ~= "" and entries[curKey] then
 		local rec = SL.CopyRecord(entries[curKey])

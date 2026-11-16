@@ -1000,6 +1000,9 @@ function TargetWindow.UpdateMobile()
 	local mobNameW = (WindowData.MobileName and WindowData.MobileName[id] and WindowData.MobileName[id].MobName)
 		or (WindowData.MobileStatus and WindowData.MobileStatus[id] and WindowData.MobileStatus[id].MobName)
 	if mobNameW and wstring.len(mobNameW) > 0 then
+		if Artemis and Artemis.ResolvePlayerStreamerAlias then
+			mobNameW = Artemis.ResolvePlayerStreamerAlias(mobNameW, id)
+		end
 		TargetWindow.SetTargetName(win, mobNameW, textCol.r, textCol.g, textCol.b)
 	end
 
