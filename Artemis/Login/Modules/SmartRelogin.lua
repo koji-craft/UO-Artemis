@@ -4555,11 +4555,13 @@ end
 -- 13. Live UOSA.exe In-Engine E2E Automated Test Runner
 --     (Only activates when UserInterface/Artemis/artemis_e2e_test_cmd.txt exists)
 ----------------------------------------------------------------
-SR.E2E_CMD_FILE = "UserInterface/Artemis/artemis_e2e_test_cmd.txt"
-SR.E2E_RES_FILE = "UserInterface/Artemis/artemis_e2e_result.txt"
+SR.E2E_CMD_FILE    = "UserInterface/Artemis/artemis_e2e_test_cmd.txt"
+SR.E2E_RES_FILE    = "UserInterface/Artemis/artemis_e2e_result.txt"
+SR.E2E_RES_FILE_FB = "logs/artemis_e2e_result.txt"
 
 function SR.WriteE2EResultLines(lines)
-	SR.WriteLinesToSingleFile("ArtemisE2ERes", SR.E2E_RES_FILE, lines)
+	SR.WriteLinesToSingleFile("ArtemisE2EResP", SR.E2E_RES_FILE, lines)
+	SR.WriteLinesToSingleFile("ArtemisE2EResF", SR.E2E_RES_FILE_FB, lines)
 end
 
 function SR.UpdateLiveE2ETest(dt)

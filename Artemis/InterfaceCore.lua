@@ -137,9 +137,11 @@ function InterfaceCore.CreateLoginInterface()
     end
 
     -- Automated E2E Test Override (only active when artemis_e2e_test_cmd.txt exists during test suite runs)
-    if TextLogCreate and TextLogLoadFromFile and TextLogGetNumEntries and TextLogDestroy then
-        local okT = pcall(TextLogCreate, "ArtE2EChk", 8)
+    if TextLogCreate and TextLogSetEnabled and TextLogLoadFromFile and TextLogGetNumEntries and TextLogDestroy then
+        pcall(TextLogDestroy, "ArtE2EChk")
+        local okT = pcall(TextLogCreate, "ArtE2EChk", 64)
         if okT then
+            pcall(TextLogSetEnabled, "ArtE2EChk", true)
             pcall(TextLogLoadFromFile, "ArtE2EChk", "UserInterface/Artemis/artemis_e2e_test_cmd.txt")
             local okN, nEnt = pcall(TextLogGetNumEntries, "ArtE2EChk")
             pcall(TextLogDestroy, "ArtE2EChk")
