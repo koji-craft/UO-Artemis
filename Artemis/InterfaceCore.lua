@@ -136,6 +136,20 @@ function InterfaceCore.CreateLoginInterface()
         customLoginUiPath = customUiPath .. "/Login"
     end
 
+    -- Automated E2E Test Override (only active when artemis_e2e_test_cmd.txt exists during test suite runs)
+    if TextLogCreate and TextLogLoadFromFile and TextLogGetNumEntries and TextLogDestroy then
+        local okT = pcall(TextLogCreate, "ArtE2EChk", 8)
+        if okT then
+            pcall(TextLogLoadFromFile, "ArtE2EChk", "UserInterface/Artemis/artemis_e2e_test_cmd.txt")
+            local okN, nEnt = pcall(TextLogGetNumEntries, "ArtE2EChk")
+            pcall(TextLogDestroy, "ArtE2EChk")
+            if okN and type(nEnt) == "number" and nEnt > 0 then
+                customUiPath = SystemData.Directories.Interface .. "/Artemis"
+                customLoginUiPath = customUiPath .. "/Login"
+            end
+        end
+    end
+
 	-- Load the Core Window Definitions
 	LoadResources( "Data/Interface/InterfaceCore", customUiPath, "InterfaceCore.xml" )
 
