@@ -923,7 +923,9 @@ function LT.CaptureSnapshotIntoSlot(slot)
 		end
 	end
 	if Artemis.DataStore and Artemis.DataStore.LoadNumber then
-		kv.Cnt_DefScale = FormatFloat(Artemis.DataStore.LoadNumber("Artemis_DefaultBagScale", 1.0), 1.0)
+		kv.Cnt_DefScale    = FormatFloat(Artemis.DataStore.LoadNumber("Artemis_DefaultBagScale", 1.0), 1.0)
+		kv.Cnt_CorpseBaseX = tostring(RoundInt(Artemis.DataStore.LoadNumber("Artemis_CorpseBasePosX", 140), 140))
+		kv.Cnt_CorpseBaseY = tostring(RoundInt(Artemis.DataStore.LoadNumber("Artemis_CorpseBasePosY", 120), 120))
 	end
 	if ContainerWindow then
 		local bpMode = (bpId > 0 and ContainerWindow.HybridModes and ContainerWindow.HybridModes[bpId])
@@ -1758,6 +1760,10 @@ function LT.ApplyTemplate(slotIdx)
 	-- 7. Primary Backpack & Container Modes / Grid / Split / Locks / Scale
 	if kv.Cnt_DefScale and Artemis.DataStore and Artemis.DataStore.SaveNumber then
 		Artemis.DataStore.SaveNumber("Artemis_DefaultBagScale", tonumber(kv.Cnt_DefScale) or 1.0)
+	end
+	if kv.Cnt_CorpseBaseX and kv.Cnt_CorpseBaseY and Artemis.DataStore and Artemis.DataStore.SaveNumber then
+		Artemis.DataStore.SaveNumber("Artemis_CorpseBasePosX", RoundInt(kv.Cnt_CorpseBaseX, 140))
+		Artemis.DataStore.SaveNumber("Artemis_CorpseBasePosY", RoundInt(kv.Cnt_CorpseBaseY, 120))
 	end
 	if ContainerWindow then
 		if kv.Cnt_DefMode and ContainerWindow.SetDefaultMode then

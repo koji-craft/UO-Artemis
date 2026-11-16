@@ -534,7 +534,9 @@ function ContainerWindow.Initialize()
     end
     ContainerWindow.OpenContainers[id].gumpID = gumpID
 
-    local isCorpse = (typeName == "corpse" or typeName == "bones") or (cData and cData.isCorpse == true)
+    local isCorpse = (typeName == "corpse" or typeName == "bones")
+        or (cData and cData.isCorpse == true)
+        or (gumpID == 9 and typeName ~= "cauldron" and typeName ~= "sacrificial altar")
     if cData then
         cData.isCorpse = isCorpse
         cData.numCreatedSlots = 0
@@ -577,28 +579,24 @@ function ContainerWindow.Initialize()
         ContainerWindow.PendingReopen[id] = nil
     end
 
-    -- Restore saved screen position for non-corpse containers only
-    if not isCorpse then
-        local savedX = Artemis.DataStore.LoadNumber("Artemis_BagPosV2X_" .. id, -9999)
-        local savedY = Artemis.DataStore.LoadNumber("Artemis_BagPosV2Y_" .. id, -9999)
-        if savedX >= 0 and savedY >= 0 then
-            local scale = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
-            local screenW = (SystemData and SystemData.screenResolution and SystemData.screenResolution.x) and (SystemData.screenResolution.x / scale) or 1920
-            local screenH = (SystemData and SystemData.screenResolution and SystemData.screenResolution.y) and (SystemData.screenResolution.y / scale) or 1080
-            if savedX > screenW - 100 then savedX = math.max(0, screenW - 340) end
-            if savedY > screenH - 80 then savedY = math.max(0, screenH - 340) end
-            WindowClearAnchors(this)
-            WindowAddAnchor(this, "topleft", "Root", "topleft", savedX, savedY)
-        end
-    end
-
-    -- Apply layout & populate contents
+    -- Apply layout first so window dimensions & scale are finalized before smart positioning
     ContainerWindow.ApplyLayoutForMode(id)
+
+    -- Apply 3-category smart positioning (① Sub-bags in backpack / ② House & world containers / ③ Monster corpses)
+    ContainerWindow.ApplyInitialPosition(id, isCorpse)
+
+    -- Populate contents
     ContainerWindow.UpdateContents(id, true)
 end
 
-ContainerWindow.MAX_SAVED_BAG_POS = 48
-ContainerWindow.SavedBagPosLRU    = ContainerWindow.SavedBagPosLRU or {}
+ContainerWindow.MAX_SAVED_BAG_POS  = 48
+ContainerWindow.SavedBagPosLRU     = ContainerWindow.SavedBagPosLRU or {}
+ContainerWindow.ParentContainerMap = ContainerWindow.ParentContainerMap or {}
+ContainerWindow.CORPSE_DEFAULT_POS = { x = 140, y = 120 }
+ContainerWindow.WORLD_DEFAULT_POS  = { x = 100, y = 100 }
+ContainerWindow.SUBBAG_OFFSET      = { x = 32,  y = 32  }
+ContainerWindow.CASCADE_STEP       = { x = 28,  y = 28  }
+ContainerWindow.MAX_CASCADE_SLOTS  = 10
 
 local function TouchSavedBagPosLRU(id)
     local sid = tostring(id)
@@ -630,10 +628,300 @@ local function TouchSavedBagPosLRU(id)
     end
 end
 
+function ContainerWindow.ResolveParentContainerId(id)
+    local numId = tonumber(id)
+    if not numId or numId == 0 then return 0 end
+    if numId == ContainerWindow.PlayerBackpack or numId == ContainerWindow.PlayerBank then
+        return 0
+    end
+
+    if ContainerWindow.ItemLocationMap and ContainerWindow.ItemLocationMap[numId] then
+        local locParent = tonumber(ContainerWindow.ItemLocationMap[numId].containerId) or 0
+        if locParent > 0 and locParent ~= numId then
+            ContainerWindow.ParentContainerMap[numId] = locParent
+            return locParent
+        end
+    end
+
+    if GetParentContainer then
+        local okP, pId = pcall(GetParentContainer, numId)
+        pId = (okP and tonumber(pId)) or 0
+        if pId > 0 and pId ~= numId then
+            ContainerWindow.ParentContainerMap[numId] = pId
+            return pId
+        end
+    end
+
+    local objInfo = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[numId]
+    local infoParent = objInfo and tonumber(objInfo.containerId) or 0
+    if infoParent > 0 and infoParent ~= numId then
+        ContainerWindow.ParentContainerMap[numId] = infoParent
+        return infoParent
+    end
+
+    if ContainerWindow.OpenContainers then
+        for openCid, _ in pairs(ContainerWindow.OpenContainers) do
+            if openCid ~= numId then
+                if ContainerWindow.RegisteredItems and ContainerWindow.RegisteredItems[openCid] and ContainerWindow.RegisteredItems[openCid][numId] then
+                    ContainerWindow.ParentContainerMap[numId] = openCid
+                    return openCid
+                end
+                local openData = WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[openCid]
+                if openData and openData.ContainedItems and openData.numItems then
+                    for idx = 1, openData.numItems do
+                        local cItem = openData.ContainedItems[idx]
+                        if cItem and cItem.objectId == numId then
+                            ContainerWindow.ParentContainerMap[numId] = openCid
+                            return openCid
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    return tonumber(ContainerWindow.ParentContainerMap[numId]) or 0
+end
+
+function ContainerWindow.IsInPlayerBackpackHierarchy(id)
+    local numId = tonumber(id)
+    if not numId or numId == 0 then return false end
+    if ContainerWindow.IsPlayerPrimaryBackpack(numId) then
+        return true
+    end
+    if IsInPlayerBackPack then
+        local okB, inBp = pcall(IsInPlayerBackPack, numId)
+        if okB and inBp == true then
+            return true
+        end
+    end
+    local cur = numId
+    for _ = 1, 6 do
+        local pId = ContainerWindow.ResolveParentContainerId(cur)
+        if not pId or pId == 0 or pId == cur then
+            break
+        end
+        if ContainerWindow.IsPlayerPrimaryBackpack(pId) then
+            return true
+        end
+        if IsInPlayerBackPack then
+            local okP, pInBp = pcall(IsInPlayerBackPack, pId)
+            if okP and pInBp == true then
+                return true
+            end
+        end
+        cur = pId
+    end
+    return false
+end
+
+function ContainerWindow.GetWindowUIPosition(id)
+    local numId = tonumber(id)
+    if not numId or numId == 0 then return nil, nil end
+    local openInfo = ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[numId]
+    local wndName  = "ContainerWindow_" .. tostring(numId)
+    if DoesWindowNameExist(wndName) then
+        local sx, sy = WindowGetScreenPosition(wndName)
+        if sx and sy and (sx ~= 0 or sy ~= 0) then
+            local scale = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
+            local ux = math.floor((sx / scale) + 0.5)
+            local uy = math.floor((sy / scale) + 0.5)
+            if openInfo and openInfo.appliedX and openInfo.appliedY then
+                -- If C++ layout hasn't flushed the anchor Set in this frame yet, prefer appliedX/appliedY
+                if math.abs(ux - openInfo.appliedX) > 4 and ((Interface and Interface.TimeSinceLogin or 0) - (openInfo.openTime or 0)) < 0.15 then
+                    return openInfo.appliedX, openInfo.appliedY
+                end
+            end
+            return ux, uy
+        end
+    end
+    if openInfo and openInfo.appliedX and openInfo.appliedY then
+        return openInfo.appliedX, openInfo.appliedY
+    end
+    return nil, nil
+end
+
+function ContainerWindow.FindFreeCascadePosition(excludeId, baseX, baseY, screenW, screenH, winW, winH)
+    local stepX    = (ContainerWindow.CASCADE_STEP and ContainerWindow.CASCADE_STEP.x) or 28
+    local stepY    = (ContainerWindow.CASCADE_STEP and ContainerWindow.CASCADE_STEP.y) or 28
+    local maxSlots = ContainerWindow.MAX_CASCADE_SLOTS or 10
+
+    local occupied = {}
+    if ContainerWindow.OpenContainers then
+        for otherId, otherInfo in pairs(ContainerWindow.OpenContainers) do
+            if otherId ~= excludeId and otherInfo and otherInfo.open and DoesWindowNameExist("ContainerWindow_" .. tostring(otherId)) then
+                local ox, oy = ContainerWindow.GetWindowUIPosition(otherId)
+                if ox and oy then
+                    occupied[#occupied + 1] = { x = ox, y = oy }
+                end
+            end
+        end
+    end
+
+    local maxX = math.max(16, math.floor(screenW - math.max(200, winW or 324) - 12))
+    local maxY = math.max(16, math.floor(screenH - math.max(160, winH or 350) - 12))
+
+    for slot = 0, maxSlots do
+        local candX = math.max(8, math.min(maxX, math.floor(baseX + (slot * stepX))))
+        local candY = math.max(8, math.min(maxY, math.floor(baseY + (slot * stepY))))
+        local hit   = false
+        for i = 1, #occupied do
+            local pos = occupied[i]
+            if math.abs(pos.x - candX) < 18 and math.abs(pos.y - candY) < 18 then
+                hit = true
+                break
+            end
+        end
+        if not hit then
+            return candX, candY, slot
+        end
+    end
+
+    local fallbackSlot = (tonumber(excludeId) or 1) % (maxSlots + 1)
+    local fbX = math.max(8, math.min(maxX, math.floor(baseX + (fallbackSlot * stepX))))
+    local fbY = math.max(8, math.min(maxY, math.floor(baseY + (fallbackSlot * stepY))))
+    return fbX, fbY, fallbackSlot
+end
+
+function ContainerWindow.ApplyInitialPosition(id, isCorpse)
+    local numId = tonumber(id)
+    if not numId or numId == 0 then return end
+    local this = "ContainerWindow_" .. tostring(numId)
+    if not DoesWindowNameExist(this) then return end
+
+    local info    = ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[numId]
+    local scale   = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
+    local screenW = (SystemData and SystemData.screenResolution and SystemData.screenResolution.x) and (SystemData.screenResolution.x / scale) or 1920
+    local screenH = (SystemData and SystemData.screenResolution and SystemData.screenResolution.y) and (SystemData.screenResolution.y / scale) or 1080
+    local rawW, rawH = WindowGetDimensions(this)
+    local winScale   = ContainerWindow.GetContainerScale and ContainerWindow.GetContainerScale(numId) or 1.0
+    local winW       = math.floor((rawW or 324) * winScale)
+    local winH       = math.floor((rawH or 350) * winScale)
+    local maxX       = math.max(8, math.floor(screenW - math.max(180, winW) - 8))
+    local maxY       = math.max(8, math.floor(screenH - math.max(140, winH) - 8))
+
+    local function PlaceAt(ux, uy, isCascading, slotIdx, category)
+        ux = math.max(0, math.min(maxX, math.floor(ux + 0.5)))
+        uy = math.max(0, math.min(maxY, math.floor(uy + 0.5)))
+        WindowClearAnchors(this)
+        WindowAddAnchor(this, "topleft", "Root", "topleft", ux, uy)
+        if info then
+            info.appliedX    = ux
+            info.appliedY    = uy
+            info.cascading   = (isCascading == true)
+            info.cascadeSlot = slotIdx or 0
+            info.posCategory = category or "default"
+        end
+    end
+
+    -- ③ Monster Corpses & Bones: Use shared Corpse Base Position + automatic cascade slot
+    if isCorpse then
+        local baseX = Artemis.DataStore.LoadNumber("Artemis_CorpseBasePosX", ContainerWindow.CORPSE_DEFAULT_POS.x)
+        local baseY = Artemis.DataStore.LoadNumber("Artemis_CorpseBasePosY", ContainerWindow.CORPSE_DEFAULT_POS.y)
+        if baseX < 0 or baseX > maxX then baseX = ContainerWindow.CORPSE_DEFAULT_POS.x end
+        if baseY < 0 or baseY > maxY then baseY = ContainerWindow.CORPSE_DEFAULT_POS.y end
+        local cx, cy, slotIdx = ContainerWindow.FindFreeCascadePosition(numId, baseX, baseY, screenW, screenH, winW, winH)
+        PlaceAt(cx, cy, true, slotIdx, "corpse")
+        return
+    end
+
+    -- Check per-container saved position first
+    local savedX = Artemis.DataStore.LoadNumber("Artemis_BagPosV2X_" .. tostring(numId), -9999)
+    local savedY = Artemis.DataStore.LoadNumber("Artemis_BagPosV2Y_" .. tostring(numId), -9999)
+
+    -- Primary Player Backpack: Honor saved pos, or cross-character primary backpack fallback, or bottom-right default
+    if ContainerWindow.IsPlayerPrimaryBackpack(numId) then
+        if savedX < 0 or savedY < 0 then
+            savedX = Artemis.DataStore.LoadNumber("Artemis_PrimaryBpPosX", -9999)
+            savedY = Artemis.DataStore.LoadNumber("Artemis_PrimaryBpPosY", -9999)
+        end
+        if savedX >= 0 and savedY >= 0 then
+            TouchSavedBagPosLRU(numId)
+            PlaceAt(savedX, savedY, false, 0, "primary_bp")
+        else
+            local defX = math.max(20, math.floor(screenW - winW - 40))
+            local defY = math.max(20, math.floor(screenH - winH - 80))
+            PlaceAt(defX, defY, false, 0, "primary_bp")
+        end
+        return
+    end
+
+    -- ① / ② Previously moved & saved sub-bag or house container: Restore exact saved coordinate
+    if savedX >= 0 and savedY >= 0 then
+        TouchSavedBagPosLRU(numId)
+        PlaceAt(savedX, savedY, false, 0, "saved")
+        return
+    end
+
+    -- ① Unsaved Sub-Container inside Player Backpack (or inside an already-open parent container):
+    -- Place relative to parent container (+32, +32, or left-shifted if parent is near right screen edge) + cascade
+    local parentId   = ContainerWindow.ResolveParentContainerId(numId)
+    local inBackpack = ContainerWindow.IsInPlayerBackpackHierarchy(numId)
+    if (parentId and parentId ~= 0 and DoesWindowNameExist("ContainerWindow_" .. tostring(parentId))) or inBackpack then
+        local refId = (parentId and parentId ~= 0 and DoesWindowNameExist("ContainerWindow_" .. tostring(parentId)))
+            and parentId
+            or ContainerWindow.PlayerBackpack
+        local px, py = ContainerWindow.GetWindowUIPosition(refId)
+        local baseX, baseY = 200, 200
+        if px and py then
+            local offX = (ContainerWindow.SUBBAG_OFFSET and ContainerWindow.SUBBAG_OFFSET.x) or 32
+            local offY = (ContainerWindow.SUBBAG_OFFSET and ContainerWindow.SUBBAG_OFFSET.y) or 32
+            if (px + offX + winW) > (screenW - 24) then
+                baseX = math.max(16, px - 48)
+            else
+                baseX = px + offX
+            end
+            if (py + offY + winH) > (screenH - 24) then
+                baseY = math.max(16, py - 48)
+            else
+                baseY = py + offY
+            end
+        end
+        local cx, cy, slotIdx = ContainerWindow.FindFreeCascadePosition(numId, baseX, baseY, screenW, screenH, winW, winH)
+        PlaceAt(cx, cy, true, slotIdx, "subbag")
+        return
+    end
+
+    -- ② Unsaved House / Bank / World Container:
+    -- Cascade from top-left World Container Base Position (100, 100) so it never overlaps the player's main backpack
+    local worldBaseX = Artemis.DataStore.LoadNumber("Artemis_WorldBagBasePosX", ContainerWindow.WORLD_DEFAULT_POS.x)
+    local worldBaseY = Artemis.DataStore.LoadNumber("Artemis_WorldBagBasePosY", ContainerWindow.WORLD_DEFAULT_POS.y)
+    if worldBaseX < 0 or worldBaseX > maxX then worldBaseX = ContainerWindow.WORLD_DEFAULT_POS.x end
+    if worldBaseY < 0 or worldBaseY > maxY then worldBaseY = ContainerWindow.WORLD_DEFAULT_POS.y end
+    local wx, wy, slotIdx = ContainerWindow.FindFreeCascadePosition(numId, worldBaseX, worldBaseY, screenW, screenH, winW, winH)
+    PlaceAt(wx, wy, true, slotIdx, "world")
+end
+
+function ContainerWindow.ResetContainerPosition(id)
+    local numId = tonumber(id)
+    if not numId or numId == 0 then return end
+    local openInfo = ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[numId]
+    local isCorpse = (openInfo and openInfo.isCorpse == true)
+    if isCorpse then
+        Artemis.DataStore.SaveNumber("Artemis_CorpseBasePosX", ContainerWindow.CORPSE_DEFAULT_POS.x)
+        Artemis.DataStore.SaveNumber("Artemis_CorpseBasePosY", ContainerWindow.CORPSE_DEFAULT_POS.y)
+    else
+        if Artemis.DataStore.DeleteSetting then
+            Artemis.DataStore.DeleteSetting("Artemis_BagPosV2X_" .. tostring(numId))
+            Artemis.DataStore.DeleteSetting("Artemis_BagPosV2Y_" .. tostring(numId))
+        else
+            Artemis.DataStore.SaveNumber("Artemis_BagPosV2X_" .. tostring(numId), -9999)
+            Artemis.DataStore.SaveNumber("Artemis_BagPosV2Y_" .. tostring(numId), -9999)
+        end
+        local sid = tostring(numId)
+        local lru = ContainerWindow.SavedBagPosLRU
+        for i = #lru, 1, -1 do
+            if lru[i] == sid then
+                table.remove(lru, i)
+            end
+        end
+    end
+    ContainerWindow.ApplyInitialPosition(numId, isCorpse)
+end
+
 function ContainerWindow.SaveContainerPosition(id)
     if not id or id == 0 then return end
     local openInfo = ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[id]
-    if openInfo and openInfo.isCorpse then return end
     if Artemis and Artemis.UILock and not Artemis._AllowPositionSaveDuringLock then return end
     local wndName = "ContainerWindow_" .. tostring(id)
     if not DoesWindowNameExist(wndName) then return end
@@ -643,8 +931,22 @@ function ContainerWindow.SaveContainerPosition(id)
         local ux = math.floor((sx / scale) + 0.5)
         local uy = math.floor((sy / scale) + 0.5)
         if ux >= 0 and uy >= 0 and ux < 3000 and uy < 2000 then
+            if openInfo then
+                openInfo.appliedX = ux
+                openInfo.appliedY = uy
+            end
+            if openInfo and openInfo.isCorpse then
+                -- Moving a corpse saves the shared Corpse Base Position (zero per-corpse ID bloat!)
+                Artemis.DataStore.SaveNumber("Artemis_CorpseBasePosX", ux)
+                Artemis.DataStore.SaveNumber("Artemis_CorpseBasePosY", uy)
+                return
+            end
             Artemis.DataStore.SaveNumber("Artemis_BagPosV2X_" .. tostring(id), ux)
             Artemis.DataStore.SaveNumber("Artemis_BagPosV2Y_" .. tostring(id), uy)
+            if ContainerWindow.IsPlayerPrimaryBackpack(id) then
+                Artemis.DataStore.SaveNumber("Artemis_PrimaryBpPosX", ux)
+                Artemis.DataStore.SaveNumber("Artemis_PrimaryBpPosY", uy)
+            end
             TouchSavedBagPosLRU(id)
         end
     end
@@ -656,7 +958,9 @@ function ContainerWindow.Shutdown()
     if not id or id == 0 then return end
 
     local openInfo = ContainerWindow.OpenContainers[id]
-    if openInfo and not openInfo.isCorpse and not (Artemis and Artemis._SuppressTemplateCloseSave) and DoesWindowNameExist("ContainerWindow_" .. id) then
+    -- Only save per-ID position on close if the container was NOT an untouched cascading container
+    -- (prevents opening 50 house chests from evicting the user's pinned containers in SavedBagPosLRU!)
+    if openInfo and not openInfo.isCorpse and not openInfo.cascading and not (Artemis and Artemis._SuppressTemplateCloseSave) and DoesWindowNameExist("ContainerWindow_" .. id) then
         ContainerWindow.SaveContainerPosition(id)
     end
 
@@ -3097,6 +3401,13 @@ function ContainerWindow.OpenViewContextMenu(idOpt)
     ContextMenu.CreateLuaContextMenuItemWithString(W("[位置ロック] ガンプ位置を固定"), 0, "toggle_poslock", id, isPosLocked)
     ContextMenu.CreateLuaContextMenuItemWithString(W("[サイズロック] バッグの枠サイズを固定"), 0, "toggle_sizelock", id, isSizeLocked)
     ContextMenu.CreateLuaContextMenuItemWithString(W("[表示ロック] カバンアート保護ロック"), 0, "toggle_artlock", id, isLocked)
+    if not isRootBp then
+        local openInfo = ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[id]
+        local resetLbl = (openInfo and openInfo.isCorpse)
+            and "[位置リセット] 死体の基準位置を初期値に戻す"
+            or "[位置リセット] 個別位置を解除して自動配置に戻す"
+        ContextMenu.CreateLuaContextMenuItemWithString(W(resetLbl), 0, "reset_bag_pos", id, false)
+    end
     local cfMenu = Artemis and Artemis.ContainerFilter
     if cfMenu then
         local fltNow = cfMenu.ShouldFilterContainer and cfMenu.ShouldFilterContainer(id)
@@ -3160,6 +3471,8 @@ function ContainerWindow.ViewContextMenuCallback(returnCode, param)
         ContainerWindow.ToggleSizeLockById(id)
     elseif returnCode == "toggle_artlock" then
         ContainerWindow.ToggleArtLockById(id)
+    elseif returnCode == "reset_bag_pos" then
+        ContainerWindow.ResetContainerPosition(id)
     elseif returnCode == "open_loot_filter" then
         if Artemis and Artemis.ContainerFilter and Artemis.ContainerFilter.OpenWindow then
             Artemis.ContainerFilter.OpenWindow()
@@ -4117,9 +4430,14 @@ function ContainerWindow.OnSetMoving(isMoving)
             pcall(Artemis.ControlBar.ClampWindowToScreen, dialog)
         end
         if id and id ~= 0 then
+            local openInfo = ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[id]
+            if openInfo and not openInfo.isCorpse then
+                openInfo.cascading = false
+            end
             ContainerWindow.SaveContainerPosition(id)
         end
-        if WindowUtils and WindowUtils.SaveWindowPosition then
+        local openInfo = id and ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[id]
+        if (not openInfo or not openInfo.isCorpse) and WindowUtils and WindowUtils.SaveWindowPosition then
             if type(WindowUtils.openWindows) == "table" then
                 WindowUtils.openWindows[dialog] = true
             end
