@@ -220,9 +220,20 @@ function WindowUtils.ForceResetWindowPositions()
 end
 
 function WindowUtils.SendWindowSettings()
+	-- [BUG-403] Suppress early pre-init coordinate flush before LayoutTemplates.EnsureInitialCharacterProfile() runs
+	local initDone = (not Artemis or not Artemis.LayoutTemplates) or (Artemis.LayoutTemplates._InitialProfileCheckedThisBoot == true)
+	if not initDone and not (Interface and Interface.IsShuttingDown) then
+		return
+	end
 	-- save the positions for any window thats currently open
 	for window, type in pairs(WindowUtils.openWindows) do
 		WindowUtils.SaveWindowPosition(window, false)
+	end
+	if Hotbar and Hotbar.SaveAllHotbarPositions then
+		pcall(Hotbar.SaveAllHotbarPositions)
+	end
+	if ChatWindow and ChatWindow.SaveSettings then
+		pcall(ChatWindow.SaveSettings)
 	end
 end
 
@@ -250,6 +261,25 @@ function WindowUtils.RestoreWindowPosition(window, trackSize, alias, ignoreBound
 	if not alias then
 		alias = window
 	end
+
+	if alias == "LEGACY_Runebook_GUMP" or alias == "RUNEBOOK_GUMP"
+		or string.find(tostring(window or ""), "^LEGACY_Runebook_GUMP")
+		or string.find(tostring(window or ""), "^RUNEBOOK_GUMP") then
+		if window and DoesWindowNameExist(window) then
+			WindowSetAlpha(window, 0.0)
+			WindowSetFontAlpha(window, 0.0)
+			if DoesWindowNameExist(window .. "Book") then
+				WindowSetShowing(window .. "Book", false)
+			end
+			if DoesWindowNameExist(window .. "Chrome") then
+				WindowSetShowing(window .. "Chrome", false)
+			end
+			WindowClearAnchors(window)
+			WindowAddAnchor(window, "topleft", "Root", "topleft", -5000, -5000)
+			WindowSetShowing(window, false)
+		end
+		return
+	end
 	
 	for i, windowName in pairs(SystemData.Settings.Interface.WindowPositions.Names) do
 		if( alias == windowName ) then
@@ -271,16 +301,29 @@ function WindowUtils.RestoreWindowPosition(window, trackSize, alias, ignoreBound
 	    local resx = screenX / scale
 		
 		if not ignoreBounds and resx > 0 and resy > 0 then
-			if( x + winWidth < 0 ) then
-			   x = 0
-			elseif( x > resx ) then
-				x = resx - winWidth
-			end
-			
-			if( y + winHeight < 0 ) then
-				y = 0
-			elseif( y > resy ) then
-				y = resy - winHeight
+			if Artemis and Artemis.ClampToScreen == true then
+				if( x < 0 ) then
+					x = 0
+				elseif( x + winWidth > resx ) then
+					x = math.max(0, resx - winWidth)
+				end
+				if( y < 0 ) then
+					y = 0
+				elseif( y + winHeight > resy ) then
+					y = math.max(0, resy - winHeight)
+				end
+			else
+				local minGrab = 48
+				if( x + winWidth < minGrab ) then
+					x = minGrab - winWidth
+				elseif( x > resx - minGrab ) then
+					x = resx - minGrab
+				end
+				if( y + winHeight < minGrab ) then
+					y = minGrab - winHeight
+				elseif( y > resy - minGrab ) then
+					y = resy - minGrab
+				end
 			end
 		end
 		if( x ~= nil and y ~= nil ) then			
@@ -328,9 +371,20 @@ function WindowUtils.SaveWindowPosition(window, closing, alias)
 	if not window or not alias or type(alias) ~= "string" then
 		return
 	end
+	if alias == "LEGACY_Runebook_GUMP" or alias == "RUNEBOOK_GUMP" then
+		WindowUtils.openWindows[alias] = nil
+		return
+	end
 	if not DoesWindowNameExist(window) then
 		if closing == true or closing == nil then
 			WindowUtils.openWindows[alias] = nil
+		end
+		return
+	end
+
+	if string.find(alias, "^Hotbar%d+$") then
+		if Hotbar and Hotbar.SaveHotbarPosition then
+			Hotbar.SaveHotbarPosition(window, closing == true)
 		end
 		return
 	end
@@ -449,11 +503,11 @@ function WindowUtils.translateMarkup(str)
 	if(not str or str == L"" or str == "") then 
 		return L""
 	end	
-	str = wstring.gsub(str, L"<[Bb][Rr]>", L"\n")
+	str = wstring.gsub(str, L"<[Bb][Rr]%s*/?>", L"\n")
 	if str == L"" or str == "" then 
 		return L""
 	end	
-	str = wstring.gsub(str, L"<[Pp]>", L"\n\n")
+	str = wstring.gsub(str, L"<[Pp]%s*/?>", L"\n\n")
 	if str == L"" or str == "" then 
 		return L""
 	end	
@@ -689,16 +743,21 @@ function WindowUtils.CopyAnchors( sourceWindow, destWindow, xOffset, yOffset )
 end
 
 function WindowUtils.CopyScreenPosition( sourceWindow, destWindow, xOffset, yOffset )
-    local uiScale = InterfaceCore.scale
+    local uiScale = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
     local screenX, screenY = WindowGetScreenPosition( sourceWindow )        
     
-    local xPos = math.floor( (screenX + xOffset)/uiScale + 0.5 )
-    local yPos = math.floor( (screenY + yOffset)/uiScale + 0.5 )
-    
-    --Debug.Print("CopyScreenPosition "..destWindow..": "..xPos..", "..yPos)
-    
     WindowClearAnchors( destWindow )
-    WindowAddAnchor(destWindow,"topleft","Root","topleft",xPos,yPos)
+    if type(destWindow) == "string" and string.find(destWindow, "^Hotbar%d+$") then
+        local barScale = tonumber(WindowGetScale(destWindow)) or uiScale
+        if barScale <= 0 then barScale = 1.0 end
+        local offX = math.floor( (screenX + xOffset) / barScale + 0.5 )
+        local offY = math.floor( (screenY + yOffset) / barScale + 0.5 )
+        WindowSetOffsetFromParent(destWindow, offX, offY)
+    else
+        local xPos = math.floor( (screenX + xOffset)/uiScale + 0.5 )
+        local yPos = math.floor( (screenY + yOffset)/uiScale + 0.5 )
+        WindowAddAnchor(destWindow,"topleft","Root","topleft",xPos,yPos)
+    end
 end
 
 function WindowUtils.CopySize( sourceWindow, destWindow, xOffset, yOffset, offsetInDestCoords )
@@ -925,37 +984,80 @@ function SnapUtils.EndWindowSnap( windowName )
     local targetWin = SnapUtils.CurWindow or windowName
     local didSnap = false
     if( SnapUtils.SnapWindow and targetWin and DoesWindowNameExist(targetWin) and DoesWindowNameExist("SnapWindow") and WindowGetShowing("SnapWindow") ) then
+        local snapX, snapY = SnapUtils.LastSnapX, SnapUtils.LastSnapY
+        if snapX == nil or snapY == nil then
+            snapX, snapY = WindowGetScreenPosition("SnapWindow")
+        end
         WindowUtils.CopyScreenPosition( "SnapWindow", targetWin, 0, 0)
         didSnap = true
+        if Hotbar and Hotbar.GroupMoveState and Hotbar.GroupMoveState.leader == targetWin and snapX ~= nil and snapY ~= nil then
+            Hotbar.GroupMoveState.snappedLX = tonumber(snapX)
+            Hotbar.GroupMoveState.snappedLY = tonumber(snapY)
+        end
     end
     SnapUtils.SnapWindow = nil
+    SnapUtils.LastSnapX = nil
+    SnapUtils.LastSnapY = nil
     if DoesWindowNameExist("SnapWindow") then
         WindowSetShowing("SnapWindow", false)
     end
     if targetWin and DoesWindowNameExist(targetWin) then
-        if Artemis and Artemis.ClampToScreen and Artemis.ControlBar and Artemis.ControlBar.ClampWindowToScreen then
+        local isGroupMoveLeader = (Hotbar and Hotbar.GroupMoveState and Hotbar.GroupMoveState.leader == targetWin)
+        if not isGroupMoveLeader and Artemis and Artemis.ClampToScreen and Artemis.ControlBar and Artemis.ControlBar.ClampWindowToScreen then
             pcall(Artemis.ControlBar.ClampWindowToScreen, targetWin)
             didSnap = true
         end
-        if didSnap then
-            if Artemis and Artemis.UI and Artemis.UI.Windows and Artemis.UI.Windows[targetWin] and Artemis.UI.SaveWindowPos then
-                pcall(Artemis.UI.SaveWindowPos, targetWin)
+        if didSnap and not isGroupMoveLeader then
+            local isPartyManaged = (targetWin == "ArtemisPartyDockWindow" or targetWin == "ArtemisTacticalFocusHUD")
+            if isPartyManaged then
+                if WindowUtils and WindowUtils.openWindows then
+                    WindowUtils.openWindows[targetWin] = nil
+                end
+                if targetWin == "ArtemisPartyDockWindow" and PartyWindow and PartyWindow.SaveDockPosition then
+                    pcall(PartyWindow.SaveDockPosition, true)
+                elseif targetWin == "ArtemisTacticalFocusHUD" and TacticalFocusHUD and TacticalFocusHUD.SavePosition then
+                    pcall(TacticalFocusHUD.SavePosition, true)
+                end
+            elseif type(targetWin) == "string" and string.find(targetWin, "^Hotbar%d+$") and Hotbar and Hotbar.SaveHotbarPosition then
+                pcall(Hotbar.SaveHotbarPosition, targetWin, false)
+            else
+                if Artemis and Artemis.UI and Artemis.UI.Windows and Artemis.UI.Windows[targetWin] and Artemis.UI.SaveWindowPos then
+                    pcall(Artemis.UI.SaveWindowPos, targetWin)
+                end
+                if WindowUtils and WindowUtils.openWindows and WindowUtils.SaveWindowPosition then
+                    WindowUtils.openWindows[targetWin] = true
+                    pcall(WindowUtils.SaveWindowPosition, targetWin, false, targetWin)
+                end
             end
-            if WindowUtils and WindowUtils.openWindows and WindowUtils.SaveWindowPosition then
-                WindowUtils.openWindows[targetWin] = true
-                pcall(WindowUtils.SaveWindowPosition, targetWin, false, targetWin)
+            if (targetWin == "ChatWindow" or targetWin == "ChatWindow2") and ChatWindow and ChatWindow.SaveSettings then
+                if ChatWindow.OnGlobalLButtonUp then
+                    pcall(ChatWindow.OnGlobalLButtonUp)
+                end
+                pcall(ChatWindow.SaveSettings)
+            end
+        elseif targetWin == "ArtemisPartyDockWindow" or targetWin == "ArtemisTacticalFocusHUD" then
+            if WindowUtils and WindowUtils.openWindows then
+                WindowUtils.openWindows[targetWin] = nil
             end
         end
     end
 end
 
 function SnapUtils.SnapUpdate( timePassed )
-    if Artemis and Artemis.ControlBar and Artemis.ControlBar.SyncSnappableWindows then
-        Artemis.ControlBar.SyncSnappableWindows()
+    -- BUG-018: Throttle full UI window sync to 0.5s intervals (instead of every single frame)
+    SnapUtils._SyncAccum = (SnapUtils._SyncAccum or 0.5) + (tonumber(timePassed) or 0.016)
+    if SnapUtils._SyncAccum >= 0.50 then
+        SnapUtils._SyncAccum = 0
+        if Artemis and Artemis.ControlBar and Artemis.ControlBar.SyncSnappableWindows then
+            Artemis.ControlBar.SyncSnappableWindows()
+        end
     end
 
     -- Block C++ native movable="true" windows when Global UI Lock is ON
     if Artemis and Artemis.UILock then
+        if Hotbar and Hotbar.GroupMoveState and Hotbar.EndGroupMove then
+            Hotbar.EndGroupMove(true)
+        end
         for wName, _ in pairs(SnapUtils.SnappableWindows) do
             if wName ~= "ArtemisViewportPanel" and wName ~= "ArtemisConsoleWindow" and DoesWindowNameExist(wName) and WindowGetMoving(wName) then
                 if Artemis._RawWindowSetMoving then
@@ -994,7 +1096,20 @@ function SnapUtils.SnapUpdate( timePassed )
 	    end
     elseif DoesWindowNameExist("SnapWindow") and WindowGetShowing("SnapWindow") then
         WindowSetShowing("SnapWindow", false)
-    end 
+    end
+
+    -- BUG-237: Rigid per-frame member follow & automatic drop finalization for Hotbar Shift+Drag group move
+    if Hotbar and Hotbar.GroupMoveState then
+        local gm = Hotbar.GroupMoveState
+        local leader = gm.leader
+        if leader and DoesWindowNameExist(leader) and WindowGetMoving(leader) then
+            if Hotbar.SyncGroupMoveMembers then
+                Hotbar.SyncGroupMoveMembers()
+            end
+        elseif Hotbar.EndGroupMove then
+            Hotbar.EndGroupMove(true)
+        end
+    end
 end
 
 function SnapUtils.FindSnap()
@@ -1047,7 +1162,9 @@ function SnapUtils.FindSnap()
     for windowName, _ in pairs(SnapUtils.SnappableWindows) do
         if not DoesWindowNameExist(windowName) then
             SnapUtils.SnappableWindows[windowName] = nil
-        elseif windowName ~= curWin and windowName ~= "SnapWindow" and WindowGetShowing(windowName) then
+        elseif windowName ~= curWin and windowName ~= "SnapWindow"
+            and not (SnapUtils.GroupIgnoredWindows and SnapUtils.GroupIgnoredWindows[windowName])
+            and WindowGetShowing(windowName) then
             -- 1. Corner & Center Point Snap (SNAP_PAIRS)
             local comparePositions = SnapUtils.ComputeAnchorScreenPositions(windowName)
             for _, snapPair in ipairs(SnapUtils.SNAP_PAIRS) do
@@ -1165,6 +1282,8 @@ function SnapUtils.FindSnap()
     end
 
     SnapUtils.SnapWindow = bestWin
+    SnapUtils.LastSnapX = bestWin and bestX or nil
+    SnapUtils.LastSnapY = bestWin and bestY or nil
     if bestWin and bestX and bestY and DoesWindowNameExist("SnapWindow") then
         local uiX = math.floor((bestX / uiScale) + 0.5)
         local uiY = math.floor((bestY / uiScale) + 0.5)
@@ -1204,9 +1323,14 @@ function WindowUtils.SendOverheadText(message, hue, chat, ignoreLast)
 end
 
 function IsPartyMember( mobileId )
-
-	for i = 1, HealthBarManager.MAX_PARTY_MEMBERS do
-		if (mobileId == WindowData.PartyMember[i].memberId) then
+	local mid = tonumber(mobileId) or 0
+	if mid <= 0 or not WindowData or not WindowData.PartyMember then
+		return false
+	end
+	local count = tonumber(WindowData.PartyMember.NUM_PARTY_MEMBERS) or 0
+	for i = 1, count do
+		local entry = WindowData.PartyMember[i]
+		if entry and tonumber(entry.memberId) == mid then
 			return true
 		end
 	end
@@ -1431,12 +1555,17 @@ function WindowUtils.Scale(x, y, delta)
 					windowname = "MapWindow"
 				end
 				WindowSetScale(originalWindow, endscale)
-				WindowSetScale("MapWindowCoordsText", 0.9 * InterfaceCore.scale)
-				WindowSetScale("MapWindowPlayerCoordsText", 0.9 * InterfaceCore.scale)
-				WindowSetScale("MapWindowCenterOnPlayerButton", 0.9 * InterfaceCore.scale)
-				WindowSetScale("MapWindowCenterOnPlayerLabel", 0.9 * InterfaceCore.scale)
-				WindowSetScale("MapWindowTiltButton", 0.9 * InterfaceCore.scale)
-				WindowSetScale("MapWindowTiltLabel", 0.9 * InterfaceCore.scale)
+				-- BUG-128: Preserve Artemis MapWindow 4-step text scale instead of overwriting with legacy 0.9
+				if MapWindow and MapWindow.ApplyTextScale then
+					pcall(MapWindow.ApplyTextScale)
+				else
+					if DoesWindowNameExist("MapWindowCoordsText") then WindowSetScale("MapWindowCoordsText", 0.9 * InterfaceCore.scale) end
+					if DoesWindowNameExist("MapWindowPlayerCoordsText") then WindowSetScale("MapWindowPlayerCoordsText", 0.9 * InterfaceCore.scale) end
+				end
+				if DoesWindowNameExist("MapWindowCenterOnPlayerButton") then WindowSetScale("MapWindowCenterOnPlayerButton", 0.9 * InterfaceCore.scale) end
+				if DoesWindowNameExist("MapWindowCenterOnPlayerLabel") then WindowSetScale("MapWindowCenterOnPlayerLabel", 0.9 * InterfaceCore.scale) end
+				if DoesWindowNameExist("MapWindowTiltButton") then WindowSetScale("MapWindowTiltButton", 0.9 * InterfaceCore.scale) end
+				if DoesWindowNameExist("MapWindowTiltLabel") then WindowSetScale("MapWindowTiltLabel", 0.9 * InterfaceCore.scale) end
 			elseif(windowname == "PperdollWindow") then
 				WindowSetScale(originalWindow, endscale)
 				local paperdollId = WindowGetId(originalWindow)
@@ -1663,12 +1792,17 @@ function WindowUtils.LoadScale( windowname, default )
 			elseif (windowname == "MapWindow") then
 				
 				WindowSetScale(originalWindow, scale)
-				WindowSetScale("MapWindowCoordsText", 0.9 * InterfaceCore.scale)
-				WindowSetScale("MapWindowPlayerCoordsText", 0.9 * InterfaceCore.scale)
-				WindowSetScale("MapWindowCenterOnPlayerButton", 0.9 * InterfaceCore.scale)
-				WindowSetScale("MapWindowCenterOnPlayerLabel", 0.9 * InterfaceCore.scale)
-				WindowSetScale("MapWindowTiltButton", 0.9 * InterfaceCore.scale)
-				WindowSetScale("MapWindowTiltLabel", 0.9 * InterfaceCore.scale)
+				-- BUG-128: Preserve Artemis MapWindow 4-step text scale instead of overwriting with legacy 0.9
+				if MapWindow and MapWindow.ApplyTextScale then
+					pcall(MapWindow.ApplyTextScale)
+				else
+					if DoesWindowNameExist("MapWindowCoordsText") then WindowSetScale("MapWindowCoordsText", 0.9 * InterfaceCore.scale) end
+					if DoesWindowNameExist("MapWindowPlayerCoordsText") then WindowSetScale("MapWindowPlayerCoordsText", 0.9 * InterfaceCore.scale) end
+				end
+				if DoesWindowNameExist("MapWindowCenterOnPlayerButton") then WindowSetScale("MapWindowCenterOnPlayerButton", 0.9 * InterfaceCore.scale) end
+				if DoesWindowNameExist("MapWindowCenterOnPlayerLabel") then WindowSetScale("MapWindowCenterOnPlayerLabel", 0.9 * InterfaceCore.scale) end
+				if DoesWindowNameExist("MapWindowTiltButton") then WindowSetScale("MapWindowTiltButton", 0.9 * InterfaceCore.scale) end
+				if DoesWindowNameExist("MapWindowTiltLabel") then WindowSetScale("MapWindowTiltLabel", 0.9 * InterfaceCore.scale) end
 				WindowUtils.RestoreWindowPosition(originalWindow)
 			elseif(windowname == "PperdollWindow") then
 				WindowSetScale(originalWindow, scale)
@@ -1721,25 +1855,79 @@ function IsPlayerDead()
 	return mobileData.IsDead
 end
 
-function IsContainer(id)
-	if IsMobile(id) then
-		if MobilesOnScreen.IsPet(id) then
-			RegisterWindowData(WindowData.Paperdoll.Type, id)
-			if WindowData.Paperdoll[id] and WindowData.Paperdoll[id].backpackId then
-				UnregisterWindowData(WindowData.Paperdoll.Type, mobileId)
-				return true
+-- [BUG-405] O(1) container objectType cache so unopened containers (e.g. trapped pouch 3705 / wooden boxes) resolve accurately
+local _WINDOWUTILS_CONTAINER_OBJTYPES = nil
+local function EnsureWindowUtilsContainerObjTypes()
+	if _WINDOWUTILS_CONTAINER_OBJTYPES then
+		return _WINDOWUTILS_CONTAINER_OBJTYPES
+	end
+	local tbl = {
+		[2472] = true, [2473] = true, [2474] = true, [2475] = true, [2482] = true,
+		[3644] = true, [3645] = true, [3646] = true, [3647] = true, [3648] = true, [3649] = true, [3650] = true, [3651] = true,
+		[3701] = true, [3702] = true, [3705] = true, [3708] = true, [3709] = true, [3710] = true, [3712] = true,
+		[9002] = true, [9003] = true, [11010] = true, [12215] = true,
+	}
+	if ContainersInfo and type(ContainersInfo.Data) == "table" then
+		for _, entry in pairs(ContainersInfo.Data) do
+			if type(entry) == "table" and type(entry.ItemsId) == "table" then
+				for _, cid in ipairs(entry.ItemsId) do
+					local n = tonumber(cid)
+					if n and n > 0 then tbl[n] = true end
+				end
 			end
-			UnregisterWindowData(WindowData.Paperdoll.Type, mobileId)
-			return false
+		end
+	end
+	_WINDOWUTILS_CONTAINER_OBJTYPES = tbl
+	return tbl
+end
+
+function IsContainer(id)
+	id = tonumber(id) or 0
+	if id <= 0 then
+		return false
+	end
+	if IsMobile and IsMobile(id) then
+		if MobilesOnScreen and MobilesOnScreen.IsPet and MobilesOnScreen.IsPet(id) then
+			local wasPdReg = (WindowData and WindowData.Paperdoll and WindowData.Paperdoll[id] ~= nil)
+			if not wasPdReg and RegisterWindowData and WindowData and WindowData.Paperdoll then
+				pcall(RegisterWindowData, WindowData.Paperdoll.Type, id)
+			end
+			local hasBp = (WindowData and WindowData.Paperdoll and WindowData.Paperdoll[id] and WindowData.Paperdoll[id].backpackId ~= nil)
+			if not wasPdReg and UnregisterWindowData and WindowData and WindowData.Paperdoll then
+				pcall(UnregisterWindowData, WindowData.Paperdoll.Type, id)
+			end
+			return hasBp == true
 		end
 		return false
 	end
 
-	if not WindowData.ContainerWindow[id] then		
-		return false
-	else
+	if WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[id] then
 		return true
 	end
+
+	-- [BUG-405] Check ObjectInfo.objectType for unopened containers (e.g. magic trapped pouch 3705 / wooden boxes / unopened loot bags)
+	if WindowData and WindowData.ObjectInfo then
+		local wasObjReg = (WindowData.ObjectInfo[id] ~= nil)
+		if not wasObjReg and RegisterWindowData then
+			pcall(RegisterWindowData, WindowData.ObjectInfo.Type, id)
+		end
+		local item = WindowData.ObjectInfo[id]
+		local ot = item and tonumber(item.objectType) or 0
+		local isCont = (ot > 0 and EnsureWindowUtilsContainerObjTypes()[ot] == true)
+		if not isCont and item and ContainerWindow and ContainerWindow.ClassifyItemVisualCategory then
+			isCont = (ContainerWindow.ClassifyItemVisualCategory(item, id) == "container")
+		end
+		if not wasObjReg then
+			if Actions and Actions.SafeUnregisterObjectInfo then
+				pcall(Actions.SafeUnregisterObjectInfo, id)
+			elseif UnregisterWindowData then
+				pcall(UnregisterWindowData, WindowData.ObjectInfo.Type, id)
+			end
+		end
+		return isCont
+	end
+
+	return false
 end
 
 local function tchelper(first, rest)
@@ -1807,42 +1995,40 @@ function IsVendor( merchantId )
 end
 
 function IsBodDealer( mobileId )
-	
-	if MobilesOnScreen.IsPet(mobileId) then
+	if not mobileId or mobileId == 0 then return false end
+	if MobilesOnScreen and MobilesOnScreen.IsPet and MobilesOnScreen.IsPet(mobileId) then
 		return false
-	elseif not IsMobile(mobileId) or mobileId == WindowData.PlayerStatus.PlayerId then
+	elseif (IsMobile and not IsMobile(mobileId)) or (WindowData and WindowData.PlayerStatus and mobileId == WindowData.PlayerStatus.PlayerId) then
 		return false
 	end
-	if not WindowData.MobileName[mobileId] then
-		RegisterWindowData(WindowData.MobileName.Type, mobileId)
+	if not WindowData or not WindowData.MobileName then return false end
+	local mobEntry = (Artemis and Artemis.DataStore and Artemis.DataStore.GetMobileName and Artemis.DataStore.GetMobileName(mobileId))
+		or WindowData.MobileName[mobileId]
+	if not mobEntry and RegisterWindowData then
+		pcall(RegisterWindowData, WindowData.MobileName.Type, mobileId)
+		mobEntry = WindowData.MobileName[mobileId]
 	end
-	local name = WStringToString(WindowData.MobileName[mobileId].MobName)
-	local noto = WindowData.MobileName[mobileId].Notoriety+1
+	if not mobEntry or not mobEntry.MobName or mobEntry.Notoriety == nil then
+		return false
+	end
+	local name = WStringToString(mobEntry.MobName)
+	local noto = (tonumber(mobEntry.Notoriety) or 0) + 1
 	
 	if (name and noto == NameColor.Notoriety.INVULNERABLE) then
-		local serverId = WindowData.SkillsCSV[8].ServerId
-		local black = WindowData.SkillDynamicData[serverId].RealSkillValue
-		
-		serverId = WindowData.SkillsCSV[52].ServerId
-		local tailor = WindowData.SkillDynamicData[serverId].RealSkillValue
-
-		serverId = WindowData.SkillsCSV[20].ServerId
-		local fletcher = WindowData.SkillDynamicData[serverId].RealSkillValue
-
-		serverId = WindowData.SkillsCSV[11].ServerId
-		local carpentry = WindowData.SkillDynamicData[serverId].RealSkillValue
-
-		serverId = WindowData.SkillsCSV[55].ServerId
-		local tinker = WindowData.SkillDynamicData[serverId].RealSkillValue
-
-		serverId = WindowData.SkillsCSV[14].ServerId
-		local cooking = WindowData.SkillDynamicData[serverId].RealSkillValue
-
-		serverId = WindowData.SkillsCSV[1].ServerId
-		local alchemy = WindowData.SkillDynamicData[serverId].RealSkillValue
-
-		serverId = WindowData.SkillsCSV[27].ServerId
-		local inscription = WindowData.SkillDynamicData[serverId].RealSkillValue
+		local function GetSkillVal(csvIdx)
+			local csv = WindowData.SkillsCSV and WindowData.SkillsCSV[csvIdx]
+			local sid = csv and csv.ServerId
+			local dyn = sid and WindowData.SkillDynamicData and WindowData.SkillDynamicData[sid]
+			return (dyn and tonumber(dyn.RealSkillValue)) or 0
+		end
+		local black       = GetSkillVal(8)
+		local tailor      = GetSkillVal(52)
+		local fletcher    = GetSkillVal(20)
+		local carpentry   = GetSkillVal(11)
+		local tinker      = GetSkillVal(55)
+		local cooking     = GetSkillVal(14)
+		local alchemy     = GetSkillVal(1)
+		local inscription = GetSkillVal(27)
 		
 		local bodBlack = (string.find(name, "Armourer") or string.find(name, "The Blacksmith") or string.find(name, "The Weaponsmith")) 
 		if bodBlack and (string.find(name, "Guildmaster") or string.find(name, "Guildmistress") or  string.find(name, "Instructor")) then
@@ -1893,14 +2079,18 @@ function IsOldQuestGiver( mobileId )
 	elseif not IsMobile(mobileId) or mobileId == WindowData.PlayerStatus.PlayerId then
 		return false
 	end
-	if not WindowData.MobileName[mobileId] then
-		RegisterWindowData(WindowData.MobileName.Type, mobileId)
+	if not WindowData or not WindowData.MobileName then return false end
+	local mobEntry = (Artemis and Artemis.DataStore and Artemis.DataStore.GetMobileName and Artemis.DataStore.GetMobileName(mobileId))
+		or WindowData.MobileName[mobileId]
+	if not mobEntry and RegisterWindowData then
+		pcall(RegisterWindowData, WindowData.MobileName.Type, mobileId)
+		mobEntry = WindowData.MobileName[mobileId]
 	end
-	if not WindowData.MobileName[mobileId] then
+	if not mobEntry or not mobEntry.MobName or mobEntry.Notoriety == nil then
 		return false
 	end
-	local name = WStringToString(WindowData.MobileName[mobileId].MobName)
-	local noto = WindowData.MobileName[mobileId].Notoriety+1
+	local name = WStringToString(mobEntry.MobName)
+	local noto = (tonumber(mobEntry.Notoriety) or 0) + 1
 	if (name and noto == NameColor.Notoriety.INVULNERABLE) then
 	
 			return	string.find(name, "Grizelda The Hag") 
@@ -1918,16 +2108,24 @@ function IsOldQuestGiver( mobileId )
 end
 
 function IsBanker( mobileId )
-	if MobilesOnScreen.IsPet(mobileId) then
+	if not mobileId or mobileId == 0 then return false end
+	if MobilesOnScreen and MobilesOnScreen.IsPet and MobilesOnScreen.IsPet(mobileId) then
 		return false
-	elseif not IsMobile(mobileId) or mobileId == WindowData.PlayerStatus.PlayerId then
+	elseif (IsMobile and not IsMobile(mobileId)) or (WindowData and WindowData.PlayerStatus and mobileId == WindowData.PlayerStatus.PlayerId) then
 		return false
 	end
-	if not WindowData.MobileName[mobileId] then
-		RegisterWindowData(WindowData.MobileName.Type, mobileId)
+	if not WindowData or not WindowData.MobileName then return false end
+	local mobEntry = (Artemis and Artemis.DataStore and Artemis.DataStore.GetMobileName and Artemis.DataStore.GetMobileName(mobileId))
+		or WindowData.MobileName[mobileId]
+	if not mobEntry and RegisterWindowData then
+		pcall(RegisterWindowData, WindowData.MobileName.Type, mobileId)
+		mobEntry = WindowData.MobileName[mobileId]
 	end
-	local name = WStringToString(WindowData.MobileName[mobileId].MobName)
-	local noto = WindowData.MobileName[mobileId].Notoriety+1
+	if not mobEntry or not mobEntry.MobName or mobEntry.Notoriety == nil then
+		return false
+	end
+	local name = WStringToString(mobEntry.MobName)
+	local noto = (tonumber(mobEntry.Notoriety) or 0) + 1
 	if (name and noto == NameColor.Notoriety.INVULNERABLE) then
 		return string.find(name, "The Banker") or string.find(name, "The Minter") 
 	end
@@ -1935,16 +2133,22 @@ function IsBanker( mobileId )
 end
 
 function IsPartyMember( mobileId )
-	if MobilesOnScreen.IsPet(mobileId) then
-		return false
-	elseif not IsMobile(mobileId) or WindowData.PlayerStatus and mobileId == WindowData.PlayerStatus.PlayerId then
-		return false
-	end
-	if not WindowData.PartyMember then
+	local mid = tonumber(mobileId) or 0
+	if mid <= 0 then
 		return false
 	end
-	for i = 1, HealthBarManager.MAX_PARTY_MEMBERS do
-		if (mobileId == WindowData.PartyMember[i].memberId) then
+	if MobilesOnScreen and MobilesOnScreen.IsPet and MobilesOnScreen.IsPet(mid) then
+		return false
+	elseif (IsMobile and not IsMobile(mid)) or (WindowData and WindowData.PlayerStatus and mid == tonumber(WindowData.PlayerStatus.PlayerId)) then
+		return false
+	end
+	if not WindowData or not WindowData.PartyMember then
+		return false
+	end
+	local count = tonumber(WindowData.PartyMember.NUM_PARTY_MEMBERS) or 0
+	for i = 1, count do
+		local entry = WindowData.PartyMember[i]
+		if entry and tonumber(entry.memberId) == mid then
 			return true
 		end
 	end
@@ -1961,11 +2165,17 @@ function IsPlayer( mobileId )
 		TargetWindow.KnownPlayers[mobileId] = false
 		return false
 	end
-	if not WindowData.MobileName[mobileId] then
-		RegisterWindowData(WindowData.MobileName.Type, mobileId)
-	end	
-	local name = WStringToString(WindowData.MobileName[mobileId].MobName)
-	local noto = WindowData.MobileName[mobileId].Notoriety+1
+	local mobEntry = (Artemis and Artemis.DataStore and Artemis.DataStore.GetMobileName and Artemis.DataStore.GetMobileName(mobileId))
+		or WindowData.MobileName[mobileId]
+	if not mobEntry and RegisterWindowData then
+		pcall(RegisterWindowData, WindowData.MobileName.Type, mobileId)
+		mobEntry = WindowData.MobileName[mobileId]
+	end
+	if not mobEntry or not mobEntry.MobName or mobEntry.Notoriety == nil then
+		return false
+	end
+	local name = WStringToString(mobEntry.MobName)
+	local noto = (tonumber(mobEntry.Notoriety) or 0) + 1
 	local props = ItemProperties.GetObjectPropertiesTid( mobileId, 2, nil, "Isplayer check" )
 	if(name == nil or name == "") then
 		return false
@@ -2084,17 +2294,62 @@ function PlayerIsOnWater()
 end
 
 function IsRiding()
-	local ridingPet
-	if WindowData.PlayerEquipmentSlot[EquipmentData.EQPOS_RIDING] then
-		ridingPet = WindowData.PlayerEquipmentSlot[EquipmentData.EQPOS_RIDING]
-	else
-		RegisterWindowData(WindowData.PlayerEquipmentSlot.Type, EquipmentData.EQPOS_RIDING)
-		ridingPet = WindowData.PlayerEquipmentSlot[EquipmentData.EQPOS_RIDING]
-		UnregisterWindowData(WindowData.PlayerEquipmentSlot.Type, EquipmentData.EQPOS_RIDING)
+	if Interface and Interface.IsShuttingDown then
+		return false
 	end
-	if ridingPet.objectId > 0 then
-		return ridingPet.objectId
+	if not WindowData or not WindowData.PlayerEquipmentSlot or not EquipmentData then
+		return false
+	end
+	local pid = WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId) or 0
+	if pid <= 0 then
+		return false
+	end
+	if Artemis and Artemis.MacroStudio and Artemis.MacroStudio.InspectMountState then
+		local okDiag, diag = pcall(Artemis.MacroStudio.InspectMountState, nil, nil)
+		if okDiag and type(diag) == "table" then
+			if diag.mounted then
+				return (diag.slot25Id and diag.slot25Id > 0) and diag.slot25Id or true
+			else
+				if WindowData then WindowData.MountedObjId = 0 end
+				return false
+			end
+		end
+	end
+	local eqPos = EquipmentData.EQPOS_RIDING or 25
+	local slotType = WindowData.PlayerEquipmentSlot.Type
+	local hadSlot = (WindowData.PlayerEquipmentSlot[eqPos] ~= nil)
+	if UnregisterWindowData then
+		local guard = 0
+		while WindowData.PlayerEquipmentSlot[eqPos] ~= nil and guard < 16 do
+			guard = guard + 1
+			pcall(UnregisterWindowData, slotType, eqPos)
+		end
+		if guard == 0 then
+			pcall(UnregisterWindowData, slotType, eqPos)
+		end
+	end
+	if RegisterWindowData then
+		pcall(RegisterWindowData, slotType, eqPos)
+	end
+	local ridingPet = WindowData.PlayerEquipmentSlot[eqPos]
+	if not hadSlot and UnregisterWindowData then
+		pcall(UnregisterWindowData, slotType, eqPos)
+	end
+	local objId   = ridingPet and tonumber(ridingPet.objectId) or 0
+	local objType = ridingPet and tonumber(ridingPet.objectType) or 0
+	if objId > 0 and objType > 0 then
+		if IsHealthBarEnabled then
+			local okHb, hb = pcall(IsHealthBarEnabled, objId)
+			if okHb and hb == false then
+				if WindowData then WindowData.MountedObjId = 0 end
+				return false
+			end
+		end
+		return objId
 	else
+		if WindowData then
+			WindowData.MountedObjId = 0
+		end
 		return false
 	end
 end

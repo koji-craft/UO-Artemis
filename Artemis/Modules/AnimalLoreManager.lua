@@ -28,12 +28,17 @@ AnimalLoreManager = AL
 ----------------------------------------------------------------
 AL.LoreWindowName          = "ArtemisAnimalLoreWindow"
 AL.TrainWindowName         = "ArtemisPetTrainingWindow"
+AL.TrainHistoryWindowName  = "ArtemisPetTrainHistoryWindow"
 AL.SpeciesPickerWindowName = "ArtemisPetSpeciesPickerWindow"
 
-AL.LORE_W   = 880
+AL.LORE_W   = 968
 AL.LORE_H   = 552
-AL.TRAIN_W  = 860
-AL.TRAIN_H  = 548
+AL.TRAIN_W  = 1080
+AL.TRAIN_H  = 556
+AL.HIST_W   = 496
+AL.HIST_H   = 404
+AL.HIST_ROWS = 12
+AL.TrainHistoryPage = 1
 AL.PICKER_W = 748
 AL.PICKER_H = 402
 AL.PICKER_SLOTS     = 28
@@ -45,8 +50,13 @@ AL._PickerVisibleKeys    = {}
 AL._PickerPageValues     = {}
 AL._PickerTooltipCache   = {}
 
-AL.GUMP_ANIMAL_LORE = 475
-AL.PORTRAIT_TEX     = "target_portrait"
+AL.GUMP_ANIMAL_LORE        = 475
+AL.GUMP_PET_TRAIN_MENU     = 999137
+AL.GUMP_PET_TRAIN_CONFIRM  = 999138
+AL.GUMP_PET_TRAIN_PROGRESS = 999139
+AL.GUMP_PET_TRAIN_INFO     = 999140
+AL.GUMP_PET_TRAIN_PLAN     = 999141
+AL.PORTRAIT_TEX            = "target_portrait"
 
 AL.SCALE_CHOICES = { 0.70, 0.80, 0.90, 1.00 }
 AL.DEFAULT_SCALE = 1.00
@@ -54,7 +64,7 @@ AL.DEFAULT_SCALE = 1.00
 AL.SKILL_SLOTS      = 10
 AL.ABILITY_SLOTS    = 6
 AL.TRAIN_CAT_SLOTS  = 8
-AL.TRAIN_ITEM_SLOTS = 9
+AL.TRAIN_ITEM_SLOTS = 12
 
 -- Cached Settings
 AL._LoreModeCached    = nil -- "artemis" | "standard"
@@ -88,9 +98,11 @@ AL.SpeciesOverridesByName  = {} -- [normName] = speciesKey
 AL._SpeciesOverridesOrder  = {} -- ring list of { tag = "id:123"|"nm:xxx", val = speciesKey }
 
 -- Parsed Models & Pin Snapshot
-AL.CurrentLore         = nil
-AL.PinnedLore          = nil
-AL._LastLoreSig        = ""
+AL.CurrentLore           = nil
+AL.PinnedLore            = nil
+AL._LastLoreSig          = ""
+AL._LoreDirtyAfterTrain  = false
+AL._StalePreTrainLoreWin = nil
 
 -- Per-Pet Training Progress State (synced to MobileHealthBar)
 AL.PetTrainingState    = {} -- [mobileId] = { name, pct, isMax, isStalled, lastGainTime, lastGainRank, lastUpdate }
@@ -103,7 +115,15 @@ AL._LastChatLogCount   = nil
 AL.TrainGumpId         = nil
 AL.TrainRawWin         = nil
 AL._LastTrainSig       = ""
+AL.TrainSession        = {
+	petKey       = "",
+	appliedCount = 0,
+	history      = {}, -- ring list (max 20) of { seq, prop, beforeVal, afterVal, costPt }
+	pending      = nil, -- { prop, beforeVal, afterVal, costPt, ts }
+	lastPoints   = nil,
+}
 AL.TrainModel          = {
+	viewMode        = "list", -- "list" | "detail"
 	petName         = "",
 	pointsRemaining = nil,
 	slotsCur        = nil,
@@ -113,11 +133,30 @@ AL.TrainModel          = {
 	activeCatIdx    = 1,
 	options         = {},
 	optPage         = 1,
-	resetBtnWin     = nil,
-	applyBtnWin     = nil,
 	cancelBtnWin    = nil,
+	infoBtnWin      = nil,
+	planBtnWin      = nil,
 	prevPageBtnWin  = nil,
 	nextPageBtnWin  = nil,
+	detail          = {
+		propName     = "",
+		weightStr    = "",
+		descText     = "",
+		requirements = {},
+		coeffStr     = "",
+		pointsRem    = nil,
+		intensityStr = "",
+		intensityCur = nil,
+		intensityMax = nil,
+		resultLabel  = "",
+		resultValStr = "",
+		basePropName = "",
+		baseValStr   = "",
+		entryPoints  = nil,
+		stepBtns     = {},
+		backBtnWin   = nil,
+		trainBtnWin  = nil,
+	},
 }
 
 -- Cached Player Skill ServerIds
@@ -387,6 +426,12 @@ function AL.SetWindowScale(val)
 			AL.RefreshTrainUI()
 		end
 	end
+	if DoesWindowNameExist(AL.TrainHistoryWindowName) then
+		AL.ApplyWindowScaleTo(AL.TrainHistoryWindowName, AL.HIST_W, AL.HIST_H, true)
+		if WindowGetShowing(AL.TrainHistoryWindowName) then
+			AL.RefreshTrainHistoryUI()
+		end
+	end
 	if DoesWindowNameExist(AL.SpeciesPickerWindowName) then
 		AL.ApplyWindowScaleTo(AL.SpeciesPickerWindowName, AL.PICKER_W, AL.PICKER_H, false)
 		if WindowGetShowing(AL.SpeciesPickerWindowName) and Artemis.UI and Artemis.UI.Anchor and DoesWindowNameExist(AL.LoreWindowName) then
@@ -564,6 +609,61 @@ local function ShowRawGumpInFront(gumpID, rawWin)
 		end
 	end
 	WindowSetShowing(rawWin, true)
+	return true
+end
+
+local function CloseRawGumpOnServer(gumpID, rawWin)
+	if not rawWin or rawWin == "" then
+		local _, foundWin = GetRawGumpEntry(gumpID)
+		rawWin = foundWin
+	end
+	if rawWin and rawWin ~= "" and DoesWindowNameExist(rawWin) then
+		local winId = WindowGetId and tonumber(WindowGetId(rawWin)) or 0
+		if winId and winId ~= 0 and GenericGumpOnRClicked then
+			pcall(GenericGumpOnRClicked, winId)
+		end
+		if DoesWindowNameExist(rawWin) and DestroyWindow then
+			pcall(DestroyWindow, rawWin)
+		end
+	end
+	if gumpID then
+		if GumpsParsing and GumpsParsing.ParsedGumps then
+			GumpsParsing.ParsedGumps[gumpID] = nil
+		end
+		if GumpsParsing and GumpsParsing.ToShow then
+			GumpsParsing.ToShow[gumpID] = nil
+		end
+		if GumpData and GumpData.Gumps and GumpData.Gumps[gumpID] then
+			local curW = GumpData.Gumps[gumpID].windowName
+			if not curW or not DoesWindowNameExist(curW) then
+				GumpData.Gumps[gumpID] = nil
+			end
+		end
+	end
+	if gumpID == AL.GUMP_ANIMAL_LORE then
+		AL._LastLoreSig = nil
+	end
+end
+
+-- Closes any hidden (Artemis-parked) raw Gump 475 on the server so UO never locks
+-- Animal Lore or other skills ("You must wait a few moments to use another skill.").
+-- Safe no-op in Original mode (raw 475 visible), on 454x240 confirmation dialogs,
+-- and while a target cursor is active (unless forceDuringCursor == true on Shutdown).
+function AL.CloseHiddenRawLoreIfParked(forceDuringCursor)
+	if not forceDuringCursor and WindowData and WindowData.Cursor and WindowData.Cursor.target == true then
+		return false
+	end
+	local data, rawWin = GetRawGumpEntry(AL.GUMP_ANIMAL_LORE)
+	if not rawWin or not DoesWindowNameExist(rawWin) then
+		return false
+	end
+	if WindowGetShowing and WindowGetShowing(rawWin) then
+		return false
+	end
+	if AL.IsLoreConfirmationDialog and AL.IsLoreConfirmationDialog(data) then
+		return false
+	end
+	CloseRawGumpOnServer(AL.GUMP_ANIMAL_LORE, rawWin)
 	return true
 end
 
@@ -850,11 +950,12 @@ function AL.PopulateAppearanceFromMobile(model)
 		model.speciesShortName   = resolvedKey and CAH.GetSpeciesShortName and CAH.GetSpeciesShortName(resolvedKey) or nil
 		model.cahColorGuide      = resolvedKey and CAH.GetSpeciesColorGuide and CAH.GetSpeciesColorGuide(resolvedKey) or nil
 
-		local bodyDesc, colorName, tier, odds = CAH.LookupAppearanceInfo(model.speciesKey, model.bodyId, model.hueId)
-		model.cahBodyDesc  = bodyDesc
-		model.cahColorName = colorName
-		model.cahTier      = tier
-		model.cahOdds      = odds
+		local bodyDesc, colorName, tier, odds, isKnownHue = CAH.LookupAppearanceInfo(model.speciesKey, model.bodyId, model.hueId)
+		model.cahBodyDesc   = bodyDesc
+		model.cahColorName  = colorName
+		model.cahTier       = tier
+		model.cahOdds       = odds
+		model.cahIsKnownHue = (isKnownHue == true)
 
 		local intensityPct, effWild, isBeyondWild, isHalvedTame = CAH.EvaluateWildIntensity(model.speciesKey, model)
 		model.cahIntensity    = intensityPct
@@ -1045,6 +1146,19 @@ local SKILL_DISPLAY_DEFS = {
 	{ key = "discordance", label = "不調和 (Discordance)",   tids = { 1044075 },          patterns = { "discordance", "不調和" } },
 }
 
+-- BUG-074: Only these 9 schools can appear as standalone Magical Abilities under Lore & Knowledge
+local MAGICAL_ABILITY_SKILL_KEYS = {
+	magery       = true,
+	necromancy   = true,
+	chivalry     = true,
+	bushido      = true,
+	ninjitsu     = true,
+	mysticism    = true,
+	spellweaving = true,
+	poisoning    = true,
+	discordance  = true,
+}
+
 local function MatchSkillDef(tid, textUtf8)
 	local low = string.lower(textUtf8 or "")
 	-- Exact poison skill check (avoid matching "Poison" resistance/damage!)
@@ -1086,16 +1200,34 @@ local function DetectLoreSectionHeader(tid, textUtf8)
 		or low == "combat ratings" or low == "lore & knowledge" or textUtf8 == "戦闘評価" or textUtf8 == "知識と伝承" then
 		return "skills"
 	elseif tid == 3001031 or tid == 1049563 or low == "preferred foods"
-		or string.find(textUtf8, "好みの食べ物", 1, true) or string.find(textUtf8, "好物", 1, true) then
+		or string.find(textUtf8, "食べ物の好み", 1, true)
+		or string.find(textUtf8, "好みの食べ物", 1, true)
+		or string.find(textUtf8, "好きな食べ物", 1, true)
+		or string.find(textUtf8, "好物", 1, true)
+		or string.find(textUtf8, "食性", 1, true) then
 		return "food"
 	elseif tid == 3001033 or tid == 1049569 or low == "pack instincts"
 		or string.find(textUtf8, "グループパワー", 1, true) or string.find(textUtf8, "群れの本能", 1, true) then
 		return "pack"
-	elseif string.find(low, "pet training", 1, true) or string.find(low, "animal training", 1, true)
-		or string.find(textUtf8, "ペット訓練", 1, true) or string.find(textUtf8, "動物訓練", 1, true)
-		or tid == 1157481 then
+	elseif tid == 1157505
+		or string.find(low, "pet advancement", 1, true)
+		or string.find(textUtf8, "ペットの進化", 1, true)
+		or string.find(textUtf8, "ペット進化", 1, true) then
+		return "advancement"
+	elseif tid ~= 1157487 and tid ~= 1157483 and tid ~= 1157485 and tid ~= 1157492
+		and not string.find(textUtf8, "開始", 1, true)
+		and not string.find(low, "begin", 1, true)
+		and not string.find(textUtf8, "メニュー", 1, true)
+		and not string.find(textUtf8, "オプション", 1, true)
+		and not string.find(low, "option", 1, true)
+		and not string.find(low, "menu", 1, true)
+		and (string.find(low, "pet training", 1, true) or string.find(low, "animal training", 1, true)
+			or string.find(textUtf8, "ペット訓練", 1, true) or string.find(textUtf8, "動物訓練", 1, true)) then
 		return "training"
-	elseif string.find(low, "magical abilit", 1, true) or string.find(low, "special abilit", 1, true)
+	elseif tid == 3001034 or low == "misc" or low == "miscellaneous" or textUtf8 == "その他" then
+		return "misc"
+	elseif tid == 1157472 or tid == 1157473 or tid == 1157474 or tid == 1157475
+		or string.find(low, "magical abilit", 1, true) or string.find(low, "special abilit", 1, true)
 		or string.find(low, "special move", 1, true) or string.find(low, "area effect", 1, true)
 		or string.find(textUtf8, "マジック能力", 1, true) or string.find(textUtf8, "魔法能力", 1, true)
 		or string.find(textUtf8, "特別能力", 1, true) or string.find(textUtf8, "特殊能力", 1, true)
@@ -1104,6 +1236,207 @@ local function DetectLoreSectionHeader(tid, textUtf8)
 		return "abilities"
 	end
 	return nil
+end
+
+local function GetRawButtonTooltip(rawWin, btnWin)
+	if not GenericGumpGetToolTipText or not btnWin or btnWin == "" or not DoesWindowNameExist(btnWin) then
+		return ""
+	end
+	local bId = (WindowGetId and tonumber(WindowGetId(btnWin))) or 0
+	if bId <= 0 and rawWin and DoesWindowNameExist(rawWin) then
+		bId = (WindowGetId and tonumber(WindowGetId(rawWin))) or 0
+	end
+	local ok, wt = pcall(GenericGumpGetToolTipText, bId, btnWin)
+	if ok and type(wt) == "wstring" and wt ~= L"" then
+		return CleanGumpWString(wt)
+	end
+	return ""
+end
+
+-- Real-server verified: Gump 475 is ALSO used for 454x240 Yes/No confirmation dialogs
+-- (Slot increase warning: tid 1157572 / #1157571, Cancel training confirm: tid 1158019 / #1153093).
+-- These MUST NEVER be hidden or parsed as Animal Lore!
+function AL.IsLoreConfirmationDialog(data)
+	if type(data) ~= "table" or not data.windowName or not DoesWindowNameExist(data.windowName) then
+		return false
+	end
+	local rawWin = data.windowName
+	local gw, gh = 0, 0
+	if WindowGetDimensions then
+		local dw, dh = WindowGetDimensions(rawWin)
+		gw = tonumber(dw) or 0
+		gh = tonumber(dh) or 0
+	end
+	local btnCount = 0
+	if type(data.Buttons) == "table" then
+		for _ in pairs(data.Buttons) do btnCount = btnCount + 1 end
+	end
+	local function IsConfirmText(txt)
+		if type(txt) ~= "string" or txt == "" then return false end
+		local low = string.lower(txt)
+		return string.find(txt, "消費スロットが一つ増加", 1, true)
+			or string.find(txt, "残りのポイントは消滅", 1, true)
+			or string.find(txt, "ペットスロットに関する警告", 1, true)
+			or string.find(txt, "キャンセルの確認", 1, true)
+			or (string.find(low, "control slot", 1, true) and string.find(low, "continue", 1, true))
+			or string.find(low, "training process will be canceled", 1, true)
+			or string.find(low, "remaining points will be lost", 1, true)
+			or string.find(low, "pet slot warning", 1, true)
+			or string.find(low, "confirm cancel", 1, true)
+	end
+
+	local lblCount = 0
+	local hasCenterTid = false
+	if type(data.Labels) == "table" then
+		for _, ld in pairs(data.Labels) do
+			lblCount = lblCount + 1
+			if type(ld) == "table" then
+				local tid = tonumber(ld.tid) or 0
+				if tid == 1157572 or tid == 1158019 or tid == 1157571 or tid == 1153093 or tid == 1157502 or tid == 1157503 then
+					return true
+				end
+				if tid == 1114513 then
+					hasCenterTid = true
+				end
+				if IsConfirmText(ExtractLabelTextUtf8(ld)) then
+					return true
+				end
+			end
+		end
+	end
+	-- Also check GenericGump.LabelsByWindow in case text exists only on child label widgets
+	local extraLbls = GenericGump and GenericGump.LabelsByWindow and GenericGump.LabelsByWindow[rawWin]
+	if type(extraLbls) == "table" then
+		for _, tv in ipairs(extraLbls) do
+			local wName = (type(tv) == "table" and tv.windowName) or (type(tv) == "string" and tv) or nil
+			local baseW = wName and string.gsub(wName, "ChildLabel$", "") or nil
+			if wName and baseW and DoesWindowNameExist(wName) then
+				local lblWin = DoesWindowNameExist(baseW .. "ChildLabel") and (baseW .. "ChildLabel") or wName
+				local txtW = LabelGetText and LabelGetText(lblWin) or nil
+				if IsConfirmText(CleanGumpWString(txtW)) then
+					return true
+				end
+			end
+		end
+	end
+	-- Official confirm dialogs use tid 1114513 + <=2 buttons & <=6 labels (Animal Lore has 16..24 buttons & 80+ labels)
+	if hasCenterTid and btnCount <= 2 and lblCount <= 6 then
+		return true
+	end
+	-- Geometry fallback: standard Lore is ~310x349 with 20+ labels; Confirm dialog is ~454x240 with <=2 buttons & <=6 labels
+	if gw >= 380 and gh > 100 and gh <= 280 and btnCount <= 2 and lblCount <= 6 then
+		return true
+	end
+	return false
+end
+
+-- Strictly identifies ONLY the harmless 454x240 "Pet Slot Warning" dialog (tid 1157572 / #1157571)
+-- shown once when opening the Pet Training Menu. Pressing "Yes" only opens Gump 999137 and
+-- NEVER increases control slots or spends points (actual commit always occurs in Gump 999138).
+-- NEVER matches Cancel Training confirmation (tid 1158019 / #1153093)!
+function AL.IsSlotWarningDialog(data)
+	if type(data) ~= "table" or not data.windowName or not DoesWindowNameExist(data.windowName) then
+		return false
+	end
+	local rawWin = data.windowName
+	local isSlotWarn = false
+	local isCancelConfirm = false
+
+	local function InspectText(txt)
+		if type(txt) ~= "string" or txt == "" then return end
+		local low = string.lower(txt)
+		if string.find(txt, "残りのポイントは消滅", 1, true)
+			or string.find(txt, "キャンセルの確認", 1, true)
+			or string.find(low, "training process will be canceled", 1, true)
+			or string.find(low, "remaining points will be lost", 1, true)
+			or string.find(low, "confirm cancel", 1, true) then
+			isCancelConfirm = true
+		elseif string.find(txt, "ペットスロットに関する警告", 1, true)
+			or string.find(txt, "消費スロットが一つ増加", 1, true)
+			or string.find(low, "pet slot warning", 1, true)
+			or (string.find(low, "control slot", 1, true) and string.find(low, "continue", 1, true)) then
+			isSlotWarn = true
+		end
+	end
+
+	if type(data.Labels) == "table" then
+		for _, ld in pairs(data.Labels) do
+			if type(ld) == "table" then
+				local tid = tonumber(ld.tid) or 0
+				if tid == 1158019 or tid == 1153093 then
+					isCancelConfirm = true
+				elseif tid == 1157572 or tid == 1157571 then
+					isSlotWarn = true
+				end
+				InspectText(ExtractLabelTextUtf8(ld))
+			end
+		end
+	end
+	local extraLbls = GenericGump and GenericGump.LabelsByWindow and GenericGump.LabelsByWindow[rawWin]
+	if type(extraLbls) == "table" then
+		for _, tv in ipairs(extraLbls) do
+			local wName = (type(tv) == "table" and tv.windowName) or (type(tv) == "string" and tv) or nil
+			local baseW = wName and string.gsub(wName, "ChildLabel$", "") or nil
+			if wName and baseW and DoesWindowNameExist(wName) then
+				local lblWin = DoesWindowNameExist(baseW .. "ChildLabel") and (baseW .. "ChildLabel") or wName
+				local txtW = LabelGetText and LabelGetText(lblWin) or nil
+				InspectText(CleanGumpWString(txtW))
+			end
+		end
+	end
+
+	if isCancelConfirm then
+		return false
+	end
+	return isSlotWarn
+end
+
+function AL.TryAutoSkipSlotWarning(gumpID, data)
+	if not AL.IsSlotWarningDialog(data) then
+		return false
+	end
+	if AL.TrainSessionStandard or AL.GetTrainingDisplayMode() ~= "artemis" then
+		return false
+	end
+	local rawWin = data and data.windowName
+	if not rawWin or not DoesWindowNameExist(rawWin) then
+		return false
+	end
+	if AL._LastAutoSkippedSlotWarnWin == rawWin then
+		HideRawGump(gumpID, rawWin)
+		return true
+	end
+	-- Locate the left "Yes / はい" button (k=1, x ~ 70, strictly left of Cancel at x ~ 235)
+	local yesBtnWin = nil
+	local bestX = 999999
+	local seenBtn = {}
+	local function scanBtns(tbl)
+		if type(tbl) ~= "table" then return end
+		for _, bWin in pairs(tbl) do
+			if type(bWin) == "string" and not seenBtn[bWin] and DoesWindowNameExist(bWin) then
+				seenBtn[bWin] = true
+				local rx = GetGumpRelativeCoords(bWin, rawWin)
+				if rx and rx < 180 and rx < bestX then
+					bestX = rx
+					yesBtnWin = bWin
+				end
+			end
+		end
+	end
+	scanBtns(data.Buttons)
+	if GenericGump and GenericGump.ButtonsByWindow then
+		scanBtns(GenericGump.ButtonsByWindow[rawWin])
+	end
+	if not yesBtnWin and type(data.Buttons) == "table" and type(data.Buttons[1]) == "string" and DoesWindowNameExist(data.Buttons[1]) then
+		yesBtnWin = data.Buttons[1]
+	end
+	if not yesBtnWin then
+		return false
+	end
+	AL._LastAutoSkippedSlotWarnWin = rawWin
+	HideRawGump(gumpID, rawWin)
+	PressRawButtonByWin(rawWin, yesBtnWin)
+	return true
 end
 
 function AL.ParseAnimalLoreGump(data)
@@ -1122,30 +1455,57 @@ function AL.ParseAnimalLoreGump(data)
 		if rh and rh > 80 then gumpH = rh end
 	end
 
-	-- Collect ALL labels across ALL pages and restore exact server packet creation order via WidgetOrderByWindow!
+	-- Collect ALL labels across ALL pages in exact 1-to-1 server packet order WITHOUT duplicating data.Labels + LabelsByWindow!
+	-- Real-server verified: data.Labels[k].windowName points to parent GenericGumpN (coords 0,0, value labels empty),
+	-- whereas GenericGump.LabelsByWindow[rawWin][1..N] contains ALL N child widgets in exact 1-to-1 order (k == eIdx)
+	-- with real child window names, real (x, y) coordinates, and every dynamic value text!
 	local orderedLabels = {}
-	local seenWins = {}
-	local ordMap = (GenericGump and GenericGump.WidgetOrderByWindow and GenericGump.WidgetOrderByWindow[rawWin]) or nil
+	local extraTbl = GenericGump and GenericGump.LabelsByWindow and GenericGump.LabelsByWindow[rawWin]
 
-	local function NormalizeBaseLabelWin(wName)
-		if type(wName) ~= "string" or wName == "" then
-			return ""
-		end
-		return string.gsub(wName, "ChildLabel$", "")
-	end
-
-	local function ResolvePacketSeq(wName, fallbackSeq)
-		if ordMap and wName and wName ~= "" then
-			local baseWin = NormalizeBaseLabelWin(wName)
-			local s = ordMap[wName] or ordMap[baseWin] or ordMap[baseWin .. "ChildLabel"]
-			if type(s) == "number" and s > 0 then
-				return s
+	if type(extraTbl) == "table" and #extraTbl > 0 then
+		local seenBase = {}
+		local dataLabels = (type(data.Labels) == "table") and data.Labels or nil
+		for eIdx, tv in ipairs(extraTbl) do
+			local wName = (type(tv) == "table" and tv.windowName) or (type(tv) == "string" and tv) or nil
+			local baseWin = (type(wName) == "string" and wName ~= "") and string.gsub(wName, "ChildLabel$", "") or ""
+			if wName and baseWin ~= "" and not seenBase[baseWin] and DoesWindowNameExist(wName) then
+				seenBase[baseWin] = true
+				local lblWin = DoesWindowNameExist(baseWin .. "ChildLabel") and (baseWin .. "ChildLabel")
+					or (DoesWindowNameExist(wName .. "ChildLabel") and (wName .. "ChildLabel") or wName)
+				local txtW = LabelGetText and LabelGetText(lblWin) or nil
+				local txt = CleanGumpWString(txtW)
+				local matchedTid = 0
+				if dataLabels and type(dataLabels[eIdx]) == "table" then
+					local ld = dataLabels[eIdx]
+					local ldTid = tonumber(ld.tid) or 0
+					if ldTid > 0 then
+						local ldTxt = ExtractLabelTextUtf8(ld)
+						if txt == "" then
+							txt = ldTxt
+							matchedTid = ldTid
+						elseif ldTxt == "" or ldTxt == txt then
+							matchedTid = ldTid
+						end
+					end
+				end
+				if txt ~= "" then
+					local lx, ly, lw, lh = GetGumpRelativeCoords(baseWin, rawWin)
+					table.insert(orderedLabels, {
+						seq  = eIdx,
+						idx  = eIdx,
+						tid  = matchedTid,
+						text = txt,
+						win  = baseWin,
+						x    = math.floor(lx + 0.5),
+						y    = math.floor(ly + 0.5),
+						w    = math.floor(lw + 0.5),
+						h    = math.floor(lh + 0.5),
+					})
+				end
 			end
 		end
-		return fallbackSeq
-	end
-
-	if type(data.Labels) == "table" then
+	elseif type(data.Labels) == "table" then
+		-- Fallback only when GenericGump.LabelsByWindow is unavailable
 		local maxIdx = 0
 		for k, _ in pairs(data.Labels) do
 			if type(k) == "number" and k > maxIdx then maxIdx = k end
@@ -1154,56 +1514,22 @@ function AL.ParseAnimalLoreGump(data)
 			local lData = data.Labels[idx]
 			if type(lData) == "table" then
 				local txt = ExtractLabelTextUtf8(lData)
-				local wName = lData.windowName
-				local baseWin = NormalizeBaseLabelWin(wName)
-				if baseWin ~= "" then
-					seenWins[baseWin] = true
-				end
 				if txt ~= "" then
+					local wName = lData.windowName
 					local lx, ly, lw, lh = 0, 0, 0, 0
-					if wName and DoesWindowNameExist(wName) then
+					if wName and wName ~= rawWin and DoesWindowNameExist(wName) then
 						lx, ly, lw, lh = GetGumpRelativeCoords(wName, rawWin)
 					end
 					table.insert(orderedLabels, {
-						seq  = ResolvePacketSeq(wName, idx * 10),
+						seq  = idx,
 						idx  = idx,
 						tid  = tonumber(lData.tid) or 0,
 						text = txt,
 						win  = wName,
-						x    = lx,
-						y    = ly,
-						w    = lw,
-						h    = lh,
-					})
-				end
-			end
-		end
-	end
-
-	-- Include non-TID plain-text / htmlgump labels (Pet Name, Slot numbers, Base Damage numbers, Barding numbers)
-	local extraTbl = GenericGump and GenericGump.LabelsByWindow and GenericGump.LabelsByWindow[rawWin]
-	if type(extraTbl) == "table" then
-		for eIdx, tv in ipairs(extraTbl) do
-			local wName = (type(tv) == "table" and tv.windowName) or (type(tv) == "string" and tv) or nil
-			local baseWin = NormalizeBaseLabelWin(wName)
-			if wName and baseWin ~= "" and not seenWins[baseWin] and DoesWindowNameExist(wName) then
-				seenWins[baseWin] = true
-				local lblWin = DoesWindowNameExist(baseWin .. "ChildLabel") and (baseWin .. "ChildLabel")
-					or (DoesWindowNameExist(wName .. "ChildLabel") and (wName .. "ChildLabel") or wName)
-				local txtW = LabelGetText and LabelGetText(lblWin) or nil
-				local txt = CleanGumpWString(txtW)
-				if txt ~= "" then
-					local lx, ly, lw, lh = GetGumpRelativeCoords(baseWin, rawWin)
-					table.insert(orderedLabels, {
-						seq  = ResolvePacketSeq(wName, 50000 + eIdx),
-						idx  = 9000 + eIdx,
-						tid  = 0,
-						text = txt,
-						win  = baseWin,
-						x    = lx,
-						y    = ly,
-						w    = lw,
-						h    = lh,
+						x    = math.floor(lx + 0.5),
+						y    = math.floor(ly + 0.5),
+						w    = math.floor(lw + 0.5),
+						h    = math.floor(lh + 0.5),
 					})
 				end
 			end
@@ -1213,16 +1539,6 @@ function AL.ParseAnimalLoreGump(data)
 	if #orderedLabels == 0 then
 		return false
 	end
-
-	table.sort(orderedLabels, function(a, b)
-		if a.seq ~= b.seq then
-			return a.seq < b.seq
-		end
-		if a.y ~= b.y then
-			return a.y < b.y
-		end
-		return a.x < b.x
-	end)
 
 	local model = {
 		rawWin           = rawWin,
@@ -1246,13 +1562,105 @@ function AL.ParseAnimalLoreGump(data)
 		packText         = "",
 		skills           = {},
 		skillMap         = {},
+		loreAbilities    = {},
+		advancementList  = {},
 		abilitiesList    = {},
-		trainMode        = "none", -- "none" | "untrained" | "training" | "ready"
-		trainPct         = nil,
-		beginTrainBtnWin = nil,
-		progressBtnWin   = nil,
-		optionsBtnWin    = nil,
+		trainMode         = "none", -- "none" | "untrained" | "training" | "ready"
+		trainPct          = nil,
+		beginTrainBtnWin  = nil,
+		progressBtnWin    = nil,
+		optionsBtnWin     = nil,
+		cancelTrainBtnWin = nil,
 	}
+
+	-- BUG-073: UTF-8 safe helpers (never put multibyte UTF-8 chars inside Lua 5.1 [...] char classes)
+	local function SplitInlineKeyValue(txt)
+		if type(txt) ~= "string" or txt == "" then return nil, nil end
+		local pAscii = string.find(txt, ":", 1, true)
+		local pFull  = string.find(txt, "：", 1, true)
+		local splitPos, sepLen
+		if pAscii and (not pFull or pAscii < pFull) then
+			splitPos, sepLen = pAscii, 1
+		elseif pFull then
+			splitPos, sepLen = pFull, string.len("：")
+		else
+			return nil, nil
+		end
+		local k = string.gsub(string.sub(txt, 1, splitPos - 1), "^%s*(.-)%s*$", "%1")
+		local v = string.gsub(string.sub(txt, splitPos + sepLen), "^%s*(.-)%s*$", "%1")
+		if k == "" or v == "" then return nil, nil end
+		return k, v
+	end
+
+	local function IsPureNumericOrArrowText(txt)
+		if type(txt) ~= "string" or txt == "" then return false end
+		local norm = string.gsub(txt, "⇒", "/")
+		norm = string.gsub(norm, "→", "/")
+		norm = string.gsub(norm, "=>", "/")
+		norm = string.gsub(norm, "%->", "/")
+		return string.match(norm, "^[%d%s/%.%-~%%]+$") ~= nil
+	end
+
+	local function AddAbilityUnique(rawTxt, bucket)
+		if type(rawTxt) ~= "string" then return end
+		local t = string.gsub(rawTxt, "^%s*(.-)%s*$", "%1")
+		if t == "" or t == "---" or string.len(t) < 2 then return end
+		local tl = string.lower(t)
+		if tl == "none" or t == "なし" or t == "無" then return end
+		if IsPureNumericOrArrowText(t) then return end
+		if DetectLoreSectionHeader(0, t) ~= nil then return end
+		if tl == "misc" or tl == "miscellaneous" or tl == "next" or tl == "prev" or tl == "previous"
+			or tl == "lore & knowledge" or tl == "combat ratings" or tl == "preferred foods"
+			or t == "その他" or t == "次へ" or t == "前へ"
+			or string.find(t, "食べ物の好み", 1, true)
+			or string.find(t, "ペットの進化", 1, true)
+			or string.find(t, "ペットスロット", 1, true)
+			or string.find(t, "忠誠度", 1, true)
+			or string.find(t, "要スキル", 1, true)
+			or string.find(tl, "control slots", 1, true)
+			or string.find(tl, "pet slots", 1, true)
+			or string.find(tl, "min tame", 1, true) then
+			return
+		end
+		local targetList = (bucket == "advancement") and model.advancementList or model.loreAbilities
+		local dupSub = false
+		for _, ex in ipairs(targetList) do
+			if ex == t then dupSub = true; break end
+		end
+		if not dupSub then
+			table.insert(targetList, t)
+		end
+		for _, ex in ipairs(model.abilitiesList) do
+			if ex == t then return end
+		end
+		table.insert(model.abilitiesList, t)
+	end
+
+	-- BUG-261: Deduplicate preferred foods and pack instincts across duplicate gump label sources
+	local foodSeen = {}
+	local packSeen = {}
+	local function AddFoodUnique(rawTxt)
+		if type(rawTxt) ~= "string" then return end
+		local t = string.gsub(rawTxt, "^%s*(.-)%s*$", "%1")
+		if t == "" or foodSeen[t] then return end
+		foodSeen[t] = true
+		if model.foodText == "--" or model.foodText == "" then
+			model.foodText = t
+		else
+			model.foodText = model.foodText .. " / " .. t
+		end
+	end
+	local function AddPackUnique(rawTxt)
+		if type(rawTxt) ~= "string" then return end
+		local t = string.gsub(rawTxt, "^%s*(.-)%s*$", "%1")
+		if t == "" or packSeen[t] then return end
+		packSeen[t] = true
+		if model.packText == "" then
+			model.packText = t
+		else
+			model.packText = model.packText .. " / " .. t
+		end
+	end
 
 	-- Pre-scan top title band (y <= 52) for the creature/pet name so packet-order variations never lose it
 	local bestNameEntry = nil
@@ -1264,7 +1672,7 @@ function AL.ParseAnimalLoreGump(data)
 			and not string.find(txt, ":", 1, true)
 			and not string.find(txt, "：", 1, true)
 			and not string.find(txt, "%%")
-			and not string.match(txt, "^[%d%s/%.%-~⇒→]+$") then
+			and not IsPureNumericOrArrowText(txt) then
 			if not bestNameEntry or e.y < bestNameEntry.y then
 				bestNameEntry = e
 			end
@@ -1279,23 +1687,44 @@ function AL.ParseAnimalLoreGump(data)
 	local i = 1
 	local count = #orderedLabels
 
-	local function ConsumeNextValue(curIdx)
+	-- Same-row value consumer (strictly pairs left-column key at x~53 with right-column value at x~180)
+	local function ConsumeSameRowValue(curIdx)
 		local cur = orderedLabels[curIdx]
-		-- Check immediate packet neighbor first, then nearby same-row right-hand cell
-		for step = 1, 4 do
-			local cand = orderedLabels[curIdx + step]
-			if not cand then break end
-			if not cand.consumed and not DetectLoreSectionHeader(cand.tid, cand.text) then
-				if step == 1 and ((cur.y > 0 and cand.y > 0 and math.abs(cand.y - cur.y) <= 14 and cand.x >= cur.x - 6) or cur.y <= 0 or cand.y <= 0) then
-					cand.consumed = true
-					return cand
-				elseif step > 1 and cur.y > 0 and cand.y > 0 and math.abs(cand.y - cur.y) <= 10 and cand.x > cur.x + 12 then
-					cand.consumed = true
-					return cand
-				end
-			end
+		local cand = orderedLabels[curIdx + 1]
+		if not cand or cand.consumed or DetectLoreSectionHeader(cand.tid, cand.text) then
+			return nil
 		end
-		return nil
+		if cur.y > 0 and cand.y > 0 then
+			if math.abs(cand.y - cur.y) <= 10 and cand.x > cur.x + 20 then
+				cand.consumed = true
+				return cand
+			end
+			return nil
+		end
+		cand.consumed = true
+		return cand
+	end
+
+	-- Flexible value consumer (same-row first, or immediately-below row within 24px for Loyalty / Pet Slots)
+	local function ConsumeNextValue(curIdx)
+		local sameRow = ConsumeSameRowValue(curIdx)
+		if sameRow then
+			return sameRow
+		end
+		local cur = orderedLabels[curIdx]
+		local cand = orderedLabels[curIdx + 1]
+		if not cand or cand.consumed or DetectLoreSectionHeader(cand.tid, cand.text) then
+			return nil
+		end
+		if cur.y > 0 and cand.y > 0 then
+			if cand.y > cur.y and (cand.y - cur.y) <= 26 and cand.x >= cur.x - 10 then
+				cand.consumed = true
+				return cand
+			end
+			return nil
+		end
+		cand.consumed = true
+		return cand
 	end
 
 	local trainingAnchorLabels = {}
@@ -1321,17 +1750,19 @@ function AL.ParseAnimalLoreGump(data)
 				if model.name == "" and i <= 3 and section == "header"
 					and not string.find(txt, ":", 1, true)
 					and not string.find(txt, "：", 1, true)
-					and not string.match(txt, "^[%d%s/%.%-~⇒→]+$") then
+					and not IsPureNumericOrArrowText(txt) then
 					model.name = txt
 					entry.consumed = true
 					i = i + 1
 				else
-					-- Check inline "Key: Value" first
-					local inlineKey, inlineVal = string.match(txt, "^([^:：]+)[:：]%s*(.+)$")
+					-- Check inline "Key: Value" first (BUG-073: UTF-8 safe literal colon split)
+					local inlineKey, inlineVal = SplitInlineKeyValue(txt)
 					local valText = inlineVal
 
 					-- Detect training action labels/percentages anywhere near bottom or training section
-					if tid == 1157482 or tid == 1157483
+					-- Real-server verified TIDs: 1157487="ペット訓練を開始", 1157491="ペット訓練進行状況:", 1157492="訓練メニュー"
+					-- (Note: 1157482 is Area Effect, NOT Begin Animal Training!)
+					if tid == 1157487 or tid == 1157483
 						or string.find(low, "begin animal training", 1, true)
 						or string.find(txt, "動物訓練を開始", 1, true)
 						or string.find(txt, "ペット訓練を開始", 1, true) then
@@ -1341,6 +1772,7 @@ function AL.ParseAnimalLoreGump(data)
 					elseif tid == 1157485 or tid == 1157492
 						or string.find(low, "pet training options", 1, true)
 						or string.find(low, "training options", 1, true)
+						or string.find(txt, "訓練メニュー", 1, true)
 						or string.find(txt, "訓練オプション", 1, true)
 						or string.find(txt, "ペット訓練メニュー", 1, true)
 						or string.find(txt, "強化メニュー", 1, true) then
@@ -1372,19 +1804,19 @@ function AL.ParseAnimalLoreGump(data)
 						local keyStr = inlineKey or txt
 						local keyLow = string.lower(keyStr)
 
-						local function GetVal()
+						local function GetVal(sameRowOnly)
 							if valText and valText ~= "" then
 								return valText
 							end
-							local nxt = ConsumeNextValue(i)
+							local nxt = sameRowOnly and ConsumeSameRowValue(i) or ConsumeNextValue(i)
 							if nxt then
 								return nxt.text
 							end
 							return ""
 						end
 
-						-- Control Slots (Japanese: ペットスロット / コントロールスロット / スロット)
-						if tid == 1049586 or tid == 1157479
+						-- Control Slots (Real-server verified TID: 1115783="ペットスロット", 1049586)
+						if tid == 1049586 or tid == 1115783
 							or string.find(keyLow, "control slots", 1, true)
 							or string.find(keyLow, "pet slots", 1, true)
 							or string.find(keyStr, "ペットスロット", 1, true)
@@ -1405,27 +1837,27 @@ function AL.ParseAnimalLoreGump(data)
 							local c1, c2 = ParseCleanNumbers(v or "")
 							if c1 and c1 >= 1 and c1 <= 10 then
 								if c2 and c2 >= c1 and c2 <= 10 then
-									-- e.g. "3 => 5" means trained from 3 slots up to current/max 5, or current => max
+									-- e.g. "2 => 5" means current 2 slots / max 5 slots
 									model.slotsCur = c1
 									model.slotsMax = c2
 								else
 									model.slotsCur = c1
 								end
 							end
-						-- Min Required Taming Skill (Japanese: 要スキル / 必要スキル / 最小テイム)
-						elseif tid == 1061644 or tid == 1115783
+						-- Min Required Taming Skill (Real-server verified TID: 1157600="要スキル: ~1_VAL~")
+						elseif tid == 1061644 or tid == 1157600
 							or string.find(keyLow, "min tame", 1, true)
 							or string.find(keyLow, "minimum tam", 1, true)
 							or string.find(keyStr, "要スキル", 1, true)
 							or string.find(keyStr, "必要スキル", 1, true)
 							or string.find(keyStr, "テイム可能", 1, true) then
-							local n1 = ParseCleanNumbers(GetVal())
+							local n1 = ParseCleanNumbers(GetVal(false))
 							if n1 then
 								model.minTameReq = n1
 							end
-						-- Loyalty
-						elseif tid == 1049594 or keyLow == "loyalty" or string.find(keyStr, "忠誠度", 1, true) then
-							local v = GetVal()
+						-- Loyalty (BUG-363: matches both "Loyalty" and English Cliloc "Loyalty Rating")
+						elseif tid == 1049594 or string.find(keyLow, "loyalty", 1, true) or string.find(keyStr, "忠誠度", 1, true) then
+							local v = GetVal(false)
 							if v ~= "" and v ~= "---" then
 								model.loyaltyText = v
 							end
@@ -1433,7 +1865,7 @@ function AL.ParseAnimalLoreGump(data)
 							model.loyaltyText = txt
 						-- Attributes: Hits / Stamina / Mana / STR / DEX / INT / Regen / Base Damage / Barding
 						elseif tid == 1049578 or keyLow == "hits" or keyStr == "ヒットポイント" or keyLow == "hit points" then
-							local v = GetVal()
+							local v = GetVal(true)
 							local n1, n2 = ParseCleanNumbers(v)
 							if n1 and n2 then
 								model.hitsCur, model.hitsMax = n1, n2
@@ -1441,7 +1873,7 @@ function AL.ParseAnimalLoreGump(data)
 								model.hitsCur, model.hitsMax = n1, n1
 							end
 						elseif tid == 1049579 or keyLow == "stamina" or keyStr == "スタミナ" then
-							local v = GetVal()
+							local v = GetVal(true)
 							local n1, n2 = ParseCleanNumbers(v)
 							if n1 and n2 then
 								model.stamCur, model.stamMax = n1, n2
@@ -1449,37 +1881,52 @@ function AL.ParseAnimalLoreGump(data)
 								model.stamCur, model.stamMax = n1, n1
 							end
 						elseif tid == 1049580 or keyLow == "mana" or keyStr == "マナ" then
-							local v = GetVal()
+							local v = GetVal(true)
 							local n1, n2 = ParseCleanNumbers(v)
 							if n1 and n2 then
 								model.manaCur, model.manaMax = n1, n2
 							elseif n1 then
 								model.manaCur, model.manaMax = n1, n1
 							end
-						elseif tid == 1049581 or keyLow == "strength" or keyLow == "str" or keyStr == "筋力" then
-							local n1 = ParseCleanNumbers(GetVal())
+						elseif tid == 1049581 or tid == 1028335 or keyLow == "strength" or keyLow == "str" or keyStr == "筋力" then
+							local n1 = ParseCleanNumbers(GetVal(true))
 							if n1 then model.str = n1 end
-						elseif tid == 1049582 or keyLow == "dexterity" or keyLow == "dex" or keyStr == "敏捷" or keyStr == "敏捷性" then
-							local n1 = ParseCleanNumbers(GetVal())
+						elseif tid == 1049582 or tid == 3000113 or keyLow == "dexterity" or keyLow == "dex" or keyStr == "敏捷" or keyStr == "敏捷性" then
+							local n1 = ParseCleanNumbers(GetVal(true))
 							if n1 then model.dex = n1 end
-						elseif tid == 1049583 or keyLow == "intelligence" or keyLow == "int" or keyStr == "知力" or keyStr == "知性" then
-							local n1 = ParseCleanNumbers(GetVal())
+						elseif tid == 1049583 or tid == 3000112 or keyLow == "intelligence" or keyLow == "int" or keyStr == "知力" or keyStr == "知性" then
+							local n1 = ParseCleanNumbers(GetVal(true))
 							if n1 then model.int = n1 end
 						elseif tid == 1075627 or string.find(keyLow, "hit point regen", 1, true) or string.find(keyStr, "ヒットポイント回復", 1, true) or keyStr == "HP回復" then
-							local n1 = ParseCleanNumbers(GetVal())
-							if n1 then model.regenHits = n1 end
-						elseif tid == 1075628 or string.find(keyLow, "stamina regen", 1, true) or string.find(keyStr, "スタミナ回復", 1, true) then
-							local n1 = ParseCleanNumbers(GetVal())
-							if n1 then model.regenStam = n1 end
-						elseif tid == 1075629 or string.find(keyLow, "mana regen", 1, true) or string.find(keyStr, "マナ回復", 1, true) then
-							local n1 = ParseCleanNumbers(GetVal())
-							if n1 then model.regenMana = n1 end
-						elseif tid == 1062760 or tid == 1049584
+							local v = GetVal(true)
+							local n1 = ParseCleanNumbers(v)
+							if n1 ~= nil then
+								model.regenHits = n1
+							elseif v == "---" or v == "--" or v == "-" then
+								model.regenHits = 0
+							end
+						elseif tid == 1075628 or tid == 1079411 or string.find(keyLow, "stamina regen", 1, true) or string.find(keyStr, "スタミナ回復", 1, true) then
+							local v = GetVal(true)
+							local n1 = ParseCleanNumbers(v)
+							if n1 ~= nil then
+								model.regenStam = n1
+							elseif v == "---" or v == "--" or v == "-" then
+								model.regenStam = 0
+							end
+						elseif tid == 1075629 or tid == 1079410 or string.find(keyLow, "mana regen", 1, true) or string.find(keyStr, "マナ回復", 1, true) then
+							local v = GetVal(true)
+							local n1 = ParseCleanNumbers(v)
+							if n1 ~= nil then
+								model.regenMana = n1
+							elseif v == "---" or v == "--" or v == "-" then
+								model.regenMana = 0
+							end
+						elseif tid == 1062760 or tid == 1049584 or tid == 1076750
 							or keyLow == "base damage" or keyLow == "damage"
 							or string.find(keyStr, "ベースダメージ", 1, true)
 							or string.find(keyStr, "基本ダメージ", 1, true)
 							or string.find(keyStr, "基礎ダメージ", 1, true) then
-							local v = GetVal()
+							local v = GetVal(true)
 							if v ~= "" then
 								model.baseDamage = v
 								local d1, d2 = ParseCleanNumbers(v)
@@ -1495,20 +1942,19 @@ function AL.ParseAnimalLoreGump(data)
 							or string.find(keyStr, "音楽難易度", 1, true)
 							or string.find(keyStr, "扇動難易度", 1, true)
 							or string.find(keyStr, "沈静化", 1, true) then
-							local n1 = ParseCleanNumbers(GetVal())
+							local n1 = ParseCleanNumbers(GetVal(true))
 							if n1 then model.bardingDiff = n1 end
 
 						-- 5 Elements: Disambiguated cleanly between Resistances vs Attack Damage!
+						-- Note: UO Gump 475 renders 0% resistance/damage as "---", so normalize dash placeholders to 0!
 						elseif (section == "resistances" or section == "damage") and (
-							tid == 1061646 or keyLow == "physical" or string.find(keyStr, "物理", 1, true)
+							tid == 1061646 or keyLow == "physical" or string.find(keyLow, "physical", 1, true) or string.find(keyStr, "物理", 1, true)
 						) then
-							local n1 = ParseCleanNumbers(GetVal())
-							if n1 then
-								if section == "damage" and model.resPhys ~= nil then
-									model.dmgPhys = n1
-								elseif section == "resistances" or model.resPhys == nil then
-									if section == "damage" then model.dmgPhys = n1 else model.resPhys = n1 end
-								end
+							local v = GetVal(true)
+							local n1 = ParseCleanNumbers(v)
+							if n1 == nil and (v == "---" or v == "--" or v == "-") then n1 = 0 end
+							if n1 ~= nil then
+								if section == "damage" then model.dmgPhys = n1 else model.resPhys = n1 end
 							end
 						elseif (section == "resistances" or section == "damage") and (
 							tid == 1061647 or tid == 1049562 or tid == 1060447
@@ -1519,35 +1965,45 @@ function AL.ParseAnimalLoreGump(data)
 							or string.find(keyStr, "火", 1, true)
 							or string.find(keyStr, "ファイア", 1, true)
 						) then
-							local n1 = ParseCleanNumbers(GetVal())
-							if n1 then
+							local v = GetVal(true)
+							local n1 = ParseCleanNumbers(v)
+							if n1 == nil and (v == "---" or v == "--" or v == "-") then n1 = 0 end
+							if n1 ~= nil then
 								if section == "damage" then model.dmgFire = n1 else model.resFire = n1 end
 							end
 						elseif (section == "resistances" or section == "damage") and (
 							tid == 1061648 or keyLow == "cold" or string.find(keyStr, "冷気", 1, true)
 						) then
-							local n1 = ParseCleanNumbers(GetVal())
-							if n1 then
+							local v = GetVal(true)
+							local n1 = ParseCleanNumbers(v)
+							if n1 == nil and (v == "---" or v == "--" or v == "-") then n1 = 0 end
+							if n1 ~= nil then
 								if section == "damage" then model.dmgCold = n1 else model.resCold = n1 end
 							end
 						elseif (section == "resistances" or section == "damage") and (
-							tid == 1061649 or (keyLow == "poison" and section ~= "skills") or (keyStr == "毒" and section ~= "skills") or keyStr == "毒属性" or keyStr == "毒抵抗"
+							tid == 1061649 or keyLow == "poison" or keyStr == "毒" or keyStr == "毒属性" or keyStr == "毒抵抗"
 						) then
-							local n1 = ParseCleanNumbers(GetVal())
-							if n1 then
+							local v = GetVal(true)
+							local n1 = ParseCleanNumbers(v)
+							if n1 == nil and (v == "---" or v == "--" or v == "-") then n1 = 0 end
+							if n1 ~= nil then
 								if section == "damage" then model.dmgPois = n1 else model.resPois = n1 end
 							end
 						elseif (section == "resistances" or section == "damage") and (
 							tid == 1061650 or keyLow == "energy" or string.find(keyStr, "エネルギー", 1, true) or keyStr == "エネ"
 						) then
-							local n1 = ParseCleanNumbers(GetVal())
-							if n1 then
+							local v = GetVal(true)
+							local n1 = ParseCleanNumbers(v)
+							if n1 == nil and (v == "---" or v == "--" or v == "-") then n1 = 0 end
+							if n1 ~= nil then
 								if section == "damage" then model.dmgEner = n1 else model.resEner = n1 end
 							end
 						elseif section == "resistances" and model.resPhys ~= nil and model.resFire == nil and model.resCold == nil then
 							-- Positional safety fallback for Row 2 (Fire Resistance) inside Resistances block
-							local n1 = ParseCleanNumbers(GetVal())
-							if n1 and n1 >= -50 and n1 <= 120 then
+							local v = GetVal(true)
+							local n1 = ParseCleanNumbers(v)
+							if n1 == nil and (v == "---" or v == "--" or v == "-") then n1 = 0 end
+							if n1 ~= nil and n1 >= -50 and n1 <= 120 then
 								model.resFire = n1
 							end
 						elseif section == "slots" and model.slotsCur == nil then
@@ -1559,50 +2015,46 @@ function AL.ParseAnimalLoreGump(data)
 								end
 							end
 						else
-							-- Skills check
-							local skDef = (section == "skills" or section == "header" or section == "attributes") and MatchSkillDef(tid, keyStr) or nil
-							if skDef then
-								local v = GetVal()
-								if v ~= "" and v ~= "---" then
-									local sCur, sCap = ParseCleanNumbers(v)
-									if sCur and (sCur > 0 or (sCap and sCap > 0)) then
-										if not sCap then sCap = 100.0 end
-										if not model.skillMap[skDef.key] then
-											local rec = { key = skDef.key, label = skDef.label, cur = sCur, cap = sCap }
-											model.skillMap[skDef.key] = rec
-											table.insert(model.skills, rec)
+							-- Skills under Combat Ratings / Lore & Knowledge:
+							-- Real-server verified: Skill rows ALWAYS have a same-row right-column value at x~180 ("90.2/100.0" or "---").
+							-- Standalone entries under Page 8 "Lore & Knowledge" with NO right-column value (e.g. "Nerve Strike", "Vicious Bite", "Poisoning [毒]") are learned Abilities!
+							local sameRowValObj = (section == "skills") and ConsumeSameRowValue(i) or nil
+							if sameRowValObj then
+								local skDef = MatchSkillDef(tid, keyStr)
+								if skDef then
+									local v = sameRowValObj.text
+									if v ~= "" and v ~= "---" then
+										local sCur, sCap = ParseCleanNumbers(v)
+										if sCur and (sCur > 0 or (sCap and sCap > 0)) then
+											if not sCap then sCap = 100.0 end
+											if not model.skillMap[skDef.key] then
+												local rec = { key = skDef.key, label = skDef.label, cur = sCur, cap = sCap }
+												model.skillMap[skDef.key] = rec
+												table.insert(model.skills, rec)
+											end
 										end
 									end
 								end
+							elseif section == "skills" and entry.x < 140 then
+								-- Standalone entry on Page 8 "Lore & Knowledge" without a right-column value = Learned Ability/SpM!
+								AddAbilityUnique(txt, "lore")
 							elseif section == "pack" then
-								if txt ~= "---" and low ~= "none" and txt ~= "なし" and txt ~= "無" and not string.match(txt, "^[%d%s/%.%-~⇒→]+$") then
-									if model.packText == "" then
-										model.packText = txt
-									else
-										model.packText = model.packText .. " / " .. txt
-									end
+								if txt ~= "---" and low ~= "none" and txt ~= "なし" and txt ~= "無" and not IsPureNumericOrArrowText(txt) then
+									AddPackUnique(txt)
 								end
 							elseif section == "food" then
 								if txt ~= "---" and low ~= "none" and txt ~= "なし" and txt ~= "無"
-									and not string.match(txt, "^[%d%s/%.%-~⇒→]+$") then
+									and not IsPureNumericOrArrowText(txt) then
 									if string.find(low, "pack", 1, true) or string.find(txt, "群れ", 1, true) then
-										model.packText = txt
-									elseif model.foodText == "--" then
-										model.foodText = txt
+										AddPackUnique(txt)
 									else
-										model.foodText = model.foodText .. " / " .. txt
+										AddFoodUnique(txt)
 									end
 								end
+							elseif section == "advancement" then
+								AddAbilityUnique(txt, "advancement")
 							elseif section == "abilities" then
-								if txt ~= "---" and low ~= "none" and txt ~= "なし" and txt ~= "無" and string.len(txt) >= 2 then
-									local dup = false
-									for _, ex in ipairs(model.abilitiesList) do
-										if ex == txt then dup = true break end
-									end
-									if not dup then
-										table.insert(model.abilitiesList, txt)
-									end
-								end
+								AddAbilityUnique(txt, "lore")
 							end
 						end
 
@@ -1620,50 +2072,91 @@ function AL.ParseAnimalLoreGump(data)
 		+ (tonumber(model.resPois) or 0)
 		+ (tonumber(model.resEner) or 0)
 
-	-- Pair bottom Pet Training server buttons on Gump 475
+	-- Pair bottom Pet Training server buttons on Gump 475 (real-server verified keys, coords & tooltips)
+	-- Authentic Gump 475 (310x349) bottom buttons:
+	--   Untrained:   k=2 xy=(53,290)  Begin Animal Training
+	--   In Progress: k=2 xy=(215,288) Open Progress Sub-Gump (999139) [tip: "ペット訓練進行状況を確認する。"]
+	--   100% Ready:  k=2 xy=(215,288) Open Progress Sub-Gump (999139)
+	--                k=3 xy=(53,305)  Open Training Menu (999137) / Slot Warning (475 454x240)
+	--                k=4 xy=(250,280) Cancel/Finish training stage (discard remaining pts -> 475 454x240 confirm)
 	local rawBtns = {}
-	local function addBtnList(list)
+	local seenRawBtn = {}
+	local function addBtnList(list, isIndexed)
 		if type(list) ~= "table" then return end
-		for _, bWin in pairs(list) do
-			if type(bWin) == "string" and DoesWindowNameExist(bWin) then
+		for k, bWin in pairs(list) do
+			if type(bWin) == "string" and not seenRawBtn[bWin] and DoesWindowNameExist(bWin) then
+				seenRawBtn[bWin] = true
 				local bx, by, bw, bh = GetGumpRelativeCoords(bWin, rawWin)
-				table.insert(rawBtns, { win = bWin, x = bx, y = by, w = bw, h = bh })
+				local tip = GetRawButtonTooltip(rawWin, bWin)
+				table.insert(rawBtns, {
+					key = isIndexed and tonumber(k) or nil,
+					win = bWin,
+					x = bx, y = by, w = bw, h = bh,
+					tip = tip,
+					tipLow = string.lower(tip),
+				})
 			end
 		end
 	end
-	addBtnList(data.Buttons)
+	addBtnList(data.Buttons, true)
 	if GenericGump and GenericGump.ButtonsByWindow then
-		addBtnList(GenericGump.ButtonsByWindow[rawWin])
+		addBtnList(GenericGump.ButtonsByWindow[rawWin], false)
 	end
 
-	-- Match buttons near training labels (bottom region of Gump 475, excluding top/corner page turn arrows)
+	-- Pass 1: Bind by explicit tooltip and verified coordinate bands (strictly y=255..318 to EXCLUDE y=328 page-turn arrows!)
+	for _, b in ipairs(rawBtns) do
+		if b.y >= 255 and b.y <= 318 then
+			local isCancelTip = string.find(b.tip, "キャンセル", 1, true)
+				or string.find(b.tip, "消失", 1, true)
+				or string.find(b.tipLow, "cancel", 1, true)
+			local isProgTip = string.find(b.tip, "進行状況", 1, true)
+				or string.find(b.tipLow, "progress", 1, true)
+
+			if isCancelTip or (not model.cancelTrainBtnWin and model.trainMode == "ready" and (b.key == 4 or b.x >= 238)) then
+				model.cancelTrainBtnWin = b.win
+			elseif isProgTip or (not model.progressBtnWin and (model.trainMode == "training" or model.trainMode == "ready") and (b.key == 2 or (b.x >= 180 and b.x <= 238))) then
+				model.progressBtnWin = b.win
+			elseif not model.beginTrainBtnWin and model.trainMode == "untrained" and (b.key == 2 or (b.x >= 20 and b.x <= 120)) then
+				model.beginTrainBtnWin = b.win
+			elseif not model.optionsBtnWin and model.trainMode == "ready" and (b.key == 3 or (b.x >= 20 and b.x <= 120)) then
+				model.optionsBtnWin = b.win
+			end
+		end
+	end
+
+	-- Pass 2: Distance fallback for any unbound button (strictly y=255..318 and excluding cancelTrainBtnWin!)
 	for _, tItem in ipairs(trainingAnchorLabels) do
 		local lbl = tItem.entry or tItem
 		if lbl and lbl.y and lbl.y > 0 then
 			local bestBtn, bestDist = nil, 9999
 			for _, b in ipairs(rawBtns) do
-				local dy = math.abs((b.y + b.h * 0.5) - (lbl.y + math.max(8, lbl.h * 0.5)))
-				local dx = math.abs(b.x - lbl.x)
-				if dy <= 22 and dx <= 240 then
-					local score = dy * 3 + dx * 0.25
-					if score < bestDist then
-						bestDist = score
-						bestBtn = b.win
+				if b.win ~= model.cancelTrainBtnWin and b.y >= 255 and b.y <= 318 then
+					local dy = math.abs((b.y + b.h * 0.5) - (lbl.y + math.max(8, lbl.h * 0.5)))
+					local dx = math.abs(b.x - lbl.x)
+					if dy <= 24 and dx <= 220 then
+						local score = dy * 3 + dx * 0.25
+						if score < bestDist then
+							bestDist = score
+							bestBtn = b.win
+						end
 					end
 				end
 			end
 			if bestBtn then
-				if tItem.kind == "begin" then
+				if tItem.kind == "begin" and not model.beginTrainBtnWin then
 					model.beginTrainBtnWin = bestBtn
-				elseif tItem.kind == "options" then
+				elseif tItem.kind == "options" and not model.optionsBtnWin and bestBtn ~= model.progressBtnWin then
 					model.optionsBtnWin = bestBtn
-				elseif tItem.kind == "progress" then
-					model.progressBtnWin = bestBtn
-				elseif not model.progressBtnWin and model.trainMode == "training" then
+				elseif tItem.kind == "progress" and not model.progressBtnWin and bestBtn ~= model.optionsBtnWin then
 					model.progressBtnWin = bestBtn
 				end
 			end
 		end
+	end
+
+	-- Safety invariant: optionsBtnWin must NEVER point to cancelTrainBtnWin!
+	if model.optionsBtnWin and model.optionsBtnWin == model.cancelTrainBtnWin then
+		model.optionsBtnWin = nil
 	end
 
 	-- Resolve target mobileId & fill name from MobileName if Gump header name was blank
@@ -1707,9 +2200,13 @@ function AL.ParseAnimalLoreGump(data)
 		AL._ObjInfoRetryTicks = 4
 	end
 
-	-- Sync training percentage to Pet HP Bar if this is an owned pet or has training state
+	-- Sync training percentage to Pet HP Bar (or clear stale bar when untrained/maxed out)
 	if model.trainPct ~= nil and (model.mobileId > 0 or model.name ~= "") then
 		AL.UpdatePetTrainingProgress(model.mobileId, model.name, model.trainPct, "lore")
+	elseif not model.isWild and (model.trainMode == "untrained" or (model.slotsCur and model.slotsMax and tonumber(model.slotsCur) >= tonumber(model.slotsMax))) then
+		if AL.ClearPetTrainingState then
+			AL.ClearPetTrainingState(model.mobileId, model.name)
+		end
 	end
 
 	AL.CurrentLore = model
@@ -1798,6 +2295,312 @@ function AL.UpdatePetTrainingProgress(mobileId, petName, pct, sourceTag)
 	end
 end
 
+function AL.ClearPetTrainingState(mobileId, petName)
+	mobileId = tonumber(mobileId) or 0
+	local normName = StripMobileDisplayName(petName or "")
+	local changed = false
+	if mobileId > 0 and AL.PetTrainingState[mobileId] then
+		AL.PetTrainingState[mobileId] = nil
+		changed = true
+	end
+	if normName ~= "" and AL.PetTrainingByName[normName] then
+		AL.PetTrainingByName[normName] = nil
+		changed = true
+	end
+	if changed then
+		if mobileId > 0 then
+			AL.NotifyPetBarRefresh(mobileId)
+		else
+			AL.NotifyAllPetBarsRefresh()
+		end
+	end
+end
+
+function AL.IsCurrentSessionPet(petName, mobileId)
+	local sess = AL.TrainSession
+	if not sess then
+		return false
+	end
+	local mid = tonumber(mobileId) or 0
+	local nm = StripMobileDisplayName(petName or "")
+	if mid > 0 and sess.petKey == ("id:" .. tostring(mid)) then
+		return true
+	end
+	if nm ~= "" and (sess.petKey == ("nm:" .. nm) or sess.petNameNorm == nm) then
+		return true
+	end
+	return false
+end
+
+function AL.ResetTrainSession(keepPetKey)
+	local sess = AL.TrainSession
+	if not sess then
+		return
+	end
+	if not keepPetKey then
+		sess.petKey      = nil
+		sess.petNameNorm = nil
+	end
+	sess.appliedCount = 0
+	sess.history      = {}
+	sess.pending      = nil
+	sess.lastPoints   = nil
+	AL.TrainHistoryPage = 1
+	if AL.TrainModel then
+		AL.TrainModel.pointsRemaining = nil
+	end
+	if DoesWindowNameExist(AL.TrainWindowName) and WindowGetShowing(AL.TrainWindowName) and AL.RefreshTrainUI then
+		AL.RefreshTrainUI()
+	end
+	if DoesWindowNameExist(AL.TrainHistoryWindowName) and WindowGetShowing(AL.TrainHistoryWindowName) and AL.RefreshTrainHistoryUI then
+		AL.RefreshTrainHistoryUI()
+	end
+end
+
+function AL.EnsureTrainSessionForPet(petName, mobileId)
+	local mid = tonumber(mobileId) or 0
+	local nm = StripMobileDisplayName(petName or "")
+	local key = (mid > 0) and ("id:" .. tostring(mid)) or ("nm:" .. nm)
+	if key == "" or key == "nm:" then
+		return AL.TrainSession
+	end
+	if AL.TrainSession.petKey ~= key then
+		-- Allow seamless upgrade from name-only key to mobileId key for the same pet without losing session history
+		if mid > 0 and AL.TrainSession.petKey == ("nm:" .. nm) and nm ~= "" then
+			AL.TrainSession.petKey      = key
+			AL.TrainSession.petNameNorm = nm
+		elseif mid == 0 and nm ~= "" and AL.TrainSession.petNameNorm == nm then
+			-- Keep existing mobileId-backed session for the same pet
+		else
+			AL.TrainSession.petKey      = key
+			AL.TrainSession.petNameNorm = nm
+			AL.ResetTrainSession(true)
+		end
+	elseif nm ~= "" and (not AL.TrainSession.petNameNorm or AL.TrainSession.petNameNorm == "") then
+		AL.TrainSession.petNameNorm = nm
+	end
+	return AL.TrainSession
+end
+
+-- Immediately reflects a server-confirmed pet training commit ("ペットの訓練に成功しました")
+-- onto AL.CurrentLore (stats, resistances, skill caps, magic schools, special abilities, SPMs, area effects)
+-- because UO servers do not auto-resend Gump 475 after Gump 999138 confirmation!
+local function ApplyCommitToCurrentLore(p)
+	local lore = AL.CurrentLore
+	if type(lore) ~= "table" or type(p) ~= "table" then
+		return false
+	end
+	local prop = tostring(p.prop or "")
+	if prop == "" then
+		return false
+	end
+	local low = string.lower(prop)
+	local rawVal = tostring(p.rawResultVal or p.afterVal or "")
+	local changed = false
+
+	local function AppendUniqueStr(list, val)
+		if type(list) ~= "table" or type(val) ~= "string" or val == "" then return false end
+		local vLow = string.lower(val)
+		for _, ex in ipairs(list) do
+			if ex == val or string.lower(tostring(ex)) == vLow then
+				return false
+			end
+		end
+		table.insert(list, val)
+		return true
+	end
+
+	local function EnsureSkillInLore(skDef, minCur, newCap)
+		if not skDef or not skDef.key then return false end
+		lore.skills = lore.skills or {}
+		lore.skillMap = lore.skillMap or {}
+		local existing = lore.skillMap[skDef.key]
+		if existing then
+			if newCap and newCap > (tonumber(existing.cap) or 0) then
+				existing.cap = newCap
+				return true
+			end
+			if minCur and minCur > (tonumber(existing.cur) or 0) then
+				existing.cur = minCur
+				return true
+			end
+			return false
+		else
+			local rec = {
+				key   = skDef.key,
+				label = skDef.label,
+				cur   = tonumber(minCur) or 0.0,
+				cap   = tonumber(newCap) or 100.0,
+			}
+			lore.skillMap[skDef.key] = rec
+			table.insert(lore.skills, rec)
+			return true
+		end
+	end
+
+	if p.isBinaryAbility then
+		lore.loreAbilities   = lore.loreAbilities   or {}
+		lore.advancementList = lore.advancementList or {}
+		lore.abilitiesList   = lore.abilitiesList   or {}
+		if AppendUniqueStr(lore.loreAbilities, prop) then changed = true end
+		if AppendUniqueStr(lore.advancementList, prop) then changed = true end
+		if AppendUniqueStr(lore.abilitiesList, prop) then changed = true end
+
+		-- Ensure any bundled/unlocked skill appears immediately in the Skills list too
+		if p.isMageryMastery then
+			local mDef = MatchSkillDef(0, "magery")
+			local eDef = MatchSkillDef(0, "evaluating intelligence")
+			if EnsureSkillInLore(mDef, 0.0, 100.0) then changed = true end
+			if EnsureSkillInLore(eDef, 0.0, 100.0) then changed = true end
+		else
+			local selfSk = MatchSkillDef(0, prop)
+			if selfSk and MAGICAL_ABILITY_SKILL_KEYS[selfSk.key] then
+				if EnsureSkillInLore(selfSk, 0.0, 100.0) then changed = true end
+			end
+		end
+		if type(p.reqEntries) == "table" then
+			for _, ent in ipairs(p.reqEntries) do
+				local rLbl = type(ent) == "table" and ent.label or (type(ent) == "string" and ent) or ""
+				if rLbl ~= "" then
+					local rSk = MatchSkillDef(0, rLbl)
+					if rSk then
+						if EnsureSkillInLore(rSk, 0.0, 100.0) then changed = true end
+					end
+				end
+			end
+		end
+	elseif p.isPowerScroll then
+		local skDef = MatchSkillDef(0, prop)
+		local nCap = ParseCleanNumbers(rawVal)
+		if skDef and nCap and nCap > 0 then
+			if EnsureSkillInLore(skDef, 0.0, nCap) then changed = true end
+		end
+	else
+		-- Numeric stat / regeneration / damage / 5 resistances
+		local n1, n2 = ParseCleanNumbers(rawVal)
+		if string.find(prop, "ヒットポイント回復", 1, true) or prop == "HP回復" or string.find(low, "hit point regen", 1, true) then
+			if n1 ~= nil then lore.regenHits = n1; changed = true end
+		elseif string.find(prop, "スタミナ回復", 1, true) or string.find(low, "stamina regen", 1, true) then
+			if n1 ~= nil then lore.regenStam = n1; changed = true end
+		elseif string.find(prop, "マナ回復", 1, true) or string.find(low, "mana regen", 1, true) then
+			if n1 ~= nil then lore.regenMana = n1; changed = true end
+		elseif string.find(prop, "ヒットポイント", 1, true) or low == "hits" or low == "hit points" then
+			if n1 ~= nil then
+				if lore.hitsCur == nil or lore.hitsCur == lore.hitsMax then lore.hitsCur = n1 end
+				lore.hitsMax = n1
+				changed = true
+			end
+		elseif string.find(prop, "スタミナ", 1, true) or low == "stamina" then
+			if n1 ~= nil then
+				if lore.stamCur == nil or lore.stamCur == lore.stamMax then lore.stamCur = n1 end
+				lore.stamMax = n1
+				changed = true
+			end
+		elseif string.find(prop, "マナ", 1, true) or low == "mana" then
+			if n1 ~= nil then
+				if lore.manaCur == nil or lore.manaCur == lore.manaMax then lore.manaCur = n1 end
+				lore.manaMax = n1
+				changed = true
+			end
+		elseif prop == "STR" or prop == "筋力" or low == "strength" then
+			if n1 ~= nil then lore.str = n1; changed = true end
+		elseif prop == "DEX" or prop == "敏捷" or low == "dexterity" then
+			if n1 ~= nil then lore.dex = n1; changed = true end
+		elseif prop == "INT" or prop == "知力" or low == "intelligence" then
+			if n1 ~= nil then lore.int = n1; changed = true end
+		elseif string.find(prop, "ダメージ", 1, true) or string.find(low, "base damage", 1, true) or low == "damage" then
+			if rawVal ~= "" then
+				lore.baseDamage = rawVal
+				if n1 and n2 then
+					lore.baseDamageAvg = (n1 + n2) * 0.5
+				elseif n1 then
+					lore.baseDamageAvg = n1
+				end
+				changed = true
+			end
+		elseif string.find(prop, "物理抵抗", 1, true) or string.find(low, "physical resist", 1, true) then
+			if n1 ~= nil then lore.resPhys = n1; changed = true end
+		elseif string.find(prop, "炎抵抗", 1, true) or string.find(prop, "火炎抵抗", 1, true) or string.find(prop, "熱抵抗", 1, true) or string.find(low, "fire resist", 1, true) then
+			if n1 ~= nil then lore.resFire = n1; changed = true end
+		elseif string.find(prop, "冷気抵抗", 1, true) or string.find(low, "cold resist", 1, true) then
+			if n1 ~= nil then lore.resCold = n1; changed = true end
+		elseif string.find(prop, "毒抵抗", 1, true) or string.find(low, "poison resist", 1, true) then
+			if n1 ~= nil then lore.resPois = n1; changed = true end
+		elseif string.find(prop, "エネルギー抵抗", 1, true) or string.find(low, "energy resist", 1, true) then
+			if n1 ~= nil then lore.resEner = n1; changed = true end
+		end
+
+		if changed then
+			lore.resTotal = (tonumber(lore.resPhys) or 0)
+				+ (tonumber(lore.resFire) or 0)
+				+ (tonumber(lore.resCold) or 0)
+				+ (tonumber(lore.resPois) or 0)
+				+ (tonumber(lore.resEner) or 0)
+			if AL.TrainModel then
+				AL.TrainModel.resProjectedSum = lore.resTotal
+			end
+		end
+	end
+
+	if changed then
+		AL._LoreDirtyAfterTrain = true
+		if lore.rawWin and lore.rawWin ~= "" then
+			AL._StalePreTrainLoreWin = lore.rawWin
+		end
+	end
+	return changed
+end
+
+function AL.OnTrainingCommitSucceeded()
+	local sess = AL.TrainSession
+	local p = sess.pending
+	sess.pending = nil
+
+	-- Only count if a training session is active or pending commit existed
+	if not p and not AL.TrainGumpId then
+		return
+	end
+	sess.appliedCount = (tonumber(sess.appliedCount) or 0) + 1
+	local prop = (p and p.prop and p.prop ~= "") and p.prop or "強化"
+	local rec = {
+		seq       = sess.appliedCount,
+		prop      = prop,
+		beforeVal = p and p.beforeVal or "",
+		afterVal  = p and p.afterVal or "",
+		costPt    = p and p.costPt or nil,
+	}
+	table.insert(sess.history, rec)
+	while #sess.history > 100 do
+		table.remove(sess.history, 1)
+	end
+	if p and p.afterPoints ~= nil then
+		sess.lastPoints = p.afterPoints
+		AL.TrainModel.pointsRemaining = p.afterPoints
+	end
+	-- Immediately sync the committed stat/resist/skill/SPM onto AL.CurrentLore & live UIs
+	if p then
+		ApplyCommitToCurrentLore(p)
+		if AL.TrainModel and type(AL.TrainModel.options) == "table" and AL.CurrentLore and AL.LookupOptionCurrentValue then
+			local activeCatLabel = (AL.TrainModel.categories and AL.TrainModel.categories[AL.TrainModel.activeCatIdx] and AL.TrainModel.categories[AL.TrainModel.activeCatIdx].label) or nil
+			for _, opt in ipairs(AL.TrainModel.options) do
+				if opt and opt.title then
+					opt.curVal = AL.LookupOptionCurrentValue(opt.title, AL.CurrentLore, activeCatLabel)
+				end
+			end
+		end
+	end
+	if DoesWindowNameExist(AL.LoreWindowName) and WindowGetShowing(AL.LoreWindowName) then
+		AL.RefreshLoreUI()
+	end
+	if DoesWindowNameExist(AL.TrainWindowName) and WindowGetShowing(AL.TrainWindowName) then
+		AL.RefreshTrainUI()
+	end
+	if DoesWindowNameExist(AL.TrainHistoryWindowName) and WindowGetShowing(AL.TrainHistoryWindowName) then
+		AL.TrainHistoryPage = math.max(1, math.ceil(#sess.history / AL.HIST_ROWS))
+		AL.RefreshTrainHistoryUI()
+	end
+end
+
 function AL.GetPetTrainingDisplayInfo(mobileId)
 	if not AL.GetShowPetBarGauge() then
 		return nil
@@ -1820,6 +2623,7 @@ function AL.GetPetTrainingDisplayInfo(mobileId)
 
 	local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
 	local isFlashing = (st.lastGainTime ~= nil and (now - st.lastGainTime) <= 2.4)
+	local isBurst    = (st.burstUntil ~= nil and now < st.burstUntil)
 	local rankArrows = ""
 	if st.lastGainRank == 3 then
 		rankArrows = "▲▲▲"
@@ -1834,12 +2638,13 @@ function AL.GetPetTrainingDisplayInfo(mobileId)
 		isMax      = (st.isMax == true) or ((tonumber(st.pct) or 0) >= 99.95),
 		isStalled  = (st.isStalled == true),
 		isFlashing = isFlashing,
+		isBurst    = isBurst,
 		rank       = st.lastGainRank or 0,
 		rankArrows = rankArrows,
 	}
 end
 
--- Scans new "Chat" TextLog lines in O(1) when idle
+-- Scans new "Chat" TextLog lines in O(1) when idle (real-server verified JP/EN patterns)
 function AL.ScanTrainingJournal()
 	if not TextLogGetNumEntries or not TextLogGetEntry then
 		return
@@ -1860,7 +2665,7 @@ function AL.ScanTrainingJournal()
 		return
 	end
 
-	local startIdx = math.max(AL._LastChatLogCount, total - 12)
+	local startIdx = math.max(AL._LastChatLogCount, total - 16)
 	AL._LastChatLogCount = total
 
 	local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
@@ -1872,32 +2677,87 @@ function AL.ScanTrainingJournal()
 				local low = string.lower(txt)
 				local evType, rank = nil, 0
 
+				-- 0a. Server-confirmed Training Commit Success (increments applied enhancement counter!)
+				if string.find(txt, "ペットの訓練に成功しました", 1, true)
+					or string.find(low, "successfully trained", 1, true)
+					or string.find(low, "your pet has been trained", 1, true) then
+					AL.OnTrainingCommitSucceeded()
+				-- 0b. Training Failure / Already Completed (clear pending without incrementing!)
+				elseif string.find(txt, "ペットを訓練できませんでした", 1, true)
+					or string.find(txt, "必要なポイントがありません", 1, true)
+					or string.find(txt, "すでにその訓練を終えている", 1, true)
+					or string.find(low, "could not train", 1, true)
+					or string.find(low, "not enough training points", 1, true)
+					or string.find(low, "already completed that training", 1, true) then
+					AL.TrainSession.pending = nil
+				-- 0b2. Training Stage Cancelled / Ended (reset enhancement history & pet HP bar gauge!)
+				elseif string.find(txt, "訓練を中止", 1, true)
+					or string.find(txt, "訓練は中止", 1, true)
+					or string.find(txt, "訓練が中止", 1, true)
+					or string.find(txt, "訓練を終了", 1, true)
+					or string.find(txt, "訓練は終了", 1, true)
+					or string.find(txt, "訓練をキャンセル", 1, true)
+					or string.find(txt, "訓練プロセスはキャンセル", 1, true)
+					or string.find(txt, "訓練を取り消し", 1, true)
+					or string.find(txt, "訓練ポイントは破棄", 1, true)
+					or string.find(low, "training has been cancel", 1, true)
+					or string.find(low, "training process has been cancel", 1, true)
+					or string.find(low, "canceled pet training", 1, true)
+					or string.find(low, "cancelled pet training", 1, true)
+					or string.find(low, "pet training has ended", 1, true)
+					or (string.find(low, "forfeit", 1, true) and string.find(low, "training", 1, true)) then
+					AL.ResetTrainSession(true)
+					if AL.ClearPetTrainingState then
+						AL.ClearPetTrainingState(AL.LastTrainingPetId, AL.CurrentLore and AL.CurrentLore.name or nil)
+					end
+				-- 0c. Pet Training Burst Time / Power Hour (1 hour bonus)
+				elseif string.find(txt, "ペット訓練バーストタイム", 1, true)
+					or string.find(txt, "今後一時間、訓練の成果にボーナス", 1, true)
+					or string.find(low, "power hour", 1, true)
+					or string.find(low, "bonus to pet training", 1, true) then
+					evType = "burst"
 				-- 1. Check XP Cap / Stall Warning
-				if string.find(low, "does not appear to train from that", 1, true)
+				elseif string.find(low, "does not appear to train from that", 1, true)
 					or string.find(low, "cannot gain any more experience", 1, true)
+					or string.find(low, "no longer gain experience", 1, true)
 					or string.find(txt, "それからは訓練できないようだ", 1, true)
 					or string.find(txt, "からは訓練できない", 1, true)
-					or string.find(txt, "これ以上訓練できない", 1, true) then
+					or string.find(txt, "これ以上訓練できない", 1, true)
+					or string.find(txt, "経験値を得られない", 1, true) then
 					evType = "stall"
 				-- 2. Check 100% Completion
 				elseif string.find(low, "completed its training", 1, true)
 					or string.find(txt, "訓練が完了", 1, true) then
 					evType = "max"
-				-- 3. Check XP Gain Ranks (Small / Moderate / Large)
-				elseif string.find(low, "significant amount", 1, true)
+				-- 3. Check XP Gain Ranks (Real JP: "[PetName]: *ペットの経験値が少しだけ増加しました！*" + EN official)
+				elseif string.find(txt, "経験値が大きく増加", 1, true)
+					or string.find(txt, "経験値が大幅に増加", 1, true)
+					or string.find(txt, "経験値がかなり大きく", 1, true)
+					or string.find(low, "greatly increased", 1, true)
+					or string.find(low, "significant amount", 1, true)
 					or string.find(low, "large amount", 1, true)
 					or string.find(low, "great amount", 1, true)
 					or string.find(txt, "大いに訓練", 1, true)
 					or string.find(txt, "とても訓練", 1, true)
 					or string.find(txt, "大きく訓練", 1, true) then
 					evType, rank = "gain", 3
-				elseif string.find(low, "moderate amount", 1, true)
+				elseif string.find(txt, "経験値がそれなりに増加", 1, true)
+					or string.find(txt, "経験値がかなり増加", 1, true)
+					or string.find(txt, "経験値が中程度", 1, true)
+					or string.find(low, "fairly increased", 1, true)
+					or string.find(low, "moderately increased", 1, true)
+					or string.find(low, "moderate amount", 1, true)
 					or string.find(low, "fair amount", 1, true)
 					or string.find(txt, "まあまあ訓練", 1, true)
 					or string.find(txt, "そこそこ訓練", 1, true)
 					or string.find(txt, "順調に訓練", 1, true) then
 					evType, rank = "gain", 2
-				elseif string.find(low, "small amount", 1, true)
+				elseif string.find(txt, "経験値が少しだけ増加", 1, true)
+					or string.find(txt, "経験値がわずかに増加", 1, true)
+					or string.find(txt, "経験値が増加", 1, true)
+					or string.find(low, "slightly increased", 1, true)
+					or string.find(low, "experience has increased", 1, true)
+					or string.find(low, "small amount", 1, true)
 					or string.find(low, "slight amount", 1, true)
 					or string.find(low, "progresses in its training", 1, true)
 					or string.find(txt, "わずかに訓練", 1, true)
@@ -1908,14 +2768,18 @@ function AL.ScanTrainingJournal()
 				end
 
 				if evType then
-					-- Resolve which pet this log applies to
+					-- Resolve which pet this log applies to (supports "[PetName]: *...*" prefix cleanly)
+					local bracketName = string.match(txt, "^%[([^%]]+)%]:")
+					local bracketNorm = bracketName and StripMobileDisplayName(bracketName) or ""
 					local targetPetId = 0
 					if PetWindow and type(PetWindow.SortedPet) == "table" then
 						for pIdx = 1, #PetWindow.SortedPet do
 							local pid = tonumber(PetWindow.SortedPet[pIdx]) or 0
 							if pid > 0 then
 								local pName = GetMobileNameStringSafe(pid)
-								if pName ~= "" and string.find(low, string.lower(pName), 1, true) then
+								local pNorm = StripMobileDisplayName(pName)
+								if (bracketNorm ~= "" and pNorm == bracketNorm)
+									or (pName ~= "" and string.find(low, string.lower(pName), 1, true)) then
 									targetPetId = pid
 									break
 								end
@@ -1924,7 +2788,7 @@ function AL.ScanTrainingJournal()
 						if targetPetId == 0 then
 							if AL.LastTrainingPetId > 0 and PetWindow.IsPet and PetWindow.IsPet(AL.LastTrainingPetId) then
 								targetPetId = AL.LastTrainingPetId
-							elseif #PetWindow.DockedPetList == 1 then
+							elseif type(PetWindow.DockedPetList) == "table" and #PetWindow.DockedPetList == 1 then
 								targetPetId = PetWindow.DockedPetList[1]
 							elseif #PetWindow.SortedPet == 1 then
 								targetPetId = PetWindow.SortedPet[1]
@@ -1938,7 +2802,9 @@ function AL.ScanTrainingJournal()
 							st = { name = GetMobileNameStringSafe(targetPetId), pct = nil }
 							AL.PetTrainingState[targetPetId] = st
 						end
-						if evType == "stall" then
+						if evType == "burst" then
+							st.burstUntil = now + 3600
+						elseif evType == "stall" then
 							st.isStalled = true
 						elseif evType == "max" then
 							st.pct = 100.0
@@ -2015,6 +2881,7 @@ end
 
 function AL.RequestAnimalLoreSkill(mobileId)
 	AL.EnsurePlayerSkillsRegistered()
+	AL.CloseHiddenRawLoreIfParked()
 	local mid = tonumber(mobileId) or 0
 	if mid > 0 then
 		AL.RecordCandidateMobile(mid)
@@ -2090,7 +2957,7 @@ local RESIST_ROWS = {
 	{ id = "fire", label = "炎 (Fire)",         key = "resFire", wildKey = "fire", col = { r = 244, g = 92,  b = 52,  a = 0.94 } },
 	{ id = "cold", label = "冷気 (Cold)",       key = "resCold", wildKey = "cold", col = { r = 56,  g = 189, b = 248, a = 0.94 } },
 	{ id = "pois", label = "毒 (Poison)",       key = "resPois", wildKey = "pois", col = { r = 52,  g = 211, b = 102, a = 0.94 } },
-	{ id = "ener", label = "エネルギー (Ener)", key = "resEner", wildKey = "ener", col = { r = 192, g = 112, b = 252, a = 0.94 } },
+	{ id = "ener", label = "エネルギー (Energy)", key = "resEner", wildKey = "ener", col = { r = 192, g = 112, b = 252, a = 0.94 } },
 }
 
 local function IsTargetWindowUsingMonsterPortraitForOther(mobId)
@@ -2138,7 +3005,7 @@ function AL.CloseSpeciesPicker()
 	end
 end
 
-function AL.CloseLoreWindow()
+function AL.CloseLoreWindow(closeRawOnServer)
 	AL.CloseSpeciesPicker()
 	local win = AL.LoreWindowName
 	if DoesWindowNameExist(win) then
@@ -2148,6 +3015,9 @@ function AL.CloseLoreWindow()
 		WindowSetShowing(win, false)
 	end
 	AL.ReleasePortrait()
+	if closeRawOnServer == true then
+		AL.CloseHiddenRawLoreIfParked()
+	end
 end
 
 function AL.SwitchLoreToStandard()
@@ -2179,12 +3049,24 @@ function AL.SyncLoreWindowVisibility(reposition)
 	if not rawWin then
 		return
 	end
+	if AL.IsLoreConfirmationDialog(data) then
+		if GumpsParsing and GumpsParsing.ToShow then
+			GumpsParsing.ToShow[AL.GUMP_ANIMAL_LORE] = 1
+		end
+		if not WindowGetShowing(rawWin) then
+			ShowRawGumpInFront(AL.GUMP_ANIMAL_LORE, rawWin)
+		end
+		return
+	end
 	if AL.LoreSessionStandard or AL.GetLoreDisplayMode() == "standard" then
 		AL.CloseLoreWindow()
 		ShowRawGumpInFront(AL.GUMP_ANIMAL_LORE, rawWin)
 	else
 		HideRawGump(AL.GUMP_ANIMAL_LORE, rawWin)
-		AL.ParseAnimalLoreGump(data)
+		-- Never overwrite freshly-committed post-training AL.CurrentLore by re-parsing a stale pre-training raw Gump 475!
+		if not (AL._LoreDirtyAfterTrain and AL._StalePreTrainLoreWin and rawWin == AL._StalePreTrainLoreWin and AL.CurrentLore) then
+			AL.ParseAnimalLoreGump(data)
+		end
 		AL.EnsureLoreWindowCreated()
 		WindowSetShowing(AL.LoreWindowName, true)
 		AL.ApplyWindowScaleTo(AL.LoreWindowName, AL.LORE_W, AL.LORE_H, reposition == true)
@@ -2218,13 +3100,13 @@ function AL.EnsureLoreWindowCreated()
 			AL.ReleasePortrait()
 		end,
 		onRClick = function()
-			AL.CloseLoreWindow()
+			AL.CloseLoreWindow(true)
 		end,
 	})
 
 	-- Top Header Bar (y = 7..31)
 	UI.CreateLabel(win, win .. "Title", {
-		text      = "動物学・個体厳選ダッシュボード",
+		text      = "動物学ダッシュボード",
 		x         = 14,
 		y         = 9,
 		width     = 264,
@@ -2256,7 +3138,7 @@ function AL.EnsureLoreWindowCreated()
 
 	UI.CreateButton(win, win .. "BtnPin", {
 		text      = "◆ ピン留め",
-		x         = 518,
+		x         = 606,
 		y         = 6,
 		width     = 132,
 		height    = 22,
@@ -2270,7 +3152,7 @@ function AL.EnsureLoreWindowCreated()
 
 	UI.CreateButton(win, win .. "BtnStdSwitch", {
 		text      = "標準ガンプへ切替",
-		x         = 656,
+		x         = 744,
 		y         = 6,
 		width     = 176,
 		height    = 22,
@@ -2291,7 +3173,7 @@ function AL.EnsureLoreWindowCreated()
 		style   = "danger",
 		tooltip = "ウィンドウを閉じます（右クリックでも閉じられます）",
 		onClick = function()
-			AL.CloseLoreWindow()
+			AL.CloseLoreWindow(true)
 		end,
 	})
 
@@ -2313,7 +3195,7 @@ function AL.EnsureLoreWindowCreated()
 		bg     = { r = 8, g = 11, b = 16, a = 0.96 },
 		border = { r = 82, g = 100, b = 126, a = 0.95 },
 	})
-	CreateWindowFromTemplate(win .. "Portrait3D", "ArtemisItemSpriteTemplate", win)
+	CreateWindowFromTemplate(win .. "Portrait3D", "ArtemisPortraitCircleTemplate", win)
 	WindowSetDimensions(win .. "Portrait3D", 56, 56)
 	WindowClearAnchors(win .. "Portrait3D")
 	WindowAddAnchor(win .. "Portrait3D", "center", win .. "PortraitBox", "center", 0, 0)
@@ -2350,7 +3232,7 @@ function AL.EnsureLoreWindowCreated()
 		text      = "---",
 		x         = 96,
 		y         = 44,
-		width     = 410,
+		width     = 430,
 		height    = 22,
 		fontScale = 0.88,
 		wordWrap  = false,
@@ -2359,9 +3241,9 @@ function AL.EnsureLoreWindowCreated()
 
 	UI.CreateLabel(win, win .. "SlotsBadge", {
 		text      = "スロット: -- / 5",
-		x         = 512,
+		x         = 532,
 		y         = 45,
-		width     = 148,
+		width     = 152,
 		height    = 20,
 		fontScale = 0.78,
 		wordWrap  = false,
@@ -2370,9 +3252,9 @@ function AL.EnsureLoreWindowCreated()
 
 	UI.CreateLabel(win, win .. "PinStatusLbl", {
 		text      = "",
-		x         = 664,
+		x         = 688,
 		y         = 45,
-		width     = 196,
+		width     = 260,
 		height    = 20,
 		align     = "right",
 		fontScale = 0.72,
@@ -2384,7 +3266,7 @@ function AL.EnsureLoreWindowCreated()
 		text      = "区分: ---",
 		x         = 96,
 		y         = 66,
-		width     = 536,
+		width     = 614,
 		height    = 20,
 		fontScale = 0.76,
 		wordWrap  = false,
@@ -2393,9 +3275,9 @@ function AL.EnsureLoreWindowCreated()
 
 	UI.CreateLabel(win, win .. "SpecialHueBadge", {
 		text      = "",
-		x         = 636,
+		x         = 716,
 		y         = 66,
-		width     = 224,
+		width     = 232,
 		height    = 20,
 		align     = "right",
 		fontScale = 0.74,
@@ -2405,9 +3287,9 @@ function AL.EnsureLoreWindowCreated()
 
 	UI.CreateButton(win, win .. "BtnSelectSpecies", {
 		text      = "種族を選択 ▼",
-		x         = 636,
+		x         = 716,
 		y         = 63,
-		width     = 224,
+		width     = 232,
 		height    = 23,
 		fontScale = 0.73,
 		style     = "primary",
@@ -2432,7 +3314,7 @@ function AL.EnsureLoreWindowCreated()
 		text      = "",
 		x         = 102,
 		y         = 93,
-		width     = 748,
+		width     = 836,
 		height    = 18,
 		fontScale = 0.73,
 		wordWrap  = false,
@@ -2443,7 +3325,7 @@ function AL.EnsureLoreWindowCreated()
 		text      = "",
 		x         = 102,
 		y         = 110,
-		width     = 548,
+		width     = 626,
 		height    = 18,
 		fontScale = 0.72,
 		wordWrap  = false,
@@ -2451,10 +3333,10 @@ function AL.EnsureLoreWindowCreated()
 	})
 
 	UI.CreateLabel(win, win .. "CAHCreditBadge", {
-		text      = "[参照: UO-CAH 2026-11時点]",
-		x         = 654,
+		text      = "[参照: UO-CAH 2026-12時点]",
+		x         = 732,
 		y         = 109,
-		width     = 198,
+		width     = 208,
 		height    = 18,
 		align     = "right",
 		fontScale = 0.68,
@@ -2465,15 +3347,15 @@ function AL.EnsureLoreWindowCreated()
 	-- ================================================================
 	-- 3-Column Pageless Body (y = 140..492, h = 352)
 	-- ================================================================
-	-- Column 1: Core Stats, Regen & Base Damage (x = 12, w = 282)
+	-- Column 1: Core Stats, Regen & Base Damage (x = 12, w = 288)
 	UI.CreateCard(win, win .. "Col1Card", {
-		x = 12, y = 140, width = 282, height = 352,
+		x = 12, y = 140, width = 288, height = 352,
 	})
 	UI.CreateLabel(win, win .. "Col1Hdr", {
 		text      = "■ 基礎ステータス・回復・ダメージ",
 		x         = 22,
 		y         = 146,
-		width     = 262,
+		width     = 268,
 		height    = 20,
 		fontScale = 0.78,
 		wordWrap  = false,
@@ -2495,9 +3377,9 @@ function AL.EnsureLoreWindowCreated()
 		})
 		UI.CreateLabel(win, pfx .. "Val", {
 			text      = "--",
-			x         = 148,
+			x         = 152,
 			y         = ry,
-			width     = 80,
+			width     = 82,
 			height    = 18,
 			align     = "right",
 			fontScale = 0.76,
@@ -2506,7 +3388,7 @@ function AL.EnsureLoreWindowCreated()
 		})
 		UI.CreateLabel(win, pfx .. "Diff", {
 			text      = "",
-			x         = 230,
+			x         = 236,
 			y         = ry,
 			width     = 56,
 			height    = 18,
@@ -2518,7 +3400,7 @@ function AL.EnsureLoreWindowCreated()
 		UI.CreateGauge(win, pfx .. "Bar", {
 			x         = 22,
 			y         = ry + 19,
-			width     = 176,
+			width     = 178,
 			height    = 6,
 			bg        = { r = 14, g = 18, b = 26, a = 0.92 },
 			border    = { r = 46, g = 58, b = 78, a = 0.85 },
@@ -2527,9 +3409,9 @@ function AL.EnsureLoreWindowCreated()
 		})
 		UI.CreateLabel(win, pfx .. "Range", {
 			text      = "",
-			x         = 200,
+			x         = 202,
 			y         = ry + 15,
-			width     = 86,
+			width     = 90,
 			height    = 15,
 			align     = "right",
 			fontScale = 0.64,
@@ -2539,7 +3421,7 @@ function AL.EnsureLoreWindowCreated()
 	end
 
 	UI.CreateDivider(win, win .. "Col1Div", {
-		x = 20, y = 376, width = 266, height = 1,
+		x = 20, y = 376, width = 272, height = 1,
 	})
 
 	local SUB_STAT_LABELS = {
@@ -2555,7 +3437,7 @@ function AL.EnsureLoreWindowCreated()
 			text      = SUB_STAT_LABELS[sIdx],
 			x         = 22,
 			y         = sy,
-			width     = 148,
+			width     = 166,
 			height    = 18,
 			fontScale = 0.71,
 			wordWrap  = false,
@@ -2563,9 +3445,9 @@ function AL.EnsureLoreWindowCreated()
 		})
 		UI.CreateLabel(win, spfx .. "Val", {
 			text      = "--",
-			x         = 168,
+			x         = 188,
 			y         = sy,
-			width     = 118,
+			width     = 104,
 			height    = 18,
 			align     = "right",
 			fontScale = 0.74,
@@ -2574,15 +3456,15 @@ function AL.EnsureLoreWindowCreated()
 		})
 	end
 
-	-- Column 2: 5 Resistances + Auto-Sum /365 + Loyalty & Food (x = 300, w = 278)
+	-- Column 2: 5 Resistances + Auto-Sum /365 + Loyalty & Food (x = 306, w = 292)
 	UI.CreateCard(win, win .. "Col2Card", {
-		x = 300, y = 140, width = 278, height = 352,
+		x = 306, y = 140, width = 292, height = 352,
 	})
 	UI.CreateLabel(win, win .. "Col2Hdr", {
 		text      = "■ 5属性抵抗 ＆ 訓練上限計算 (/365)",
-		x         = 310,
+		x         = 316,
 		y         = 146,
-		width     = 258,
+		width     = 272,
 		height    = 20,
 		fontScale = 0.78,
 		wordWrap  = false,
@@ -2594,9 +3476,9 @@ function AL.EnsureLoreWindowCreated()
 		local rpfx = win .. "Res" .. rIdx
 		UI.CreateLabel(win, rpfx .. "Name", {
 			text      = rr.label,
-			x         = 310,
+			x         = 316,
 			y         = ry,
-			width     = 132,
+			width     = 136,
 			height    = 18,
 			fontScale = 0.74,
 			wordWrap  = false,
@@ -2604,7 +3486,7 @@ function AL.EnsureLoreWindowCreated()
 		})
 		UI.CreateLabel(win, rpfx .. "Val", {
 			text      = "--%",
-			x         = 442,
+			x         = 452,
 			y         = ry,
 			width     = 64,
 			height    = 18,
@@ -2615,9 +3497,9 @@ function AL.EnsureLoreWindowCreated()
 		})
 		UI.CreateLabel(win, rpfx .. "Diff", {
 			text      = "",
-			x         = 508,
+			x         = 518,
 			y         = ry,
-			width     = 60,
+			width     = 70,
 			height    = 18,
 			align     = "right",
 			fontScale = 0.73,
@@ -2625,9 +3507,9 @@ function AL.EnsureLoreWindowCreated()
 			color     = { r = 74, g = 222, b = 128 },
 		})
 		UI.CreateGauge(win, rpfx .. "Bar", {
-			x         = 310,
+			x         = 316,
 			y         = ry + 20,
-			width     = 176,
+			width     = 184,
 			height    = 8,
 			bg        = { r = 14, g = 18, b = 26, a = 0.94 },
 			border    = { r = 48, g = 60, b = 82, a = 0.88 },
@@ -2636,9 +3518,9 @@ function AL.EnsureLoreWindowCreated()
 		})
 		UI.CreateLabel(win, rpfx .. "Range", {
 			text      = "",
-			x         = 488,
+			x         = 502,
 			y         = ry + 16,
-			width     = 80,
+			width     = 86,
 			height    = 15,
 			align     = "right",
 			fontScale = 0.64,
@@ -2649,18 +3531,18 @@ function AL.EnsureLoreWindowCreated()
 
 	-- 5-Resistance Auto-Sum Highlight Box
 	UI.CreateCard(win, win .. "ResSumCard", {
-		x      = 308,
+		x      = 314,
 		y      = 364,
-		width  = 262,
+		width  = 276,
 		height = 44,
 		bg     = { r = 16, g = 28, b = 42, a = 0.94 },
 		border = { r = 56, g = 189, b = 248, a = 0.92 },
 	})
 	UI.CreateLabel(win, win .. "ResSumMain", {
 		text      = "5属性抵抗合計: --- / 365",
-		x         = 316,
+		x         = 322,
 		y         = 368,
-		width     = 246,
+		width     = 260,
 		height    = 20,
 		fontScale = 0.80,
 		wordWrap  = false,
@@ -2668,9 +3550,9 @@ function AL.EnsureLoreWindowCreated()
 	})
 	UI.CreateLabel(win, win .. "ResSumSub", {
 		text      = "訓練上限まで残り: --",
-		x         = 316,
+		x         = 322,
 		y         = 388,
-		width     = 246,
+		width     = 260,
 		height    = 18,
 		fontScale = 0.71,
 		wordWrap  = false,
@@ -2679,18 +3561,18 @@ function AL.EnsureLoreWindowCreated()
 
 	-- Loyalty & Favorite Food Box
 	UI.CreateCard(win, win .. "LoyaltyCard", {
-		x      = 308,
+		x      = 314,
 		y      = 414,
-		width  = 262,
+		width  = 276,
 		height = 70,
 		bg     = { r = 14, g = 20, b = 30, a = 0.90 },
 		border = { r = 48, g = 64, b = 86, a = 0.88 },
 	})
 	UI.CreateLabel(win, win .. "LoyaltyLine", {
 		text      = "忠誠度: --",
-		x         = 316,
+		x         = 322,
 		y         = 419,
-		width     = 246,
+		width     = 260,
 		height    = 19,
 		fontScale = 0.74,
 		wordWrap  = false,
@@ -2698,24 +3580,24 @@ function AL.EnsureLoreWindowCreated()
 	})
 	UI.CreateLabel(win, win .. "FoodLine", {
 		text      = "好物: --",
-		x         = 316,
+		x         = 322,
 		y         = 440,
-		width     = 246,
+		width     = 260,
 		height    = 38,
 		fontScale = 0.70,
 		wordWrap  = true,
 		color     = { r = 203, g = 213, b = 225 },
 	})
 
-	-- Column 3: Skills (cur / cap) & Learned Abilities (x = 584, w = 284)
+	-- Column 3: Skills (cur / cap) & 2-Column Split Abilities (x = 604, w = 352)
 	UI.CreateCard(win, win .. "Col3Card", {
-		x = 584, y = 140, width = 284, height = 352,
+		x = 604, y = 140, width = 352, height = 352,
 	})
 	UI.CreateLabel(win, win .. "Col3Hdr", {
 		text      = "■ スキル (現在 / 上限) ＆ 習得能力",
-		x         = 594,
+		x         = 614,
 		y         = 146,
-		width     = 264,
+		width     = 332,
 		height    = 20,
 		fontScale = 0.78,
 		wordWrap  = false,
@@ -2723,13 +3605,13 @@ function AL.EnsureLoreWindowCreated()
 	})
 
 	for kIdx = 1, AL.SKILL_SLOTS do
-		local ky = 169 + (kIdx - 1) * 20
+		local ky = 168 + (kIdx - 1) * 19
 		local kpfx = win .. "Skill" .. kIdx
 		UI.CreateLabel(win, kpfx .. "Name", {
 			text      = "",
-			x         = 594,
+			x         = 614,
 			y         = ky,
-			width     = 144,
+			width     = 180,
 			height    = 18,
 			fontScale = 0.71,
 			wordWrap  = false,
@@ -2737,40 +3619,65 @@ function AL.EnsureLoreWindowCreated()
 		})
 		UI.CreateLabel(win, kpfx .. "Val", {
 			text      = "",
-			x         = 738,
+			x         = 796,
 			y         = ky,
-			width     = 120,
+			width     = 148,
 			height    = 18,
 			align     = "right",
-			fontScale = 0.72,
+			fontScale = 0.71,
 			wordWrap  = false,
 			color     = { r = 226, g = 232, b = 240 },
 		})
 	end
 
 	UI.CreateDivider(win, win .. "Col3Div", {
-		x = 592, y = 372, width = 268, height = 1,
+		x = 612, y = 361, width = 336, height = 1,
 	})
-	UI.CreateLabel(win, win .. "AbilHdr", {
-		text      = "■ 習得済み魔法・特別能力・SpM・範囲効果",
-		x         = 594,
-		y         = 376,
-		width     = 264,
+	-- Side-by-side 2-Column Split: Left = Lore & Knowledge | Right = ペットの進化
+	UI.CreateLabel(win, win .. "LoreAbilHdr", {
+		text      = "Lore & Knowledge",
+		x         = 614,
+		y         = 366,
+		width     = 162,
 		height    = 18,
 		fontScale = 0.73,
 		wordWrap  = false,
 		color     = { r = 250, g = 204, b = 21 },
 	})
+	UI.CreateDivider(win, win .. "AbilColDiv", {
+		x = 780, y = 367, width = 1, height = 117,
+	})
+	UI.CreateLabel(win, win .. "AdvAbilHdr", {
+		text      = "ペットの進化",
+		x         = 788,
+		y         = 366,
+		width     = 160,
+		height    = 18,
+		fontScale = 0.73,
+		wordWrap  = false,
+		color     = { r = 248, g = 113, b = 113 },
+	})
 	for aIdx = 1, AL.ABILITY_SLOTS do
-		UI.CreateLabel(win, win .. "AbilLine" .. aIdx, {
+		local ay = 387 + (aIdx - 1) * 16
+		UI.CreateLabel(win, win .. "LoreAbilLine" .. aIdx, {
 			text      = "",
-			x         = 596,
-			y         = 395 + (aIdx - 1) * 15,
-			width     = 262,
+			x         = 616,
+			y         = ay,
+			width     = 160,
 			height    = 16,
 			fontScale = 0.69,
 			wordWrap  = false,
-			color     = { r = 203, g = 213, b = 225 },
+			color     = { r = 196, g = 224, b = 252 },
+		})
+		UI.CreateLabel(win, win .. "AdvAbilLine" .. aIdx, {
+			text      = "",
+			x         = 788,
+			y         = ay,
+			width     = 160,
+			height    = 16,
+			fontScale = 0.69,
+			wordWrap  = false,
+			color     = { r = 252, g = 165, b = 165 },
 		})
 	end
 
@@ -2784,7 +3691,7 @@ function AL.EnsureLoreWindowCreated()
 		text      = "ペット訓練ステータス: ---",
 		x         = 24,
 		y         = 503,
-		width     = 380,
+		width     = 440,
 		height    = 18,
 		fontScale = 0.76,
 		wordWrap  = false,
@@ -2793,7 +3700,7 @@ function AL.EnsureLoreWindowCreated()
 	UI.CreateGauge(win, win .. "TrainFooterBar", {
 		x         = 24,
 		y         = 524,
-		width     = 376,
+		width     = 436,
 		height    = 12,
 		bg        = { r = 14, g = 18, b = 26, a = 0.94 },
 		border    = { r = 56, g = 74, b = 98, a = 0.90 },
@@ -2803,14 +3710,16 @@ function AL.EnsureLoreWindowCreated()
 
 	UI.CreateButton(win, win .. "BtnRelore", {
 		text      = "動物学を再使用",
-		x         = 416,
+		x         = 472,
 		y         = 508,
-		width     = 146,
+		width     = 126,
 		height    = 26,
-		fontScale = 0.75,
+		fontScale = 0.74,
 		style     = "default",
 		tooltip   = "動物学（Animal Lore）スキルを発動して対象カーソルを出します。",
 		onClick   = function()
+			AL.EnsurePlayerSkillsRegistered()
+			AL.CloseHiddenRawLoreIfParked()
 			if UserActionUseSkill then
 				pcall(UserActionUseSkill, AL._LoreServerId or 2)
 			end
@@ -2819,33 +3728,90 @@ function AL.EnsureLoreWindowCreated()
 
 	UI.CreateButton(win, win .. "BtnTrainAction", {
 		text      = "ペット訓練",
-		x         = 570,
+		x         = 604,
 		y         = 508,
-		width     = 286,
+		width     = 184,
 		height    = 26,
-		fontScale = 0.78,
+		fontScale = 0.76,
 		style     = "primary",
+		tooltip   = "ペット訓練の開始・進捗ウィンドウ表示・ペット強化メニュー起動を行います。",
 		onClick   = function()
 			AL.OnLoreTrainFooterAction()
 		end,
 	})
+
+	UI.CreateButton(win, win .. "BtnTrainCancel", {
+		text      = "強化を終了(残pt破棄)",
+		x         = 794,
+		y         = 508,
+		width     = 152,
+		height    = 26,
+		fontScale = 0.71,
+		style     = "danger",
+		tooltip   = "このスロット段階の強化を終了し、残っている訓練ポイントをすべて破棄して次の訓練段階へ進みます。\n（※実行前にサーバー純正の確認ダイアログが表示されます）",
+		onClick   = function()
+			AL.OnLoreCancelTrainAction()
+		end,
+	})
+	WindowSetShowing(win .. "BtnTrainCancel", false)
 end
 
 function AL.OnLoreTrainFooterAction()
 	local m = AL.CurrentLore
-	if not m or not m.rawWin or not DoesWindowNameExist(m.rawWin) then
+	if not m then
 		return
 	end
 	if m.mobileId and m.mobileId > 0 then
 		AL.LastTrainingPetId = m.mobileId
 	end
+	-- If the underlying server Gump 475 was already closed (e.g. after pressing a server button once),
+	-- automatically re-cast Animal Lore on this pet so the footer action never becomes a dead button!
+	if not m.rawWin or not DoesWindowNameExist(m.rawWin) then
+		if m.mobileId and m.mobileId > 0 then
+			AL.RequestAnimalLoreSkill(m.mobileId)
+		else
+			AL.EnsurePlayerSkillsRegistered()
+			if UserActionUseSkill then
+				pcall(UserActionUseSkill, AL._LoreServerId or 2)
+			end
+		end
+		return
+	end
 	if m.trainMode == "untrained" and m.beginTrainBtnWin then
+		if AL.IsCurrentSessionPet(m.name, m.mobileId) then
+			AL.ResetTrainSession(true)
+		end
 		PressRawButtonByWin(m.rawWin, m.beginTrainBtnWin)
 	elseif m.trainMode == "ready" and m.optionsBtnWin then
 		AL.TrainSessionStandard = (AL.GetTrainingDisplayMode() == "standard")
-		PressRawButtonByWin(m.rawWin, m.optionsBtnWin)
+		AL.EnsureTrainSessionForPet(m.name, m.mobileId)
+		local rawWin, optBtn = m.rawWin, m.optionsBtnWin
+		AL.CloseLoreWindow()
+		PressRawButtonByWin(rawWin, optBtn)
 	elseif m.trainMode == "training" and m.progressBtnWin then
-		PressRawButtonByWin(m.rawWin, m.progressBtnWin)
+		if PressRawButtonByWin(m.rawWin, m.progressBtnWin) then
+			if Artemis.UI and DoesWindowNameExist(AL.LoreWindowName .. "BtnTrainAction") then
+				Artemis.UI.SetButtonStyle(AL.LoreWindowName .. "BtnTrainAction", "success", "進捗同期済み")
+			end
+		end
+	end
+end
+
+function AL.OnLoreCancelTrainAction()
+	local m = AL.CurrentLore
+	if not m then
+		return
+	end
+	if not m.rawWin or not DoesWindowNameExist(m.rawWin) then
+		if m.mobileId and m.mobileId > 0 then
+			AL.RequestAnimalLoreSkill(m.mobileId)
+		end
+		return
+	end
+	if m.cancelTrainBtnWin then
+		local rawWin, cBtn = m.rawWin, m.cancelTrainBtnWin
+		AL.CloseLoreWindow()
+		PressRawButtonByWin(rawWin, cBtn)
 	end
 end
 
@@ -3314,7 +4280,7 @@ function AL.BindLorePortraitOrIcon(win, model, isRetryTick)
 	local effScale = AL.GetEffectiveWindowScale(AL.LORE_W, AL.LORE_H, AL.GetWindowScale())
 	local mobId = tonumber(model and model.mobileId) or 0
 
-	if mobId > 0 and UpdatePortrait and not IsTargetWindowUsingMonsterPortraitForOther(mobId) then
+	if mobId > 0 and UpdatePortrait and CircleImageSetTexture and not IsTargetWindowUsingMonsterPortraitForOther(mobId) then
 		local prevId = AL._PortraitActiveId
 		pcall(UpdatePortrait, AL.PORTRAIT_TEX, true, mobId)
 		AL._PortraitActiveId = mobId
@@ -3324,12 +4290,12 @@ function AL.BindLorePortraitOrIcon(win, model, isRetryTick)
 		if model then
 			model.usingLive3D = true
 		end
-		local sc = 56.0 / 58.0
-		WindowSetDimensions(p3dWin, 56, 56)
-		DynamicImageSetTextureDimensions(p3dWin, 56, 56)
-		DynamicImageSetTextureScale(p3dWin, sc)
-		DynamicImageSetTexture(p3dWin, AL.PORTRAIT_TEX, 3, 3)
-		DynamicImageSetTextureScale(p3dWin, sc)
+		local diam = 56
+		WindowSetDimensions(p3dWin, diam, diam)
+		if CircleImageSetTextureScale then
+			pcall(CircleImageSetTextureScale, p3dWin, diam / 56.0)
+		end
+		pcall(CircleImageSetTexture, p3dWin, AL.PORTRAIT_TEX, 32, 32)
 		WindowSetTintColor(p3dWin, 255, 255, 255)
 		WindowSetAlpha(p3dWin, 1.0)
 		WindowSetScale(p3dWin, effScale)
@@ -3350,8 +4316,53 @@ function AL.BindLorePortraitOrIcon(win, model, isRetryTick)
 	if bId > 0 and CreaturesDB and type(CreaturesDB[bId]) == "table" and tonumber(CreaturesDB[bId].tileart) and tonumber(CreaturesDB[bId].tileart) > 0 then
 		tileId = tonumber(CreaturesDB[bId].tileart)
 	elseif CAH and model and model.speciesKey and CAH.SpeciesTileArt[model.speciesKey] then
-		tileId = tonumber(CAH.SpeciesTileArt[model.speciesKey]) or 8413
-	else
+		tileId = tonumber(CAH.SpeciesTileArt[model.speciesKey]) or 0
+	end
+	if tileId <= 0 and model then
+		-- BUG-261: Direct normalized name lookup + species family keyword fallback (eliminates horse #8413 misfallback)
+		local rawName = string.lower(tostring(model.name or ""))
+		rawName = string.gsub(rawName, "^%s*(.-)%s*$", "%1")
+		local strippedName = string.gsub(rawName, "^an?%s+", "")
+		strippedName = string.gsub(strippedName, "^the%s+", "")
+		if CAH and CAH.SpeciesTileArt and strippedName ~= "" and CAH.SpeciesTileArt[strippedName] then
+			tileId = tonumber(CAH.SpeciesTileArt[strippedName]) or 0
+		end
+		if tileId <= 0 then
+			local hay = strippedName .. " " .. string.lower(tostring(model.speciesKey or ""))
+			if string.find(hay, "polar bear", 1, true) then tileId = 8417
+			elseif string.find(hay, "grizzly", 1, true) then tileId = 8478
+			elseif string.find(hay, "black bear", 1, true) then tileId = 8472
+			elseif string.find(hay, "bear", 1, true) then tileId = 8399
+			elseif string.find(hay, "wolf", 1, true) or string.find(hay, "warg", 1, true) then tileId = 8482
+			elseif string.find(hay, "mongbat", 1, true) then tileId = 8441
+			elseif string.find(hay, "rat", 1, true) then tileId = 8483
+			elseif string.find(hay, "panther", 1, true) or string.find(hay, "cougar", 1, true) or string.find(hay, "tiger", 1, true) or string.find(hay, "lion", 1, true) or string.find(hay, "hellcat", 1, true) then tileId = 8473
+			elseif string.find(hay, "cat", 1, true) then tileId = 8475
+			elseif string.find(hay, "hound", 1, true) then tileId = 8479
+			elseif string.find(hay, "dog", 1, true) then tileId = 8476
+			elseif string.find(hay, "spider", 1, true) then tileId = 9668
+			elseif string.find(hay, "dragon", 1, true) or string.find(hay, "drake", 1, true) or string.find(hay, "wyrm", 1, true) then tileId = 8406
+			elseif string.find(hay, "beetle", 1, true) then tileId = 9743
+			elseif string.find(hay, "ostard", 1, true) then tileId = 8503
+			elseif string.find(hay, "eagle", 1, true) or string.find(hay, "bird", 1, true) or string.find(hay, "crow", 1, true) or string.find(hay, "raven", 1, true) then tileId = 8477
+			elseif string.find(hay, "hind", 1, true) then tileId = 8405
+			elseif string.find(hay, "hart", 1, true) or string.find(hay, "deer", 1, true) or string.find(hay, "stag", 1, true) then tileId = 8404
+			elseif string.find(hay, "snake", 1, true) or string.find(hay, "serpent", 1, true) then tileId = 8444
+			elseif string.find(hay, "llama", 1, true) then tileId = 8438
+			elseif string.find(hay, "gorilla", 1, true) then tileId = 8437
+			elseif string.find(hay, "pig", 1, true) or string.find(hay, "boar", 1, true) then tileId = 8449
+			elseif string.find(hay, "slime", 1, true) then tileId = 8424
+			elseif string.find(hay, "cow", 1, true) then tileId = 8451
+			elseif string.find(hay, "bull", 1, true) then tileId = 8431
+			elseif string.find(hay, "sheep", 1, true) then tileId = 8427
+			elseif string.find(hay, "goat", 1, true) or string.find(hay, "ram", 1, true) then tileId = 8456
+			elseif string.find(hay, "rabbit", 1, true) then tileId = 8485
+			elseif string.find(hay, "chicken", 1, true) then tileId = 8401
+			elseif string.find(hay, "alligator", 1, true) then tileId = 8410
+			end
+		end
+	end
+	if tileId <= 0 then
 		tileId = 8413
 	end
 
@@ -3373,6 +4384,94 @@ function AL.BindLorePortraitOrIcon(win, model, isRetryTick)
 		pcall(EquipmentData.UpdateItemIcon, sprWin, scratch)
 		WindowSetScale(sprWin, effScale)
 		WindowSetShowing(sprWin, true)
+	end
+end
+
+local function GetRarityTierVisual(tier, isKnownHue, hueId)
+	local h = tonumber(hueId) or 0
+	if h <= 0 then
+		return "Common / 通常色", { r = 203, g = 213, b = 225 }
+	end
+	if isKnownHue == false then
+		return "特殊色・未登録", { r = 192, g = 132, b = 252 }
+	end
+	if tier == "Ultra Rare" then
+		return "★ Ultra Rare", { r = 250, g = 204, b = 21 }
+	elseif tier == "Rare" then
+		return "◆ Rare", { r = 244, g = 114, b = 182 }
+	elseif tier == "Special" then
+		return "★ Special", { r = 251, g = 191, b = 36 }
+	elseif tier == "Uncommon" then
+		return "Uncommon", { r = 56, g = 189, b = 248 }
+	end
+	return "Common", { r = 226, g = 232, b = 240 }
+end
+
+local function FormatPetHueText(hueId, cahColorName)
+	local hNum = math.floor(tonumber(hueId) or 0)
+	local overrideName = (cahColorName and cahColorName ~= "") and tostring(cahColorName) or nil
+	if HuesInfo and HuesInfo.FormatHue then
+		return HuesInfo.FormatHue(hNum, overrideName)
+	end
+	if overrideName then
+		return string.format("Hue ID : %d (%s)", hNum, overrideName)
+	end
+	return string.format("Hue ID : %d", hNum)
+end
+
+function AL.UpdateSwatchBadgeUI(win, m)
+	local UI = Artemis.UI
+	if not UI or not m or not DoesWindowNameExist(win) then return end
+	local swLbl = win .. "SwatchLbl"
+	if m.isSpecialHue then
+		local sw = m.swatchRGB or { r = 255, g = 255, b = 255 }
+		local sr = tonumber(sw.r) or 255
+		local sg = tonumber(sw.g) or 255
+		local sb = tonumber(sw.b) or 255
+		if sr <= 0 and sg <= 0 and sb <= 0 then
+			sr, sg, sb = 255, 255, 255
+		end
+		UI.ApplyStyle(win .. "SwatchChipBG", { r = sr, g = sg, b = sb, a = 1.0 })
+		local lum = sr * 0.299 + sg * 0.587 + sb * 0.114
+		local swTextCol = (lum > 140) and { r = 12, g = 16, b = 22 } or { r = 248, g = 250, b = 252 }
+		UI.SetText(swLbl, "#" .. tostring(m.hueId), swTextCol)
+		-- Bypass Light Theme dark-ink remapping so text always keeps crisp contrast against the actual Hue swatch!
+		if UI.ForceLabelColor then
+			UI.ForceLabelColor(swLbl, swTextCol.r, swTextCol.g, swTextCol.b, true)
+		elseif LabelSetTextColor and DoesWindowNameExist(swLbl) then
+			LabelSetTextColor(swLbl, swTextCol.r, swTextCol.g, swTextCol.b)
+		end
+	elseif m.usingLive3D then
+		UI.ApplyStyle(win .. "SwatchChipBG", { r = 20, g = 58, b = 88, a = 0.96 })
+		UI.SetText(swLbl, "3D実物", { r = 125, g = 211, b = 252 })
+		if UI.ForceLabelColor then
+			UI.ForceLabelColor(swLbl, 125, 211, 252, true)
+		end
+	else
+		UI.ApplyStyle(win .. "SwatchChipBG", { r = 30, g = 38, b = 52, a = 0.95 })
+		UI.SetText(swLbl, "アイコン", { r = 216, g = 226, b = 240 })
+		if UI.ForceLabelColor then
+			UI.ForceLabelColor(swLbl, 216, 226, 240, true)
+		end
+	end
+	if UI.SetCardTooltip then
+		local tierTag = GetRarityTierVisual(m.cahTier, m.cahIsKnownHue, m.hueId)
+		local tipLines = {}
+		if m.isSpecialHue then
+			table.insert(tipLines, string.format("【個体カラー判定】%s  [%s]", FormatPetHueText(m.hueId, m.cahColorName), tierTag))
+			if m.cahColorName and m.cahColorName ~= "" then
+				table.insert(tipLines, "カラー通称: " .. tostring(m.cahColorName))
+			end
+			if m.cahOdds and m.cahOdds ~= "" then
+				table.insert(tipLines, "出現目安: " .. tostring(m.cahOdds))
+			end
+		else
+			table.insert(tipLines, string.format("【個体カラー判定】通常色 (%s / Common)", FormatPetHueText(0, nil)))
+		end
+		table.insert(tipLines, m.usingLive3D
+			and "※実物3Dポートレート表示中（実際の体色・模様を描画）"
+			or "※種族アイコン表示中（画面外・他ターゲット選択中）")
+		UI.SetCardTooltip(win .. "SwatchChip", table.concat(tipLines, "\n"))
 	end
 end
 
@@ -3412,33 +4511,7 @@ function AL.RefreshLoreUI()
 
 	-- Portrait & Live 3D / Swatch Status Chip (Rule 5 Zero-Guard; zero misleading fake "Hue #0")
 	AL.BindLorePortraitOrIcon(win, m, false)
-	if m.isSpecialHue then
-		local sw = m.swatchRGB or { r = 255, g = 255, b = 255 }
-		local sr = tonumber(sw.r) or 255
-		local sg = tonumber(sw.g) or 255
-		local sb = tonumber(sw.b) or 255
-		if sr <= 0 and sg <= 0 and sb <= 0 then
-			sr, sg, sb = 255, 255, 255
-		end
-		UI.ApplyStyle(win .. "SwatchChipBG", { r = sr, g = sg, b = sb, a = 1.0 })
-		local lum = sr * 0.299 + sg * 0.587 + sb * 0.114
-		local swTextCol = (lum > 140) and { r = 12, g = 16, b = 22 } or { r = 248, g = 250, b = 252 }
-		UI.SetText(win .. "SwatchLbl", "#" .. tostring(m.hueId), swTextCol)
-	elseif m.usingLive3D then
-		UI.ApplyStyle(win .. "SwatchChipBG", { r = 20, g = 58, b = 88, a = 0.96 })
-		UI.SetText(win .. "SwatchLbl", "3D実物", { r = 125, g = 211, b = 252 })
-	else
-		UI.ApplyStyle(win .. "SwatchChipBG", { r = 30, g = 38, b = 52, a = 0.95 })
-		UI.SetText(win .. "SwatchLbl", "アイコン", { r = 186, g = 198, b = 214 })
-	end
-	if UI.SetCardTooltip then
-		UI.SetCardTooltip(
-			win .. "SwatchChip",
-			m.usingLive3D
-				and "【実物3Dポートレート表示中】\nクライアント上の対象個体（実際の体色・模様・体型）をそのまま3D描画しています。"
-				or "【種族アイコン表示中】\n対象個体が画面外または未特定のため、種族別の代替アイコンを表示しています。"
-		)
-	end
+	AL.UpdateSwatchBadgeUI(win, m)
 
 	-- Official Identity Fields
 	UI.SetText(win .. "PetName", (m.name ~= "" and m.name or "名称不明"), { r = 244, g = 247, b = 250 })
@@ -3460,11 +4533,22 @@ function AL.RefreshLoreUI()
 			string.format("区分: 野生個体  |  種族: %s%s", wildSpText, tameReqPiece),
 			{ r = 226, g = 232, b = 240 }
 		)
-		UI.SetText(
-			win .. "SpecialHueBadge",
-			m.speciesKey and "野生・自動種族判定" or "野生生物",
-			m.speciesKey and { r = 134, g = 239, b = 172 } or { r = 148, g = 163, b = 184 }
-		)
+		if m.isSpecialHue and showCAH then
+			local wTierTag, wTierCol = GetRarityTierVisual(m.cahTier, m.cahIsKnownHue, m.hueId)
+			local badgeRaw = string.format("%s · %s", wTierTag, FormatPetHueText(m.hueId, m.cahColorName))
+			local badgeFit = UI.FitTextToWidth and UI.FitTextToWidth(badgeRaw, nil, 0.74, 232) or badgeRaw
+			UI.SetText(
+				win .. "SpecialHueBadge",
+				badgeFit,
+				wTierCol
+			)
+		else
+			UI.SetText(
+				win .. "SpecialHueBadge",
+				m.speciesKey and "野生・自動種族判定" or "野生生物",
+				m.speciesKey and { r = 134, g = 239, b = 172 } or { r = 148, g = 163, b = 184 }
+			)
+		end
 	else
 		-- Tamed / Bonded pet: Show [種族を選択 ▼] / [種族: XXX ▼] button when UO-CAH display is ON
 		local showBtn = (showCAH == true)
@@ -3490,16 +4574,29 @@ function AL.RefreshLoreUI()
 		end
 	end
 
-	-- UO-CAH Simultaneous Reference Strip
+	-- UO-CAH Simultaneous Reference Strip (Live Per-Pet Hue Rarity Verdict + Wild Intensity)
 	if showCAH and CAH then
 		UI.SetText(win .. "CAHCreditBadge", "[" .. CAH.CreditBadgeText .. "]", { r = 148, g = 163, b = 184 })
+		local tierTag, tierCol = GetRarityTierVisual(m.cahTier, m.cahIsKnownHue, m.hueId)
+		local function FormatLiveColorLine(fallbackGuide)
+			if m.isSpecialHue then
+				local hueDisp = FormatPetHueText(m.hueId, m.cahColorName)
+				local oddsPart = (m.cahOdds and m.cahOdds ~= "") and (" — " .. tostring(m.cahOdds)) or ""
+				local rawLine = string.format("実測カラー: %s 【%s】%s", hueDisp, tierTag, oddsPart)
+				local fitLine = UI.FitTextToWidth and UI.FitTextToWidth(rawLine, nil, 0.73, 830) or rawLine
+				return fitLine, tierCol
+			end
+			if fallbackGuide and fallbackGuide ~= "" then
+				local rawLine = string.format("実測カラー: 通常色 (%s / Common)  |  %s", FormatPetHueText(0, nil), tostring(fallbackGuide))
+				local fitLine = UI.FitTextToWidth and UI.FitTextToWidth(rawLine, nil, 0.73, 830) or rawLine
+				return fitLine, { r = 232, g = 238, b = 248 }
+			end
+			return string.format("実測カラー: 通常色 (%s / Common)", FormatPetHueText(0, nil)), { r = 203, g = 213, b = 225 }
+		end
+
 		if m.speciesKey and m.cahWildRanges then
-			local guideTxt = m.cahColorGuide or "通常色（実物カラーは左上の3Dポートレートで確認）"
-			UI.SetText(
-				win .. "CAHLine1",
-				"カラー・外見傾向: " .. tostring(guideTxt),
-				{ r = 232, g = 238, b = 248 }
-			)
+			local l1Txt, l1Col = FormatLiveColorLine(m.cahColorGuide)
+			UI.SetText(win .. "CAHLine1", l1Txt, l1Col)
 			local intStr = "算出中"
 			local intCol = { r = 148, g = 196, b = 248 }
 			if m.cahIntensity ~= nil then
@@ -3514,7 +4611,8 @@ function AL.RefreshLoreUI()
 				end
 			end
 			local bSlots = tostring(m.cahWildRanges.baseSlots or "?")
-			local mSlots = tostring(m.cahWildRanges.maxSlots or 5)
+			local srvMaxSlots = tonumber(m.slotsMax)
+			local mSlots = tostring((srvMaxSlots and srvMaxSlots > 0 and srvMaxSlots) or m.cahWildRanges.maxSlots or 5)
 			local basisTag = m.cahIsHalvedTame and "半減補正済" or "野生基準"
 			UI.SetText(
 				win .. "CAHLine2",
@@ -3526,11 +4624,16 @@ function AL.RefreshLoreUI()
 				UI.SetCardTooltip(win .. "CAHStripCard", spTip)
 			end
 		elseif not m.isWild then
-			UI.SetText(
-				win .. "CAHLine1",
-				"改名済みペットのため、元の種族名がロア情報に含まれていません",
-				{ r = 250, g = 204, b = 21 }
-			)
+			if m.isSpecialHue then
+				local l1Txt, l1Col = FormatLiveColorLine(nil)
+				UI.SetText(win .. "CAHLine1", l1Txt, l1Col)
+			else
+				UI.SetText(
+					win .. "CAHLine1",
+					"改名済みペットのため、元の種族名がロア情報に含まれていません",
+					{ r = 250, g = 204, b = 21 }
+				)
+			end
 			UI.SetText(
 				win .. "CAHLine2",
 				"右上の [種族を選択 ▼] から元種族を選ぶと初期上限・CAH強度を自動記憶します",
@@ -3590,9 +4693,14 @@ function AL.RefreshLoreUI()
 		if wPair and wPair[2] and wPair[2] > 0 and compareVal ~= nil then
 			local wMin, wMax = wPair[1], wPair[2]
 			local gaugeCur, gaugeMax
-			if wMax > wMin then
-				gaugeCur = math.max(0, math.min(wMax - wMin, compareVal - wMin))
+			if not m.isWild or compareVal < wMin then
+				-- Tamed / post-tame pets can start below wild min (e.g. HP 177 vs wild 200~260) or exceed wild max:
+				-- use proportional fill against wMax so healthy stats never display as an empty 0% bar!
+				gaugeMax = math.max(1, wMax)
+				gaugeCur = math.max(0, math.min(gaugeMax, compareVal))
+			elseif wMax > wMin then
 				gaugeMax = wMax - wMin
+				gaugeCur = math.max(math.ceil(gaugeMax * 0.08), math.min(gaugeMax, compareVal - wMin))
 			else
 				gaugeCur, gaugeMax = 1, 1
 			end
@@ -3620,12 +4728,13 @@ function AL.RefreshLoreUI()
 	end
 	UI.SetText(win .. "SubStat2Val", dmgLabel, { r = 244, g = 247, b = 250 })
 
+	local isEn = (Artemis and Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
 	local dmgParts = {}
-	if (tonumber(m.dmgPhys) or 0) > 0 then table.insert(dmgParts, "物" .. tostring(m.dmgPhys) .. "%") end
-	if (tonumber(m.dmgFire) or 0) > 0 then table.insert(dmgParts, "炎" .. tostring(m.dmgFire) .. "%") end
-	if (tonumber(m.dmgCold) or 0) > 0 then table.insert(dmgParts, "冷" .. tostring(m.dmgCold) .. "%") end
-	if (tonumber(m.dmgPois) or 0) > 0 then table.insert(dmgParts, "毒" .. tostring(m.dmgPois) .. "%") end
-	if (tonumber(m.dmgEner) or 0) > 0 then table.insert(dmgParts, "エ" .. tostring(m.dmgEner) .. "%") end
+	if (tonumber(m.dmgPhys) or 0) > 0 then table.insert(dmgParts, (isEn and "Phys " or "物") .. tostring(m.dmgPhys) .. "%") end
+	if (tonumber(m.dmgFire) or 0) > 0 then table.insert(dmgParts, (isEn and "Fire " or "炎") .. tostring(m.dmgFire) .. "%") end
+	if (tonumber(m.dmgCold) or 0) > 0 then table.insert(dmgParts, (isEn and "Cold " or "冷") .. tostring(m.dmgCold) .. "%") end
+	if (tonumber(m.dmgPois) or 0) > 0 then table.insert(dmgParts, (isEn and "Pois " or "毒") .. tostring(m.dmgPois) .. "%") end
+	if (tonumber(m.dmgEner) or 0) > 0 then table.insert(dmgParts, (isEn and "Ener " or "エ") .. tostring(m.dmgEner) .. "%") end
 	UI.SetText(win .. "SubStat3Val", (#dmgParts > 0) and table.concat(dmgParts, " ") or "--", { r = 186, g = 210, b = 236 })
 	UI.SetText(win .. "SubStat4Val", m.bardingDiff and string.format("%.1f", m.bardingDiff) or "--", { r = 226, g = 232, b = 240 })
 
@@ -3661,14 +4770,14 @@ function AL.RefreshLoreUI()
 	local remCap = 365 - sumTotal
 	UI.SetText(
 		win .. "ResSumSub",
-		(remCap >= 0) and string.format("ペット強化の抵抗合計上限 (365) まで残り: +%d", remCap)
+		(remCap >= 0) and string.format("抵抗合計上限 (365) まで残り: +%d", remCap)
 			or string.format("野生高抵抗ボーナス超過中 (365基準 +%d)", -remCap),
 		(remCap >= 0) and { r = 186, g = 210, b = 236 } or { r = 74, g = 222, b = 128 }
 	)
 
 	local loyLine = m.isWild and "忠誠度: 野生個体" or ("忠誠度: " .. tostring(m.loyaltyText or "--"))
 	if m.minTameReq then
-		loyLine = loyLine .. string.format("   |   要スキル: %.1f", tonumber(m.minTameReq) or 0)
+		loyLine = loyLine .. string.format(" | 要スキル: %.1f", tonumber(m.minTameReq) or 0)
 	end
 	UI.SetText(win .. "LoyaltyLine", loyLine, m.isWild and { r = 186, g = 210, b = 236 } or { r = 134, g = 239, b = 172 })
 
@@ -3703,40 +4812,70 @@ function AL.RefreshLoreUI()
 		end
 	end
 
-	for aIdx = 1, AL.ABILITY_SLOTS do
-		local abTxt = m.abilitiesList[aIdx]
-		if abTxt then
-			UI.SetText(win .. "AbilLine" .. aIdx, "・" .. abTxt, { r = 196, g = 224, b = 252 })
-		elseif aIdx == 1 and #m.abilitiesList == 0 then
-			UI.SetText(win .. "AbilLine1", "（特殊能力・SpM・範囲攻撃 なし）", { r = 128, g = 140, b = 158 })
-		else
-			UI.SetText(win .. "AbilLine" .. aIdx, "")
+	-- 2-Column Split Abilities matching Original Gump:
+	--   Left  = Lore & Knowledge (active abilities)
+	--   Right = ペットの進化 / Pet Advancement (trained/evolved abilities, in warm coral red)
+	local abBullet = isEn and "- " or "・"
+	local loreAbils = m.loreAbilities or {}
+	local advAbils  = m.advancementList or {}
+	local function PopulateAbilityCol(prefix, list, itemCol)
+		for aIdx = 1, AL.ABILITY_SLOTS do
+			local lbl = win .. prefix .. aIdx
+			if #list == 0 then
+				if aIdx == 1 then
+					UI.SetText(lbl, "（なし）", { r = 128, g = 140, b = 158 })
+				else
+					UI.SetText(lbl, "")
+				end
+			elseif aIdx <= #list then
+				local rawTxt
+				if aIdx == AL.ABILITY_SLOTS and #list > AL.ABILITY_SLOTS then
+					local rest = {}
+					for r = aIdx, #list do
+						table.insert(rest, tostring(list[r]))
+					end
+					rawTxt = abBullet .. table.concat(rest, " / ")
+				else
+					rawTxt = abBullet .. tostring(list[aIdx])
+				end
+				local fitTxt = UI.FitTextToWidth and UI.FitTextToWidth(rawTxt, nil, 0.69, 156) or rawTxt
+				UI.SetText(lbl, fitTxt, itemCol)
+			else
+				UI.SetText(lbl, "")
+			end
 		end
 	end
+	UI.SetText(win .. "LoreAbilHdr", "Lore & Knowledge", { r = 250, g = 204, b = 21 })
+	UI.SetText(win .. "AdvAbilHdr", "ペットの進化", { r = 248, g = 113, b = 113 })
+	PopulateAbilityCol("LoreAbilLine", loreAbils, { r = 196, g = 224, b = 252 })
+	PopulateAbilityCol("AdvAbilLine", advAbils, { r = 252, g = 165, b = 165 })
 
 	-- Bottom Pet Training Footer
-	local btnAct = win .. "BtnTrainAction"
+	local btnAct    = win .. "BtnTrainAction"
+	local btnCancel = win .. "BtnTrainCancel"
 	local livePct = m.trainPct
 	if m.mobileId and m.mobileId > 0 and AL.PetTrainingState[m.mobileId] and AL.PetTrainingState[m.mobileId].pct ~= nil then
 		livePct = AL.PetTrainingState[m.mobileId].pct
 	end
 
+	local showCancelBtn = false
 	if m.trainMode == "untrained" then
 		UI.SetText(win .. "TrainStatusLbl", "ペット訓練: 未開始（クリックで訓練を開始できます）", { r = 186, g = 210, b = 236 })
 		UI.UpdateGauge(win .. "TrainFooterBar", 0, 100, "0.0%", { r = 64, g = 82, b = 108, a = 0.85 })
 		WindowSetShowing(btnAct, m.beginTrainBtnWin ~= nil)
 		UI.SetButtonStyle(btnAct, "primary", "▶ ペット訓練を開始する")
 	elseif m.trainMode == "ready" or (livePct and livePct >= 99.95 and m.optionsBtnWin) then
-		UI.SetText(win .. "TrainStatusLbl", "ペット訓練進捗: 100.0% 完了！（スロット拡張・能力強化が可能）", { r = 250, g = 204, b = 21 })
+		UI.SetText(win .. "TrainStatusLbl", "ペット訓練進捗: 100.0% 完了！（強化メニュー利用可能）", { r = 250, g = 204, b = 21 })
 		UI.UpdateGauge(win .. "TrainFooterBar", 100, 100, "100.0% MAX", { r = 245, g = 190, b = 28, a = 0.96 })
 		WindowSetShowing(btnAct, m.optionsBtnWin ~= nil)
-		UI.SetButtonStyle(btnAct, "success", "★ ペット強化メニューを開く")
+		UI.SetButtonStyle(btnAct, "success", "★ 強化メニューを開く")
+		showCancelBtn = (m.cancelTrainBtnWin ~= nil)
 	elseif m.trainMode == "training" or livePct ~= nil then
 		local p = tonumber(livePct) or 0.0
-		UI.SetText(win .. "TrainStatusLbl", string.format("ペット訓練進捗: %.1f%% （ペットHPバーへ自動同期中）", p), { r = 56, g = 212, b = 248 })
-		UI.UpdateGauge(win .. "TrainFooterBar", math.floor(p * 10 + 0.5), 1000, string.format("%.1f%%", p), { r = 38, g = 186, b = 232, a = 0.95 })
+		UI.SetText(win .. "TrainStatusLbl", string.format("ペット訓練進捗: %.2f%% （ペットHPバーへ自動同期中）", p), { r = 56, g = 212, b = 248 })
+		UI.UpdateGauge(win .. "TrainFooterBar", math.floor(p * 10 + 0.5), 1000, string.format("%.2f%%", p), { r = 38, g = 186, b = 232, a = 0.95 })
 		WindowSetShowing(btnAct, m.progressBtnWin ~= nil)
-		UI.SetButtonStyle(btnAct, "primary", "リアルタイム進捗更新を有効化")
+		UI.SetButtonStyle(btnAct, "primary", "リアルタイム進捗同期")
 	elseif not m.isWild and m.slotsCur and m.slotsMax and tonumber(m.slotsCur) >= tonumber(m.slotsMax) then
 		UI.SetText(win .. "TrainStatusLbl", string.format("ペット強化完了済み（最大スロット %s / %s 到達）", tostring(m.slotsCur), tostring(m.slotsMax)), { r = 134, g = 239, b = 172 })
 		UI.UpdateGauge(win .. "TrainFooterBar", 100, 100, "COMPLETE", { r = 34, g = 156, b = 96, a = 0.92 })
@@ -3750,9 +4889,31 @@ function AL.RefreshLoreUI()
 		UI.UpdateGauge(win .. "TrainFooterBar", 0, 100, "--", { r = 42, g = 52, b = 68, a = 0.70 })
 		WindowSetShowing(btnAct, false)
 	end
+	if DoesWindowNameExist(btnCancel) then
+		WindowSetShowing(btnCancel, showCancelBtn)
+		if showCancelBtn then
+			UI.SetButtonStyle(btnCancel, "danger", "強化を終了(残pt破棄)")
+		end
+	end
 
 	if DoesWindowNameExist(AL.SpeciesPickerWindowName) and WindowGetShowing(AL.SpeciesPickerWindowName) then
 		AL.RefreshSpeciesPickerUI()
+	end
+end
+
+-- BUG-363: Refresh open Animal Lore / Pet Training / Species Picker UI on locale change
+function AL.RefreshLanguageUI()
+	if AL.LoreWindowName and DoesWindowNameExist(AL.LoreWindowName) and WindowGetShowing(AL.LoreWindowName) then
+		pcall(AL.RefreshLoreUI)
+	end
+	if AL.TrainWindowName and DoesWindowNameExist(AL.TrainWindowName) and WindowGetShowing(AL.TrainWindowName) then
+		pcall(AL.RefreshTrainUI)
+	end
+	if AL.TrainHistoryWindowName and DoesWindowNameExist(AL.TrainHistoryWindowName) and WindowGetShowing(AL.TrainHistoryWindowName) then
+		pcall(AL.RefreshTrainHistoryUI)
+	end
+	if AL.SpeciesPickerWindowName and DoesWindowNameExist(AL.SpeciesPickerWindowName) and WindowGetShowing(AL.SpeciesPickerWindowName) then
+		pcall(AL.RefreshSpeciesPickerUI)
 	end
 end
 
@@ -3842,11 +5003,109 @@ function AL.EvaluateSlotControlSafety(slotsCur, slotsTarget)
 	return isRisk, tamingVal, loreVal, estReqTaming
 end
 
--- Classifies dynamic server gumps into: "confirm" | "progress" | "planner" | nil
+-- Collect visible child labels with REAL relative coordinates from GenericGump.LabelsByWindow
+-- (Note: data.Labels[k].windowName in UOSA often points to parent GenericGumpN with (0,0) coords,
+--  whereas GenericGump.LabelsByWindow[rawWin] holds the real child widget names & exact (x, y)!)
+local function CollectRealGumpLabels(rawWin, data, onlyVisible)
+	local out = {}
+	local seenWin = {}
+	local extraTbl = GenericGump and GenericGump.LabelsByWindow and GenericGump.LabelsByWindow[rawWin]
+	if type(extraTbl) == "table" then
+		for eIdx, tv in ipairs(extraTbl) do
+			local wName = (type(tv) == "table" and tv.windowName) or (type(tv) == "string" and tv) or nil
+			local baseW = wName and string.gsub(wName, "ChildLabel$", "") or nil
+			if wName and baseW and baseW ~= "" and not seenWin[baseW] and DoesWindowNameExist(wName) then
+				seenWin[baseW] = true
+				local vis = IsVisibleOnActiveGumpPage(baseW, rawWin)
+				if not onlyVisible or vis then
+					local lblWin = DoesWindowNameExist(baseW .. "ChildLabel") and (baseW .. "ChildLabel") or wName
+					local txtW = LabelGetText and LabelGetText(lblWin) or nil
+					local txt = CleanGumpWString(txtW)
+					if txt ~= "" then
+						local lx, ly, lw, lh = GetGumpRelativeCoords(baseW, rawWin)
+						table.insert(out, {
+							win  = baseW,
+							text = txt,
+							x    = math.floor(lx + 0.5),
+							y    = math.floor(ly + 0.5),
+							w    = math.floor(lw + 0.5),
+							h    = math.floor(lh + 0.5),
+							vis  = vis,
+							idx  = eIdx,
+						})
+					end
+				end
+			end
+		end
+	end
+	if #out == 0 and type(data) == "table" and type(data.Labels) == "table" then
+		for k, lData in pairs(data.Labels) do
+			if type(lData) == "table" then
+				local txt = ExtractLabelTextUtf8(lData)
+				if txt ~= "" then
+					local lwName = lData.windowName
+					local lx, ly, lw, lh = 0, 0, 0, 0
+					if lwName and lwName ~= rawWin and DoesWindowNameExist(lwName) then
+						lx, ly, lw, lh = GetGumpRelativeCoords(lwName, rawWin)
+					end
+					table.insert(out, {
+						win  = lwName or "",
+						text = txt,
+						tid  = tonumber(lData.tid) or 0,
+						x    = math.floor(lx + 0.5),
+						y    = math.floor(ly + 0.5),
+						w    = math.floor(lw + 0.5),
+						h    = math.floor(lh + 0.5),
+						vis  = true,
+						idx  = tonumber(k) or 999,
+					})
+				end
+			end
+		end
+	end
+	table.sort(out, function(a, b)
+		if math.abs(a.y - b.y) > 5 then
+			return a.y < b.y
+		end
+		if a.x ~= b.x then
+			return a.x < b.x
+		end
+		return (a.idx or 0) < (b.idx or 0)
+	end)
+	return out
+end
+
+local function CollectGumpTidSet(data)
+	local tids = {}
+	if type(data) == "table" and type(data.Labels) == "table" then
+		for _, ld in pairs(data.Labels) do
+			if type(ld) == "table" and tonumber(ld.tid) and tonumber(ld.tid) > 0 then
+				tids[tonumber(ld.tid)] = true
+			end
+		end
+	end
+	return tids
+end
+
+-- Classifies dynamic server gumps into: "confirm" | "progress" | "planner" | "info" | "plan" | nil
 function AL.ClassifyDynamicPetGump(gumpID, data)
 	if type(data) ~= "table" or not data.windowName or not DoesWindowNameExist(data.windowName) then
 		return nil
 	end
+	-- 1. Exact real-server verified Gump ID routing (100% deterministic on official UO)
+	if gumpID == AL.GUMP_PET_TRAIN_CONFIRM then
+		return "confirm"
+	elseif gumpID == AL.GUMP_PET_TRAIN_PROGRESS then
+		return "progress"
+	elseif gumpID == AL.GUMP_PET_TRAIN_MENU then
+		return "planner"
+	elseif gumpID == AL.GUMP_PET_TRAIN_INFO then
+		return "info"
+	elseif gumpID == AL.GUMP_PET_TRAIN_PLAN then
+		return "plan"
+	end
+
+	-- 2. Fallback heuristic for non-standard/custom shard gump IDs
 	local rawWin = data.windowName
 	local gumpW, gumpH = 400, 300
 	if WindowGetDimensions then
@@ -3856,13 +5115,9 @@ function AL.ClassifyDynamicPetGump(gumpID, data)
 	end
 
 	local texts = {}
-	if type(data.Labels) == "table" then
-		for _, lData in pairs(data.Labels) do
-			local t = ExtractLabelTextUtf8(lData)
-			if t ~= "" then
-				table.insert(texts, t)
-			end
-		end
+	local realLbls = CollectRealGumpLabels(rawWin, data, false)
+	for _, lb in ipairs(realLbls) do
+		table.insert(texts, lb.text)
 	end
 	if #texts == 0 then
 		return nil
@@ -3871,40 +5126,39 @@ function AL.ClassifyDynamicPetGump(gumpID, data)
 	local joined = table.concat(texts, " \n ")
 	local low = string.lower(joined)
 
-	-- 1. Never intercept Final Yes/No Confirmation Gumps! Always surface them in front!
 	local isConfirm = (
 		string.find(low, "cannot be undone", 1, true)
 		or string.find(low, "permanently", 1, true)
 		or string.find(low, "are you sure you wish to train", 1, true)
 		or string.find(low, "apply these training", 1, true)
+		or string.find(joined, "取り消しができません", 1, true)
 		or string.find(joined, "取り消すことはできません", 1, true)
 		or string.find(joined, "元に戻せません", 1, true)
+		or string.find(joined, "ペット訓練最終確認", 1, true)
 		or (string.find(joined, "ペット訓練", 1, true) and string.find(joined, "よろしいですか", 1, true))
 	)
 	if isConfirm then
 		return "confirm"
 	end
 
-	-- 2. Detect Real-Time Pet Training Progress Sub-Gump
 	local hasTrainingProgressTitle = (
 		string.find(low, "pet training progress", 1, true)
 		or string.find(low, "animal training progress", 1, true)
+		or string.find(joined, "ペット訓練進行状況", 1, true)
 		or string.find(joined, "訓練の進捗", 1, true)
 		or string.find(joined, "ペット訓練進捗", 1, true)
 	)
-	if hasTrainingProgressTitle or (gumpH <= 175 and #texts <= 5 and string.find(joined, "%d+%.%d%%") and (AL.LastTrainingPetId > 0 or (PetWindow and #PetWindow.SortedPet > 0))) then
-		-- Verify it's not an unrelated gump
+	if hasTrainingProgressTitle or (gumpH <= 210 and #texts <= 5 and string.find(joined, "%d+%.%d%%") and (AL.LastTrainingPetId > 0 or (PetWindow and #PetWindow.SortedPet > 0))) then
 		if hasTrainingProgressTitle or string.find(low, "training", 1, true) or string.find(joined, "訓練", 1, true) then
 			return "progress", texts
 		end
 	end
 
-	-- 3. Detect Pet Training Planning / Options Menu Gump
 	local plannerHits = 0
 	local PLANNER_KEYWORDS = {
 		"training points", "pet training", "stats and regeneration", "increase skill caps",
 		"magical abilities", "special abilities", "special moves", "area effect",
-		"訓練ポイント", "ペット訓練", "ステータスと回復", "スキル上限",
+		"訓練ポイント", "ペット訓練オプション", "訓練内容確認", "ステータスと回復", "スキル上限",
 		"マジック能力", "特別能力", "スペシャルムーブ", "範囲攻撃", "範囲効果",
 	}
 	for _, kw in ipairs(PLANNER_KEYWORDS) do
@@ -3919,20 +5173,56 @@ function AL.ClassifyDynamicPetGump(gumpID, data)
 	return nil
 end
 
+-- Passively reads remaining training points from Gump 999141 (Plan Gump) without hiding or interfering with it
+function AL.ParsePlanGumpPassive(gumpID, data)
+	local rawWin = data and data.windowName
+	if not rawWin or not DoesWindowNameExist(rawWin) then
+		return
+	end
+	local lbls = CollectRealGumpLabels(rawWin, data, true)
+	for i, lb in ipairs(lbls) do
+		local txt = lb.text
+		local low = string.lower(txt)
+		if string.find(txt, "訓練ポイント", 1, true) or string.find(low, "training point", 1, true) then
+			local n1 = ParseCleanNumbers(txt)
+			if not n1 then
+				for step = 1, 3 do
+					local nxt = lbls[i + step]
+					if nxt and math.abs(nxt.y - lb.y) <= 12 then
+						n1 = ParseCleanNumbers(nxt.text)
+						if n1 then break end
+					end
+				end
+			end
+			if n1 ~= nil then
+				AL.TrainSession.lastPoints = n1
+				AL.TrainModel.pointsRemaining = n1
+				if DoesWindowNameExist(AL.TrainWindowName) and WindowGetShowing(AL.TrainWindowName) then
+					AL.RefreshTrainUI()
+				end
+				return
+			end
+		end
+	end
+end
+
 function AL.ParseProgressSubGump(gumpID, data, preTexts)
 	local rawWin = data and data.windowName
 	if not rawWin or not DoesWindowNameExist(rawWin) then
 		return
 	end
-	local texts = preTexts or {}
-	if #texts == 0 and type(data.Labels) == "table" then
-		for _, lData in pairs(data.Labels) do
-			local t = ExtractLabelTextUtf8(lData)
-			if t ~= "" then table.insert(texts, t) end
-		end
+	-- Real-server Gump 999139 (263x194): pet name & "0.04%".."100.00%" live in GenericGump.LabelsByWindow[rawWin]!
+	local realLbls = CollectRealGumpLabels(rawWin, data, false)
+	local texts = {}
+	for _, lb in ipairs(realLbls) do
+		table.insert(texts, lb.text)
+	end
+	if #texts == 0 and type(preTexts) == "table" then
+		texts = preTexts
 	end
 
-	local pctVal = nil
+	local tidSet = CollectGumpTidSet(data)
+	local pctVal = tidSet[1153582] and 100.0 or nil
 	local petName = ""
 	for _, t in ipairs(texts) do
 		local p = tonumber(string.match(t, "(%d+%.?%d*)%s*%%"))
@@ -3940,7 +5230,12 @@ function AL.ParseProgressSubGump(gumpID, data, preTexts)
 			pctVal = p
 		else
 			local low = string.lower(t)
-			if not string.find(low, "training", 1, true) and not string.find(t, "訓練", 1, true) and petName == "" then
+			if t == "完了" or low == "complete" or low == "completed" then
+				pctVal = 100.0
+			elseif not string.find(low, "training", 1, true)
+				and not string.find(t, "訓練", 1, true)
+				and not string.find(t, "進行状況", 1, true)
+				and petName == "" then
 				petName = t
 			end
 		end
@@ -3951,30 +5246,226 @@ function AL.ParseProgressSubGump(gumpID, data, preTexts)
 		AL.UpdatePetTrainingProgress(0, petName, pctVal, "subgump")
 		if AL.GetShowPetBarGauge() then
 			HideRawGump(gumpID, rawWin)
+		else
+			if GumpsParsing and GumpsParsing.ToShow then
+				GumpsParsing.ToShow[gumpID] = 1
+			end
 		end
 	end
 end
 
-local STANDARD_TRAIN_CATS = {
-	{ keys = { "stats", "regeneration", "ステータス", "回復" },         short = "ステータス＆回復" },
-	{ keys = { "resistance", "抵抗" },                                  short = "属性抵抗 (/365)" },
-	{ keys = { "skill cap", "スキル上限", "パワスク", "スキル" },       short = "スキル上限 (PSC)" },
-	{ keys = { "magical", "マジック", "魔法" },                         short = "マジック能力" },
-	{ keys = { "special abilit", "特別能力", "特殊能力" },              short = "特別能力" },
-	{ keys = { "special move", "スペシャルムーブ", "武器能力" },        short = "スペシャルムーブ" },
-	{ keys = { "area effect", "範囲攻撃", "範囲効果" },                 short = "範囲攻撃能力" },
+local CATEGORY_SHORT_LABELS = {
+	{ keys = { "ステータス", "stats" },                         short = "ステータス" },
+	{ keys = { "抵抗", "resistance" },                          short = "属性抵抗" },
+	{ keys = { "魔法スキル", "magic skill" },                   short = "魔法スキル上限" },
+	{ keys = { "戦闘スキル", "combat skill" },                  short = "戦闘スキル上限" },
+	{ keys = { "マジック能力", "magical abilit" },              short = "マジック能力" },
+	{ keys = { "特別能力", "特殊能力", "special abilit" },      short = "特別能力" },
+	{ keys = { "スペシャルムーブ", "special move" },            short = "スペシャルムーブ" },
+	{ keys = { "範囲攻撃", "範囲効果", "area effect" },         short = "範囲攻撃能力" },
 }
 
-local function MatchTrainCategoryTitle(txt)
-	local low = string.lower(txt or "")
-	for idx, c in ipairs(STANDARD_TRAIN_CATS) do
+local function FormatTrainCategoryLabel(rawTxt, idxFallback)
+	local s = tostring(rawTxt or "")
+	local low = string.lower(s)
+	for _, c in ipairs(CATEGORY_SHORT_LABELS) do
 		for _, kw in ipairs(c.keys) do
-			if string.find(low, kw, 1, true) or string.find(txt, kw, 1, true) then
-				return c.short, idx
+			if string.find(s, kw, 1, true) or string.find(low, kw, 1, true) then
+				return c.short
 			end
 		end
 	end
-	return nil, nil
+	if s ~= "" then
+		return s
+	end
+	return (CATEGORY_SHORT_LABELS[idxFallback] and CATEGORY_SHORT_LABELS[idxFallback].short) or ("カテゴリ " .. tostring(idxFallback or 1))
+end
+
+local function IsMageryMasteryTitle(optTitle)
+	if type(optTitle) ~= "string" or optTitle == "" then
+		return false
+	end
+	local low = string.lower(optTitle)
+	return string.find(optTitle, "魔法マスタリー", 1, true) ~= nil
+		or string.find(low, "magery mastery", 1, true) ~= nil
+end
+
+local function IsAbilityCategoryLabel(catLabel)
+	return catLabel == "マジック能力"
+		or catLabel == "特別能力"
+		or catLabel == "スペシャルムーブ"
+		or catLabel == "範囲攻撃能力"
+end
+
+local function IsSkillCapCategoryLabel(catLabel)
+	return catLabel == "魔法スキル上限"
+		or catLabel == "戦闘スキル上限"
+end
+
+local function IsNumericStatOrResistTitle(optTitle)
+	if type(optTitle) ~= "string" or optTitle == "" then
+		return false
+	end
+	local t = optTitle
+	local low = string.lower(t)
+	return t == "STR" or t == "DEX" or t == "INT"
+		or t == "筋力" or t == "敏捷" or t == "知力"
+		or low == "strength" or low == "dexterity" or low == "intelligence"
+		or low == "hits" or low == "hit points" or low == "stamina" or low == "mana"
+		or string.find(t, "ヒットポイント", 1, true) ~= nil
+		or string.find(t, "スタミナ", 1, true) ~= nil
+		or string.find(t, "マナ", 1, true) ~= nil
+		or string.find(t, "ダメージ", 1, true) ~= nil
+		or string.find(t, "抵抗", 1, true) ~= nil
+		or string.find(low, "regen", 1, true) ~= nil
+		or string.find(low, "damage", 1, true) ~= nil
+		or string.find(low, "resist", 1, true) ~= nil
+end
+
+-- Option B (user-approved): Show CURRENT VALUES ONLY in List View (no guessed reference caps!).
+-- Server-measured caps are shown strictly in Detail View where the server provides exact "cur/max".
+function AL.LookupOptionCurrentValue(optTitle, lore, catLabel)
+	if type(optTitle) ~= "string" or optTitle == "" then
+		return ""
+	end
+	local t = optTitle
+	local low = string.lower(t)
+	local hasLore = (type(lore) == "table")
+
+	-- 0. Magical Abilities / Special Abilities / Special Moves / Area Effects
+	--    Never show "上限 100.0" for ability unlocks (they are ON/OFF unlocks, not skill cap raises!).
+	if IsAbilityCategoryLabel(catLabel) or IsMageryMasteryTitle(t) then
+		if hasLore and type(lore.abilitiesList) == "table" then
+			for _, ab in ipairs(lore.abilitiesList) do
+				if ab == t or string.lower(ab) == low then
+					return "習得済"
+				end
+			end
+		end
+		if IsMageryMasteryTitle(t) then
+			return "EI/魔法を習得"
+		end
+		return "能力習得"
+	end
+
+	if not hasLore then
+		if IsSkillCapCategoryLabel(catLabel) then
+			return "上限 100.0"
+		end
+		return ""
+	end
+
+	-- 1. Stats & Regen (check Regen before base HP/Stam/Mana!)
+	if string.find(t, "ヒットポイント回復", 1, true) or string.find(low, "hit point regen", 1, true) then
+		return tostring(tonumber(lore.regenHits) or 0)
+	elseif string.find(t, "スタミナ回復", 1, true) or string.find(low, "stamina regen", 1, true) then
+		return tostring(tonumber(lore.regenStam) or 0)
+	elseif string.find(t, "マナ回復", 1, true) or string.find(low, "mana regen", 1, true) then
+		return tostring(tonumber(lore.regenMana) or 0)
+	elseif string.find(t, "ヒットポイント", 1, true) or low == "hits" or low == "hit points" then
+		return (lore.hitsMax ~= nil) and tostring(lore.hitsMax) or ""
+	elseif string.find(t, "スタミナ", 1, true) or low == "stamina" then
+		return (lore.stamMax ~= nil) and tostring(lore.stamMax) or ""
+	elseif string.find(t, "マナ", 1, true) or low == "mana" then
+		return (lore.manaMax ~= nil) and tostring(lore.manaMax) or ""
+	elseif t == "STR" or low == "strength" or t == "筋力" then
+		return (lore.str ~= nil) and tostring(lore.str) or ""
+	elseif t == "DEX" or low == "dexterity" or t == "敏捷" then
+		return (lore.dex ~= nil) and tostring(lore.dex) or ""
+	elseif t == "INT" or low == "intelligence" or t == "知力" then
+		return (lore.int ~= nil) and tostring(lore.int) or ""
+	elseif string.find(t, "ダメージ", 1, true) or string.find(low, "base damage", 1, true) or low == "damage" then
+		return (lore.baseDamage and lore.baseDamage ~= "--") and tostring(lore.baseDamage) or ""
+	end
+
+	-- 2. Resistances (UO Gump 475 displays 0% as "---", so always show "0%" when absent/0)
+	if string.find(t, "物理抵抗", 1, true) or string.find(low, "physical resist", 1, true) then
+		return tostring(tonumber(lore.resPhys) or 0) .. "%"
+	elseif string.find(t, "炎抵抗", 1, true) or string.find(t, "火炎抵抗", 1, true) or string.find(t, "熱抵抗", 1, true) or string.find(low, "fire resist", 1, true) then
+		return tostring(tonumber(lore.resFire) or 0) .. "%"
+	elseif string.find(t, "冷気抵抗", 1, true) or string.find(low, "cold resist", 1, true) then
+		return tostring(tonumber(lore.resCold) or 0) .. "%"
+	elseif string.find(t, "毒抵抗", 1, true) or string.find(low, "poison resist", 1, true) then
+		return tostring(tonumber(lore.resPois) or 0) .. "%"
+	elseif string.find(t, "エネルギー抵抗", 1, true) or string.find(low, "energy resist", 1, true) then
+		return tostring(tonumber(lore.resEner) or 0) .. "%"
+	end
+
+	-- 3. Skills (only for Skill Cap categories or untyped fallback)
+	local skDef = MatchSkillDef(0, t)
+	if skDef and lore.skillMap and lore.skillMap[skDef.key] then
+		local sk = lore.skillMap[skDef.key]
+		return string.format("%.1f / %.1f", tonumber(sk.cur) or 0, tonumber(sk.cap) or 100)
+	elseif IsSkillCapCategoryLabel(catLabel) or (catLabel == nil and string.find(t, "[", 1, true) and string.find(t, "]", 1, true)) then
+		return "上限 100.0"
+	end
+
+	-- 4. Learned abilities check
+	if type(lore.abilitiesList) == "table" then
+		for _, ab in ipairs(lore.abilitiesList) do
+			if ab == t or string.lower(ab) == low then
+				return "習得済"
+			end
+		end
+	end
+	return ""
+end
+
+local function InferCategoryIndexFromOptions(categories, options, fallbackIdx)
+	local numCats = (type(categories) == "table") and #categories or 0
+	if numCats == 0 then
+		return 1
+	end
+	local safeFallback = math.max(1, math.min(numCats, tonumber(fallbackIdx) or 1))
+	if type(options) ~= "table" or #options == 0 then
+		return safeFallback
+	end
+	local hasStat, hasResist, hasMagicCap, hasCombatCap, hasMagicAbil, hasMastery = false, false, false, false, false, false
+	for _, opt in ipairs(options) do
+		local title = opt.title or ""
+		local low = string.lower(title)
+		if string.find(title, "ヒットポイント", 1, true) or title == "STR" or string.find(low, "hit point", 1, true) then
+			hasStat = true
+		elseif string.find(title, "物理抵抗", 1, true) or string.find(low, "physical resist", 1, true) then
+			hasResist = true
+		elseif IsMageryMasteryTitle(title) then
+			hasMastery = true
+			hasMagicAbil = true
+		elseif string.find(title, "Resistance", 1, true) or string.find(title, "Meditation", 1, true)
+			or string.find(title, "Evaluating", 1, true) or string.find(title, "Focus", 1, true)
+			or string.find(title, "Spirit Speak", 1, true) then
+			hasMagicCap = true
+		elseif string.find(title, "Wrestling", 1, true) or string.find(title, "Anatomy", 1, true)
+			or string.find(title, "Tactics", 1, true) or string.find(title, "Healing", 1, true)
+			or string.find(title, "Parrying", 1, true) then
+			hasCombatCap = true
+		elseif string.find(title, "Chivalry", 1, true) or string.find(title, "Discordance", 1, true)
+			or string.find(title, "Mysticism", 1, true) or string.find(title, "Spellweaving", 1, true)
+			or string.find(title, "Poisoning", 1, true) or string.find(title, "Bushido", 1, true)
+			or string.find(title, "Ninjitsu", 1, true) then
+			hasMagicAbil = true
+		end
+	end
+	local wantShort = nil
+	if hasStat then
+		wantShort = "ステータス"
+	elseif hasResist then
+		wantShort = "属性抵抗"
+	elseif hasMastery or (hasMagicAbil and not hasMagicCap and not hasCombatCap) then
+		wantShort = "マジック能力"
+	elseif hasMagicCap then
+		wantShort = "魔法スキル上限"
+	elseif hasCombatCap then
+		wantShort = "戦闘スキル上限"
+	end
+	if wantShort then
+		for idx = 1, numCats do
+			if categories[idx] and categories[idx].label == wantShort then
+				return idx
+			end
+		end
+	end
+	return safeFallback
 end
 
 function AL.ParsePetTrainingGump(gumpID, data)
@@ -3985,249 +5476,698 @@ function AL.ParsePetTrainingGump(gumpID, data)
 	AL.TrainGumpId = gumpID
 	AL.TrainRawWin = rawWin
 
-	local gumpW, gumpH = 620, 480
+	local gumpW, gumpH = 574, 560
 	if WindowGetDimensions then
 		local rw, rh = WindowGetDimensions(rawWin)
 		if rw and rw > 100 then gumpW = rw end
 		if rh and rh > 100 then gumpH = rh end
 	end
 
-	local visLabels = {}
-	if type(data.Labels) == "table" then
-		for _, lData in pairs(data.Labels) do
-			local lwName = type(lData) == "table" and lData.windowName or nil
-			if lwName and IsVisibleOnActiveGumpPage(lwName, rawWin) then
-				local txt = ExtractLabelTextUtf8(lData)
-				if txt ~= "" then
-					local lx, ly, lw, lh = GetGumpRelativeCoords(lwName, rawWin)
-					table.insert(visLabels, { win = lwName, text = txt, x = lx, y = ly, w = lw, h = lh })
+	local tidSet  = CollectGumpTidSet(data)
+	local visLbls = CollectRealGumpLabels(rawWin, data, true)
+
+	-- Determine List Mode (574x560, tid 1157485) vs Detail/Adjust Mode (574x470, tid 1157486)
+	local isDetail = false
+	if tidSet[1157486] then
+		isDetail = true
+	elseif tidSet[1157485] then
+		isDetail = false
+	elseif gumpH <= 495 then
+		isDetail = true
+	end
+
+	local lore = AL.CurrentLore
+	local petName = (lore and lore.name ~= "" and lore.name) or AL.TrainModel.petName or "対象ペット"
+	local petId   = (lore and tonumber(lore.mobileId)) or AL.LastTrainingPetId or 0
+	local sess    = AL.EnsureTrainSessionForPet(petName, petId)
+
+	local tm = AL.TrainModel
+	tm.petName         = petName
+	tm.slotsCur        = (lore and lore.slotsCur) or tm.slotsCur
+	tm.slotsTarget     = (lore and lore.slotsMax) or tm.slotsTarget or 5
+	tm.resProjectedSum = (lore and lore.resTotal and lore.resTotal > 0) and lore.resTotal or tm.resProjectedSum
+	if sess.lastPoints ~= nil then
+		tm.pointsRemaining = sess.lastPoints
+	end
+
+	if isDetail then
+		tm.viewMode = "detail"
+		local d = tm.detail
+		d.propName        = ""
+		d.weightStr       = ""
+		d.descText        = ""
+		d.requirements    = {}
+		d.reqEntries      = {}
+		d.reqPointSum     = 0
+		d.isPowerScroll   = false
+		d.isMageryMastery = false
+		d.isBinaryAbility = false
+		d.spentPoints     = nil
+		d.coeffStr        = ""
+		d.pointsRem       = nil
+		d.intensityStr    = ""
+		d.intensityCur    = nil
+		d.intensityMax    = nil
+		d.resultLabel     = ""
+		d.resultValStr    = ""
+		d.stepBtns        = {}
+		d.backBtnWin      = nil
+		d.trainBtnWin     = nil
+
+		-- Extract detail fields by exact verified coordinates from real-server Gump 999137 (574x470)
+		local reqRows = {}
+		for _, lb in ipairs(visLbls) do
+			local x, y, txt = lb.x, lb.y, lb.text
+			if x >= 100 and x <= 290 and y >= 70 and y <= 92 and d.propName == "" then
+				d.propName = txt
+			elseif x >= 100 and x <= 290 and y >= 93 and y <= 116 and d.weightStr == "" then
+				d.weightStr = txt
+			elseif x >= 295 and y >= 45 and y <= 196 then
+				if d.descText == "" then
+					d.descText = txt
+				else
+					d.descText = d.descText .. " " .. txt
+				end
+			elseif x < 295 and y >= 212 and y <= 342 then
+				-- Pair same-row requirement labels (e.g. "Magery [魔法]" + "500")
+				local placed = false
+				for _, rr in ipairs(reqRows) do
+					if math.abs(rr.y - y) <= 6 then
+						table.insert(rr.parts, { x = x, text = txt })
+						placed = true
+						break
+					end
+				end
+				if not placed then
+					table.insert(reqRows, { y = y, parts = { { x = x, text = txt } } })
+				end
+			elseif x >= 260 and x <= 300 and y >= 358 and y <= 390 and txt ~= "<" and txt ~= ">" then
+				d.coeffStr = txt
+			elseif x >= 400 and y >= 210 and y <= 232 then
+				local pNum = ParseCleanNumbers(txt)
+				if pNum ~= nil then
+					d.pointsRem = pNum
+				end
+			elseif x >= 400 and y >= 233 and y <= 252 then
+				d.intensityStr = txt
+				local c1, c2 = ParseCleanNumbers(txt)
+				d.intensityCur = c1
+				d.intensityMax = c2
+			elseif x >= 295 and x < 445 and y >= 253 and y <= 278 and d.resultLabel == "" then
+				d.resultLabel = txt
+			elseif x >= 400 and y >= 253 and y <= 278 then
+				d.resultValStr = txt
+			end
+		end
+
+		table.sort(reqRows, function(a, b) return a.y < b.y end)
+		local descLow = string.lower(d.descText or "")
+		if string.find(d.descText or "", "パワースクロール", 1, true) or string.find(descLow, "power scroll", 1, true) then
+			d.isPowerScroll = true
+		end
+		for _, rr in ipairs(reqRows) do
+			table.sort(rr.parts, function(a, b) return a.x < b.x end)
+			if #rr.parts == 2 then
+				local lTxt = rr.parts[1].text
+				local rTxt = rr.parts[2].text
+				local rClean = string.gsub(rTxt, ",", "")
+				local rNum = tonumber(rClean)
+				local rawLine = lTxt .. ": " .. rTxt
+				table.insert(d.requirements, rawLine)
+				table.insert(d.reqEntries, { label = lTxt, costNum = rNum, rawText = rawLine })
+				if rNum and rNum > 0 then
+					d.reqPointSum = d.reqPointSum + rNum
+				end
+				if string.find(rawLine, "パワースクロール", 1, true) or string.find(string.lower(rawLine), "power scroll", 1, true) then
+					d.isPowerScroll = true
+				end
+			else
+				local pTexts = {}
+				for _, pt in ipairs(rr.parts) do table.insert(pTexts, pt.text) end
+				local rawLine = table.concat(pTexts, " ")
+				table.insert(d.requirements, rawLine)
+				table.insert(d.reqEntries, { label = rawLine, costNum = nil, rawText = rawLine })
+				if string.find(rawLine, "パワースクロール", 1, true) or string.find(string.lower(rawLine), "power scroll", 1, true) then
+					d.isPowerScroll = true
 				end
 			end
 		end
-	end
-
-	table.sort(visLabels, function(a, b)
-		if math.abs(a.y - b.y) > 6 then
-			return a.y < b.y
+		if d.isPowerScroll then
+			d.reqPointSum = 0
 		end
-		return a.x < b.x
-	end)
+		d.isMageryMastery = IsMageryMasteryTitle(d.propName)
+		-- Detect ALL ON/OFF binary abilities reliably:
+		--   1) Magical Abilities (1/1)
+		--   2) Special Abilities / Special Moves / Area Effects (100/100, weight 1.0x)
+		local activeCatObj = tm.categories and tm.categories[tm.activeCatIdx]
+		local activeCatLabel = activeCatObj and activeCatObj.label or nil
+		local isAbilityDesc = string.find(d.descText or "", "特別能力", 1, true) ~= nil
+			or string.find(d.descText or "", "スペシャルムーブ", 1, true) ~= nil
+			or string.find(d.descText or "", "範囲攻撃", 1, true) ~= nil
+			or string.find(d.descText or "", "範囲効果", 1, true) ~= nil
+			or string.find(d.descText or "", "応用能力", 1, true) ~= nil
+			or string.find(descLow, "special abilit", 1, true) ~= nil
+			or string.find(descLow, "special move", 1, true) ~= nil
+			or string.find(descLow, "area effect", 1, true) ~= nil
+		local iMaxNum = tonumber(d.intensityMax)
+		local isNumericStat = IsNumericStatOrResistTitle(d.propName)
+		d.isBinaryAbility = (not d.isPowerScroll) and (not isNumericStat) and (
+			(iMaxNum == 1)
+			or IsAbilityCategoryLabel(activeCatLabel)
+			or isAbilityDesc
+			or (iMaxNum == 100 and d.weightStr == "1.0x")
+		)
+		-- For 100/100 abilities (Special Moves / Special Abilities / Area Effects), the ability itself costs intensityCur (100 pt)
+		-- PLUS any bundled skill cost in reqPointSum (e.g. Feint 100 + Bushido 500 = 600 pt)!
+		-- For 1/1 abilities (Magical Abilities), the cost is strictly reqPointSum (e.g. Chivalry 500, Magery Mastery 500+1000=1500).
+		d.abilityBaseCost = (d.isBinaryAbility and iMaxNum and iMaxNum >= 10) and (tonumber(d.intensityCur) or 0) or 0
+		d.abilityTotalCost = d.isBinaryAbility and (d.abilityBaseCost + (d.reqPointSum or 0)) or 0
 
-	local visBtns = {}
-	local seenBtn = {}
-	local function addVisBtns(list)
-		if type(list) ~= "table" then return end
-		for _, bWin in pairs(list) do
-			if type(bWin) == "string" and not seenBtn[bWin] and IsVisibleOnActiveGumpPage(bWin, rawWin) then
-				seenBtn[bWin] = true
-				local bx, by, bw, bh = GetGumpRelativeCoords(bWin, rawWin)
-				table.insert(visBtns, { win = bWin, x = bx, y = by, w = bw, h = bh, used = false })
+		-- Bind Detail Buttons: k=1,3,5,7,9,11 = <<< << < > >> >>>, k=13 = Back, k=14 = Train Pet
+		if type(data.Buttons) == "table" then
+			local stepKeys = { 1, 3, 5, 7, 9, 11 }
+			for sIdx, sk in ipairs(stepKeys) do
+				local bw = data.Buttons[sk]
+				if type(bw) == "string" and DoesWindowNameExist(bw) then
+					d.stepBtns[sIdx] = bw
+				end
 			end
-		end
-	end
-	addVisBtns(data.Buttons)
-	if GenericGump and GenericGump.ButtonsByWindow then
-		addVisBtns(GenericGump.ButtonsByWindow[rawWin])
-	end
-
-	table.sort(visBtns, function(a, b)
-		if math.abs(a.y - b.y) > 6 then
-			return a.y < b.y
-		end
-		return a.x < b.x
-	end)
-
-	local tm = AL.TrainModel
-	tm.petName         = (AL.CurrentLore and AL.CurrentLore.name ~= "" and AL.CurrentLore.name) or tm.petName or "対象ペット"
-	tm.pointsRemaining = nil
-	tm.slotsCur        = (AL.CurrentLore and AL.CurrentLore.slotsCur) or tm.slotsCur
-	tm.slotsTarget     = tm.slotsCur
-	tm.categories      = {}
-	tm.options         = {}
-	tm.resetBtnWin     = nil
-	tm.applyBtnWin     = nil
-	tm.cancelBtnWin    = nil
-	tm.prevPageBtnWin  = nil
-	tm.nextPageBtnWin  = nil
-
-	local resSumFromPlanner = 0
-	local resCountInPlanner = 0
-
-	-- 1. Extract Summary Metrics & Pair Bottom Control Buttons / Left Categories
-	for lIdx, lbl in ipairs(visLabels) do
-		local txt = lbl.text
-		local low = string.lower(txt)
-
-		-- Remaining training points
-		if string.find(low, "training point", 1, true) or string.find(low, "remaining", 1, true)
-			or string.find(txt, "訓練ポイント", 1, true) or string.find(txt, "残りポイント", 1, true) then
-			local n1 = ParseCleanNumbers(txt)
-			if not n1 and visLabels[lIdx + 1] and math.abs(visLabels[lIdx + 1].y - lbl.y) <= 10 then
-				n1 = ParseCleanNumbers(visLabels[lIdx + 1].text)
+			if type(data.Buttons[13]) == "string" and DoesWindowNameExist(data.Buttons[13]) then
+				d.backBtnWin = data.Buttons[13]
 			end
-			if n1 then
-				tm.pointsRemaining = n1
-			end
-		-- Control Slots (e.g. "3 => 4" or "3 / 5")
-		elseif string.find(low, "control slot", 1, true) or string.find(txt, "コントロールスロット", 1, true) or string.find(txt, "スロット", 1, true) then
-			local s1, s2 = ParseCleanNumbers(txt)
-			if not s1 and visLabels[lIdx + 1] and math.abs(visLabels[lIdx + 1].y - lbl.y) <= 10 then
-				s1, s2 = ParseCleanNumbers(visLabels[lIdx + 1].text)
-			end
-			if s1 then
-				tm.slotsCur = s1
-				tm.slotsTarget = s2 or s1
+			if type(data.Buttons[14]) == "string" and DoesWindowNameExist(data.Buttons[14]) then
+				d.trainBtnWin = data.Buttons[14]
 			end
 		end
+
+		-- Track initial baseline & accurate point cost
+		-- Real-server verified: numeric stats/resists/DPS ALWAYS open at pet's live current value (0 steps added yet),
+		-- so using server d.resultValStr directly avoids stale Lore values or min-max vs DPS format mismatches!
+		local isNewProp = (d.propName ~= "" and d.basePropName ~= d.propName)
+		if isNewProp then
+			d.basePropName = d.propName
+			if d.isBinaryAbility then
+				d.baseValStr = "未習得"
+			elseif d.isPowerScroll then
+				local skDef = MatchSkillDef(0, d.propName)
+				local curCap = (skDef and lore and lore.skillMap and lore.skillMap[skDef.key] and tonumber(lore.skillMap[skDef.key].cap)) or 100.0
+				d.baseValStr = string.format("%.1f", curCap)
+			else
+				d.baseValStr = d.resultValStr
+			end
+		end
+
+		local isBinarySelected = d.isBinaryAbility and (((tonumber(d.resultValStr) or 0) >= 1) or ((tonumber(d.intensityCur) or 0) >= 1))
+		if d.isBinaryAbility and (d.abilityTotalCost or 0) > 0 and d.pointsRem ~= nil then
+			-- Server gives exact remaining points after selecting this binary ability AND its exact cost breakdown!
+			local abilCost = isBinarySelected and d.abilityTotalCost or 0
+			local preBal = d.pointsRem + abilCost
+			d.entryPoints = preBal
+			d.spentPoints = abilCost
+			sess.lastPoints = preBal
+		elseif isNewProp then
+			if d.pointsRem ~= nil then
+				if d.baseValStr == d.resultValStr then
+					-- Fail-safe: if remaining points jumped UP sharply on a new prop, a new training stage has started
+					if (tonumber(sess.appliedCount) or 0) > 0 and sess.lastPoints ~= nil and d.pointsRem > (sess.lastPoints + 50) then
+						AL.ResetTrainSession(true)
+					end
+					d.entryPoints = d.pointsRem
+					sess.lastPoints = d.pointsRem
+				elseif sess.lastPoints ~= nil and sess.lastPoints >= d.pointsRem then
+					d.entryPoints = sess.lastPoints
+				else
+					d.entryPoints = d.pointsRem
+				end
+			else
+				d.entryPoints = sess.lastPoints
+			end
+		end
+		if d.pointsRem ~= nil then
+			tm.pointsRemaining = d.pointsRem
+			if not d.isBinaryAbility and d.entryPoints ~= nil and d.pointsRem > d.entryPoints then
+				d.entryPoints = d.pointsRem
+				sess.lastPoints = d.pointsRem
+			end
+			if d.spentPoints == nil and d.entryPoints ~= nil then
+				d.spentPoints = math.max(0, d.entryPoints - d.pointsRem)
+			end
+			if sess.lastPoints == nil then
+				sess.lastPoints = d.entryPoints or d.pointsRem
+			end
+		end
+		if d.propName ~= "" then
+			tm.selectedOptTitle = d.propName
+		end
+		return true
 	end
 
-	local function PairNearestBtn(lbl, maxDX, maxDY)
-		local bestB, bestScore = nil, 99999
-		for _, b in ipairs(visBtns) do
-			if not b.used then
-				local dy = math.abs((b.y + b.h * 0.5) - (lbl.y + math.max(8, lbl.h * 0.5)))
-				local dx = math.abs(b.x - lbl.x)
-				if dy <= (maxDY or 16) and dx <= (maxDX or 180) then
-					local sc = dy * 4 + dx * 0.3
-					if sc < bestScore then
-						bestScore = sc
-						bestB = b
+	-- LIST MODE (999137 574x560)
+	tm.viewMode       = "list"
+	tm.categories     = {}
+	tm.options        = {}
+	tm.cancelBtnWin   = nil
+	tm.infoBtnWin     = nil
+	tm.planBtnWin     = nil
+	tm.prevPageBtnWin = nil
+	tm.nextPageBtnWin = nil
+	-- Reset detail baseline when back in List View; commit latest known points if unchanged
+	if tm.detail.basePropName ~= "" then
+		if tm.detail.entryPoints ~= nil and sess.lastPoints == nil then
+			sess.lastPoints = tm.detail.entryPoints
+		end
+		tm.detail.basePropName = ""
+	end
+
+	-- Classify List buttons strictly by real (x, y) coordinates (pets with learned abilities have <8 categories,
+	-- so right-pane options may start at k=9 or k=10 instead of k=12!):
+	--   Footer (y >= 450):    x < 160 = Cancel, 160..340 = Plan, x >= 340 = Info
+	--   Left Categories:      x < 180 and y in 65..440
+	--   Right Options:        x >= 200 and y in 65..440
+	if type(data.Buttons) == "table" then
+		local function FindLabelNearY(minX, maxX, targetY)
+			local bestTxt, bestDY = nil, 12
+			for _, lb in ipairs(visLbls) do
+				if lb.x >= minX and lb.x <= maxX then
+					local dy = math.abs(lb.y - targetY)
+					if dy <= bestDY then
+						bestDY = dy
+						bestTxt = lb.text
+					end
+				end
+			end
+			return bestTxt
+		end
+
+		local catBtns = {}
+		local optBtns = {}
+		for k, bw in pairs(data.Buttons) do
+			if type(bw) == "string" and DoesWindowNameExist(bw) then
+				local bx, by = GetGumpRelativeCoords(bw, rawWin)
+				bx = math.floor(bx + 0.5)
+				by = math.floor(by + 0.5)
+				if by >= 450 then
+					if bx < 160 then
+						tm.cancelBtnWin = bw
+					elseif bx < 340 then
+						tm.planBtnWin = bw
+					else
+						tm.infoBtnWin = bw
+					end
+				elseif by >= 65 and by < 445 then
+					if bx < 180 then
+						table.insert(catBtns, { win = bw, x = bx, y = by, key = tonumber(k) or 999 })
+					elseif bx >= 200 then
+						table.insert(optBtns, { win = bw, x = bx, y = by, key = tonumber(k) or 999 })
 					end
 				end
 			end
 		end
-		return bestB
-	end
 
-	-- 2. Identify Bottom Action Buttons (Apply / Train, Clear / Reset, Cancel, Next / Prev)
-	for _, lbl in ipairs(visLabels) do
-		local low = string.lower(lbl.text)
-		local trimmed = string.gsub(low, "^%s*(.-)%s*$", "%1")
-		if trimmed == "train pet" or trimmed == "apply" or trimmed == "confirm" or trimmed == "ok"
-			or string.find(lbl.text, "訓練を適用", 1, true) or string.find(lbl.text, "ペットを訓練", 1, true) or trimmed == "適用" or trimmed == "確定" then
-			local b = PairNearestBtn(lbl, 120, 18)
-			if b then b.used = true tm.applyBtnWin = b.win end
-		elseif trimmed == "clear" or trimmed == "reset"
-			or string.find(lbl.text, "クリア", 1, true) or string.find(lbl.text, "リセット", 1, true) or string.find(lbl.text, "初期化", 1, true) then
-			local b = PairNearestBtn(lbl, 120, 18)
-			if b then b.used = true tm.resetBtnWin = b.win end
-		elseif trimmed == "cancel" or trimmed == "close"
-			or trimmed == "キャンセル" or trimmed == "閉じる" then
-			local b = PairNearestBtn(lbl, 120, 18)
-			if b then b.used = true tm.cancelBtnWin = b.win end
-		elseif trimmed == "next" or trimmed == "next page" or string.find(lbl.text, "次へ", 1, true) then
-			local b = PairNearestBtn(lbl, 100, 18)
-			if b then b.used = true tm.nextPageBtnWin = b.win end
-		elseif trimmed == "back" or trimmed == "prev" or trimmed == "previous" or string.find(lbl.text, "前へ", 1, true) or trimmed == "戻る" then
-			local b = PairNearestBtn(lbl, 100, 18)
-			if b then b.used = true tm.prevPageBtnWin = b.win end
+		table.sort(catBtns, function(a, b)
+			if a.y ~= b.y then return a.y < b.y end
+			return a.key < b.key
+		end)
+		table.sort(optBtns, function(a, b)
+			if a.y ~= b.y then return a.y < b.y end
+			return a.key < b.key
+		end)
+
+		for cIdx, cb in ipairs(catBtns) do
+			local rawTxt = FindLabelNearY(55, 255, cb.y) or ""
+			table.insert(tm.categories, {
+				catIdx = cIdx,
+				label  = FormatTrainCategoryLabel(rawTxt, cIdx),
+				rawTxt = rawTxt,
+				btnWin = cb.win,
+			})
 		end
-	end
 
-	-- 3. Pair Left-Pane Category Buttons (x < gumpW * 0.40)
-	local catSplitX = gumpW * 0.38
-	for _, lbl in ipairs(visLabels) do
-		if lbl.x < catSplitX and lbl.y > 42 and lbl.y < (gumpH - 36) then
-			local catShort, stdIdx = MatchTrainCategoryTitle(lbl.text)
-			if catShort then
-				local b = PairNearestBtn(lbl, 150, 15)
-				if b then
-					b.used = true
-				end
-				table.insert(tm.categories, {
-					label  = catShort,
-					rawTxt = lbl.text,
-					btnWin = b and b.win or nil,
-					stdIdx = stdIdx or (#tm.categories + 1),
-					y      = lbl.y,
+		for _, ob in ipairs(optBtns) do
+			local titleTxt = FindLabelNearY(290, 560, ob.y)
+			if titleTxt and titleTxt ~= "" then
+				table.insert(tm.options, {
+					title  = titleTxt,
+					curVal = "",
+					btnWin = ob.win,
 				})
 			end
 		end
 	end
 
-	-- 4. Group Right-Pane Labels & Unused Action Buttons by Row Y
-	local rowClusters = {}
-	for _, lbl in ipairs(visLabels) do
-		local isCatLbl = (lbl.x < catSplitX and MatchTrainCategoryTitle(lbl.text) ~= nil)
-		local isHdrOrFooter = (lbl.y < 48 or lbl.y > (gumpH - 42))
-		if not isCatLbl and not isHdrOrFooter then
-			local placed = false
-			for _, cl in ipairs(rowClusters) do
-				if math.abs(cl.y - lbl.y) <= 13 then
-					table.insert(cl.labels, lbl)
-					placed = true
-					break
-				end
-			end
-			if not placed then
-				table.insert(rowClusters, { y = lbl.y, labels = { lbl }, btns = {} })
-			end
-		end
+	local prevCatIdx = tm.activeCatIdx
+	tm.activeCatIdx = InferCategoryIndexFromOptions(tm.categories, tm.options, tm.activeCatIdx)
+	local activeCatLabel = (tm.categories[tm.activeCatIdx] and tm.categories[tm.activeCatIdx].label) or nil
+	for _, opt in ipairs(tm.options) do
+		opt.curVal = AL.LookupOptionCurrentValue(opt.title, lore, activeCatLabel)
 	end
-
-	for _, b in ipairs(visBtns) do
-		if not b.used and b.y > 46 and b.y < (gumpH - 36) then
-			local bestCl, bestDY = nil, 20
-			for _, cl in ipairs(rowClusters) do
-				local dy = math.abs((b.y + b.h * 0.5) - (cl.y + 8))
-				if dy <= bestDY then
-					bestDY = dy
-					bestCl = cl
-				end
-			end
-			if bestCl then
-				b.used = true
-				table.insert(bestCl.btns, b)
-			end
-		end
+	if sess.lastPoints ~= nil then
+		tm.pointsRemaining = sess.lastPoints
 	end
-
-	for _, cl in ipairs(rowClusters) do
-		table.sort(cl.labels, function(a, b) return a.x < b.x end)
-		table.sort(cl.btns, function(a, b) return a.x < b.x end)
-
-		local titlePart = cl.labels[1] and cl.labels[1].text or ""
-		local detailParts = {}
-		for k = 2, #cl.labels do
-			table.insert(detailParts, cl.labels[k].text)
-		end
-		local detailStr = table.concat(detailParts, "  |  ")
-
-		-- Check if this row shows a resistance value for live /365 projection
-		local tLow = string.lower(titlePart)
-		if (string.find(tLow, "physical", 1, true) or string.find(tLow, "fire", 1, true) or string.find(tLow, "heat", 1, true) or string.find(tLow, "cold", 1, true) or string.find(tLow, "poison", 1, true) or string.find(tLow, "energy", 1, true)
-			or string.find(titlePart, "物理", 1, true) or string.find(titlePart, "炎", 1, true) or string.find(titlePart, "熱", 1, true) or string.find(titlePart, "火", 1, true) or string.find(titlePart, "冷気", 1, true) or string.find(titlePart, "毒", 1, true) or string.find(titlePart, "エネルギー", 1, true))
-			and (string.find(tLow .. titlePart, "resist", 1, true) or string.find(titlePart, "抵抗", 1, true)) then
-			local r1, r2 = ParseCleanNumbers(detailStr ~= "" and detailStr or titlePart)
-			local proj = r2 or r1
-			if proj and proj >= 0 and proj <= 100 then
-				resSumFromPlanner = resSumFromPlanner + proj
-				resCountInPlanner = resCountInPlanner + 1
-			end
-		end
-
-		if titlePart ~= "" and (#cl.btns > 0 or detailStr ~= "") then
-			table.insert(tm.options, {
-				title   = titlePart,
-				detail  = detailStr,
-				btn1Win = cl.btns[1] and cl.btns[1].win or nil,
-				btn2Win = cl.btns[2] and cl.btns[2].win or nil,
-				btn3Win = cl.btns[3] and cl.btns[3].win or nil,
-			})
-		end
+	if prevCatIdx ~= tm.activeCatIdx then
+		tm.optPage = 1
+	else
+		local maxP = math.max(1, math.ceil(#tm.options / AL.TRAIN_ITEM_SLOTS))
+		tm.optPage = math.max(1, math.min(maxP, tonumber(tm.optPage) or 1))
 	end
-
-	if resCountInPlanner >= 4 then
-		tm.resProjectedSum = resSumFromPlanner
-	elseif AL.CurrentLore and AL.CurrentLore.resTotal and AL.CurrentLore.resTotal > 0 then
-		tm.resProjectedSum = AL.CurrentLore.resTotal
+	if not AL._PendingTrainNav then
+		tm.selectedOptTitle = nil
 	end
-
-	tm.optPage = 1
 	return true
 end
 
-function AL.CloseTrainWindow(sendServerCancel)
+function AL.MarkTrainTransition(durationSec)
+	local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+	AL._TrainTransitionUntil = now + (tonumber(durationSec) or 1.5)
+	AL._TrainMissingSince = nil
+end
+
+function AL.CloseTrainHistoryWindow()
+	local hWin = AL.TrainHistoryWindowName
+	if DoesWindowNameExist(hWin) then
+		if Artemis.UI and Artemis.UI.SaveWindowPos then
+			Artemis.UI.SaveWindowPos(hWin)
+		end
+		WindowSetShowing(hWin, false)
+	end
+end
+
+function AL.EnsureTrainHistoryWindowCreated()
+	local win = AL.TrainHistoryWindowName
+	if DoesWindowNameExist(win) then
+		return
+	end
+	local UI = Artemis.UI
+	if not UI then return end
+	local theme = (Artemis.Config and Artemis.Config.Theme) or {}
+
+	UI.CreateWindow({
+		name     = win,
+		width    = AL.HIST_W,
+		height   = AL.HIST_H,
+		point    = "center",
+		x        = 180,
+		y        = 0,
+		visible  = false,
+		movable  = true,
+		savePos  = true,
+		onRClick = function()
+			AL.CloseTrainHistoryWindow()
+		end,
+	})
+
+	UI.CreateLabel(win, win .. "Title", {
+		text      = "ペット強化履歴（全件一覧）",
+		x         = 14,
+		y         = 8,
+		width     = 380,
+		height    = 22,
+		fontScale = 0.84,
+		wordWrap  = false,
+		color     = theme.TextAccent or { r = 56, g = 189, b = 248 },
+	})
+	UI.CreateButton(win, win .. "BtnClose", {
+		text    = "X",
+		x       = AL.HIST_W - 38,
+		y       = 6,
+		width   = 26,
+		height  = 22,
+		style   = "danger",
+		tooltip = "強化履歴ウィンドウを閉じます（右クリックでも閉じられます）",
+		onClick = function()
+			AL.CloseTrainHistoryWindow()
+		end,
+	})
+	UI.CreateDivider(win, win .. "HdrDiv", {
+		x = 12, y = 33, width = AL.HIST_W - 24, height = 1,
+	})
+
+	UI.CreateCard(win, win .. "SummaryCard", {
+		x = 12, y = 38, width = AL.HIST_W - 24, height = 30,
+	})
+	UI.CreateLabel(win, win .. "HistSummaryPet", {
+		text      = "対象: ---",
+		x         = 22,
+		y         = 44,
+		width     = 206,
+		height    = 18,
+		fontScale = 0.74,
+		wordWrap  = false,
+		color     = { r = 244, g = 247, b = 250 },
+	})
+	UI.CreateLabel(win, win .. "HistSummaryTotals", {
+		text      = "累計: 0回 / 消費 -0 pt",
+		x         = 230,
+		y         = 44,
+		width     = 244,
+		height    = 18,
+		align     = "right",
+		fontScale = 0.74,
+		wordWrap  = false,
+		color     = { r = 250, g = 204, b = 21 },
+	})
+
+	UI.CreateCard(win, win .. "TableCard", {
+		x = 12, y = 74, width = AL.HIST_W - 24, height = 282,
+	})
+	UI.CreateLabel(win, win .. "ColSeq", {
+		text = "#", x = 20, y = 80, width = 36, height = 16, fontScale = 0.70, wordWrap = false,
+		color = { r = 148, g = 163, b = 184 },
+	})
+	UI.CreateLabel(win, win .. "ColProp", {
+		text = "強化項目", x = 58, y = 80, width = 178, height = 16, fontScale = 0.70, wordWrap = false,
+		color = { r = 148, g = 163, b = 184 },
+	})
+	UI.CreateLabel(win, win .. "ColChange", {
+		text = "変更内容", x = 238, y = 80, width = 152, height = 16, fontScale = 0.70, wordWrap = false,
+		color = { r = 148, g = 163, b = 184 },
+	})
+	UI.CreateLabel(win, win .. "ColCost", {
+		text = "消費pt", x = 392, y = 80, width = 82, height = 16, align = "right", fontScale = 0.70, wordWrap = false,
+		color = { r = 148, g = 163, b = 184 },
+	})
+	UI.CreateDivider(win, win .. "TblHdrDiv", {
+		x = 18, y = 99, width = AL.HIST_W - 36, height = 1,
+	})
+
+	-- Fixed 12-row reusable pool (zero dynamic window churn!)
+	for rIdx = 1, AL.HIST_ROWS do
+		local ry = 105 + (rIdx - 1) * 20
+		local pfx = win .. "HistRow" .. rIdx
+		UI.CreateLabel(win, pfx .. "Seq", {
+			text = "", x = 20, y = ry, width = 36, height = 18, fontScale = 0.72, wordWrap = false,
+			color = { r = 125, g = 211, b = 252 },
+		})
+		UI.CreateLabel(win, pfx .. "Prop", {
+			text = "", x = 58, y = ry, width = 178, height = 18, fontScale = 0.72, wordWrap = false,
+			color = { r = 244, g = 247, b = 250 },
+		})
+		UI.CreateLabel(win, pfx .. "Change", {
+			text = "", x = 238, y = ry, width = 152, height = 18, fontScale = 0.72, wordWrap = false,
+			color = { r = 134, g = 239, b = 172 },
+		})
+		UI.CreateLabel(win, pfx .. "Cost", {
+			text = "", x = 392, y = ry, width = 82, height = 18, align = "right", fontScale = 0.72, wordWrap = false,
+			color = { r = 250, g = 204, b = 21 },
+		})
+	end
+
+	UI.CreateButton(win, win .. "BtnHistPrev", {
+		text      = "◀ 前頁",
+		x         = 12,
+		y         = 364,
+		width     = 82,
+		height    = 26,
+		fontScale = 0.72,
+		style     = "default",
+		tooltip   = "前の履歴ページを表示します。",
+		onClick   = function()
+			if AL.TrainHistoryPage > 1 then
+				AL.TrainHistoryPage = AL.TrainHistoryPage - 1
+				AL.RefreshTrainHistoryUI()
+			end
+		end,
+	})
+	UI.CreateLabel(win, win .. "HistPageLbl", {
+		text      = "1 / 1 ページ（全 0 件）",
+		x         = 100,
+		y         = 369,
+		width     = 210,
+		height    = 18,
+		align     = "center",
+		fontScale = 0.72,
+		wordWrap  = false,
+		color     = { r = 186, g = 210, b = 236 },
+	})
+	UI.CreateButton(win, win .. "BtnHistNext", {
+		text      = "次頁 ▶",
+		x         = 316,
+		y         = 364,
+		width     = 82,
+		height    = 26,
+		fontScale = 0.72,
+		style     = "default",
+		tooltip   = "次の履歴ページを表示します。",
+		onClick   = function()
+			local hist = AL.TrainSession and AL.TrainSession.history or {}
+			local maxP = math.max(1, math.ceil(#hist / AL.HIST_ROWS))
+			if AL.TrainHistoryPage < maxP then
+				AL.TrainHistoryPage = AL.TrainHistoryPage + 1
+				AL.RefreshTrainHistoryUI()
+			end
+		end,
+	})
+	UI.CreateButton(win, win .. "BtnHistClose", {
+		text      = "閉じる",
+		x         = 408,
+		y         = 364,
+		width     = 76,
+		height    = 26,
+		fontScale = 0.72,
+		style     = "default",
+		tooltip   = "履歴ウィンドウを閉じます。",
+		onClick   = function()
+			AL.CloseTrainHistoryWindow()
+		end,
+	})
+end
+
+function AL.RefreshTrainHistoryUI()
+	local win = AL.TrainHistoryWindowName
+	if not DoesWindowNameExist(win) then
+		return
+	end
+	local UI = Artemis.UI
+	if not UI then return end
+
+	local sess = AL.TrainSession or {}
+	local hist = sess.history or {}
+	local totalItems = #hist
+	local totalCost = 0
+	for i = 1, totalItems do
+		local c = tonumber(hist[i].costPt) or 0
+		if c > 0 then
+			totalCost = totalCost + c
+		end
+	end
+
+	local petName = (AL.TrainModel and AL.TrainModel.petName) or (AL.CurrentLore and AL.CurrentLore.name) or "---"
+	UI.SetText(win .. "HistSummaryPet", "対象: " .. tostring(petName), { r = 244, g = 247, b = 250 })
+	UI.SetText(win .. "HistSummaryTotals", string.format("累計: %d回 / 消費 -%d pt", totalItems, totalCost), { r = 250, g = 204, b = 21 })
+
+	local maxP = math.max(1, math.ceil(totalItems / AL.HIST_ROWS))
+	AL.TrainHistoryPage = math.max(1, math.min(maxP, tonumber(AL.TrainHistoryPage) or 1))
+	local startIdx = (AL.TrainHistoryPage - 1) * AL.HIST_ROWS + 1
+
+	for rIdx = 1, AL.HIST_ROWS do
+		local pfx = win .. "HistRow" .. rIdx
+		local rec = hist[startIdx + rIdx - 1]
+		if rec then
+			UI.SetText(pfx .. "Seq", string.format("#%d", tonumber(rec.seq) or (startIdx + rIdx - 1)), { r = 125, g = 211, b = 252 })
+			local propFit = UI.FitTextToWidth and UI.FitTextToWidth(tostring(rec.prop or ""), nil, 0.72, 174) or tostring(rec.prop or "")
+			UI.SetText(pfx .. "Prop", propFit, { r = 244, g = 247, b = 250 })
+			local chgStr = "--"
+			if rec.beforeVal and rec.beforeVal ~= "" and rec.afterVal and rec.afterVal ~= "" and rec.beforeVal ~= rec.afterVal then
+				chgStr = string.format("%s ➔ %s", tostring(rec.beforeVal), tostring(rec.afterVal))
+			elseif rec.afterVal and rec.afterVal ~= "" then
+				chgStr = tostring(rec.afterVal)
+			end
+			UI.SetText(pfx .. "Change", chgStr, { r = 134, g = 239, b = 172 })
+			local cVal = tonumber(rec.costPt) or 0
+			UI.SetText(pfx .. "Cost", (cVal > 0) and string.format("-%d pt", cVal) or "--", { r = 250, g = 204, b = 21 })
+		elseif rIdx == 1 and totalItems == 0 then
+			UI.SetText(pfx .. "Seq", "")
+			UI.SetText(pfx .. "Prop", "まだ強化が実行されていません", { r = 148, g = 163, b = 184 })
+			UI.SetText(pfx .. "Change", "")
+			UI.SetText(pfx .. "Cost", "")
+		else
+			UI.SetText(pfx .. "Seq", "")
+			UI.SetText(pfx .. "Prop", "")
+			UI.SetText(pfx .. "Change", "")
+			UI.SetText(pfx .. "Cost", "")
+		end
+	end
+
+	UI.SetText(win .. "HistPageLbl", string.format("%d / %d ページ（全 %d 件）", AL.TrainHistoryPage, maxP, totalItems), { r = 186, g = 210, b = 236 })
+	WindowSetShowing(win .. "BtnHistPrev", AL.TrainHistoryPage > 1)
+	WindowSetShowing(win .. "BtnHistNext", AL.TrainHistoryPage < maxP)
+end
+
+function AL.ToggleTrainHistoryWindow()
+	AL.EnsureTrainHistoryWindowCreated()
+	local win = AL.TrainHistoryWindowName
+	if not DoesWindowNameExist(win) then return end
+	if WindowGetShowing(win) then
+		AL.CloseTrainHistoryWindow()
+	else
+		local hist = AL.TrainSession and AL.TrainSession.history or {}
+		AL.TrainHistoryPage = math.max(1, math.ceil(#hist / AL.HIST_ROWS))
+		WindowSetShowing(win, true)
+		AL.ApplyWindowScaleTo(win, AL.HIST_W, AL.HIST_H, true)
+		AL.RefreshTrainHistoryUI()
+	end
+end
+
+-- Executes a queued 1-click navigation (e.g. clicking another Option or Category directly while in Detail Mode)
+-- once the server's intermediate List Mode Gump 999137 arrives. Only triggers read-only navigation buttons!
+function AL.TryExecutePendingTrainNav()
+	local nav = AL._PendingTrainNav
+	if not nav then
+		return false
+	end
+	local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+	if nav.expire and now > nav.expire then
+		AL._PendingTrainNav = nil
+		return false
+	end
+	local tm = AL.TrainModel
+	if not tm or tm.viewMode ~= "list" or not AL.TrainRawWin then
+		return false
+	end
+	AL._PendingTrainNav = nil
+	if nav.kind == "option" and nav.optTitle then
+		for _, opt in ipairs(tm.options or {}) do
+			if opt.title == nav.optTitle and opt.btnWin then
+				tm.selectedOptTitle = opt.title
+				AL.MarkTrainTransition(2.0)
+				PressRawButtonByWin(AL.TrainRawWin, opt.btnWin)
+				return true
+			end
+		end
+	elseif nav.kind == "category" then
+		local targetCat = nil
+		for _, cat in ipairs(tm.categories or {}) do
+			if nav.catLabel and cat.label == nav.catLabel then
+				targetCat = cat
+				break
+			end
+		end
+		if not targetCat and nav.catIdx and tm.categories then
+			targetCat = tm.categories[nav.catIdx]
+		end
+		if targetCat and targetCat.btnWin and targetCat.catIdx ~= tm.activeCatIdx then
+			tm.activeCatIdx = targetCat.catIdx
+			tm.selectedOptTitle = nil
+			AL.MarkTrainTransition(2.0)
+			PressRawButtonByWin(AL.TrainRawWin, targetCat.btnWin)
+			return true
+		end
+	elseif nav.kind == "info" and tm.infoBtnWin then
+		PressRawButtonByWin(AL.TrainRawWin, tm.infoBtnWin)
+		return false
+	elseif nav.kind == "plan" and tm.planBtnWin then
+		PressRawButtonByWin(AL.TrainRawWin, tm.planBtnWin)
+		return false
+	end
+	return false
+end
+
+function AL.CloseTrainWindow(sendServerCancel, skipAutoLoreReopen)
+	AL._TrainTransitionUntil = 0
+	AL._TrainMissingSince = nil
+	AL._PendingTrainNav = nil
+	-- Keep ArtemisPetTrainHistoryWindow open across 999138 confirm / post-commit refresh / close
+	-- so the user never has to reopen it after each enhancement (closed only via its own X / Close / right-click / toggle).
 	local win = AL.TrainWindowName
 	if DoesWindowNameExist(win) then
 		if Artemis.UI and Artemis.UI.SaveWindowPos then
@@ -4235,14 +6175,34 @@ function AL.CloseTrainWindow(sendServerCancel)
 		end
 		WindowSetShowing(win, false)
 	end
-	if sendServerCancel and AL.TrainRawWin and AL.TrainModel.cancelBtnWin then
-		PressRawButtonByWin(AL.TrainRawWin, AL.TrainModel.cancelBtnWin)
+	if sendServerCancel then
+		if AL.TrainRawWin and AL.TrainModel.cancelBtnWin and DoesWindowNameExist(AL.TrainRawWin) and DoesWindowNameExist(AL.TrainModel.cancelBtnWin) then
+			PressRawButtonByWin(AL.TrainRawWin, AL.TrainModel.cancelBtnWin)
+		elseif AL.TrainGumpId and AL.TrainRawWin then
+			CloseRawGumpOnServer(AL.TrainGumpId, AL.TrainRawWin)
+		end
+	end
+	-- After committing enhancements, immediately reflect updated Lore on ArtemisAnimalLoreWindow
+	-- and release the stale pre-training hidden Gump 475 so subsequent Lore/Training calls get fresh server data!
+	if not skipAutoLoreReopen and AL._LoreDirtyAfterTrain and AL.CurrentLore
+		and not AL.LoreSessionStandard and AL.GetLoreDisplayMode() == "artemis" then
+		if AL._StalePreTrainLoreWin and DoesWindowNameExist(AL._StalePreTrainLoreWin)
+			and WindowGetShowing and not WindowGetShowing(AL._StalePreTrainLoreWin) then
+			CloseRawGumpOnServer(AL.GUMP_ANIMAL_LORE, AL._StalePreTrainLoreWin)
+			AL.CurrentLore.rawWin = nil
+			AL._StalePreTrainLoreWin = nil
+		end
+		AL.EnsureLoreWindowCreated()
+		local firstShow = not WindowGetShowing(AL.LoreWindowName)
+		WindowSetShowing(AL.LoreWindowName, true)
+		AL.ApplyWindowScaleTo(AL.LoreWindowName, AL.LORE_W, AL.LORE_H, firstShow)
+		AL.RefreshLoreUI()
 	end
 end
 
 function AL.SwitchTrainToStandard()
 	AL.TrainSessionStandard = true
-	AL.CloseTrainWindow(false)
+	AL.CloseTrainWindow(false, true)
 	if AL.TrainGumpId and AL.TrainRawWin and DoesWindowNameExist(AL.TrainRawWin) then
 		ShowRawGumpInFront(AL.TrainGumpId, AL.TrainRawWin)
 	end
@@ -4263,41 +6223,7 @@ function AL.SwitchTrainToArtemis()
 	end
 end
 
-function AL.ReopenLastLoreWindow()
-	local data, rawWin = GetRawGumpEntry(AL.GUMP_ANIMAL_LORE)
-	if rawWin then
-		if AL.GetLoreDisplayMode() == "standard" then
-			AL.CloseLoreWindow()
-			ShowRawGumpInFront(AL.GUMP_ANIMAL_LORE, rawWin)
-		else
-			AL.LoreSessionStandard = false
-			HideRawGump(AL.GUMP_ANIMAL_LORE, rawWin)
-			AL.ParseAnimalLoreGump(data)
-			AL.EnsureLoreWindowCreated()
-			WindowSetShowing(AL.LoreWindowName, true)
-			AL.ApplyWindowScaleTo(AL.LoreWindowName, AL.LORE_W, AL.LORE_H, true)
-			AL.RefreshLoreUI()
-		end
-		return true
-	elseif AL.CurrentLore then
-		AL.EnsureLoreWindowCreated()
-		WindowSetShowing(AL.LoreWindowName, true)
-		AL.ApplyWindowScaleTo(AL.LoreWindowName, AL.LORE_W, AL.LORE_H, true)
-		AL.RefreshLoreUI()
-		return true
-	end
-	return false
-end
-
-function AL.RequestAnimalLoreSkill(mobileId)
-	AL.EnsurePlayerSkillsRegistered()
-	if mobileId and tonumber(mobileId) and tonumber(mobileId) > 0 then
-		AL.RecordCandidateMobile(tonumber(mobileId))
-	end
-	if UserActionUseSkill then
-		UserActionUseSkill(AL._LoreServerId or 2)
-	end
-end
+-- (Removed duplicate legacy ReopenLastLoreWindow / RequestAnimalLoreSkill overrides; canonical implementations live at Section 7)
 
 function AL.SyncTrainWindowVisibility(reposition)
 	if not AL.TrainGumpId or not AL.TrainRawWin or not DoesWindowNameExist(AL.TrainRawWin) then
@@ -4338,23 +6264,45 @@ function AL.EnsureTrainWindowCreated()
 		movable  = true,
 		savePos  = true,
 		onRClick = function()
-			AL.CloseTrainWindow(false)
+			AL.CloseTrainWindow(true)
 		end,
 	})
 
-	-- Header Bar
+	-- ================================================================
+	-- Header Bar (y = 6..32)
+	-- ================================================================
 	UI.CreateLabel(win, win .. "Title", {
-		text      = "ペット強化プランナー（スロット拡張・訓練ポイント配分）",
+		text      = "ペット強化ダッシュボード",
 		x         = 14,
-		y         = 9,
-		width     = 390,
+		y         = 8,
+		width     = 222,
 		height    = 22,
 		fontScale = 0.84,
 		wordWrap  = false,
 		color     = theme.TextAccent or { r = 56, g = 189, b = 248 },
 	})
 
-	local scX = 426
+	UI.CreateCard(win, win .. "ModeChip", {
+		x      = 240,
+		y      = 6,
+		width  = 134,
+		height = 22,
+		bg     = { r = 18, g = 46, b = 68, a = 0.94 },
+		border = { r = 56, g = 189, b = 248, a = 0.92 },
+	})
+	UI.CreateLabel(win, win .. "ModeChipLbl", {
+		text      = "項目選択",
+		x         = 242,
+		y         = 8,
+		width     = 130,
+		height    = 18,
+		align     = "center",
+		fontScale = 0.72,
+		wordWrap  = false,
+		color     = { r = 125, g = 211, b = 252 },
+	})
+
+	local scX = 382
 	for idx, scVal in ipairs(AL.SCALE_CHOICES) do
 		local pct = math.floor(scVal * 100 + 0.5)
 		local scCopy = scVal
@@ -4362,26 +6310,71 @@ function AL.EnsureTrainWindowCreated()
 			text      = string.format("%d%%", pct),
 			x         = scX,
 			y         = 6,
-			width     = (pct >= 100) and 44 or 38,
+			width     = (pct >= 100) and 42 or 36,
 			height    = 22,
-			fontScale = 0.74,
+			fontScale = 0.72,
 			style     = "default",
+			tooltip   = string.format("ペット強化ウィンドウの表示サイズを %d%% に切り替えます。", pct),
 			onClick   = function()
 				AL.SetWindowScale(scCopy)
 			end,
 		})
-		scX = scX + ((pct >= 100) and 47 or 41)
+		scX = scX + ((pct >= 100) and 45 or 39)
 	end
+
+	UI.CreateButton(win, win .. "BtnInfo", {
+		text      = "情報",
+		x         = 730,
+		y         = 6,
+		width     = 54,
+		height    = 22,
+		fontScale = 0.72,
+		style     = "default",
+		tooltip   = "ペット訓練の公式ヘルプ（純正情報ガンプ 999140）を開きます。",
+		onClick   = function()
+			local tm = AL.TrainModel
+			if tm.viewMode == "detail" and tm.detail and tm.detail.backBtnWin and AL.TrainRawWin then
+				local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+				AL._PendingTrainNav = { kind = "info", expire = now + 3.0 }
+				AL.MarkTrainTransition(3.0)
+				PressRawButtonByWin(AL.TrainRawWin, tm.detail.backBtnWin)
+			elseif tm.infoBtnWin and AL.TrainRawWin then
+				PressRawButtonByWin(AL.TrainRawWin, tm.infoBtnWin)
+			end
+		end,
+	})
+
+	UI.CreateButton(win, win .. "BtnPlan", {
+		text      = "プラン",
+		x         = 788,
+		y         = 6,
+		width     = 68,
+		height    = 22,
+		fontScale = 0.72,
+		style     = "default",
+		tooltip   = "純正の訓練プラン画面（残り訓練ポイント・計画表 999141）を開きます。",
+		onClick   = function()
+			local tm = AL.TrainModel
+			if tm.viewMode == "detail" and tm.detail and tm.detail.backBtnWin and AL.TrainRawWin then
+				local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+				AL._PendingTrainNav = { kind = "plan", expire = now + 3.0 }
+				AL.MarkTrainTransition(3.0)
+				PressRawButtonByWin(AL.TrainRawWin, tm.detail.backBtnWin)
+			elseif tm.planBtnWin and AL.TrainRawWin then
+				PressRawButtonByWin(AL.TrainRawWin, tm.planBtnWin)
+			end
+		end,
+	})
 
 	UI.CreateButton(win, win .. "BtnStdSwitch", {
 		text      = "標準ガンプへ切替",
-		x         = 616,
+		x         = 862,
 		y         = 6,
-		width     = 194,
+		width     = 170,
 		height    = 22,
 		fontScale = 0.75,
 		style     = "warning",
-		tooltip   = "割り振り途中の状態を保ったまま、サーバー純正のオリジナル強化ガンプへ即座に切り替えます。",
+		tooltip   = "現在の状態を保ったまま、サーバー純正の標準強化ガンプ（Gump 999137）へ即座に切り替えます。",
 		onClick   = function()
 			AL.SwitchTrainToStandard()
 		end,
@@ -4394,9 +6387,9 @@ function AL.EnsureTrainWindowCreated()
 		width   = 26,
 		height  = 22,
 		style   = "danger",
-		tooltip = "プランナー画面を閉じます",
+		tooltip = "強化ダッシュボードを閉じます（右クリックでも閉じられます）",
 		onClick = function()
-			AL.CloseTrainWindow(false)
+			AL.CloseTrainWindow(true)
 		end,
 	})
 
@@ -4404,270 +6397,688 @@ function AL.EnsureTrainWindowCreated()
 		x = 12, y = 33, width = AL.TRAIN_W - 24, height = 1,
 	})
 
-	-- Top Summary & Safety Checker Cards (y = 38..122)
+	-- ================================================================
+	-- Compact Persistent Top Dashboard (y = 38..94, h = 56)
+	-- ================================================================
 	UI.CreateCard(win, win .. "SumStatsCard", {
-		x = 12, y = 38, width = 414, height = 82,
+		x = 12, y = 38, width = 588, height = 56,
 	})
-	UI.CreateLabel(win, win .. "SumLine1", {
+	UI.CreateLabel(win, win .. "SumPetName", {
 		text      = "対象ペット: ---",
 		x         = 22,
 		y         = 44,
-		width     = 394,
+		width     = 234,
 		height    = 20,
 		fontScale = 0.80,
 		wordWrap  = false,
 		color     = { r = 244, g = 247, b = 250 },
 	})
-	UI.CreateLabel(win, win .. "SumLine2", {
-		text      = "残り訓練ポイント: --- pt   |   スロット: -- ➔ --",
-		x         = 22,
-		y         = 68,
-		width     = 394,
-		height    = 20,
-		fontScale = 0.78,
-		wordWrap  = false,
-		color     = { r = 250, g = 204, b = 21 },
-	})
-	UI.CreateLabel(win, win .. "SumLine3", {
-		text      = "5属性抵抗合計: --- / 365",
-		x         = 22,
-		y         = 92,
-		width     = 394,
-		height    = 20,
+	UI.CreateLabel(win, win .. "SumSlots", {
+		text      = "スロット: -- / 5",
+		x         = 260,
+		y         = 45,
+		width     = 124,
+		height    = 18,
 		fontScale = 0.75,
 		wordWrap  = false,
 		color     = { r = 125, g = 211, b = 252 },
 	})
+	UI.CreateLabel(win, win .. "SumPts", {
+		text      = "残り: --- pt",
+		x         = 388,
+		y         = 44,
+		width     = 202,
+		height    = 20,
+		align     = "right",
+		fontScale = 0.82,
+		wordWrap  = false,
+		color     = { r = 250, g = 204, b = 21 },
+	})
+	UI.CreateButton(win, win .. "BtnAppliedHistory", {
+		text      = "今回強化: 0回 [履歴]",
+		x         = 20,
+		y         = 66,
+		width     = 172,
+		height    = 22,
+		fontScale = 0.72,
+		style     = "default",
+		tooltip   = "クリックで強化履歴の全件一覧ウィンドウを開閉します。",
+		onClick   = function()
+			AL.ToggleTrainHistoryWindow()
+		end,
+	})
+	UI.CreateLabel(win, win .. "SumHistoryLine", {
+		text      = "強化を確定すると自動でカウント・記録されます",
+		x         = 200,
+		y         = 69,
+		width     = 390,
+		height    = 18,
+		fontScale = 0.70,
+		wordWrap  = false,
+		color     = { r = 148, g = 163, b = 184 },
+	})
 
+	-- Top Right Compact Control Skill Safety Checker (y = 38..94, h = 56)
 	UI.CreateCard(win, win .. "SafetyCard", {
-		x      = 432,
+		x      = 606,
 		y      = 38,
-		width  = 416,
-		height = 82,
+		width  = 462,
+		height = 56,
 		bg     = { r = 14, g = 26, b = 34, a = 0.94 },
 		border = { r = 52, g = 198, b = 142, a = 0.92 },
 	})
 	UI.CreateLabel(win, win .. "SafetyTitle", {
-		text      = "■ 自キャラ Taming / Lore 制御スキル安全判定",
-		x         = 442,
+		text      = "■ 制御スキル安全判定",
+		x         = 616,
 		y         = 44,
-		width     = 396,
-		height    = 20,
-		fontScale = 0.78,
-		wordWrap  = false,
-		color     = { r = 134, g = 239, b = 172 },
-	})
-	UI.CreateLabel(win, win .. "SafetySkills", {
-		text      = "現在のスキル: Animal Taming --.- / Animal Lore --.-",
-		x         = 442,
-		y         = 67,
-		width     = 396,
-		height    = 20,
-		fontScale = 0.75,
-		wordWrap  = false,
-		color     = { r = 226, g = 232, b = 240 },
-	})
-	UI.CreateLabel(win, win .. "SafetyVerdict", {
-		text      = "強化後の制御判定: ---",
-		x         = 442,
-		y         = 90,
-		width     = 396,
-		height    = 22,
+		width     = 230,
+		height    = 18,
 		fontScale = 0.74,
 		wordWrap  = false,
 		color     = { r = 134, g = 239, b = 172 },
 	})
+	UI.CreateLabel(win, win .. "SafetySkills", {
+		text      = "Taming --.- / Lore --.-",
+		x         = 848,
+		y         = 44,
+		width     = 210,
+		height    = 18,
+		align     = "right",
+		fontScale = 0.73,
+		wordWrap  = false,
+		color     = { r = 226, g = 232, b = 240 },
+	})
+	UI.CreateLabel(win, win .. "SafetyVerdict", {
+		text      = "制御判定: ---",
+		x         = 616,
+		y         = 68,
+		width     = 442,
+		height    = 18,
+		fontScale = 0.73,
+		wordWrap  = false,
+		color     = { r = 134, g = 239, b = 172 },
+	})
 
-	-- Left Pane: 7 Categories (x = 12, y = 126, w = 212, h = 366)
+	-- ================================================================
+	-- UNIFIED 3-PANE STUDIO BODY (y = 100..506, h = 406)
+	--   Left   (x=12,  w=186): Categories
+	--   Middle (x=204, w=296): Vertical 1-Column Option List (12 slots)
+	--   Right  (x=506, w=562): Live Detail Preview, Cap, Cost & Adjust
+	-- ================================================================
 	UI.CreateCard(win, win .. "CatPane", {
-		x = 12, y = 126, width = 212, height = 366,
+		x = 12, y = 100, width = 186, height = 406,
 	})
 	UI.CreateLabel(win, win .. "CatHdr", {
-		text      = "■ 強化カテゴリ一覧",
+		text      = "■ カテゴリ (8種)",
 		x         = 22,
-		y         = 133,
-		width     = 192,
+		y         = 107,
+		width     = 166,
 		height    = 20,
-		fontScale = 0.77,
+		fontScale = 0.75,
 		wordWrap  = false,
 		color     = theme.TextAccent or { r = 56, g = 189, b = 248 },
 	})
 
 	for cIdx = 1, AL.TRAIN_CAT_SLOTS do
-		local cy = 158 + (cIdx - 1) * 38
+		local cy = 132 + (cIdx - 1) * 44
 		local idxCopy = cIdx
 		UI.CreateButton(win, win .. "CatBtn" .. cIdx, {
-			text      = "",
-			x         = 20,
-			y         = cy,
-			width     = 196,
-			height    = 32,
-			fontScale = 0.76,
-			style     = "default",
-			onClick   = function()
-				local cat = AL.TrainModel.categories[idxCopy]
-				if cat then
-					AL.TrainModel.activeCatIdx = idxCopy
-					if cat.btnWin and AL.TrainRawWin then
-						PressRawButtonByWin(AL.TrainRawWin, cat.btnWin)
-					else
-						AL.RefreshTrainUI()
+			text       = "",
+			x          = 18,
+			y          = cy,
+			width      = 174,
+			height     = 38,
+			fontScale  = 0.74,
+			align      = "leftcenter",
+			labelX     = 10,
+			labelY     = 0,
+			flatNav    = true,
+			rightArrow = true,
+			noStripe   = true,
+			style      = "default",
+			tooltip    = "この強化カテゴリの項目一覧を表示します。",
+			onClick    = function()
+				local tm = AL.TrainModel
+				local cat = tm.categories[idxCopy]
+				if not cat then return end
+				tm.activeCatIdx = idxCopy
+				tm.selectedOptTitle = nil
+				for j = 1, AL.TRAIN_CAT_SLOTS do
+					local cItem = tm.categories[j]
+					if cItem and DoesWindowNameExist(win .. "CatBtn" .. j) then
+						UI.SetButtonStyle(win .. "CatBtn" .. j, (j == idxCopy) and "primary" or "default", cItem.label)
 					end
+				end
+				if tm.viewMode == "detail" and tm.detail and tm.detail.backBtnWin and AL.TrainRawWin then
+					local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+					AL._PendingTrainNav = { kind = "category", catLabel = cat.label, catIdx = idxCopy, expire = now + 3.0 }
+					AL.MarkTrainTransition(3.0)
+					PressRawButtonByWin(AL.TrainRawWin, tm.detail.backBtnWin)
+				elseif cat.btnWin and AL.TrainRawWin then
+					AL._PendingTrainNav = nil
+					AL.MarkTrainTransition(1.5)
+					PressRawButtonByWin(AL.TrainRawWin, cat.btnWin)
+				else
+					AL.RefreshTrainUI()
 				end
 			end,
 		})
 	end
 
-	-- Right Pane: Option Rows (x = 230, y = 126, w = 618, h = 366)
+	-- Middle Pane: Vertical 1-Column Option List (x=204, y=100, w=296, h=406)
 	UI.CreateCard(win, win .. "OptPane", {
-		x = 230, y = 126, width = 618, height = 366,
+		x = 204, y = 100, width = 296, height = 406,
 	})
 	UI.CreateLabel(win, win .. "OptHdr", {
-		text      = "■ 強化項目・ポイント配分（サーバー有効状態を自動反映）",
-		x         = 242,
-		y         = 133,
-		width     = 430,
+		text      = "■ 強化項目一覧",
+		x         = 214,
+		y         = 107,
+		width     = 186,
 		height    = 20,
-		fontScale = 0.77,
+		fontScale = 0.75,
 		wordWrap  = false,
 		color     = theme.TextAccent or { r = 56, g = 189, b = 248 },
 	})
-
 	UI.CreateButton(win, win .. "BtnOptPrev", {
-		text = "◀ 前頁", x = 684, y = 130, width = 74, height = 22, fontScale = 0.72, style = "default",
-		onClick = function()
+		text      = "◀",
+		x         = 404,
+		y         = 105,
+		width     = 42,
+		height    = 20,
+		fontScale = 0.70,
+		style     = "default",
+		tooltip   = "前の項目ページを表示します。",
+		onClick   = function()
 			local tm = AL.TrainModel
 			if tm.optPage > 1 then
 				tm.optPage = tm.optPage - 1
 				AL.RefreshTrainUI()
-			elseif tm.prevPageBtnWin and AL.TrainRawWin then
-				PressRawButtonByWin(AL.TrainRawWin, tm.prevPageBtnWin)
 			end
 		end,
 	})
 	UI.CreateButton(win, win .. "BtnOptNext", {
-		text = "次頁 ▶", x = 764, y = 130, width = 74, height = 22, fontScale = 0.72, style = "default",
-		onClick = function()
+		text      = "▶",
+		x         = 450,
+		y         = 105,
+		width     = 42,
+		height    = 20,
+		fontScale = 0.70,
+		style     = "default",
+		tooltip   = "次の項目ページを表示します。",
+		onClick   = function()
 			local tm = AL.TrainModel
 			local maxP = math.max(1, math.ceil(#tm.options / AL.TRAIN_ITEM_SLOTS))
 			if tm.optPage < maxP then
 				tm.optPage = tm.optPage + 1
 				AL.RefreshTrainUI()
-			elseif tm.nextPageBtnWin and AL.TrainRawWin then
-				PressRawButtonByWin(AL.TrainRawWin, tm.nextPageBtnWin)
 			end
 		end,
 	})
+	UI.CreateLabel(win, win .. "OptSubNote", {
+		text      = "クリックで右ペインに表示",
+		x         = 214,
+		y         = 127,
+		width     = 276,
+		height    = 16,
+		fontScale = 0.65,
+		wordWrap  = false,
+		color     = { r = 148, g = 163, b = 184 },
+	})
 
+	-- Fixed 12-Row Vertical 1-Column Option Pool (aligned top-to-bottom with Left Categories)
 	for rIdx = 1, AL.TRAIN_ITEM_SLOTS do
-		local ry = 158 + (rIdx - 1) * 36
+		local ox = 212
+		local oy = 146 + (rIdx - 1) * 29
 		local rpfx = win .. "OptRow" .. rIdx
 		local rowCopy = rIdx
-		UI.CreateCard(win, rpfx .. "Card", {
-			x      = 240,
-			y      = ry,
-			width  = 598,
-			height = 33,
-			bg     = { r = 18, g = 24, b = 34, a = 0.90 },
-			border = { r = 44, g = 58, b = 80, a = 0.85 },
-		})
-		UI.CreateLabel(win, rpfx .. "Title", {
-			text      = "",
-			x         = 250,
-			y         = ry + 7,
-			width     = 226,
-			height    = 20,
-			fontScale = 0.75,
-			wordWrap  = false,
-			color     = theme.TextPrimary,
-		})
-		UI.CreateLabel(win, rpfx .. "Detail", {
-			text      = "",
-			x         = 480,
-			y         = ry + 7,
-			width     = 198,
-			height    = 20,
-			align     = "right",
-			fontScale = 0.74,
-			wordWrap  = false,
-			color     = { r = 186, g = 210, b = 236 },
-		})
-		UI.CreateButton(win, rpfx .. "Btn1", {
-			text      = "選択",
-			x         = 686,
-			y         = ry + 4,
-			width     = 70,
-			height    = 25,
-			fontScale = 0.73,
-			style     = "primary",
-			onClick   = function()
+
+		UI.CreateButton(win, rpfx .. "Btn", {
+			text           = "",
+			x              = ox,
+			y              = oy,
+			width          = 280,
+			height         = 26,
+			fontScale      = 0.72,
+			align          = "leftcenter",
+			labelX         = 8,
+			labelY         = 0,
+			rightArrow     = false,
+			autoShrinkFont = true,
+			minFontScale   = 0.62,
+			style          = "default",
+			tooltip        = "クリックしてこの項目の詳細調整・サーバー実測上限を確認します。",
+			onClick        = function()
+				local tm = AL.TrainModel
 				local item = AL.GetVisibleTrainOption(rowCopy)
-				if item and item.btn1Win and AL.TrainRawWin then
-					PressRawButtonByWin(AL.TrainRawWin, item.btn1Win)
+				if not item or not AL.TrainRawWin then return end
+				if tm.viewMode == "detail" and tm.detail and tm.detail.propName == item.title then
+					return
+				end
+				tm.selectedOptTitle = item.title
+				-- Optimistic highlight in middle pane
+				for kIdx = 1, AL.TRAIN_ITEM_SLOTS do
+					local oItem = AL.GetVisibleTrainOption(kIdx)
+					if oItem and DoesWindowNameExist(win .. "OptRow" .. kIdx .. "Btn") then
+						local fitT = UI.FitTextToWidth and UI.FitTextToWidth(oItem.title, nil, 0.72, 162) or oItem.title
+						UI.SetButtonStyle(win .. "OptRow" .. kIdx .. "Btn", (oItem.title == item.title) and "primary" or "default", fitT)
+					end
+				end
+				if tm.viewMode == "detail" and tm.detail and tm.detail.backBtnWin then
+					local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+					AL._PendingTrainNav = { kind = "option", optTitle = item.title, expire = now + 3.0 }
+					AL.MarkTrainTransition(3.0)
+					PressRawButtonByWin(AL.TrainRawWin, tm.detail.backBtnWin)
+				elseif item.btnWin then
+					AL._PendingTrainNav = nil
+					AL.MarkTrainTransition(1.5)
+					PressRawButtonByWin(AL.TrainRawWin, item.btnWin)
 				end
 			end,
 		})
-		UI.CreateButton(win, rpfx .. "Btn2", {
-			text      = "+",
-			x         = 760,
-			y         = ry + 4,
-			width     = 70,
+		UI.CreateLabel(win, rpfx .. "Val", {
+			text      = "",
+			x         = ox + 174,
+			y         = oy,
+			width     = 98,
 			height    = 25,
-			fontScale = 0.73,
-			style     = "success",
+			align     = "right",
+			fontScale = 0.72,
+			wordWrap  = false,
+			color     = { r = 125, g = 211, b = 252 },
+		})
+		if LabelSetTextAlign and DoesWindowNameExist(rpfx .. "Val") then
+			LabelSetTextAlign(rpfx .. "Val", "rightcenter")
+		end
+	end
+
+	-- ================================================================
+	-- Right Pane: Integrated Detail, Preview, Cap, Cost & Adjust (x=506, y=100, w=562, h=406)
+	-- ================================================================
+	UI.CreateCard(win, win .. "DetInfoCard", {
+		x = 506, y = 100, width = 562, height = 406,
+	})
+	UI.CreateLabel(win, win .. "DetEmptyHint", {
+		text      = "◀ 中央の一覧から強化したい項目をクリックしてください\nここにサーバー実測の上限・必要ポイント・調整ボタンが表示されます",
+		x         = 526,
+		y         = 260,
+		width     = 522,
+		height    = 64,
+		align     = "center",
+		fontScale = 0.78,
+		wordWrap  = true,
+		color     = { r = 148, g = 163, b = 184 },
+	})
+
+	UI.CreateLabel(win, win .. "DetPropName", {
+		text      = "---",
+		x         = 518,
+		y         = 108,
+		width     = 392,
+		height    = 24,
+		fontScale = 0.90,
+		wordWrap  = false,
+		color     = { r = 244, g = 247, b = 250 },
+	})
+	UI.CreateLabel(win, win .. "DetWeightBadge", {
+		text      = "ウェイト: --",
+		x         = 914,
+		y         = 111,
+		width     = 142,
+		height    = 20,
+		align     = "right",
+		fontScale = 0.76,
+		wordWrap  = false,
+		color     = { r = 250, g = 204, b = 21 },
+	})
+	UI.CreateDivider(win, win .. "DetInfoDiv", {
+		x = 516, y = 134, width = 542, height = 1,
+	})
+	UI.CreateLabel(win, win .. "DetDescLbl", {
+		text      = "",
+		x         = 518,
+		y         = 139,
+		width     = 538,
+		height    = 34,
+		fontScale = 0.70,
+		wordWrap  = true,
+		color     = { r = 203, g = 213, b = 225 },
+	})
+
+	-- Before -> After Preview Card (y=176..232, h=56)
+	UI.CreateCard(win, win .. "DetValCard", {
+		x      = 516,
+		y      = 176,
+		width  = 542,
+		height = 56,
+		bg     = { r = 14, g = 22, b = 34, a = 0.94 },
+		border = { r = 56, g = 189, b = 248, a = 0.88 },
+	})
+	UI.CreateLabel(win, win .. "DetValLabel", {
+		text      = "変更前 ➔ 変更後",
+		x         = 526,
+		y         = 181,
+		width     = 522,
+		height    = 17,
+		fontScale = 0.71,
+		wordWrap  = false,
+		color     = { r = 148, g = 196, b = 248 },
+	})
+	UI.CreateLabel(win, win .. "DetValMain", {
+		text      = "---",
+		x         = 526,
+		y         = 200,
+		width     = 522,
+		height    = 26,
+		fontScale = 0.94,
+		wordWrap  = false,
+		color     = { r = 134, g = 239, b = 172 },
+	})
+
+	-- Server-Measured Intensity Cap Card (y=237..299, h=62)
+	UI.CreateCard(win, win .. "DetCapCard", {
+		x      = 516,
+		y      = 237,
+		width  = 542,
+		height = 62,
+		bg     = { r = 14, g = 20, b = 30, a = 0.92 },
+		border = { r = 52, g = 72, b = 100, a = 0.88 },
+	})
+	UI.CreateLabel(win, win .. "DetCapLabel", {
+		text      = "合計強度（サーバー実測上限）",
+		x         = 526,
+		y         = 242,
+		width     = 346,
+		height    = 17,
+		fontScale = 0.72,
+		wordWrap  = false,
+		color     = { r = 226, g = 232, b = 240 },
+	})
+	UI.CreateLabel(win, win .. "DetCapVal", {
+		text      = "-- / --",
+		x         = 876,
+		y         = 242,
+		width     = 172,
+		height    = 17,
+		align     = "right",
+		fontScale = 0.76,
+		wordWrap  = false,
+		color     = { r = 250, g = 204, b = 21 },
+	})
+	UI.CreateGauge(win, win .. "DetCapBar", {
+		x         = 526,
+		y         = 262,
+		width     = 522,
+		height    = 15,
+		bg        = { r = 10, g = 14, b = 22, a = 0.95 },
+		border    = { r = 56, g = 74, b = 98, a = 0.90 },
+		fillColor = { r = 56, g = 189, b = 248, a = 0.95 },
+		fontScale = 0.67,
+	})
+	UI.CreateLabel(win, win .. "DetCapNote", {
+		text      = "※サーバーから取得した正確な強度上限を表示しています",
+		x         = 526,
+		y         = 280,
+		width     = 522,
+		height    = 15,
+		fontScale = 0.65,
+		wordWrap  = false,
+		color     = { r = 148, g = 163, b = 184 },
+	})
+
+	-- Side-by-Side Requirements & Points Cards (y=304..396, h=92)
+	UI.CreateCard(win, win .. "DetReqCard", {
+		x      = 516,
+		y      = 304,
+		width  = 304,
+		height = 92,
+		bg     = { r = 14, g = 20, b = 30, a = 0.92 },
+		border = { r = 48, g = 64, b = 88, a = 0.88 },
+	})
+	UI.CreateLabel(win, win .. "DetReqHdr", {
+		text      = "■ 必要品・前提条件",
+		x         = 524,
+		y         = 309,
+		width     = 288,
+		height    = 16,
+		fontScale = 0.70,
+		wordWrap  = false,
+		color     = { r = 250, g = 204, b = 21 },
+	})
+	for qIdx = 1, 5 do
+		UI.CreateLabel(win, win .. "DetReqLine" .. qIdx, {
+			text      = "",
+			x         = 526,
+			y         = 326 + (qIdx - 1) * 14,
+			width     = 286,
+			height    = 14,
+			fontScale = 0.65,
+			wordWrap  = false,
+			color     = { r = 226, g = 232, b = 240 },
+		})
+	end
+
+	UI.CreateCard(win, win .. "DetPtCard", {
+		x      = 826,
+		y      = 304,
+		width  = 232,
+		height = 92,
+		bg     = { r = 22, g = 24, b = 18, a = 0.92 },
+		border = { r = 180, g = 142, b = 48, a = 0.90 },
+	})
+	UI.CreateLabel(win, win .. "DetPtSpent", {
+		text      = "今回消費ポイント: 0 pt",
+		x         = 834,
+		y         = 311,
+		width     = 216,
+		height    = 18,
+		fontScale = 0.72,
+		wordWrap  = false,
+		color     = { r = 251, g = 191, b = 36 },
+	})
+	UI.CreateLabel(win, win .. "DetPtRem", {
+		text      = "強化後の残りポイント: --- pt",
+		x         = 834,
+		y         = 332,
+		width     = 216,
+		height    = 19,
+		fontScale = 0.74,
+		wordWrap  = false,
+		color     = { r = 250, g = 204, b = 21 },
+	})
+	UI.CreateLabel(win, win .. "DetPtNote", {
+		text      = "下のボタンで強化量を調整し、右下の確定ボタンへ進んでください",
+		x         = 834,
+		y         = 354,
+		width     = 216,
+		height    = 36,
+		fontScale = 0.64,
+		wordWrap  = true,
+		color     = { r = 162, g = 176, b = 196 },
+	})
+
+	-- Stepper Row inside Right Pane (y=401..458)
+	UI.CreateLabel(win, win .. "DetStepHdr", {
+		text      = "■ 強化量の調整",
+		x         = 518,
+		y         = 401,
+		width     = 148,
+		height    = 16,
+		fontScale = 0.72,
+		wordWrap  = false,
+		color     = theme.TextAccent or { r = 56, g = 189, b = 248 },
+	})
+	UI.CreateLabel(win, win .. "DetTrainWarn", {
+		text      = "",
+		x         = 668,
+		y         = 401,
+		width     = 390,
+		height    = 16,
+		align     = "right",
+		fontScale = 0.71,
+		wordWrap  = false,
+		color     = { r = 248, g = 113, b = 113 },
+	})
+
+	local STEP_SPECS = {
+		{ idx = 1, label = "<<<", x = 516, style = "default", tip = "強化量を大きく減らします（サーバーの <<< ボタン）" },
+		{ idx = 2, label = "<<",  x = 590, style = "default", tip = "強化量を中くらい減らします（サーバーの << ボタン）" },
+		{ idx = 3, label = "<",   x = 664, style = "default", tip = "強化量を1段階減らします（サーバーの < ボタン）" },
+		{ idx = 4, label = ">",   x = 842, style = "primary", tip = "強化量を1段階増やします（サーバーの > ボタン）" },
+		{ idx = 5, label = ">>",  x = 916, style = "primary", tip = "強化量を中くらい増やします（サーバーの >> ボタン）" },
+		{ idx = 6, label = ">>>", x = 990, style = "primary", tip = "強化量を大きく増やします（サーバーの >>> ボタン）" },
+	}
+	for _, sp in ipairs(STEP_SPECS) do
+		local sIdx = sp.idx
+		UI.CreateButton(win, win .. "DetStep" .. sIdx, {
+			text      = sp.label,
+			x         = sp.x,
+			y         = 421,
+			width     = 68,
+			height    = 36,
+			fontScale = 0.88,
+			style     = sp.style,
+			tooltip   = sp.tip,
 			onClick   = function()
-				local item = AL.GetVisibleTrainOption(rowCopy)
-				local targetBtn = item and (item.btn2Win or item.btn1Win) or nil
-				if targetBtn and AL.TrainRawWin then
-					PressRawButtonByWin(AL.TrainRawWin, targetBtn)
+				local bWin = AL.TrainModel.detail and AL.TrainModel.detail.stepBtns and AL.TrainModel.detail.stepBtns[sIdx]
+				if bWin and AL.TrainRawWin then
+					AL.MarkTrainTransition(1.5)
+					PressRawButtonByWin(AL.TrainRawWin, bWin)
 				end
 			end,
 		})
 	end
 
-	-- Bottom Confirmation Footer (y = 498..540)
+	UI.CreateCard(win, win .. "DetCoeffCard", {
+		x      = 738,
+		y      = 419,
+		width  = 98,
+		height = 40,
+		bg     = { r = 14, g = 20, b = 30, a = 0.94 },
+		border = { r = 64, g = 84, b = 112, a = 0.90 },
+		tooltip = "この強化項目に設定されているサーバー補正率（強度計算値）です。",
+	})
+	UI.CreateLabel(win, win .. "DetCoeffTitle", {
+		text      = "補正率",
+		x         = 742,
+		y         = 421,
+		width     = 90,
+		height    = 14,
+		align     = "center",
+		fontScale = 0.66,
+		wordWrap  = false,
+		color     = { r = 148, g = 163, b = 184 },
+	})
+	UI.CreateLabel(win, win .. "DetCoeffVal", {
+		text      = "---",
+		x         = 742,
+		y         = 435,
+		width     = 90,
+		height    = 20,
+		align     = "center",
+		fontScale = 0.84,
+		wordWrap  = false,
+		color     = { r = 244, g = 247, b = 250 },
+	})
+
+	-- Right Pane Bottom Action Row (y=465..499)
+	UI.CreateButton(win, win .. "BtnDetBack", {
+		text      = "◀ 選択解除",
+		x         = 516,
+		y         = 467,
+		width     = 118,
+		height    = 30,
+		fontScale = 0.72,
+		style     = "default",
+		tooltip   = "右ペインの選択を解除して項目一覧状態に戻します。",
+		onClick   = function()
+			local tm = AL.TrainModel
+			if tm.viewMode == "detail" and tm.detail and tm.detail.backBtnWin and AL.TrainRawWin then
+				AL._PendingTrainNav = nil
+				tm.selectedOptTitle = nil
+				AL.MarkTrainTransition(1.5)
+				PressRawButtonByWin(AL.TrainRawWin, tm.detail.backBtnWin)
+			end
+		end,
+	})
+	UI.CreateButton(win, win .. "BtnFooterRight", {
+		text      = "★ ペットを訓練する（最終確認へ）",
+		x         = 642,
+		y         = 465,
+		width     = 416,
+		height    = 34,
+		fontScale = 0.82,
+		style     = "success",
+		tooltip   = "調整した内容でサーバー純正の最終確認ダイアログ（Gump 999138）を開きます。\n最終確認で『はい』を押すまでは消費・確定されません。",
+		onClick   = function()
+			local tm = AL.TrainModel
+			if tm.viewMode == "detail" and tm.detail and tm.detail.trainBtnWin and AL.TrainRawWin then
+				local d = tm.detail
+				if d.trainBlockReason ~= nil then
+					return
+				end
+				local spent = d.spentPoints
+				if spent == nil and d.entryPoints and d.pointsRem then
+					spent = math.max(0, d.entryPoints - d.pointsRem)
+				end
+				local aftVal = d.resultValStr
+				if d.isBinaryAbility then
+					aftVal = d.isMageryMastery and "習得(魔法+EI)" or "習得"
+				end
+				local reqCopy = {}
+				if type(d.reqEntries) == "table" then
+					for _, re in ipairs(d.reqEntries) do
+						if type(re) == "table" and re.label and re.label ~= "" then
+							table.insert(reqCopy, { label = re.label, costNum = re.costNum })
+						end
+					end
+				end
+				AL.TrainSession.pending = {
+					prop            = d.propName,
+					beforeVal       = d.baseValStr,
+					afterVal        = aftVal,
+					rawResultVal    = d.resultValStr,
+					isBinaryAbility = (d.isBinaryAbility == true),
+					isPowerScroll   = (d.isPowerScroll == true),
+					isMageryMastery = (d.isMageryMastery == true),
+					reqEntries      = reqCopy,
+					catLabel        = (tm.categories and tm.categories[tm.activeCatIdx] and tm.categories[tm.activeCatIdx].label) or "",
+					costPt          = spent,
+					afterPoints     = d.pointsRem,
+					ts              = (Interface and tonumber(Interface.TimeSinceLogin)) or 0,
+				}
+				PressRawButtonByWin(AL.TrainRawWin, d.trainBtnWin)
+			end
+		end,
+	})
+
+	-- ================================================================
+	-- Bottom Footer Bar (y = 512..548, h = 36)
+	-- ================================================================
 	UI.CreateCard(win, win .. "FooterCard", {
-		x = 12, y = 498, width = AL.TRAIN_W - 24, height = 42,
+		x = 12, y = 512, width = AL.TRAIN_W - 24, height = 36,
+	})
+	UI.CreateButton(win, win .. "BtnFooterLeft", {
+		text      = "取り消し（閉じる）",
+		x         = 20,
+		y         = 518,
+		width     = 164,
+		height    = 24,
+		fontScale = 0.74,
+		style     = "default",
+		tooltip   = "強化ダッシュボードを閉じます。",
+		onClick   = function()
+			AL.CloseTrainWindow(true)
+		end,
 	})
 	UI.CreateLabel(win, win .. "FooterHint", {
-		text      = "※最終適用時は必ずサーバー純正の Yes / No 確認ダイアログが表示され、誤振りを防止します。",
-		x         = 22,
-		y         = 510,
-		width     = 440,
+		text      = "左のカテゴリ・中央の項目を選ぶと右ペインで即座に調整できます（確定時は必ず999138最終確認が表示されます）",
+		x         = 194,
+		y         = 521,
+		width     = 866,
 		height    = 18,
-		fontScale = 0.70,
+		fontScale = 0.69,
 		wordWrap  = false,
 		color     = { r = 162, g = 176, b = 196 },
-	})
-	UI.CreateButton(win, win .. "BtnResetPlan", {
-		text      = "プランをリセット",
-		x         = 472,
-		y         = 506,
-		width     = 146,
-		height    = 26,
-		fontScale = 0.75,
-		style     = "default",
-		onClick   = function()
-			if AL.TrainModel.resetBtnWin and AL.TrainRawWin then
-				PressRawButtonByWin(AL.TrainRawWin, AL.TrainModel.resetBtnWin)
-			end
-		end,
-	})
-	UI.CreateButton(win, win .. "BtnApplyPlan", {
-		text      = "★ 強化内容を確定する（確認画面へ）",
-		x         = 626,
-		y         = 506,
-		width     = 214,
-		height    = 26,
-		fontScale = 0.76,
-		style     = "success",
-		onClick   = function()
-			if AL.TrainModel.applyBtnWin and AL.TrainRawWin then
-				PressRawButtonByWin(AL.TrainRawWin, AL.TrainModel.applyBtnWin)
-			else
-				AL.SwitchTrainToStandard()
-			end
-		end,
 	})
 end
 
@@ -4677,6 +7088,26 @@ function AL.GetVisibleTrainOption(rowSlot)
 	return tm.options[idx]
 end
 
+local function SetWidgetsShowing(win, names, show)
+	for _, sfx in ipairs(names) do
+		local w = win .. sfx
+		if DoesWindowNameExist(w) then
+			WindowSetShowing(w, show)
+		end
+	end
+end
+
+local TRAIN_DETAIL_WIDGETS = {
+	"DetPropName", "DetWeightBadge", "DetInfoDiv", "DetDescLbl",
+	"DetReqCard", "DetReqHdr", "DetReqLine1", "DetReqLine2", "DetReqLine3", "DetReqLine4", "DetReqLine5",
+	"DetValCard", "DetValLabel", "DetValMain",
+	"DetCapCard", "DetCapLabel", "DetCapVal", "DetCapBar", "DetCapNote",
+	"DetPtCard", "DetPtSpent", "DetPtRem", "DetPtNote",
+	"DetStepHdr", "DetTrainWarn", "DetStep1", "DetStep2", "DetStep3", "DetStep4", "DetStep5", "DetStep6",
+	"DetCoeffCard", "DetCoeffTitle", "DetCoeffVal",
+	"BtnDetBack", "BtnFooterRight",
+}
+
 function AL.RefreshTrainUI()
 	local win = AL.TrainWindowName
 	if not DoesWindowNameExist(win) then
@@ -4684,50 +7115,101 @@ function AL.RefreshTrainUI()
 	end
 	local UI = Artemis.UI
 	local tm = AL.TrainModel
+	local lore = AL.CurrentLore
+	local sess = AL.TrainSession
 	if not UI then return end
 
+	local isDetail = (tm.viewMode == "detail")
+
+	-- Header Scale & Mode Chip & Info/Plan availability
 	local curSc = AL.GetWindowScale()
 	for idx, scVal in ipairs(AL.SCALE_CHOICES) do
 		UI.SetButtonStyle(win .. "BtnScale" .. idx, (math.abs(curSc - scVal) < 0.01) and "primary" or "default", string.format("%d%%", math.floor(scVal * 100 + 0.5)))
 	end
-
-	-- Top Left Summary
-	UI.SetText(win .. "SumLine1", "対象ペット: " .. tostring(tm.petName or "---"), { r = 244, g = 247, b = 250 })
-	local ptStr = (tm.pointsRemaining ~= nil) and string.format("%d pt", tm.pointsRemaining) or "サーバー画面参照"
-	local slStr = (tm.slotsCur ~= nil) and string.format("%d ➔ %d", tm.slotsCur, tm.slotsTarget or tm.slotsCur) or "--"
-	UI.SetText(win .. "SumLine2", string.format("残り訓練ポイント: %s   |   スロット変化: %s", ptStr, slStr), { r = 250, g = 204, b = 21 })
-
-	local rSum = tonumber(tm.resProjectedSum)
-	if rSum and rSum > 0 then
-		UI.SetText(win .. "SumLine3", string.format("5属性抵抗合計: %d / 365 （上限残り: %d）", rSum, math.max(0, 365 - rSum)), { r = 125, g = 211, b = 252 })
+	if isDetail then
+		UI.ApplyStyle(win .. "ModeChipBG", { r = 48, g = 34, b = 14, a = 0.94 })
+		UI.ApplyStyle(win .. "ModeChipBorder", { r = 245, g = 158, b = 11, a = 0.94 })
+		UI.SetText(win .. "ModeChipLbl", "訓練内容確認・調整", { r = 252, g = 211, b = 77 })
 	else
-		UI.SetText(win .. "SumLine3", "5属性抵抗合計: ロア閲覧時または抵抗カテゴリ選択時に自動計算 (/ 365)", { r = 148, g = 163, b = 184 })
+		UI.ApplyStyle(win .. "ModeChipBG", { r = 18, g = 46, b = 68, a = 0.94 })
+		UI.ApplyStyle(win .. "ModeChipBorder", { r = 56, g = 189, b = 248, a = 0.92 })
+		UI.SetText(win .. "ModeChipLbl", "項目選択", { r = 125, g = 211, b = 252 })
+	end
+	WindowSetShowing(win .. "BtnInfo", (tm.infoBtnWin ~= nil) or (isDetail and tm.detail and tm.detail.backBtnWin ~= nil))
+	WindowSetShowing(win .. "BtnPlan", (tm.planBtnWin ~= nil) or (isDetail and tm.detail and tm.detail.backBtnWin ~= nil))
+
+	-- Compact Persistent Top Dashboard (Left: Pet, Slots, Remaining Points, History Button & Latest Summary)
+	UI.SetText(win .. "SumPetName", "対象ペット: " .. tostring(tm.petName or "---"), { r = 244, g = 247, b = 250 })
+	local slCurStr = (tm.slotsCur ~= nil) and tostring(tm.slotsCur) or "?"
+	local slMaxStr = tostring(tm.slotsTarget or 5)
+	UI.SetText(win .. "SumSlots", string.format("スロット: %s / %s", slCurStr, slMaxStr), { r = 125, g = 211, b = 252 })
+	local ptVal = (isDetail and tm.detail and tm.detail.pointsRem) or tm.pointsRemaining or sess.lastPoints
+	local ptStr = (ptVal ~= nil) and string.format("残り: %d pt", ptVal) or "残り: 詳細で確認"
+	local ptCol = (ptVal ~= nil and ptVal < 0) and { r = 248, g = 113, b = 113 } or { r = 250, g = 204, b = 21 }
+	UI.SetText(win .. "SumPts", ptStr, ptCol)
+
+	-- Applied Enhancement Counter Button & Full History Popup / Summary Line
+	local appCnt = tonumber(sess.appliedCount) or 0
+	local histBtn = win .. "BtnAppliedHistory"
+	if appCnt > 0 and #sess.history > 0 then
+		UI.SetButtonStyle(histBtn, "success", string.format("今回強化: %d回 [全履歴]", appCnt))
+		local histBrief = {}
+		local histTipLines = { string.format("【今回の強化履歴（計 %d 回）】", appCnt) }
+		for i = 1, #sess.history do
+			local h = sess.history[i]
+			local valChange = (h.beforeVal and h.beforeVal ~= "" and h.afterVal and h.afterVal ~= "" and h.beforeVal ~= h.afterVal)
+				and string.format("(%s->%s)", h.beforeVal, h.afterVal) or ""
+			local costTag = (h.costPt and h.costPt > 0) and string.format(" [-%dpt]", h.costPt) or ""
+			table.insert(histTipLines, string.format("#%d %s %s%s", h.seq, tostring(h.prop), valChange, costTag))
+		end
+		table.insert(histTipLines, "クリックで全件履歴ウィンドウを開きます。")
+		local startBrief = math.max(1, #sess.history - 1)
+		for i = startBrief, #sess.history do
+			local h = sess.history[i]
+			local valChange = (h.beforeVal and h.beforeVal ~= "" and h.afterVal and h.afterVal ~= "" and h.beforeVal ~= h.afterVal)
+				and string.format("(%s->%s)", h.beforeVal, h.afterVal) or ""
+			table.insert(histBrief, string.format("#%d %s%s", h.seq, tostring(h.prop), valChange))
+		end
+		local briefRaw = table.concat(histBrief, "  ")
+		local briefFit = UI.FitTextToWidth and UI.FitTextToWidth(briefRaw, nil, 0.70, 386) or briefRaw
+		UI.SetText(win .. "SumHistoryLine", briefFit, { r = 134, g = 239, b = 172 })
+		if UI.Buttons and UI.Buttons[histBtn] then
+			UI.Buttons[histBtn].tooltip = table.concat(histTipLines, "\n")
+		end
+	else
+		UI.SetButtonStyle(histBtn, "default", "今回強化: 0回 [履歴]")
+		UI.SetText(win .. "SumHistoryLine", "強化を確定すると自動でカウント・記録されます", { r = 148, g = 163, b = 184 })
+		if UI.Buttons and UI.Buttons[histBtn] then
+			UI.Buttons[histBtn].tooltip = "今回の強化セッションでサーバー確定した強化回数です（最終確認でキャンセルした場合は増えません）。\nクリックで強化履歴の全件一覧ウィンドウを開閉します。"
+		end
 	end
 
 	-- Top Right Live Player Taming/Lore Safety Checker
-	local isRisk, tamingV, loreV, estReq = AL.EvaluateSlotControlSafety(tm.slotsCur, tm.slotsTarget)
+	local nextSlotEst = tm.slotsCur and math.min(tm.slotsTarget or 5, tm.slotsCur + 1) or tm.slotsCur
+	local isRisk, tamingV, loreV, estReq = AL.EvaluateSlotControlSafety(tm.slotsCur, nextSlotEst)
 	UI.SetText(
 		win .. "SafetySkills",
-		string.format("自キャラスキル: Animal Taming %.1f  /  Animal Lore %.1f", tamingV, loreV),
+		string.format("Taming %.1f / Lore %.1f", tamingV, loreV),
 		{ r = 226, g = 232, b = 240 }
 	)
 	if isRisk then
 		UI.ApplyStyle(win .. "SafetyCardBG", { r = 46, g = 16, b = 20, a = 0.95 })
 		UI.ApplyStyle(win .. "SafetyCardBorder", { r = 248, g = 82, b = 82, a = 1.0 })
-		UI.SetText(win .. "SafetyTitle", "■ 警告：スロット増加後の制御スキル不足リスク", { r = 252, g = 165, b = 165 })
+		UI.SetText(win .. "SafetyTitle", "■ 制御スキル注意（次スロット）", { r = 252, g = 165, b = 165 })
 		UI.SetText(
 			win .. "SafetyVerdict",
-			string.format("目安 Taming %.1f 以上推奨 — 命令失敗・制御不能の恐れあり！", estReq),
+			string.format("目安 Taming %.1f 以上推奨 — 制御率低下に注意", estReq),
 			{ r = 248, g = 113, b = 113 }
 		)
 	else
 		UI.ApplyStyle(win .. "SafetyCardBG", { r = 14, g = 28, b = 34, a = 0.94 })
 		UI.ApplyStyle(win .. "SafetyCardBorder", { r = 52, g = 198, b = 142, a = 0.94 })
-		UI.SetText(win .. "SafetyTitle", "■ 自キャラ Taming / Lore 制御スキル安全判定", { r = 134, g = 239, b = 172 })
-		UI.SetText(win .. "SafetyVerdict", "制御スキル充足：強化後も安定制御圏内です", { r = 134, g = 239, b = 172 })
+		UI.SetText(win .. "SafetyTitle", "■ 制御スキル安全判定", { r = 134, g = 239, b = 172 })
+		UI.SetText(win .. "SafetyVerdict", "制御スキル充足：安定して制御可能です", { r = 134, g = 239, b = 172 })
 	end
 
-	-- Left Pane Categories
+	-- UNIFIED 3-PANE POPULATION: Left (Categories) & Middle (Vertical Options) ALWAYS stay visible!
+	UI.SetText(win .. "CatHdr", string.format("■ カテゴリ (%d種)", #tm.categories), { r = 56, g = 189, b = 248 })
 	for cIdx = 1, AL.TRAIN_CAT_SLOTS do
 		local cBtn = win .. "CatBtn" .. cIdx
 		local cat = tm.categories[cIdx]
@@ -4739,46 +7221,243 @@ function AL.RefreshTrainUI()
 		end
 	end
 
-	-- Right Pane Option Rows
-	local maxP = math.max(1, math.ceil(#tm.options / AL.TRAIN_ITEM_SLOTS))
-	WindowSetShowing(win .. "BtnOptPrev", (tm.optPage > 1) or (tm.prevPageBtnWin ~= nil))
-	WindowSetShowing(win .. "BtnOptNext", (tm.optPage < maxP) or (tm.nextPageBtnWin ~= nil))
+	local activeCatObj = tm.categories[tm.activeCatIdx]
+	local catTitle = activeCatObj and activeCatObj.label or "強化項目一覧"
+	UI.SetText(win .. "OptHdr", string.format("■ %s (%d)", catTitle, #tm.options), { r = 56, g = 189, b = 248 })
 
+	local maxP = math.max(1, math.ceil(#tm.options / AL.TRAIN_ITEM_SLOTS))
+	WindowSetShowing(win .. "BtnOptPrev", maxP > 1)
+	WindowSetShowing(win .. "BtnOptNext", maxP > 1)
+
+	local selOptTitle = isDetail and (tm.selectedOptTitle or (tm.detail and tm.detail.propName)) or nil
 	for rIdx = 1, AL.TRAIN_ITEM_SLOTS do
 		local rpfx = win .. "OptRow" .. rIdx
 		local opt = AL.GetVisibleTrainOption(rIdx)
 		if opt then
-			WindowSetShowing(rpfx .. "Card", true)
-			WindowSetShowing(rpfx .. "Title", true)
-			WindowSetShowing(rpfx .. "Detail", true)
-			local hasAction = (opt.btn1Win ~= nil or opt.btn2Win ~= nil)
-			UI.SetText(rpfx .. "Title", opt.title, hasAction and { r = 244, g = 247, b = 250 } or { r = 136, g = 148, b = 166 })
-			UI.SetText(rpfx .. "Detail", opt.detail, hasAction and { r = 186, g = 210, b = 236 } or { r = 120, g = 132, b = 150 })
-
-			if opt.btn1Win and opt.btn2Win then
-				WindowSetShowing(rpfx .. "Btn1", true)
-				WindowSetShowing(rpfx .. "Btn2", true)
-				UI.SetButtonStyle(rpfx .. "Btn1", "default", "詳細/-")
-				UI.SetButtonStyle(rpfx .. "Btn2", "primary", "選択/+")
-			elseif opt.btn1Win then
-				WindowSetShowing(rpfx .. "Btn1", false)
-				WindowSetShowing(rpfx .. "Btn2", true)
-				UI.SetButtonStyle(rpfx .. "Btn2", "primary", "選択/強化")
-			else
-				WindowSetShowing(rpfx .. "Btn1", false)
-				WindowSetShowing(rpfx .. "Btn2", false)
+			WindowSetShowing(rpfx .. "Btn", true)
+			WindowSetShowing(rpfx .. "Val", true)
+			local fitTitle = UI.FitTextToWidth and UI.FitTextToWidth(opt.title, nil, 0.72, 162) or opt.title
+			local isSelOpt = (selOptTitle ~= nil and opt.title == selOptTitle)
+			UI.SetButtonStyle(rpfx .. "Btn", isSelOpt and "primary" or "default", fitTitle)
+			-- Recompute live current value from latest AL.CurrentLore so post-commit Gump 475 refresh updates cards immediately
+			local liveVal = AL.LookupOptionCurrentValue(opt.title, lore, activeCatObj and activeCatObj.label or nil)
+			if liveVal ~= "" then
+				opt.curVal = liveVal
+			end
+			local valTxt = (opt.curVal and opt.curVal ~= "") and opt.curVal or ""
+			local valCol = { r = 125, g = 211, b = 252 }
+			if valTxt == "習得済" then
+				valCol = { r = 134, g = 239, b = 172 }
+			elseif valTxt == "EI/魔法を習得" then
+				valCol = { r = 250, g = 204, b = 21 }
+			elseif isSelOpt then
+				valCol = { r = 244, g = 247, b = 250 }
+			end
+			UI.SetText(rpfx .. "Val", valTxt, valCol)
+			if UI.Buttons and UI.Buttons[rpfx .. "Btn"] then
+				local tip
+				if IsMageryMasteryTitle(opt.title) then
+					tip = string.format("%s\nマスタリー習得（魔法［Magery］・EI［Evaluating INT］が使用可能になります）。\nクリックして詳細画面で必要ポイントを確認します。", opt.title)
+				elseif valTxt == "能力習得" then
+					tip = string.format("%s （能力習得）\nクリックして詳細画面で習得内容・必要ポイントを確認します。", opt.title)
+				elseif valTxt ~= "" then
+					tip = string.format("%s （現在: %s）\nクリックして詳細画面でサーバー実測の上限・必要ポイントを確認します。", opt.title, valTxt)
+				else
+					tip = string.format("%s\nクリックして詳細画面でサーバー実測の上限・必要ポイントを確認します。", opt.title)
+				end
+				UI.Buttons[rpfx .. "Btn"].tooltip = tip
 			end
 		else
-			WindowSetShowing(rpfx .. "Card", false)
-			WindowSetShowing(rpfx .. "Title", false)
-			WindowSetShowing(rpfx .. "Detail", false)
-			WindowSetShowing(rpfx .. "Btn1", false)
-			WindowSetShowing(rpfx .. "Btn2", false)
+			WindowSetShowing(rpfx .. "Btn", false)
+			WindowSetShowing(rpfx .. "Val", false)
 		end
 	end
 
-	WindowSetShowing(win .. "BtnResetPlan", tm.resetBtnWin ~= nil)
-	UI.SetButtonStyle(win .. "BtnApplyPlan", tm.applyBtnWin and "success" or "warning", tm.applyBtnWin and "★ 強化内容を確定する（確認画面へ）" or "標準ガンプで確定操作を開く")
+	-- Right Pane: Toggle Empty Hint vs Live Detail & Adjust Controls
+	if DoesWindowNameExist(win .. "DetEmptyHint") then
+		WindowSetShowing(win .. "DetEmptyHint", not isDetail)
+	end
+	SetWidgetsShowing(win, TRAIN_DETAIL_WIDGETS, isDetail)
+
+	UI.SetButtonStyle(win .. "BtnFooterLeft", "default", "取り消し（閉じる）")
+	if not isDetail then
+		UI.SetText(win .. "FooterHint", "左のカテゴリ・中央の項目を選ぶと右ペインで即座に調整できます（確定時は必ず999138最終確認が表示されます）", { r = 162, g = 176, b = 196 })
+	else
+		-- DETAIL / ADJUST RIGHT PANE POPULATION
+		local d = tm.detail
+		UI.SetText(win .. "DetPropName", (d.propName ~= "" and d.propName or "---"), { r = 244, g = 247, b = 250 })
+		UI.SetText(win .. "DetWeightBadge", (d.weightStr ~= "" and ("ウェイト: " .. d.weightStr) or ""), { r = 250, g = 204, b = 21 })
+		UI.SetText(win .. "DetDescLbl", (d.descText ~= "" and d.descText or "サーバー説明なし"), { r = 203, g = 213, b = 225 })
+
+		-- Left-Bottom Card: Requirements (Power Scroll) vs Ability Breakdown (Granted Skills & Cost)
+		local displayReqLines = {}
+		if d.isPowerScroll then
+			UI.SetText(win .. "DetReqHdr", "■ 必要品（パワースクロール）", { r = 250, g = 204, b = 21 })
+			for _, reqLine in ipairs(d.requirements or {}) do
+				table.insert(displayReqLines, { text = "・ " .. reqLine, col = { r = 253, g = 224, b = 71 } })
+			end
+		elseif d.isBinaryAbility and (d.abilityTotalCost or 0) > 0 then
+			local hasReqEntries = (type(d.reqEntries) == "table" and #d.reqEntries > 0)
+			UI.SetText(
+				win .. "DetReqHdr",
+				hasReqEntries and "■ 習得内容（使用可能スキル・消費pt内訳）" or "■ 習得内容（消費pt内訳）",
+				{ r = 125, g = 211, b = 252 }
+			)
+			if d.isMageryMastery then
+				table.insert(displayReqLines, { text = "・ マスタリー習得：魔法（Magery）・EI（評価）を使用可能", col = { r = 134, g = 239, b = 172 } })
+			end
+			if (d.abilityBaseCost or 0) > 0 then
+				table.insert(displayReqLines, {
+					text = string.format("・ %s（能力本体）: %d pt", d.propName ~= "" and d.propName or "能力", d.abilityBaseCost),
+					col  = { r = 134, g = 239, b = 172 },
+				})
+			end
+			for _, ent in ipairs(d.reqEntries or {}) do
+				if ent.costNum and ent.costNum > 0 then
+					local tagFmt = ((d.abilityBaseCost or 0) > 0) and "・ %s（同時習得）: %d pt" or "・ %s（使用可能）: %d pt"
+					table.insert(displayReqLines, {
+						text = string.format(tagFmt, ent.label, ent.costNum),
+						col  = { r = 253, g = 224, b = 71 },
+					})
+				else
+					table.insert(displayReqLines, { text = "・ " .. ent.rawText, col = { r = 226, g = 232, b = 240 } })
+				end
+			end
+			table.insert(displayReqLines, {
+				text = string.format("・ 合計消費ポイント: %d pt", d.abilityTotalCost),
+				col  = { r = 125, g = 211, b = 252 },
+			})
+		else
+			UI.SetText(win .. "DetReqHdr", "■ 必要品・前提条件", { r = 250, g = 204, b = 21 })
+			for _, reqLine in ipairs(d.requirements or {}) do
+				table.insert(displayReqLines, { text = "・ " .. reqLine, col = { r = 253, g = 224, b = 71 } })
+			end
+		end
+
+		for qIdx = 1, 5 do
+			local item = displayReqLines[qIdx]
+			if item then
+				UI.SetText(win .. "DetReqLine" .. qIdx, item.text, item.col)
+			elseif qIdx == 1 and #displayReqLines == 0 then
+				UI.SetText(win .. "DetReqLine1", "必要品なし（訓練ポイントのみで強化可能）", { r = 148, g = 163, b = 184 })
+			else
+				UI.SetText(win .. "DetReqLine" .. qIdx, "")
+			end
+		end
+
+		local lblCaption = (d.resultLabel ~= "" and d.resultLabel or "強化後の値")
+		local isBinarySel = d.isBinaryAbility and (((tonumber(d.resultValStr) or 0) >= 1) or ((tonumber(d.intensityCur) or 0) >= 1))
+		-- Determine whether this detail state is actually trainable on UO server
+		local iCur = tonumber(d.intensityCur)
+		local iMax = tonumber(d.intensityMax)
+		local spentPt = d.spentPoints
+		if spentPt == nil then
+			spentPt = (d.entryPoints and d.pointsRem) and math.max(0, d.entryPoints - d.pointsRem) or 0
+		end
+		local beforeStr = (d.baseValStr ~= "" and d.baseValStr) or d.resultValStr or "--"
+		local afterStr  = (d.resultValStr ~= "" and d.resultValStr) or "--"
+		local hasNumericDelta = (beforeStr ~= afterStr) or (spentPt > 0)
+		local blockReason = nil
+		if d.pointsRem ~= nil and d.pointsRem < 0 then
+			blockReason = "insufficient_pts"
+		elseif d.isBinaryAbility then
+			if not isBinarySel then
+				blockReason = "unselected_ability"
+			end
+		elseif not hasNumericDelta and IsNumericStatOrResistTitle(d.propName) then
+			if iCur and iMax and iMax > 0 and iCur >= iMax then
+				blockReason = "at_cap"
+			else
+				blockReason = "unchanged"
+			end
+		end
+		d.trainBlockReason = blockReason
+
+		if d.isBinaryAbility then
+			UI.SetText(win .. "DetValLabel", lblCaption .. "（習得状態）", { r = 148, g = 196, b = 248 })
+			if isBinarySel then
+				local selTxt = d.isMageryMastery and "未習得 ➔ 習得（魔法・EI 使用可）" or "未習得 ➔ 習得する"
+				UI.SetText(win .. "DetValMain", selTxt, { r = 134, g = 239, b = 172 })
+			else
+				UI.SetText(win .. "DetValMain", "未習得（未選択）", { r = 244, g = 247, b = 250 })
+			end
+		else
+			UI.SetText(win .. "DetValLabel", lblCaption .. "（変更前 ➔ 変更後）", { r = 148, g = 196, b = 248 })
+			local bNum = tonumber(beforeStr)
+			local aNum = tonumber(afterStr)
+			local valDisplay = afterStr
+			local valCol = { r = 244, g = 247, b = 250 }
+			if blockReason == "at_cap" then
+				valDisplay = string.format("%s（上限到達・変更不可）", afterStr)
+				valCol = { r = 251, g = 191, b = 36 }
+			elseif bNum and aNum and math.abs(aNum - bNum) > 0.001 then
+				local diff = aNum - bNum
+				local fmtDiff = (math.floor(diff) == diff) and string.format("%+d", diff) or string.format("%+.1f", diff)
+				valDisplay = string.format("%s  ➔  %s  (%s)", beforeStr, afterStr, fmtDiff)
+				valCol = { r = 134, g = 239, b = 172 }
+			elseif beforeStr ~= afterStr and beforeStr ~= "--" then
+				valDisplay = string.format("%s  ➔  %s", beforeStr, afterStr)
+				valCol = { r = 134, g = 239, b = 172 }
+			end
+			UI.SetText(win .. "DetValMain", valDisplay, valCol)
+		end
+
+		-- Server-Measured Total Intensity Cap Gauge (or Binary Ability Slot)
+		if d.isBinaryAbility then
+			UI.SetText(win .. "DetCapLabel", "習得枠（1回限り習得）", { r = 226, g = 232, b = 240 })
+			UI.SetText(win .. "DetCapNote", isBinarySel and "※ON/OFF型能力です（習得選択中）" or "※ON/OFF型能力です（未選択）", { r = 148, g = 163, b = 184 })
+		else
+			UI.SetText(win .. "DetCapLabel", "合計強度（サーバー実測上限）", { r = 226, g = 232, b = 240 })
+			UI.SetText(win .. "DetCapNote", "※サーバーから取得した正確な強度上限を表示しています", { r = 148, g = 163, b = 184 })
+		end
+		UI.SetText(win .. "DetCapVal", (d.intensityStr ~= "" and d.intensityStr or "-- / --"), { r = 250, g = 204, b = 21 })
+		if iCur and iMax and iMax > 0 then
+			local pct = math.min(100, math.floor((iCur / iMax) * 100 + 0.5))
+			local gCol = (iCur >= iMax) and { r = 245, g = 158, b = 11, a = 0.96 } or { r = 56, g = 189, b = 248, a = 0.95 }
+			UI.UpdateGauge(win .. "DetCapBar", math.min(iCur, iMax), iMax, string.format("%d%% (%d / %d)", pct, iCur, iMax), gCol)
+		else
+			UI.UpdateGauge(win .. "DetCapBar", 0, 100, d.intensityStr or "--", { r = 64, g = 82, b = 108, a = 0.85 })
+		end
+
+		UI.SetText(win .. "DetPtSpent", string.format("今回消費ポイント: -%d pt", spentPt), spentPt > 0 and { r = 251, g = 191, b = 36 } or { r = 186, g = 210, b = 236 })
+		if d.pointsRem ~= nil and d.pointsRem < 0 then
+			UI.SetText(win .. "DetPtRem", string.format("強化後の残りポイント: %d pt（ポイント不足）", d.pointsRem), { r = 248, g = 113, b = 113 })
+		elseif d.pointsRem ~= nil then
+			UI.SetText(win .. "DetPtRem", string.format("強化後の残りポイント: %d pt", d.pointsRem), { r = 250, g = 204, b = 21 })
+		else
+			UI.SetText(win .. "DetPtRem", "強化後の残りポイント: ---", { r = 250, g = 204, b = 21 })
+		end
+		UI.SetText(win .. "DetCoeffVal", (d.coeffStr ~= "" and d.coeffStr or "--"), { r = 244, g = 247, b = 250 })
+
+		WindowSetShowing(win .. "BtnDetBack", d.backBtnWin ~= nil)
+		WindowSetShowing(win .. "BtnFooterRight", d.trainBtnWin ~= nil)
+		if blockReason == "at_cap" then
+			UI.SetText(win .. "DetPtNote", "※すでに上限値に達しているため、これ以上強化できません", { r = 248, g = 113, b = 113 })
+			UI.SetText(win .. "DetTrainWarn", "⚠ 上限到達済みのため強化できません", { r = 248, g = 113, b = 113 })
+			UI.SetText(win .. "FooterHint", "⚠ 上限値に到達済みです（一覧に戻って別項目を選んでください）", { r = 248, g = 113, b = 113 })
+			UI.SetButtonStyle(win .. "BtnFooterRight", "default", "上限到達（強化不可）")
+		elseif blockReason == "insufficient_pts" then
+			UI.SetText(win .. "DetPtNote", "※ポイント不足のため、強化量を下げるか別項目を選んでください", { r = 248, g = 113, b = 113 })
+			UI.SetText(win .. "DetTrainWarn", "⚠ 訓練ポイント不足のため確定できません", { r = 248, g = 113, b = 113 })
+			UI.SetText(win .. "FooterHint", "⚠ 訓練ポイントが不足しています（強化量を下げてください）", { r = 248, g = 113, b = 113 })
+			UI.SetButtonStyle(win .. "BtnFooterRight", "default", "ポイント不足（強化不可）")
+		elseif blockReason == "unselected_ability" then
+			UI.SetText(win .. "DetPtNote", "下のボタンで強化量を調整し、右下の確定ボタンへ進んでください", { r = 162, g = 176, b = 196 })
+			UI.SetText(win .. "DetTrainWarn", "※ > ボタンで習得状態（1/1）にしてから確定してください", { r = 251, g = 191, b = 36 })
+			UI.SetText(win .. "FooterHint", "下の > ボタンで強化量を増やすと確定ボタンが有効になります", { r = 251, g = 191, b = 36 })
+			UI.SetButtonStyle(win .. "BtnFooterRight", "default", "強化量を調整してください")
+		elseif blockReason == "unchanged" then
+			UI.SetText(win .. "DetPtNote", "下のボタンで強化量を調整し、右下の確定ボタンへ進んでください", { r = 162, g = 176, b = 196 })
+			UI.SetText(win .. "DetTrainWarn", "※下の > ボタンで強化量を増やしてから確定してください", { r = 251, g = 191, b = 36 })
+			UI.SetText(win .. "FooterHint", "下の > ボタンで強化量を増やすと確定ボタンが有効になります", { r = 251, g = 191, b = 36 })
+			UI.SetButtonStyle(win .. "BtnFooterRight", "default", "強化量を調整してください")
+		else
+			UI.SetText(win .. "DetPtNote", "下のボタンで強化量を調整し、右下の確定ボタンへ進んでください", { r = 162, g = 176, b = 196 })
+			UI.SetText(win .. "DetTrainWarn", "", { r = 248, g = 113, b = 113 })
+			UI.SetText(win .. "FooterHint", "※確定時は必ずサーバー純正の最終確認画面（999138）が表示されます", { r = 162, g = 176, b = 196 })
+			UI.SetButtonStyle(win .. "BtnFooterRight", "success", "★ ペットを訓練する（最終確認へ）")
+		end
+	end
 end
 
 ----------------------------------------------------------------
@@ -4850,12 +7529,80 @@ function AL.OnLoreGumpArrived(gumpID, data)
 	if gumpID ~= AL.GUMP_ANIMAL_LORE then
 		return
 	end
+	if AL.DEBUG_PROBE_ENABLED and AL.ProbeRecordGump then
+		pcall(AL.ProbeRecordGump, "LORE_475", gumpID, data)
+	end
 	AL._LastLoreSig = BuildGumpStateSignature(data, false)
+
+	-- CRITICAL SAFETY: Gump 475 is ALSO used for 454x240 Slot Warning & Cancel Confirmation dialogs!
+	-- Never parse as Lore or let ArtemisAnimalLoreWindow cover a confirmation dialog.
+	-- Auto-skip ONLY the harmless Slot Warning (tid 1157572) in Artemis mode so Training opens in 1 click;
+	-- Cancel Training confirm (tid 1158019) is ALWAYS shown in front for manual confirmation.
+	if AL.IsLoreConfirmationDialog(data) then
+		if DoesWindowNameExist(AL.LoreWindowName) and WindowGetShowing(AL.LoreWindowName) then
+			AL.CloseLoreWindow(false)
+		end
+		if AL.TryAutoSkipSlotWarning(gumpID, data) then
+			return
+		end
+		if GumpsParsing and GumpsParsing.ToShow then
+			GumpsParsing.ToShow[gumpID] = 1
+		end
+		if data and data.windowName and DoesWindowNameExist(data.windowName) then
+			ShowRawGumpInFront(gumpID, data.windowName)
+		end
+		return
+	end
+
 	AL.LoreSessionStandard = (AL.GetLoreDisplayMode() == "standard")
-	AL.ParseAnimalLoreGump(data)
-	if AL.LoreSessionStandard then
-		AL.CloseLoreWindow()
+	local parsedOk = AL.ParseAnimalLoreGump(data)
+	if not parsedOk then
+		-- Gump 475 not yet populated with labels (or unrecognized sub-dialog): NEVER hide it or re-open stale Lore!
+		AL._LastLoreSig = nil
+		if GumpsParsing and GumpsParsing.ToShow then
+			GumpsParsing.ToShow[gumpID] = 1
+		end
+		return
+	end
+	AL._LoreDirtyAfterTrain = false
+	AL._StalePreTrainLoreWin = nil
+
+	-- If ArtemisPetTrainingWindow is open, server auto-resends refreshed 475 after every commit:
+	-- silently absorb updated stats/resists/slots into the Training Dashboard AND keep Lore UI synced if visible!
+	local isTrainingOpen = DoesWindowNameExist(AL.TrainWindowName) and WindowGetShowing(AL.TrainWindowName)
+
+	-- Auto-reset enhancement session history once this pet leaves the active enhancement-ready stage
+	-- (e.g., after confirming "強化を終了(残pt破棄)", spending all points to finish the stage, or starting next training)
+	if not isTrainingOpen and AL.CurrentLore and AL.TrainSession
+		and ((tonumber(AL.TrainSession.appliedCount) or 0) > 0 or #(AL.TrainSession.history or {}) > 0)
+		and AL.IsCurrentSessionPet(AL.CurrentLore.name, AL.CurrentLore.mobileId) then
+		if AL.CurrentLore.trainMode ~= "ready" and not AL.CurrentLore.optionsBtnWin then
+			AL.ResetTrainSession(true)
+		end
+	end
+
+	if isTrainingOpen and not AL.TrainSessionStandard and AL.GetTrainingDisplayMode() == "artemis" then
+		if AL.CurrentLore and AL.TrainModel then
+			if AL.CurrentLore.slotsCur ~= nil then AL.TrainModel.slotsCur = AL.CurrentLore.slotsCur end
+			if AL.CurrentLore.slotsMax ~= nil then AL.TrainModel.slotsTarget = AL.CurrentLore.slotsMax end
+			if AL.CurrentLore.resTotal and AL.CurrentLore.resTotal > 0 then AL.TrainModel.resProjectedSum = AL.CurrentLore.resTotal end
+		end
 		if data and data.windowName then
+			HideRawGump(gumpID, data.windowName)
+		end
+		if DoesWindowNameExist(AL.LoreWindowName) and WindowGetShowing(AL.LoreWindowName) then
+			AL.RefreshLoreUI()
+		end
+		AL.RefreshTrainUI()
+		return
+	end
+
+	if AL.LoreSessionStandard then
+		AL.CloseLoreWindow(false)
+		if GumpsParsing and GumpsParsing.ToShow then
+			GumpsParsing.ToShow[gumpID] = 1
+		end
+		if data and data.windowName and DoesWindowNameExist(data.windowName) and not WindowGetShowing(data.windowName) then
 			ShowRawGumpInFront(gumpID, data.windowName)
 		end
 	else
@@ -4871,27 +7618,62 @@ function AL.OnLoreGumpArrived(gumpID, data)
 end
 
 function AL.OnOtherGumpArrived(gumpID, data)
+	if AL.DEBUG_PROBE_ENABLED and AL.ProbeRecordGump then
+		pcall(AL.ProbeRecordGump, "OTHER_ARRIVED", gumpID, data)
+	end
+	-- Safety auto-skip if Slot Warning dialog arrives under a non-475 gumpID (strictly excludes 999138 & Cancel Confirm)
+	if gumpID ~= AL.GUMP_TRAIN_CONFIRM and AL.IsSlotWarningDialog and AL.IsSlotWarningDialog(data) then
+		if AL.TryAutoSkipSlotWarning(gumpID, data) then
+			return
+		end
+	end
 	local kind, preTexts = AL.ClassifyDynamicPetGump(gumpID, data)
-	if kind == "confirm" then
-		-- Safety guarantee: always bring server Yes/No confirmation gump to front!
-		if data and data.windowName then
+	if kind == "confirm" or kind == "info" then
+		-- Safety guarantee: never intercept server Yes/No confirmation (999138) or Info (999140) gumps
+		if GumpsParsing and GumpsParsing.ToShow and gumpID then
+			GumpsParsing.ToShow[gumpID] = 1
+		end
+		if data and data.windowName and DoesWindowNameExist(data.windowName) and not WindowGetShowing(data.windowName) then
 			ShowRawGumpInFront(gumpID, data.windowName)
 		end
+		return
+	elseif kind == "plan" then
+		-- Pure passthrough for Plan Gump (999141) + passively read remaining training points
+		if GumpsParsing and GumpsParsing.ToShow and gumpID then
+			GumpsParsing.ToShow[gumpID] = 1
+		end
+		if data and data.windowName and DoesWindowNameExist(data.windowName) and not WindowGetShowing(data.windowName) then
+			ShowRawGumpInFront(gumpID, data.windowName)
+		end
+		AL.ParsePlanGumpPassive(gumpID, data)
 		return
 	elseif kind == "progress" then
 		AL.ParseProgressSubGump(gumpID, data, preTexts)
 		return
 	elseif kind == "planner" then
+		AL._TrainTransitionUntil = 0
+		AL._TrainMissingSince = nil
+		AL.TrainGumpId = gumpID
+		AL.TrainRawWin = data and data.windowName or nil
 		AL._LastTrainSig = BuildGumpStateSignature(data, true)
-		AL.ParsePetTrainingGump(gumpID, data)
 		if AL.TrainSessionStandard or AL.GetTrainingDisplayMode() == "standard" then
-			AL.CloseTrainWindow(false)
-			if data and data.windowName then
-				ShowRawGumpInFront(gumpID, data.windowName)
+			-- Pure passthrough in Original mode: do not parse, hide, or reposition the authentic server gump
+			if DoesWindowNameExist(AL.TrainWindowName) and WindowGetShowing(AL.TrainWindowName) then
+				AL.CloseTrainWindow(false)
+			end
+			if GumpsParsing and GumpsParsing.ToShow and gumpID then
+				GumpsParsing.ToShow[gumpID] = 1
+			end
+			if data and data.windowName and DoesWindowNameExist(data.windowName) and not WindowGetShowing(data.windowName) then
+				WindowSetShowing(data.windowName, true)
 			end
 		else
+			AL.ParsePetTrainingGump(gumpID, data)
 			if data and data.windowName then
 				HideRawGump(gumpID, data.windowName)
+			end
+			if AL.TrainModel.viewMode == "list" and AL.TryExecutePendingTrainNav() then
+				return
 			end
 			AL.EnsureTrainWindowCreated()
 			local firstShow = not WindowGetShowing(AL.TrainWindowName)
@@ -4924,6 +7706,7 @@ function AL.OnGumpTick()
 	if AL._PortraitActiveId ~= 0 and IsTargetWindowUsingMonsterPortraitForOther(AL._PortraitActiveId) then
 		if DoesWindowNameExist(AL.LoreWindowName) and WindowGetShowing(AL.LoreWindowName) and AL.CurrentLore then
 			AL.BindLorePortraitOrIcon(AL.LoreWindowName, AL.CurrentLore, true)
+			AL.UpdateSwatchBadgeUI(AL.LoreWindowName, AL.CurrentLore)
 		else
 			AL.ReleasePortrait()
 		end
@@ -4931,6 +7714,7 @@ function AL.OnGumpTick()
 		AL._PortraitRetryTicks = AL._PortraitRetryTicks - 1
 		if AL._PortraitActiveId ~= 0 and DoesWindowNameExist(AL.LoreWindowName) and WindowGetShowing(AL.LoreWindowName) and AL.CurrentLore then
 			AL.BindLorePortraitOrIcon(AL.LoreWindowName, AL.CurrentLore, true)
+			AL.UpdateSwatchBadgeUI(AL.LoreWindowName, AL.CurrentLore)
 		end
 	end
 
@@ -4947,7 +7731,7 @@ function AL.OnGumpTick()
 		end
 	end
 
-	-- Detect in-place Gump 475 refresh (e.g., re-loring another creature while Gump 475 remained parked)
+	-- Detect in-place Gump 475 refresh (e.g., re-loring another creature or Slot Warning / Cancel Confirm dialog)
 	if GumpData and GumpData.Gumps and GumpData.Gumps[AL.GUMP_ANIMAL_LORE] then
 		local loreData = GumpData.Gumps[AL.GUMP_ANIMAL_LORE]
 		local curLoreSig = BuildGumpStateSignature(loreData, false)
@@ -4955,6 +7739,19 @@ function AL.OnGumpTick()
 			AL.OnLoreGumpArrived(AL.GUMP_ANIMAL_LORE, loreData)
 		elseif not curLoreSig then
 			AL._LastLoreSig = nil
+		elseif AL.IsLoreConfirmationDialog(loreData) then
+			-- Auto-skip harmless Slot Warning (tid 1157572); keep Cancel Confirm (tid 1158019) always visible in front
+			if DoesWindowNameExist(AL.LoreWindowName) and WindowGetShowing(AL.LoreWindowName) then
+				AL.CloseLoreWindow(false)
+			end
+			if not AL.TryAutoSkipSlotWarning(AL.GUMP_ANIMAL_LORE, loreData) then
+				if GumpsParsing and GumpsParsing.ToShow then
+					GumpsParsing.ToShow[AL.GUMP_ANIMAL_LORE] = 1
+				end
+				if loreData.windowName and DoesWindowNameExist(loreData.windowName) and not WindowGetShowing(loreData.windowName) then
+					ShowRawGumpInFront(AL.GUMP_ANIMAL_LORE, loreData.windowName)
+				end
+			end
 		end
 	else
 		AL._LastLoreSig = nil
@@ -4965,23 +7762,42 @@ function AL.OnGumpTick()
 		local tData = (GumpData and GumpData.Gumps) and GumpData.Gumps[AL.TrainGumpId] or nil
 		local curTrainSig = BuildGumpStateSignature(tData, true)
 		if curTrainSig then
+			AL._TrainMissingSince = nil
+			AL._TrainTransitionUntil = 0
 			if curTrainSig ~= AL._LastTrainSig then
 				AL._LastTrainSig = curTrainSig
 				if not AL.TrainSessionStandard and AL.GetTrainingDisplayMode() == "artemis" then
+					if tData and tData.windowName then
+						HideRawGump(AL.TrainGumpId, tData.windowName)
+					end
 					AL.ParsePetTrainingGump(AL.TrainGumpId, tData)
-					if DoesWindowNameExist(AL.TrainWindowName) and WindowGetShowing(AL.TrainWindowName) then
+					if AL.TrainModel.viewMode == "list" and AL.TryExecutePendingTrainNav() then
+						-- Seamlessly bridging to next selected option/category; skip transient empty-right-pane repaint
+					elseif DoesWindowNameExist(AL.TrainWindowName) and WindowGetShowing(AL.TrainWindowName) then
 						AL.RefreshTrainUI()
 					end
 				end
 			end
 		else
-			-- Underlying server training gump closed (e.g. after confirmation or server timeout)
-			AL.TrainGumpId = nil
-			AL.TrainRawWin = nil
-			AL._LastTrainSig = nil
-			AL.TrainSessionStandard = false
-			if DoesWindowNameExist(AL.TrainWindowName) and WindowGetShowing(AL.TrainWindowName) then
-				AL.CloseTrainWindow(false)
+			-- Keep ArtemisPetTrainingWindow seamlessly open during server round-trip transitions
+			-- (category switch / option select / step adjust / back) so the window never flickers closed!
+			local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+			local inTransition = (AL._TrainTransitionUntil and now < AL._TrainTransitionUntil)
+			if not inTransition then
+				if not AL._TrainMissingSince then
+					AL._TrainMissingSince = now
+				elseif (now - AL._TrainMissingSince) >= 0.35 then
+					-- Underlying server training gump truly closed (e.g. after cancel, server timeout, or final confirm)
+					AL.TrainGumpId = nil
+					AL.TrainRawWin = nil
+					AL._LastTrainSig = nil
+					AL._TrainMissingSince = nil
+					AL._TrainTransitionUntil = 0
+					AL.TrainSessionStandard = false
+					if DoesWindowNameExist(AL.TrainWindowName) and WindowGetShowing(AL.TrainWindowName) then
+						AL.CloseTrainWindow(false)
+					end
+				end
 			end
 		end
 	end
@@ -4994,6 +7810,432 @@ function AL.OnGumpTick()
 			AL.ProgressSubGumps[gId] = nil
 		end
 	end
+
+	-- Detachable live debug probe (0ms no-op when AL.DEBUG_PROBE_ENABLED == false)
+	if AL.DEBUG_PROBE_ENABLED and AL.ProbeTick then
+		pcall(AL.ProbeTick)
+	end
+end
+
+----------------------------------------------------------------
+-- 11. Detachable Live Debug Probe (Pet Training / Animal Lore)
+--     Single flag switch: set AL.DEBUG_PROBE_ENABLED = false after capture!
+--     Output: logs/artemis_pet_train_probe.log
+--     Manual dump: /script Artemis.AnimalLore.ProbeSnapshot("note")
+----------------------------------------------------------------
+AL.DEBUG_PROBE_ENABLED   = false -- Detachable live debug probe (0ms no-op when false)
+AL.PROBE_LOG_NAME        = "ArtemisPetTrainProbeLog"
+AL.PROBE_FILE_PATH       = "logs/artemis_pet_train_probe.log"
+AL._ProbeLogReady        = false
+AL._ProbeLastGumpSigs    = {}
+AL._ProbeLastTickTime    = 0
+AL._ProbeLastChatCount   = nil
+
+local PROBE_SKIP_GUMP_IDS = {
+	[999112] = true, [999113] = true, [999115] = true, -- Vendor Search
+	[498]    = true, [9311]   = true,                  -- Runic Atlas / Runebook
+	[999071] = true, [999060] = true, [999074] = true, -- Insurance / Loyalty / Titles
+	[452]    = true, [453]    = true, [403]    = true, -- Veteran Rewards
+}
+
+local function ProbeClockTag()
+	if Interface and Interface.Clock and Interface.Clock.h ~= nil then
+		return string.format(
+			"%02d:%02d:%02d",
+			tonumber(Interface.Clock.h) or 0,
+			tonumber(Interface.Clock.m) or 0,
+			tonumber(Interface.Clock.s) or 0
+		)
+	end
+	local t = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+	return string.format("T+%.1f", t)
+end
+
+local function EnsureProbeLogReady()
+	if not AL.DEBUG_PROBE_ENABLED then
+		return false
+	end
+	if AL._ProbeLogReady then
+		return true
+	end
+	if not (TextLogCreate and TextLogAddEntry and TextLogSetIncrementalSaving) then
+		return false
+	end
+	pcall(TextLogDestroy, AL.PROBE_LOG_NAME)
+	pcall(TextLogCreate, AL.PROBE_LOG_NAME, 4000)
+	if TextLogSetShowTimestamp then pcall(TextLogSetShowTimestamp, AL.PROBE_LOG_NAME, false) end
+	if TextLogSetShowLogName then pcall(TextLogSetShowLogName, AL.PROBE_LOG_NAME, false) end
+	if TextLogSetShowFilterName then pcall(TextLogSetShowFilterName, AL.PROBE_LOG_NAME, false) end
+	pcall(TextLogSetEnabled, AL.PROBE_LOG_NAME, true)
+	pcall(TextLogSetIncrementalSaving, AL.PROBE_LOG_NAME, true, AL.PROBE_FILE_PATH)
+	AL._ProbeLogReady = true
+	local hdr = string.format("[%s] [PROBE_START] loreMode=%s trainMode=%s barGauge=%s",
+		ProbeClockTag(),
+		tostring(AL.GetLoreDisplayMode()),
+		tostring(AL.GetTrainingDisplayMode()),
+		tostring(AL.GetShowPetBarGauge())
+	)
+	pcall(TextLogAddEntry, AL.PROBE_LOG_NAME, 1, Artemis.W(hdr))
+	return true
+end
+
+local function ProbeWriteLine(tag, msg)
+	if not AL.DEBUG_PROBE_ENABLED then
+		return
+	end
+	if not EnsureProbeLogReady() then
+		return
+	end
+	local clean = tostring(msg or "")
+	clean = string.gsub(clean, "\r", " ")
+	clean = string.gsub(clean, "\n", "\\n")
+	local line = string.format("[%s] [%s] %s", ProbeClockTag(), tostring(tag or "INFO"), clean)
+	pcall(TextLogAddEntry, AL.PROBE_LOG_NAME, 1, Artemis.W(line))
+end
+
+local function ProbeSortKeys(tbl)
+	local keys = {}
+	if type(tbl) ~= "table" then return keys end
+	for k, _ in pairs(tbl) do
+		keys[#keys + 1] = k
+	end
+	table.sort(keys, function(a, b)
+		local na, nb = tonumber(a), tonumber(b)
+		if na and nb then return na < nb end
+		return tostring(a) < tostring(b)
+	end)
+	return keys
+end
+
+local function ProbeSafeTextEntryText(winName)
+	if not winName or winName == "" or not DoesWindowNameExist(winName) then
+		return ""
+	end
+	if TextEditBoxGetText then
+		local ok, wt = pcall(TextEditBoxGetText, winName)
+		if ok and type(wt) == "wstring" then
+			return CleanGumpWString(wt)
+		end
+	end
+	return ""
+end
+
+local function ProbeSafeTooltipText(gumpIdNum, elemWin)
+	if not GenericGumpGetToolTipText or not elemWin or elemWin == "" then
+		return ""
+	end
+	local ok, wt = pcall(GenericGumpGetToolTipText, gumpIdNum or 0, elemWin)
+	if ok and type(wt) == "wstring" and wt ~= L"" then
+		return CleanGumpWString(wt)
+	end
+	return ""
+end
+
+function AL.ProbeRecordGump(reason, gumpID, data, forceDump)
+	if not AL.DEBUG_PROBE_ENABLED then
+		return
+	end
+	if type(data) ~= "table" or not data.windowName or not DoesWindowNameExist(data.windowName) then
+		return
+	end
+	if not forceDump and PROBE_SKIP_GUMP_IDS[gumpID] then
+		return
+	end
+
+	local rawWin = data.windowName
+	local baseSig = BuildGumpStateSignature(data, false) or ""
+	local teSigParts = {}
+	if type(data.TextEntry) == "table" then
+		for _, tk in ipairs(ProbeSortKeys(data.TextEntry)) do
+			local teWin = data.TextEntry[tk]
+			teSigParts[#teSigParts + 1] = tostring(tk) .. "=" .. tostring(teWin) .. ":" .. ProbeSafeTextEntryText(teWin)
+		end
+	end
+	local btnCount = 0
+	if type(data.Buttons) == "table" then
+		for _ in pairs(data.Buttons) do btnCount = btnCount + 1 end
+	end
+	local fullSig = tostring(gumpID) .. "|" .. rawWin .. "|B=" .. tostring(btnCount) .. "|TE=" .. table.concat(teSigParts, ",") .. "|" .. baseSig
+	if not forceDump and AL._ProbeLastGumpSigs[gumpID] == fullSig then
+		return
+	end
+	AL._ProbeLastGumpSigs[gumpID] = fullSig
+
+	local gw, gh = 0, 0
+	if WindowGetDimensions then
+		local dw, dh = WindowGetDimensions(rawWin)
+		gw = math.floor((tonumber(dw) or 0) + 0.5)
+		gh = math.floor((tonumber(dh) or 0) + 0.5)
+	end
+	local winId = (WindowGetId and tonumber(WindowGetId(rawWin))) or 0
+	local isShowing = (WindowGetShowing and WindowGetShowing(rawWin)) and "1" or "0"
+	local kind = (gumpID == AL.GUMP_ANIMAL_LORE) and "lore475" or tostring(AL.ClassifyDynamicPetGump(gumpID, data))
+
+	local topKeys = {}
+	for _, k in ipairs(ProbeSortKeys(data)) do
+		local v = data[k]
+		if type(v) == "table" then
+			local c = 0
+			for _ in pairs(v) do c = c + 1 end
+			topKeys[#topKeys + 1] = tostring(k) .. "(" .. tostring(c) .. ")"
+		else
+			topKeys[#topKeys + 1] = tostring(k) .. "=" .. tostring(v)
+		end
+	end
+
+	ProbeWriteLine("GUMP_BEGIN", string.format(
+		"reason=%s gumpID=%s winId=%d win=%s size=%dx%d show=%s kind=%s keys=[%s]",
+		tostring(reason), tostring(gumpID), winId, rawWin, gw, gh, isShowing, kind, table.concat(topKeys, ", ")
+	))
+
+	-- 1. Dump data.Labels
+	local seenLabelBase = {}
+	if type(data.Labels) == "table" then
+		for _, k in ipairs(ProbeSortKeys(data.Labels)) do
+			local ld = data.Labels[k]
+			if type(ld) == "table" then
+				local lw = ld.windowName or ""
+				local baseW = string.gsub(lw, "ChildLabel$", "")
+				if baseW ~= "" then seenLabelBase[baseW] = true end
+				local lx, ly, lwDim, lhDim = 0, 0, 0, 0
+				local vis = "0"
+				if lw ~= "" and DoesWindowNameExist(lw) then
+					lx, ly, lwDim, lhDim = GetGumpRelativeCoords(lw, rawWin)
+					vis = IsVisibleOnActiveGumpPage(lw, rawWin) and "1" or "0"
+				end
+				local parmsStr = ""
+				if type(ld.tidParms) == "table" then
+					local pList = {}
+					for _, pk in ipairs(ProbeSortKeys(ld.tidParms)) do
+						local pv = ld.tidParms[pk]
+						pList[#pList + 1] = tostring(pk) .. ":" .. ((type(pv) == "wstring") and CleanGumpWString(pv) or tostring(pv))
+					end
+					parmsStr = table.concat(pList, ";")
+				end
+				ProbeWriteLine("LABEL", string.format(
+					"k=%s tid=%s parms=[%s] vis=%s xy=(%d,%d) wh=(%d,%d) win=%s txt=\"%s\"",
+					tostring(k), tostring(ld.tid or 0), parmsStr, vis,
+					math.floor(lx + 0.5), math.floor(ly + 0.5), math.floor(lwDim + 0.5), math.floor(lhDim + 0.5),
+					lw, ExtractLabelTextUtf8(ld)
+				))
+			end
+		end
+	end
+
+	-- 2. Dump extra non-TID labels from GenericGump.LabelsByWindow
+	local extraLbls = GenericGump and GenericGump.LabelsByWindow and GenericGump.LabelsByWindow[rawWin]
+	if type(extraLbls) == "table" then
+		for eIdx, tv in ipairs(extraLbls) do
+			local lw = (type(tv) == "table" and tv.windowName) or (type(tv) == "string" and tv) or ""
+			local baseW = string.gsub(lw, "ChildLabel$", "")
+			if lw ~= "" and baseW ~= "" and not seenLabelBase[baseW] and DoesWindowNameExist(lw) then
+				seenLabelBase[baseW] = true
+				local lblWin = DoesWindowNameExist(baseW .. "ChildLabel") and (baseW .. "ChildLabel") or lw
+				local txtW = LabelGetText and LabelGetText(lblWin) or nil
+				local txt = CleanGumpWString(txtW)
+				local lx, ly, lwDim, lhDim = GetGumpRelativeCoords(baseW, rawWin)
+				local vis = IsVisibleOnActiveGumpPage(baseW, rawWin) and "1" or "0"
+				ProbeWriteLine("LABEL_EXTRA", string.format(
+					"i=%d vis=%s xy=(%d,%d) wh=(%d,%d) win=%s txt=\"%s\"",
+					eIdx, vis,
+					math.floor(lx + 0.5), math.floor(ly + 0.5), math.floor(lwDim + 0.5), math.floor(lhDim + 0.5),
+					baseW, txt
+				))
+			end
+		end
+	end
+
+	-- 3. Dump data.Buttons + extra GenericGump.ButtonsByWindow
+	local seenBtns = {}
+	if type(data.Buttons) == "table" then
+		for _, k in ipairs(ProbeSortKeys(data.Buttons)) do
+			local bw = data.Buttons[k]
+			if type(bw) == "string" and bw ~= "" then
+				seenBtns[bw] = true
+				local bx, by, bwDim, bhDim = 0, 0, 0, 0
+				local vis = "0"
+				local bId = 0
+				if DoesWindowNameExist(bw) then
+					bx, by, bwDim, bhDim = GetGumpRelativeCoords(bw, rawWin)
+					vis = IsVisibleOnActiveGumpPage(bw, rawWin) and "1" or "0"
+					bId = (WindowGetId and tonumber(WindowGetId(bw))) or 0
+				end
+				local tip = ProbeSafeTooltipText((bId > 0) and bId or winId, bw)
+				ProbeWriteLine("BUTTON", string.format(
+					"k=%s winId=%d vis=%s xy=(%d,%d) wh=(%d,%d) win=%s tip=\"%s\"",
+					tostring(k), bId, vis,
+					math.floor(bx + 0.5), math.floor(by + 0.5), math.floor(bwDim + 0.5), math.floor(bhDim + 0.5),
+					bw, tip
+				))
+			end
+		end
+	end
+
+	local extraBtns = GenericGump and GenericGump.ButtonsByWindow and GenericGump.ButtonsByWindow[rawWin]
+	if type(extraBtns) == "table" then
+		for eIdx, bw in ipairs(extraBtns) do
+			if type(bw) == "string" and bw ~= "" and not seenBtns[bw] and DoesWindowNameExist(bw) then
+				seenBtns[bw] = true
+				local bx, by, bwDim, bhDim = GetGumpRelativeCoords(bw, rawWin)
+				local vis = IsVisibleOnActiveGumpPage(bw, rawWin) and "1" or "0"
+				local bId = (WindowGetId and tonumber(WindowGetId(bw))) or 0
+				local tip = ProbeSafeTooltipText((bId > 0) and bId or winId, bw)
+				ProbeWriteLine("BUTTON_EXTRA", string.format(
+					"i=%d winId=%d vis=%s xy=(%d,%d) wh=(%d,%d) win=%s tip=\"%s\"",
+					eIdx, bId, vis,
+					math.floor(bx + 0.5), math.floor(by + 0.5), math.floor(bwDim + 0.5), math.floor(bhDim + 0.5),
+					bw, tip
+				))
+			end
+		end
+	end
+
+	-- 4. Dump data.TextEntry (crucial for stat/resist numeric input!)
+	if type(data.TextEntry) == "table" then
+		for _, k in ipairs(ProbeSortKeys(data.TextEntry)) do
+			local tew = data.TextEntry[k]
+			if type(tew) == "string" and tew ~= "" then
+				local tx, ty, twDim, thDim = 0, 0, 0, 0
+				local vis = "0"
+				local teTxt = ""
+				if DoesWindowNameExist(tew) then
+					tx, ty, twDim, thDim = GetGumpRelativeCoords(tew, rawWin)
+					vis = IsVisibleOnActiveGumpPage(tew, rawWin) and "1" or "0"
+					teTxt = ProbeSafeTextEntryText(tew)
+				end
+				ProbeWriteLine("TEXTENTRY", string.format(
+					"k=%s vis=%s xy=(%d,%d) wh=(%d,%d) win=%s txt=\"%s\"",
+					tostring(k), vis,
+					math.floor(tx + 0.5), math.floor(ty + 0.5), math.floor(twDim + 0.5), math.floor(thDim + 0.5),
+					tew, teTxt
+				))
+			end
+		end
+	end
+
+	-- 5. Dump any other unexpected table fields (e.g., Radio / CheckBox / Switches / Sliders)
+	for _, k in ipairs(ProbeSortKeys(data)) do
+		if k ~= "Labels" and k ~= "Buttons" and k ~= "TextEntry" and k ~= "Images" and type(data[k]) == "table" then
+			local items = {}
+			for _, sk in ipairs(ProbeSortKeys(data[k])) do
+				items[#items + 1] = tostring(sk) .. "=" .. tostring(data[k][sk])
+				if #items >= 20 then break end
+			end
+			ProbeWriteLine("FIELD_" .. tostring(k), table.concat(items, " | "))
+		end
+	end
+
+	ProbeWriteLine("GUMP_END", "gumpID=" .. tostring(gumpID))
+end
+
+local function ProbeScanChat()
+	if not (TextLogGetNumEntries and TextLogGetEntry) then
+		return
+	end
+	local ok, total = pcall(TextLogGetNumEntries, "Chat")
+	if not ok or type(total) ~= "number" then
+		return
+	end
+	if AL._ProbeLastChatCount == nil then
+		AL._ProbeLastChatCount = total
+		return
+	end
+	if total <= AL._ProbeLastChatCount then
+		if total < AL._ProbeLastChatCount then AL._ProbeLastChatCount = total end
+		return
+	end
+	local startIdx = math.max(AL._ProbeLastChatCount, total - 24)
+	AL._ProbeLastChatCount = total
+	for idx = startIdx, total - 1 do
+		local okE, tsW, filterId, msgW = pcall(TextLogGetEntry, "Chat", idx)
+		if okE and type(msgW) == "wstring" and msgW ~= L"" then
+			local txt = CleanGumpWString(msgW)
+			if txt ~= "" then
+				local low = string.lower(txt)
+				local hit = string.find(txt, "訓練", 1, true)
+					or string.find(txt, "ペット", 1, true)
+					or string.find(txt, "経験", 1, true)
+					or string.find(txt, "スロット", 1, true)
+					or string.find(txt, "進化", 1, true)
+					or string.find(txt, "動物", 1, true)
+					or string.find(txt, "ポイント", 1, true)
+					or string.find(txt, "能力", 1, true)
+					or string.find(txt, "忠誠", 1, true)
+					or string.find(low, "train", 1, true)
+					or string.find(low, "pet", 1, true)
+					or string.find(low, "battle experience", 1, true)
+					or string.find(low, "slot", 1, true)
+					or string.find(low, "advancement", 1, true)
+					or string.find(low, "animal", 1, true)
+				if hit then
+					ProbeWriteLine("CHAT", string.format("filter=%s ts=%s txt=\"%s\"",
+						tostring(filterId), CleanGumpWString(tsW), txt
+					))
+				end
+			end
+		end
+	end
+end
+
+function AL.ProbeTick()
+	if not AL.DEBUG_PROBE_ENABLED then
+		return
+	end
+	ProbeScanChat()
+	local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+	if (now - (AL._ProbeLastTickTime or 0)) < 0.35 then
+		return
+	end
+	AL._ProbeLastTickTime = now
+	if not (GumpData and GumpData.Gumps) then
+		return
+	end
+	local activeSet = {}
+	for gId, gData in pairs(GumpData.Gumps) do
+		if gId and type(gData) == "table" and gData.windowName and DoesWindowNameExist(gData.windowName) then
+			activeSet[gId] = true
+			if not PROBE_SKIP_GUMP_IDS[gId] then
+				AL.ProbeRecordGump("TICK_CHANGE", gId, gData, false)
+			end
+		end
+	end
+	for gId, _ in pairs(AL._ProbeLastGumpSigs) do
+		if not activeSet[gId] then
+			AL._ProbeLastGumpSigs[gId] = nil
+		end
+	end
+end
+
+function AL.ProbeSnapshot(note)
+	if not AL.DEBUG_PROBE_ENABLED then
+		return
+	end
+	ProbeWriteLine("SNAPSHOT", "note=" .. tostring(note or "manual"))
+	local cnt = 0
+	if GumpData and GumpData.Gumps then
+		for gId, gData in pairs(GumpData.Gumps) do
+			if gId and type(gData) == "table" and gData.windowName and DoesWindowNameExist(gData.windowName) then
+				AL.ProbeRecordGump("MANUAL_SNAP", gId, gData, true)
+				cnt = cnt + 1
+			end
+		end
+	end
+	if TextLogGetNumEntries and TextLogGetEntry then
+		local ok, total = pcall(TextLogGetNumEntries, "Chat")
+		if ok and type(total) == "number" and total > 0 then
+			for idx = math.max(0, total - 15), total - 1 do
+				local okE, tsW, fId, msgW = pcall(TextLogGetEntry, "Chat", idx)
+				if okE and type(msgW) == "wstring" and msgW ~= L"" then
+					ProbeWriteLine("SNAP_CHAT", string.format("filter=%s ts=%s txt=\"%s\"",
+						tostring(fId), CleanGumpWString(tsW), CleanGumpWString(msgW)
+					))
+				end
+			end
+		end
+	end
+	if Artemis and Artemis.Log then
+		Artemis.Log(string.format("[PetProbe] Snapshot saved (%d gumps) -> %s", cnt, AL.PROBE_FILE_PATH))
+	end
 end
 
 function AL.Initialize()
@@ -5003,6 +8245,13 @@ function AL.Initialize()
 	AL.GetShowCAHData()
 	AL.LoadSpeciesOverrides()
 	AL.EnsurePlayerSkillsRegistered()
+	if Artemis.Theme and Artemis.Theme.RegisterListener then
+		Artemis.Theme.RegisterListener("AnimalLore", function()
+			if DoesWindowNameExist(AL.LoreWindowName) and WindowGetShowing(AL.LoreWindowName) and AL.CurrentLore then
+				pcall(AL.UpdateSwatchBadgeUI, AL.LoreWindowName, AL.CurrentLore)
+			end
+		end)
+	end
 
 	-- Safely hook HandleSingleLeftClkTarget once so targeting any pet HP bar / mobile / handle with Animal Lore captures exact mobileId!
 	if not AL._HookedLeftClkTarget and type(HandleSingleLeftClkTarget) == "function" then
@@ -5019,16 +8268,33 @@ function AL.Initialize()
 	if Artemis.Scheduler then
 		Artemis.Scheduler.Register("AnimalLoreFast", "fast", AL.OnGumpTick)
 	end
+	if AL.DEBUG_PROBE_ENABLED then
+		pcall(EnsureProbeLogReady)
+	end
 end
 
 function AL.Shutdown()
 	AL.CloseSpeciesPicker()
 	AL.ReleasePortrait()
+	-- Close any hidden Artemis-parked server Gump 475 / Training Planner before /reloadui
+	-- so C++ window teardown never orphans an active server-side Animal Lore gump!
+	AL.CloseHiddenRawLoreIfParked(true)
+	if AL.TrainGumpId and AL.TrainRawWin and DoesWindowNameExist(AL.TrainRawWin)
+		and WindowGetShowing and not WindowGetShowing(AL.TrainRawWin) then
+		CloseRawGumpOnServer(AL.TrainGumpId, AL.TrainRawWin)
+	end
+	if AL._ProbeLogReady and TextLogDestroy then
+		pcall(TextLogDestroy, AL.PROBE_LOG_NAME)
+		AL._ProbeLogReady = false
+	end
 	if Artemis.Scheduler then
 		Artemis.Scheduler.Unregister("AnimalLoreFast")
 	end
 	if DoesWindowNameExist(AL.SpeciesPickerWindowName) then
 		DestroyWindow(AL.SpeciesPickerWindowName)
+	end
+	if DoesWindowNameExist(AL.TrainHistoryWindowName) then
+		DestroyWindow(AL.TrainHistoryWindowName)
 	end
 	if DoesWindowNameExist(AL.LoreWindowName) then
 		DestroyWindow(AL.LoreWindowName)

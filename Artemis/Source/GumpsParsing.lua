@@ -94,19 +94,6 @@ GumpsParsing.GumpMaps = {
 ----------------------------------------------------------------
 
 function GumpsParsing.CheckGumpType(timePassed)
-	if GenericGump and GenericGump.PendingRefreshedGumps and GumpData and GumpData.Gumps then
-		for gId, savedData in pairs(GenericGump.PendingRefreshedGumps) do
-			if savedData and savedData.windowName and DoesWindowNameExist(savedData.windowName) then
-				if not GumpData.Gumps[gId] then
-					GumpData.Gumps[gId] = savedData
-				end
-			end
-			GenericGump.PendingRefreshedGumps[gId] = nil
-		end
-	end
-	if GenericGump and GenericGump.FixGarbledLabels then
-		pcall(GenericGump.FixGarbledLabels)
-	end
 	if not GumpData then
 		return
 	end
@@ -127,29 +114,13 @@ function GumpsParsing.MainParsingCheck(timePassed)
 			continue
 		end
 		
-		local childWin = (type(data) == "table") and (
-			(data.Labels and data.Labels[1] and data.Labels[1].windowName)
-			or (data.Images and data.Images[1] and data.Images[1].windowName)
-		) or nil
-
 		if GumpsParsing.ParsedGumps[gumpID] then
-			local curWin = GumpData.Gumps[gumpID] and GumpData.Gumps[gumpID].windowName
-			if curWin and curWin ~= "" and DoesWindowNameExist(curWin) and (not childWin or childWin == curWin) then
-				continue
-			end
-			GumpsParsing.ParsedGumps[gumpID] = nil
+			continue
 		end	
 				
-		if not GumpData.Gumps[gumpID].windowName or not DoesWindowNameExist(GumpData.Gumps[gumpID].windowName) or (childWin and childWin ~= GumpData.Gumps[gumpID].windowName and DoesWindowNameExist(childWin)) then -- FIX for null or refreshed main gump window name
-			if childWin and childWin ~= "" and DoesWindowNameExist(childWin) then
-				GumpData.Gumps[gumpID].windowName = childWin
-				if GenericGump.LastGump == childWin then
-					GenericGump.LastGump = ""
-				end
-			else
-				GumpData.Gumps[gumpID].windowName = GenericGump.LastGump
-				GenericGump.LastGump = ""
-			end
+		if not GumpData.Gumps[gumpID].windowName or not DoesWindowNameExist(GumpData.Gumps[gumpID].windowName) then -- FIX for null main gump window name
+			GumpData.Gumps[gumpID].windowName = GenericGump.LastGump
+			GenericGump.LastGump = ""
 		end		
 	
 		GenericGump.GumpsList[GumpData.Gumps[gumpID].windowName] = gumpID		

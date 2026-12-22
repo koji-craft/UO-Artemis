@@ -18,12 +18,12 @@
 			<Color r="255" g="255" b="255" a="255" />
 		</Label>
 
-		<!-- Standalone Pooled Mobile Name Label on Root (allows -100..+40 vertical placement -->
-		<!-- down to feet with 100% click/drag/menu support and zero OverheadTextWindow shift) -->
+		<!-- Standalone Pooled Mobile Name Label on Root (BUG-125 unified -80..+40 bottom-up stack -->
+		<!-- with 100% click/drag/menu support and zero OverheadTextWindow shift) -->
 		<!-- autoresize="false" prevents UOSA ProcessAnchors (0x008e9373) double-scaling bug! -->
 		<Label name="OverheadNameLabelTemplate" sticky="false" font="UO_Overhead_Chat" maxchars="1024" textalign="center" autoresize="false" wordwrap="true" handleinput="true" linespacing="20" layer="background" draganddrop="true" savesettings="false">
 			<Size>
-				<AbsPoint x="360" y="28" />
+				<AbsPoint x="160" y="20" />
 			</Size>
 			<EventHandlers>
 				<EventHandler event="OnLButtonDown" function="OverheadText.NameOnLClick" />
@@ -36,8 +36,8 @@
 		</Label>
 
 		<!-- Standalone Pooled Status Micro-Bar Holder (autoresize="false" handleinput="false") -->
-		<!-- Attached directly via AttachWindowToWorldObject so vertical position (-40..+120px,  -->
-		<!-- from above-head down to feet) never alters OverheadTextWindow bounds or hitboxes!  -->
+		<!-- Unified 7px 1-row HP bar (13px when Pro PvPStarter PT mana bar is active).         -->
+		<!-- Attached directly via AttachWindowToWorldObject in the unified -80..+40 stack.     -->
 		<Window name="OverheadStatusBarWindow" layer="background" movable="false" popable="false" handleinput="false" savesettings="false">
 			<Size>
 				<AbsPoint x="90" y="30" />
@@ -153,10 +153,10 @@
 					</Anchors>
 				</Window>
 
-				<!-- 1. Overhead Mobile / Player Name -->
-				<Label name="$parentName" sticky="false" font="UO_Overhead_Chat" maxchars="1024" textalign="center" autoresize="false" wordwrap="true" handleinput="true" linespacing="20" layer="background" draganddrop="true">
+				<!-- 1. Overhead Mobile / Player Name (unused legacy child; pooled OverheadNameSlot_N is used) -->
+				<Label name="$parentName" sticky="false" font="UO_Overhead_Chat" maxchars="1024" textalign="center" autoresize="false" wordwrap="true" handleinput="false" linespacing="20" layer="background" draganddrop="false" showing="false">
 					<Size>
-						<AbsPoint x="360" y="30" />
+						<AbsPoint x="2" y="2" />
 					</Size>
 					<Anchors>
 						<Anchor point="bottom" relativePoint="bottom" relativeTo="$parent" />
@@ -171,10 +171,10 @@
 					</EventHandlers>
 				</Label>
 
-				<!-- 3. Overhead Spell Cast Progress Bar (Self & Other Players) -->
+				<!-- 3. Overhead Spell Cast Progress Bar (BUG-127: 86x7 pure slim bar matching HP bar, zero text labels) -->
 				<Window name="$parentCast" layer="default" movable="false" popable="false" handleinput="false">
 					<Size>
-						<AbsPoint x="120" y="16" />
+						<AbsPoint x="86" y="7" />
 					</Size>
 					<Anchors>
 						<Anchor point="top" relativePoint="bottom" relativeTo="$parentName" />
@@ -198,7 +198,7 @@
 						</FullResizeImage>
 						<FullResizeImage name="$parentFill" inherits="ArtemisOverlayRectTemplate" layer="default">
 							<Size>
-								<AbsPoint x="118" y="14" />
+								<AbsPoint x="84" y="5" />
 							</Size>
 							<Anchors>
 								<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
@@ -206,28 +206,6 @@
 								</Anchor>
 							</Anchors>
 						</FullResizeImage>
-						<Label name="$parentShadow" font="UO_DefaultText" maxchars="64" textalign="center" handleinput="false" wordwrap="false" layer="overlay">
-							<Size>
-								<AbsPoint x="158" y="20" />
-							</Size>
-							<Anchors>
-								<Anchor point="center" relativePoint="center" relativeTo="$parent">
-									<AbsPoint x="1" y="1" />
-								</Anchor>
-							</Anchors>
-							<Color r="0" g="0" b="0" a="255" />
-						</Label>
-						<Label name="$parentLabel" font="UO_DefaultText" maxchars="64" textalign="center" handleinput="false" wordwrap="false" layer="overlay">
-							<Size>
-								<AbsPoint x="158" y="20" />
-							</Size>
-							<Anchors>
-								<Anchor point="center" relativePoint="center" relativeTo="$parent">
-									<AbsPoint x="0" y="0" />
-								</Anchor>
-							</Anchors>
-							<Color r="255" g="255" b="255" a="255" />
-						</Label>
 					</Windows>
 				</Window>
 

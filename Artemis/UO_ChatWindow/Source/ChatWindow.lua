@@ -68,9 +68,34 @@ ChatWindow.dockableWindowData = ChatWindow.dockableWindowData or {}
 ChatWindow.windowLocked       = false -- Position Lock (Pins window position on screen)
 ChatWindow.sizeLocked         = false -- Size Lock (Locks window dimensions / hides resize grip)
 ChatWindow.autohide           = false
+ChatWindow.styleMode          = "standard" -- "standard" (Slim Dark Frame) | "glass" (Seamless Glass)
+ChatWindow.STYLE_SAVE_KEY     = "ArtemisChatWindow_StyleMode"
 ChatWindow.topWindow          = "ChatWindow"
 ChatWindow.firstGChatSelect   = true
 ChatWindow.activeWindow       = 1
+
+-- [BUG-342] Dedicated virtual filter IDs & high-contrast colors for Skill Gain (sky blue) / Loss (coral red)
+ChatWindow.FILTER_SKILL_GAIN  = 201
+ChatWindow.FILTER_SKILL_LOSS  = 202
+ChatWindow.COLOR_SKILL_GAIN   = { r = 96,  g = 196, b = 255 } -- #60C4FF
+ChatWindow.COLOR_SKILL_LOSS   = { r = 255, g = 112, b = 112 } -- #FF7070
+
+-- Fixed Modern Dark Chrome Palette (Unified with Backpack BUG-060 / Map BUG-128 / Status HUD BUG-129)
+ChatWindow.DARK_CHROME = {
+    BORDER        = { r = 78,  g = 88,  b = 104 }, -- #4E5868
+    BG            = { r = 12,  g = 16,  b = 23  }, -- #0C1017
+    HEADER_BG     = { r = 12,  g = 15,  b = 22  }, -- #0C0F16
+    INPUT_BG      = { r = 9,   g = 13,  b = 20  }, -- #090D14
+    DIVIDER       = { r = 45,  g = 56,  b = 74  }, -- #2D384A
+    TOOL_BG       = { r = 22,  g = 29,  b = 43  }, -- #161D2B
+    TOOL_BORDER   = { r = 60,  g = 74,  b = 98  }, -- #3C4A62
+    TAB_ACCENT    = { r = 56,  g = 189, b = 248 }, -- #38BDF8
+    TAB_ACT_BG    = { r = 22,  g = 40,  b = 58  }, -- subtle cyan-tinted highlight
+    TAB_ACT_TXT   = { r = 241, g = 245, b = 249 }, -- #F1F5F9
+    TAB_INACT_TXT = { r = 148, g = 163, b = 184 }, -- #94A3B8
+    TS_COLOR      = { r = 126, g = 143, b = 166 }, -- #7E8FA6
+    FOCUS_BORDER  = { r = 56,  g = 189, b = 248 }, -- #38BDF8
+}
 
 ChatWindow.TID = {
     Chat              = 3000131,
@@ -239,7 +264,10 @@ local MENU_FONT_SCALE = 0.78
 local function StyleFlatButton(btnName, w, h, labelWStr, bgR, bgG, bgB, bgAlpha, bdrR, bdrG, bdrB, bdrAlpha, txtR, txtG, txtB, fontScale)
     if not btnName or not DoesWindowExist(btnName) then return end
     if w and h then
-        WindowSetDimensions(btnName, w, h)
+        local curW, curH = WindowGetDimensions(btnName)
+        if not curW or not curH or math.abs(curW - w) >= 1 or math.abs(curH - h) >= 1 then
+            WindowSetDimensions(btnName, w, h)
+        end
     else
         w, h = WindowGetDimensions(btnName)
     end
@@ -251,11 +279,7 @@ local function StyleFlatButton(btnName, w, h, labelWStr, bgR, bgG, bgB, bgAlpha,
         WindowSetAlpha(btnName .. "BG", bgAlpha or 0.90)
     end
     if DoesWindowExist(btnName .. "BGStripe") then
-        if Artemis and Artemis.Theme and Artemis.Theme.ApplyStripe then
-            Artemis.Theme.ApplyStripe(btnName .. "BG", 0.55, bgAlpha or 0.90)
-        else
-            WindowSetShowing(btnName .. "BGStripe", false)
-        end
+        WindowSetShowing(btnName .. "BGStripe", false)
     end
     if DoesWindowExist(btnName .. "Border") then
         WindowSetTintColor(btnName .. "Border", bdrR or 68, bdrG or 82, bdrB or 106)
@@ -286,17 +310,21 @@ local function StyleFlatButton(btnName, w, h, labelWStr, bgR, bgG, bgB, bgAlpha,
     end
 end
 
-local function StyleHeaderIconButton(btnName, w, h, iconTex, bgR, bgG, bgB, bgAlpha, bdrR, bdrG, bdrB, bdrAlpha, icR, icG, icB, icAlpha)
+local function StyleHeaderIconButton(btnName, w, h, iconTex, bgR, bgG, bgB, bgAlpha, bdrR, bdrG, bdrB, bdrAlpha, icR, icG, icB, icAlpha, iconSz)
     if not btnName or not DoesWindowExist(btnName) then return end
-    w = w or 24
-    h = h or 20
+    w = w or 18
+    h = h or 18
+    iconSz = iconSz or 14
     WindowSetDimensions(btnName, w, h)
     if DoesWindowExist(btnName .. "BG") then
-        WindowSetTintColor(btnName .. "BG", bgR or 24, bgG or 32, bgB or 46)
+        WindowSetTintColor(btnName .. "BG", bgR or 22, bgG or 29, bgB or 43)
         WindowSetAlpha(btnName .. "BG", bgAlpha or 0.90)
     end
+    if DoesWindowExist(btnName .. "BGStripe") then
+        WindowSetShowing(btnName .. "BGStripe", false)
+    end
     if DoesWindowExist(btnName .. "Border") then
-        WindowSetTintColor(btnName .. "Border", bdrR or 68, bdrG or 86, bdrB or 112)
+        WindowSetTintColor(btnName .. "Border", bdrR or 60, bdrG or 74, bdrB or 98)
         WindowSetAlpha(btnName .. "Border", bdrAlpha or 0.92)
     end
     if DoesWindowExist(btnName .. "Label") then
@@ -306,11 +334,74 @@ local function StyleHeaderIconButton(btnName, w, h, iconTex, bgR, bgG, bgB, bgAl
     local iconElem = btnName .. "Icon"
     if DoesWindowExist(iconElem) then
         DynamicImageSetTexture(iconElem, iconTex, 0, 0)
-        DynamicImageSetTextureScale(iconElem, 18.0 / 64.0)
-        WindowSetDimensions(iconElem, 18, 18)
+        DynamicImageSetTextureScale(iconElem, iconSz / 64.0)
+        WindowSetDimensions(iconElem, iconSz, iconSz)
         WindowSetTintColor(iconElem, icR or 255, icG or 255, icB or 255)
         WindowSetAlpha(iconElem, icAlpha or 1.0)
         WindowSetShowing(iconElem, true)
+    end
+end
+
+local function IsTextInputWindowActive()
+    if not DoesWindowExist("ChatWindowContainerTextInput") then
+        return false
+    end
+    return WindowHasFocus("ChatWindowContainerTextInput") == true
+end
+
+local function IsMouseInsideWindow(wndName)
+    if not wndName or not DoesWindowExist(wndName) or not WindowGetShowing(wndName) then
+        return false
+    end
+    local mp = SystemData and SystemData.MousePosition
+    if not mp or type(mp.x) ~= "number" or type(mp.y) ~= "number" then
+        return false
+    end
+    local sx, sy = WindowGetScreenPosition(wndName)
+    local w, h = WindowGetDimensions(wndName)
+    if type(sx) ~= "number" or type(sy) ~= "number" or type(w) ~= "number" or type(h) ~= "number" then
+        return false
+    end
+    local sc = (WindowGetScale and tonumber(WindowGetScale(wndName))) or 1.0
+    if sc <= 0 then sc = 1.0 end
+    return (mp.x >= sx and mp.x <= sx + w * sc and mp.y >= sy and mp.y <= sy + h * sc)
+end
+
+function ChatWindow.GetStyleMode()
+    if ChatWindow.styleMode == "glass" or ChatWindow.styleMode == "standard" then
+        return ChatWindow.styleMode
+    end
+    return "standard"
+end
+
+function ChatWindow.IsGlassMode()
+    return ChatWindow.GetStyleMode() == "glass"
+end
+
+function ChatWindow.IsChromeVisible(wndNum)
+    if not ChatWindow.IsGlassMode() then
+        return true
+    end
+    local idx = wndNum or 1
+    local wnd = ChatWindow.Windows[idx]
+    if not wnd then return true end
+    if wnd.isMouseOver == true then return true end
+    if idx == 1 and IsTextInputWindowActive() then return true end
+    if idx == 1 and DoesWindowExist("ChatChannelSelectionWindow") and WindowGetShowing("ChatChannelSelectionWindow") then
+        return true
+    end
+    if isResizingWndIdx == idx or ChatWindow._TabDrag ~= nil then return true end
+    return false
+end
+
+function ChatWindow.SetStyleMode(mode)
+    mode = (mode == "glass") and "glass" or "standard"
+    ChatWindow.styleMode = mode
+    SaveStr(ChatWindow.STYLE_SAVE_KEY, mode)
+    ChatWindow.RefreshInputBarStyle()
+    ChatWindow.RefreshAllWindows(false)
+    if ArtemisChatCopy and ArtemisChatCopy.StyleHeaderCopyButtons then
+        pcall(ArtemisChatCopy.StyleHeaderCopyButtons)
     end
 end
 
@@ -349,13 +440,6 @@ end
 local function GetMouseOverChatWindow()
     local idx = GetMouseOverChatWindowIndex()
     return ChatWindow.Windows[idx] or ChatWindow.Windows[1]
-end
-
-local function IsTextInputWindowActive()
-    if not DoesWindowExist("ChatWindowContainerTextInput") then
-        return false
-    end
-    return WindowHasFocus("ChatWindowContainerTextInput") == true
 end
 
 local function CanRemoveTab(wndNum, tabIdx)
@@ -405,6 +489,15 @@ end
 function LogDisplayGetFilterState(logDisplayName, logName, filterId)
     local tab = ResolveTabByLogDisplay(logDisplayName)
     if not tab or filterId == nil then return true end
+    -- [BUG-342] Virtual skill gain/loss filters follow SYSTEM filter visibility on every tab (Chat / Journal)
+    if filterId == ChatWindow.FILTER_SKILL_GAIN or filterId == ChatWindow.FILTER_SKILL_LOSS then
+        local sysFilterId = SystemData and SystemData.ChatLogFilters and SystemData.ChatLogFilters.SYSTEM
+        if sysFilterId ~= nil then
+            filterId = sysFilterId
+        else
+            return true
+        end
+    end
     local gmFilterId = SystemData and SystemData.ChatLogFilters and SystemData.ChatLogFilters.GM
     if gmFilterId and filterId == gmFilterId then
         return true
@@ -436,6 +529,13 @@ function LogDisplaySetFilterColor(logDisplayName, logName, filterId, r, g, b)
 end
 
 function LogDisplayGetFilterColor(logDisplayName, logName, filterId)
+    if filterId == ChatWindow.FILTER_SKILL_GAIN then
+        local c = ChatWindow.COLOR_SKILL_GAIN or { r = 96, g = 196, b = 255 }
+        return c.r, c.g, c.b
+    elseif filterId == ChatWindow.FILTER_SKILL_LOSS then
+        local c = ChatWindow.COLOR_SKILL_LOSS or { r = 255, g = 112, b = 112 }
+        return c.r, c.g, c.b
+    end
     local col = (ChatSettings and ChatSettings.ChannelColors and ChatSettings.ChannelColors[filterId])
              or (ChatSettings and ChatSettings.Channels and ChatSettings.Channels[filterId] and ChatSettings.Channels[filterId].defaultColor)
              or { r = 255, g = 255, b = 255 }
@@ -707,6 +807,26 @@ end
 ----------------------------------------------------------------
 -- Pure-Lua TextLog Sync & Window Rendering
 ----------------------------------------------------------------
+ChatWindow._NextEntrySeq = ChatWindow._NextEntrySeq or 0
+
+local function MakeLogEntrySig(ts, filterId, text)
+    return tostring(filterId or 0) .. ":" .. WStringToString(ts or L"") .. ":" .. WStringToString(text or L"")
+end
+
+local function AppendBufferedLogEntry(ts, filterId, text)
+    ChatWindow._NextEntrySeq = (ChatWindow._NextEntrySeq or 0) + 1
+    table.insert(ChatWindow.LogEntries, {
+        seq      = ChatWindow._NextEntrySeq,
+        ts       = ts or L"",
+        filterId = filterId,
+        text     = text,
+        _hCache  = {},
+    })
+    if #ChatWindow.LogEntries > MAX_LOG_BUFFER then
+        table.remove(ChatWindow.LogEntries, 1)
+    end
+end
+
 function ChatWindow.SyncLogEntries()
     local numEntries = TextLogGetNumEntries("Chat") or 0
     if numEntries <= 0 then
@@ -722,8 +842,8 @@ function ChatWindow.SyncLogEntries()
 
     local ts0, f0, t0 = TextLogGetEntry("Chat", 0)
     local tsL, fL, tL = TextLogGetEntry("Chat", numEntries - 1)
-    local firstSig = tostring(f0 or 0) .. ":" .. WStringToString(ts0 or L"") .. ":" .. WStringToString(t0 or L"")
-    local lastSig  = tostring(fL or 0) .. ":" .. WStringToString(tsL or L"") .. ":" .. WStringToString(tL or L"")
+    local firstSig = MakeLogEntrySig(ts0, f0, t0)
+    local lastSig  = MakeLogEntrySig(tsL, fL, tL)
 
     if numEntries == ChatWindow.LastTextLogCount
        and firstSig == ChatWindow.FirstEntrySig
@@ -731,35 +851,83 @@ function ChatWindow.SyncLogEntries()
         return false
     end
 
-    -- If only new entries were appended and buffer didn't rotate, append incrementally
+    -- Case 1: Pure append without ring rotation
     if numEntries > ChatWindow.LastTextLogCount
        and ChatWindow.LastTextLogCount > 0
        and firstSig == ChatWindow.FirstEntrySig then
         for idx = ChatWindow.LastTextLogCount, numEntries - 1 do
             local ts, filterId, text = TextLogGetEntry("Chat", idx)
             if filterId ~= nil and text ~= nil then
-                table.insert(ChatWindow.LogEntries, {
-                    ts       = ts or L"",
-                    filterId = filterId,
-                    text     = text,
-                })
-                if #ChatWindow.LogEntries > MAX_LOG_BUFFER then
-                    table.remove(ChatWindow.LogEntries, 1)
-                end
+                AppendBufferedLogEntry(ts, filterId, text)
             end
         end
     else
-        -- Full sync (initial load, /reloadui, or circular buffer rotation)
-        ChatWindow.LogEntries = {}
-        local startIdx = math.max(0, numEntries - MAX_LOG_BUFFER)
-        for idx = startIdx, numEntries - 1 do
-            local ts, filterId, text = TextLogGetEntry("Chat", idx)
-            if filterId ~= nil and text ~= nil then
-                table.insert(ChatWindow.LogEntries, {
-                    ts       = ts or L"",
-                    filterId = filterId,
-                    text     = text,
-                })
+        -- Case 2 [BUG-092]: Ring buffer rotated — reverse-scan from tail for previous LastEntrySig to append ONLY new lines
+        -- preserving seq & _hCache of all existing entries (avoids 350-entry wipe & 100-line re-wrap storm).
+        local matchedTailIdx = nil
+        if ChatWindow.LastEntrySig and #ChatWindow.LogEntries > 0 then
+            local minScan = math.max(0, numEntries - MAX_LOG_BUFFER)
+            for idx = numEntries - 1, minScan, -1 do
+                local ts, filterId, text = TextLogGetEntry("Chat", idx)
+                if MakeLogEntrySig(ts, filterId, text) == ChatWindow.LastEntrySig then
+                    matchedTailIdx = idx
+                    break
+                end
+            end
+        end
+
+        if matchedTailIdx ~= nil then
+            for idx = matchedTailIdx + 1, numEntries - 1 do
+                local ts, filterId, text = TextLogGetEntry("Chat", idx)
+                if filterId ~= nil and text ~= nil then
+                    AppendBufferedLogEntry(ts, filterId, text)
+                end
+            end
+        else
+            -- Case 3: Full sync fallback (initial load, /reloadui, or >MAX_LOG_BUFFER burst)
+            -- BUG-438: Preserve per-tab clearAfterSeq cutoffs across full rebuild via clearAtLastSig
+            local sigToNewSeq = {}
+            local hasClearedTab = false
+            for _, wnd in pairs(ChatWindow.Windows or {}) do
+                if wnd and wnd.Tabs then
+                    for _, t in ipairs(wnd.Tabs) do
+                        if t and (tonumber(t.clearAfterSeq) or 0) > 0 then
+                            hasClearedTab = true
+                            break
+                        end
+                    end
+                end
+                if hasClearedTab then break end
+            end
+
+            ChatWindow.LogEntries = {}
+            local startIdx = math.max(0, numEntries - MAX_LOG_BUFFER)
+            for idx = startIdx, numEntries - 1 do
+                local ts, filterId, text = TextLogGetEntry("Chat", idx)
+                if filterId ~= nil and text ~= nil then
+                    AppendBufferedLogEntry(ts, filterId, text)
+                    if hasClearedTab then
+                        sigToNewSeq[MakeLogEntrySig(ts, filterId, text)] = ChatWindow._NextEntrySeq
+                    end
+                end
+            end
+
+            if hasClearedTab then
+                for _, wnd in pairs(ChatWindow.Windows or {}) do
+                    if wnd and wnd.Tabs then
+                        for _, t in ipairs(wnd.Tabs) do
+                            if t and (tonumber(t.clearAfterSeq) or 0) > 0 then
+                                local newSeq = t.clearAtLastSig and sigToNewSeq[t.clearAtLastSig]
+                                if newSeq then
+                                    t.clearAfterSeq = newSeq
+                                else
+                                    t.clearAfterSeq = 0
+                                    t.clearAtLastSig = nil
+                                end
+                            end
+                        end
+                    end
+                end
             end
         end
     end
@@ -770,16 +938,32 @@ function ChatWindow.SyncLogEntries()
     return true
 end
 
+local function FormatTimestampBracket(entry)
+    if not entry or not entry.ts or entry.ts == L"" then
+        return L""
+    end
+    local firstChar = wstring.sub(entry.ts, 1, 1)
+    if firstChar == L"[" then
+        return entry.ts
+    end
+    return L"[" .. entry.ts .. L"]"
+end
+
+local function EstimateTimestampWidth(fontName)
+    local f = tostring(fontName or "")
+    if string.find(f, "18pt", 1, true) then return 88 end
+    if string.find(f, "15pt", 1, true) then return 76 end
+    if string.find(f, "13pt", 1, true) then return 68 end
+    if string.find(f, "11pt", 1, true) then return 60 end
+    if string.find(f, "10pt", 1, true) then return 56 end
+    return 68
+end
+
 local function FormatEntryWithTimestamp(entry, showTS)
     if not showTS or not entry.ts or entry.ts == L"" then
         return entry.text
     end
-    local firstChar = wstring.sub(entry.ts, 1, 1)
-    if firstChar == L"[" then
-        return entry.ts .. L" " .. entry.text
-    else
-        return L"[" .. entry.ts .. L"] " .. entry.text
-    end
+    return FormatTimestampBracket(entry) .. L" " .. entry.text
 end
 
 function ChatWindow.RenderWindow(wndNum, forceScrollBottom)
@@ -802,25 +986,22 @@ function ChatWindow.RenderWindow(wndNum, forceScrollBottom)
     winW = math.max(MIN_WINDOW_WIDTH, tonumber(winW) or 500)
     winH = math.max(MIN_WINDOW_HEIGHT, tonumber(winH) or 225)
 
-    -- Explicitly size and anchor ScrollWindow so it never overlaps the bottom input bar
-    -- Window 1 reserves 30px at the bottom (24px input bar at y=-3 + 3px gap); separated Window 2 reserves 6px.
-    local topMargin      = 28
-    local bottomReserved = (wndNum == 1) and 30 or 6
-    local scrollW        = math.max(160, winW - 10)
+    -- Explicitly size and anchor ScrollWindow flush between header (26px) and bottom input bar (27px)
+    local topMargin      = 27
+    local bottomReserved = (wndNum == 1) and 28 or 5
+    local scrollW        = math.max(160, winW - 8)
     local scrollH        = math.max(50, winH - topMargin - bottomReserved)
-    local wrapW          = math.max(120, scrollW - 24)
+    local wrapW          = math.max(120, scrollW - 16)
 
     if wnd.lastScrollW ~= scrollW or wnd.lastScrollH ~= scrollH then
         WindowClearAnchors(scrollWin)
-        WindowAddAnchor(scrollWin, "topleft", wnd.wndName, "topleft", 6, topMargin)
+        WindowAddAnchor(scrollWin, "topleft", wnd.wndName, "topleft", 5, topMargin)
         WindowSetDimensions(scrollWin, scrollW, scrollH)
         wnd.lastScrollW = scrollW
         wnd.lastScrollH = scrollH
     end
 
-    -- Check scroll position before updating:
-    -- Note: VerticalScrollbarGetMaxScrollPosition returns m_scrollRectHeight (total height),
-    -- while ScrollWindowGetOffset is clamped to (m_scrollRectHeight - m_pageSize).
+    -- Check scroll position before updating
     local curOff        = ScrollWindowGetOffset(scrollWin) or 0
     local oldTotalMax   = VerticalScrollbarGetMaxScrollPosition(scrollbar) or 0
     local oldPageSize   = (VerticalScrollbarGetPageSize and VerticalScrollbarGetPageSize(scrollbar)) or scrollH
@@ -828,17 +1009,24 @@ function ChatWindow.RenderWindow(wndNum, forceScrollBottom)
     local shouldScrollBottom = (forceScrollBottom == true) or (oldTrueMaxOff <= 4) or ((oldTrueMaxOff - curOff) <= 48)
 
     -- Collect matching entries for this tab's channel filters (last MAX_POOL_LINES)
+    -- BUG-438: Non-destructive per-tab clearAfterSeq cutoff (O(1) early break on cleared tabs)
     local matched = {}
     local entries = ChatWindow.LogEntries
     local totalEntries = #entries
     local showTS = (wnd.showTimestamp == true)
+    local clearAfterSeq = tonumber(tab.clearAfterSeq) or 0
 
     for i = totalEntries, 1, -1 do
         local e = entries[i]
-        if e and LogDisplayGetFilterState(tab.tabWindow, "Chat", e.filterId) then
-            table.insert(matched, 1, e)
-            if #matched >= MAX_POOL_LINES then
+        if e then
+            if clearAfterSeq > 0 and (tonumber(e.seq) or 0) <= clearAfterSeq then
                 break
+            end
+            if LogDisplayGetFilterState(tab.tabWindow, "Chat", e.filterId) then
+                table.insert(matched, 1, e)
+                if #matched >= MAX_POOL_LINES then
+                    break
+                end
             end
         end
     end
@@ -846,77 +1034,137 @@ function ChatWindow.RenderWindow(wndNum, forceScrollBottom)
     local sizerName = scrollChild .. "Sizer"
     local lineParent = DoesWindowExist(sizerName) and sizerName or scrollChild
 
-    -- Always use shadowed chat fonts and exact Default UI channel colors (ChatSettings.ChannelColors)
-    -- on the dark ChatBG reading surface so System White (255,255,255), Say Yellow (215,215,1),
-    -- Guild Lime (96,231,0), Alliance Cyan (48,215,231), etc. never get distorted by AdaptRGB.
     local useLightSurface = false
     wnd.lastLightSurface  = false
 
     local fontName, lineSpacing, minLineH = GetFontMetrics(tab.font, useLightSurface)
+    local tsCol  = ChatWindow.DARK_CHROME.TS_COLOR
+    local tsW    = showTS and EstimateTimestampWidth(fontName) or 0
+    local bodyX  = showTS and (tsW + 4) or 0
+    local bodyW  = math.max(80, wrapW - bodyX)
+    local hKey   = fontName .. ":" .. tostring(bodyW) .. ":" .. (showTS and "1" or "0")
     local totalY = 2
     local count  = #matched
-    wnd.lineCache = wnd.lineCache or {}
+    wnd.lineCache    = wnd.lineCache    or {}
+    wnd.createdSlots = wnd.createdSlots or {}
+    wnd.visibleSlots = wnd.visibleSlots or {}
 
+    -- [BUG-092 / BUG-131] Ring-mapped 2-label row pool (muted #7E8FA6 timestamp + channel-colored body)
+    local usedSlots = {}
     for i = 1, count do
         local entry    = matched[i]
-        local lineName = wnd.wndName .. "Line" .. i
-        if i > (wnd.poolCount or 0) then
-            if not DoesWindowExist(lineName) then
-                CreateWindowFromTemplate(lineName, "ArtemisChatLineTemplate", lineParent)
+        local seq      = entry.seq or i
+        local slotIdx  = ((seq - 1) % MAX_POOL_LINES) + 1
+        while usedSlots[slotIdx] do
+            slotIdx = (slotIdx % MAX_POOL_LINES) + 1
+        end
+        usedSlots[slotIdx] = true
+
+        local rowName  = wnd.wndName .. "Row" .. slotIdx
+        local tsLbl    = rowName .. "TS"
+        local bodyLbl  = rowName .. "Text"
+        if not wnd.createdSlots[slotIdx] then
+            if not DoesWindowExist(rowName) then
+                CreateWindowFromTemplate(rowName, "ArtemisChatRowTemplate", lineParent)
             end
-            wnd.poolCount = i
+            wnd.createdSlots[slotIdx] = true
+            if slotIdx > (wnd.poolCount or 0) then
+                wnd.poolCount = slotIdx
+            end
         end
 
-        local dispText = FormatEntryWithTimestamp(entry, showTS)
-        local r, g, b  = LogDisplayGetFilterColor(tab.tabWindow, "Chat", entry.filterId)
-        local cache    = wnd.lineCache[i]
-        local lineH    = minLineH
+        local r, g, b = LogDisplayGetFilterColor(tab.tabWindow, "Chat", entry.filterId)
+        local cache   = wnd.lineCache[slotIdx]
+        local lineH   = minLineH
 
-        if cache and cache.text == dispText and cache.font == fontName and cache.wrapW == wrapW and cache.h then
+        if cache and cache.seq == seq and cache.font == fontName and cache.bodyW == bodyW and cache.showTS == showTS and cache.h then
             lineH = cache.h
             if cache.r ~= r or cache.g ~= g or cache.b ~= b then
-                LabelSetTextColor(lineName, r, g, b)
+                if DoesWindowExist(bodyLbl) then
+                    LabelSetTextColor(bodyLbl, r, g, b)
+                end
                 cache.r, cache.g, cache.b = r, g, b
             end
         else
-            -- Clear text first so LabelSetFont never auto-resizes to a previous multi-line string's height
-            LabelSetText(lineName, L"")
-            WindowSetDimensions(lineName, wrapW, minLineH)
-            LabelSetFont(lineName, fontName, lineSpacing)
-            LabelSetText(lineName, dispText)
-            LabelSetTextColor(lineName, r, g, b)
-            WindowSetAlpha(lineName, 1.0)
-            WindowSetFontAlpha(lineName, 1.0)
+            local tsText  = showTS and FormatTimestampBracket(entry) or L""
+            local hasTS   = (showTS and tsText ~= L"")
+            local curBodyX = hasTS and bodyX or 0
+            local curBodyW = hasTS and bodyW or wrapW
+            local cachedH  = entry._hCache and entry._hCache[hKey]
 
-            -- Use ONLY LabelGetTextDimensions (never WindowGetDimensions, which can retain old multi-line height)
-            local _, textH = LabelGetTextDimensions(lineName)
-            lineH = math.max(tonumber(textH) or 0, minLineH)
-            WindowSetDimensions(lineName, wrapW, lineH)
+            if DoesWindowExist(tsLbl) then
+                if hasTS then
+                    WindowSetDimensions(tsLbl, tsW, minLineH + 2)
+                    LabelSetFont(tsLbl, fontName, lineSpacing)
+                    LabelSetText(tsLbl, tsText)
+                    LabelSetTextColor(tsLbl, tsCol.r, tsCol.g, tsCol.b)
+                    WindowSetAlpha(tsLbl, 0.92)
+                    WindowSetFontAlpha(tsLbl, 0.92)
+                    WindowSetShowing(tsLbl, true)
+                else
+                    WindowSetShowing(tsLbl, false)
+                end
+            end
 
-            wnd.lineCache[i] = {
-                text  = dispText,
-                font  = fontName,
-                wrapW = wrapW,
-                r     = r,
-                g     = g,
-                b     = b,
-                h     = lineH,
+            if DoesWindowExist(bodyLbl) then
+                LabelSetText(bodyLbl, L"")
+                WindowClearAnchors(bodyLbl)
+                WindowAddAnchor(bodyLbl, "topleft", rowName, "topleft", curBodyX, 0)
+                WindowSetDimensions(bodyLbl, curBodyW, cachedH or minLineH)
+                LabelSetFont(bodyLbl, fontName, lineSpacing)
+                LabelSetText(bodyLbl, entry.text or L"")
+                LabelSetTextColor(bodyLbl, r, g, b)
+                WindowSetAlpha(bodyLbl, 1.0)
+                WindowSetFontAlpha(bodyLbl, 1.0)
+
+                if cachedH then
+                    lineH = cachedH
+                else
+                    local _, textH = LabelGetTextDimensions(bodyLbl)
+                    lineH = math.max(tonumber(textH) or 0, minLineH)
+                    WindowSetDimensions(bodyLbl, curBodyW, lineH)
+                    if entry._hCache then
+                        entry._hCache[hKey] = lineH
+                    end
+                end
+            end
+            WindowSetDimensions(rowName, wrapW, lineH)
+
+            cache = {
+                seq    = seq,
+                font   = fontName,
+                bodyW  = bodyW,
+                showTS = showTS,
+                r      = r,
+                g      = g,
+                b      = b,
+                h      = lineH,
+                y      = nil,
             }
+            wnd.lineCache[slotIdx] = cache
         end
 
-        WindowClearAnchors(lineName)
-        WindowAddAnchor(lineName, "topleft", lineParent, "topleft", 4, totalY)
-        WindowSetShowing(lineName, true)
+        if cache.y ~= totalY then
+            WindowClearAnchors(rowName)
+            WindowAddAnchor(rowName, "topleft", lineParent, "topleft", 4, totalY)
+            cache.y = totalY
+        end
+        if not wnd.visibleSlots[slotIdx] then
+            WindowSetShowing(rowName, true)
+            wnd.visibleSlots[slotIdx] = true
+        end
         totalY = totalY + lineH + 2
     end
 
-    -- Hide unused pooled labels
-    for i = count + 1, (wnd.poolCount or 0) do
-        local lineName = wnd.wndName .. "Line" .. i
-        if DoesWindowExist(lineName) then
-            WindowSetShowing(lineName, false)
+    -- Hide only previously-visible slots that are no longer used
+    for slotIdx, _ in pairs(wnd.visibleSlots) do
+        if not usedSlots[slotIdx] then
+            local rowName = wnd.wndName .. "Row" .. slotIdx
+            if DoesWindowExist(rowName) then
+                WindowSetShowing(rowName, false)
+            end
+            wnd.visibleSlots[slotIdx] = nil
         end
-        wnd.lineCache[i] = nil
     end
 
     local contentH = math.max(scrollH, totalY + 4)
@@ -947,72 +1195,168 @@ function ChatWindow.RefreshAllWindows(forceScrollBottom)
 end
 
 ----------------------------------------------------------------
+-- BUG-438: Non-Destructive Per-Tab / All-Tab Display Clear & Restore
+-- Never calls TextLogClear("Chat") so MessageConsole / TradeWindow /
+-- PartyWindow / AnimalLoreManager cursors remain 100% unaffected.
+----------------------------------------------------------------
+function ChatWindow.ClearTabLog(wndNum, tabIdx)
+    ChatWindow.SyncLogEntries()
+    local wIdx = tonumber(wndNum) or ChatWindow.activeWindow or 1
+    local wnd = ChatWindow.Windows[wIdx]
+    if not wnd or not wnd.Tabs then return end
+    local tIdx = tonumber(tabIdx) or wnd.activeTab or 1
+    local tab = wnd.Tabs[tIdx]
+    if not tab then return end
+    tab.clearAfterSeq  = ChatWindow._NextEntrySeq or 0
+    tab.clearAtLastSig = ChatWindow.LastEntrySig
+    if wnd.activeTab == tIdx then
+        ChatWindow.RenderWindow(wIdx, true)
+    end
+end
+
+function ChatWindow.ClearAllTabsLog()
+    ChatWindow.SyncLogEntries()
+    local cutoff  = ChatWindow._NextEntrySeq or 0
+    local lastSig = ChatWindow.LastEntrySig
+    for _, wnd in pairs(ChatWindow.Windows or {}) do
+        if wnd and wnd.Tabs then
+            for _, t in ipairs(wnd.Tabs) do
+                if t then
+                    t.clearAfterSeq  = cutoff
+                    t.clearAtLastSig = lastSig
+                end
+            end
+        end
+    end
+    ChatWindow.RefreshAllWindows(true)
+end
+
+function ChatWindow.RestoreTabLog(wndNum, tabIdx)
+    local wIdx = tonumber(wndNum) or ChatWindow.activeWindow or 1
+    local wnd = ChatWindow.Windows[wIdx]
+    if not wnd or not wnd.Tabs then return end
+    local tIdx = tonumber(tabIdx) or wnd.activeTab or 1
+    local tab = wnd.Tabs[tIdx]
+    if not tab then return end
+    tab.clearAfterSeq  = 0
+    tab.clearAtLastSig = nil
+    if wnd.activeTab == tIdx then
+        ChatWindow.RenderWindow(wIdx, true)
+    end
+end
+
+----------------------------------------------------------------
 -- Window Chrome, Header Buttons, & Opacity Styling
 ----------------------------------------------------------------
 function ChatWindow.ApplyWindowOpacity(wndNum, alphaOverride)
     local wnd = ChatWindow.Windows[wndNum]
     if not wnd or not wnd.wndName or not DoesWindowExist(wnd.wndName) then return end
 
+    local isGlass    = ChatWindow.IsGlassMode()
+    local chromeVis  = ChatWindow.IsChromeVisible(wndNum)
+    local maxAlpha   = tonumber(wnd.windowMaxAlpha) or DEFAULT_WINDOW_MAX_ALPHA
+    local minAlpha   = tonumber(wnd.windowMinAlpha) or 0.0
+
     local bgAlpha = tonumber(alphaOverride)
     if bgAlpha == nil then
-        if ChatWindow.autohide and not wnd.isMouseOver and not IsTextInputWindowActive() then
-            bgAlpha = tonumber(wnd.windowMinAlpha) or 0.0
+        if isGlass and not chromeVis then
+            bgAlpha = (maxAlpha <= 0.02) and 0.0 or math.min(maxAlpha, 0.56)
+        elseif ChatWindow.autohide and not wnd.isMouseOver and not IsTextInputWindowActive() then
+            bgAlpha = minAlpha
         else
-            bgAlpha = tonumber(wnd.windowMaxAlpha) or DEFAULT_WINDOW_MAX_ALPHA
+            bgAlpha = maxAlpha
         end
     end
     bgAlpha = math.max(0.0, math.min(0.96, bgAlpha))
     wnd.currentBgAlpha = bgAlpha
 
-    local T      = (Artemis and Artemis.Config and Artemis.Config.Theme) or {}
-    local chatBg = T.ChatBG       or T.WindowBG or { r = 12, g = 16, b = 22 }
-    local wBdr   = T.WindowBorder or { r = 62, g = 76, b = 98 }
-    local hBg    = T.HeaderBG     or { r = 20, g = 26, b = 36 }
-    local hLine  = T.HeaderLine   or { r = 55, g = 70, b = 92 }
+    local C      = ChatWindow.DARK_CHROME
+    local chatBg = C.BG
+    local wBdr   = C.BORDER
+    local hBg    = C.HEADER_BG
+    local hLine  = C.DIVIDER
 
     local prefix = wnd.wndName
     if DoesWindowExist(prefix .. "Border") then
         WindowSetTintColor(prefix .. "Border", wBdr.r, wBdr.g, wBdr.b)
-        WindowSetAlpha(prefix .. "Border", bgAlpha > 0.02 and math.min(0.96, bgAlpha + 0.12) or 0.0)
+        if isGlass and not chromeVis then
+            WindowSetAlpha(prefix .. "Border", (bgAlpha > 0.02) and 0.24 or 0.0)
+        else
+            WindowSetAlpha(prefix .. "Border", bgAlpha > 0.02 and math.min(0.96, bgAlpha + 0.22) or 0.0)
+        end
     end
     if DoesWindowExist(prefix .. "BG") then
         WindowSetTintColor(prefix .. "BG", chatBg.r, chatBg.g, chatBg.b)
         WindowSetAlpha(prefix .. "BG", bgAlpha)
-        if Artemis and Artemis.Theme and Artemis.Theme.ApplyStripe then
-            -- Smooth stripe-free reading sheet on light themes; subtle stripe on dark themes
-            Artemis.Theme.ApplyStripe(prefix .. "BG", T.IsLightTheme and 0.0 or 0.55, bgAlpha)
-        end
+    end
+    if DoesWindowExist(prefix .. "BGStripe") then
+        WindowSetShowing(prefix .. "BGStripe", false)
     end
     if DoesWindowExist(prefix .. "Background") then
         WindowSetTintColor(prefix .. "Background", chatBg.r, chatBg.g, chatBg.b)
         WindowSetAlpha(prefix .. "Background", 0.0)
     end
     if DoesWindowExist(prefix .. "HeaderBG") then
-        local hdrAlpha = bgAlpha > 0.02 and math.min(0.97, bgAlpha + 0.14) or 0.0
+        local hdrAlpha
+        if isGlass and not chromeVis then
+            hdrAlpha = 0.0
+        else
+            hdrAlpha = bgAlpha > 0.02 and math.min(0.96, bgAlpha + 0.18) or 0.0
+        end
         WindowSetTintColor(prefix .. "HeaderBG", hBg.r, hBg.g, hBg.b)
         WindowSetAlpha(prefix .. "HeaderBG", hdrAlpha)
-        if Artemis and Artemis.Theme and Artemis.Theme.ApplyStripe then
-            Artemis.Theme.ApplyStripe(prefix .. "HeaderBG", 1.0, hdrAlpha)
-        end
+    end
+    if DoesWindowExist(prefix .. "HeaderBGStripe") then
+        WindowSetShowing(prefix .. "HeaderBGStripe", false)
     end
     if DoesWindowExist(prefix .. "HeaderLine") then
         WindowSetTintColor(prefix .. "HeaderLine", hLine.r, hLine.g, hLine.b)
-        WindowSetAlpha(prefix .. "HeaderLine", bgAlpha > 0.02 and math.min(0.95, bgAlpha + 0.15) or 0.0)
+        if isGlass and not chromeVis then
+            WindowSetAlpha(prefix .. "HeaderLine", 0.0)
+        else
+            WindowSetAlpha(prefix .. "HeaderLine", bgAlpha > 0.02 and math.min(0.95, bgAlpha + 0.18) or 0.0)
+        end
     end
+
+    -- Slim Scrollbar & Glass Mode visibility
+    local scrollbar = prefix .. "ScrollScrollbar"
+    if DoesWindowExist(scrollbar) then
+        if isGlass and not chromeVis then
+            WindowSetAlpha(scrollbar, 0.0)
+        else
+            WindowSetAlpha(scrollbar, 0.90)
+        end
+    end
+end
+
+-- BUG-363: Auto-localize unrenamed default Tab 1 (システム <-> System) & Tab 2 (ログ <-> Journal)
+local function ResolveTabDisplayName(tabId, rawLabelW)
+    local s = ""
+    if rawLabelW and rawLabelW ~= L"" then
+        if Artemis and Artemis.S then
+            s = Artemis.S(rawLabelW) or ""
+        elseif WStringToString then
+            s = WStringToString(rawLabelW) or ""
+        end
+    end
+    if tabId == 1 and (s == "" or s == "システム" or s == "System") then
+        return W("システム")
+    elseif tabId == 2 and (s == "" or s == "ログ" or s == "Journal" or s == "Log") then
+        return W("ログ")
+    end
+    return rawLabelW
 end
 
 function ChatWindow.UpdateWindowChrome(wndNum)
     local wnd = ChatWindow.Windows[wndNum]
     if not wnd or not wnd.wndName or not DoesWindowExist(wnd.wndName) then return end
 
-    local T         = (Artemis and Artemis.Config and Artemis.Config.Theme) or {}
-    local btnBg     = T.BtnNormalBG      or { r = 24, g = 32, b = 46 }
-    local btnBdr    = T.BtnNormalBorder  or { r = 72, g = 92, b = 120 }
-    local priBg     = T.BtnPrimaryBG     or { r = 34, g = 46, b = 66 }
-    local priBdr    = T.BtnPrimaryBorder or { r = 95, g = 165, b = 235 }
-    local empBg     = T.SlotEmptyBG      or { r = 18, g = 22, b = 30 }
-    local empBdr    = T.SlotEmptyBorder  or { r = 48, g = 58, b = 76 }
-    local accentCol = T.WindowAccent     or { r = 235, g = 195, b = 75 }
+    local C         = ChatWindow.DARK_CHROME
+    local toolBg    = C.TOOL_BG
+    local toolBdr   = C.TOOL_BORDER
+    local accentCol = C.TAB_ACCENT
+    local isGlass   = ChatWindow.IsGlassMode()
+    local chromeVis = ChatWindow.IsChromeVisible(wndNum)
 
     local prefix = wnd.wndName
     local winW, winH = WindowGetDimensions(prefix)
@@ -1023,23 +1367,27 @@ function ChatWindow.UpdateWindowChrome(wndNum)
 
     ChatWindow.ApplyWindowOpacity(wndNum)
 
-    -- Movable & Resize Grip visibility based on separate Position Lock & Size Lock states
+    -- Movable & Resize Grip visibility based on Position Lock, Size Lock & Glass idle state
     local posUnlocked  = (ChatWindow.windowLocked ~= true) and not (Artemis and Artemis.UILock)
     local sizeUnlocked = (ChatWindow.sizeLocked ~= true) and not (Artemis and Artemis.UILock)
     if isResizingWndIdx ~= wndNum then
         WindowSetMovable(prefix, posUnlocked)
     end
     if DoesWindowExist(prefix .. "ResizeButton") then
-        WindowSetShowing(prefix .. "ResizeButton", sizeUnlocked)
-        local rzCol = T.IsLightTheme and (T.TextPrimary or { r = 48, g = 22, b = 4 }) or { r = 210, g = 220, b = 235 }
-        StyleFlatButton(prefix .. "ResizeButton", 16, 16, "↘",
-            btnBg.r, btnBg.g, btnBg.b, 0.85,
-            btnBdr.r, btnBdr.g, btnBdr.b, 0.90,
-            rzCol.r, rzCol.g, rzCol.b, 0.78)
+        local showGrip = sizeUnlocked and chromeVis
+        WindowSetShowing(prefix .. "ResizeButton", showGrip)
+        if showGrip then
+            if Window and Window.Layers and Window.Layers.POPUP then
+                WindowSetLayer(prefix .. "ResizeButton", Window.Layers.POPUP)
+            end
+            StyleFlatButton(prefix .. "ResizeButton", 16, 18, "↘",
+                toolBg.r, toolBg.g, toolBg.b, 0.72,
+                toolBdr.r, toolBdr.g, toolBdr.b, 0.65,
+                182, 198, 220, 0.85)
+        end
     end
 
-    -- Header Right-Side 3D Icon Control Buttons (24x20 each)
-    local isCompact   = (winW < 340)
+    -- Header Right-Side Compact Dark Tool Buttons (18x18 each: Copy + Pin)
     local btnLock     = prefix .. "BtnLock"
     local btnSizeLock = prefix .. "BtnSizeLock"
     local btnSplit    = prefix .. "BtnSplit"
@@ -1048,76 +1396,44 @@ function ChatWindow.UpdateWindowChrome(wndNum)
     local btnFont     = prefix .. "BtnFont"
     local btnTS       = prefix .. "BtnTS"
 
-    -- 1A. Position Lock Button (3D Pushpin Icon: Gold/Ruby = Pinned, Theme Normal = Free)
-    if ChatWindow.windowLocked then
-        StyleHeaderIconButton(btnLock, 24, 20, "ui_icon_pos_locked", 62, 34, 16, 0.94, 235, 175, 55, 0.98, 255, 255, 255, 1.0)
-    else
-        StyleHeaderIconButton(btnLock, 24, 20, "ui_icon_pos_unlocked", btnBg.r, btnBg.g, btnBg.b, 0.90, btnBdr.r, btnBdr.g, btnBdr.b, 0.92, 255, 255, 255, 0.96)
-    end
-
-    -- 1B. Size Lock Button (3D Resize Frame Lock Icon: Gold = Size Locked, Theme Normal = Resizable)
-    if DoesWindowExist(btnSizeLock) then
-        WindowSetShowing(btnSizeLock, true)
-        if ChatWindow.sizeLocked then
-            StyleHeaderIconButton(btnSizeLock, 24, 20, "ui_icon_size_locked", 62, 34, 16, 0.94, 235, 175, 55, 0.98, 255, 255, 255, 1.0)
-        else
-            StyleHeaderIconButton(btnSizeLock, 24, 20, "ui_icon_size_unlocked", btnBg.r, btnBg.g, btnBg.b, 0.90, btnBdr.r, btnBdr.g, btnBdr.b, 0.92, 255, 255, 255, 0.96)
+    if DoesWindowExist(btnLock) then
+        WindowSetShowing(btnLock, chromeVis)
+        if chromeVis then
+            if ChatWindow.windowLocked then
+                StyleHeaderIconButton(btnLock, 18, 18, "ui_icon_pos_locked", 54, 34, 18, 0.94, 235, 175, 55, 0.96, 255, 255, 255, 1.0, 14)
+            else
+                StyleHeaderIconButton(btnLock, 18, 18, "ui_icon_pos_unlocked", toolBg.r, toolBg.g, toolBg.b, 0.92, toolBdr.r, toolBdr.g, toolBdr.b, 0.92, 226, 234, 246, 0.96, 14)
+            end
         end
     end
 
-    -- 2. Split / Merge Button (3D Dual-Pane Split Icon)
-    local canSplit = (#wnd.Tabs >= 2)
-    local isSecondary = (wndNum > 1)
-    local hasSecondary = (#ChatWindow.Windows > 1)
-    if isSecondary or (not canSplit and hasSecondary) then
-        StyleHeaderIconButton(btnSplit, 24, 20, "ui_icon_chat_split", priBg.r, priBg.g, priBg.b, 0.94, priBdr.r, priBdr.g, priBdr.b, 0.98, 255, 255, 255, 1.0)
-        WindowSetShowing(btnSplit, true)
-    else
-        if canSplit then
-            StyleHeaderIconButton(btnSplit, 24, 20, "ui_icon_chat_split", btnBg.r, btnBg.g, btnBg.b, 0.90, btnBdr.r, btnBdr.g, btnBdr.b, 0.92, 255, 255, 255, 0.98)
-        else
-            StyleHeaderIconButton(btnSplit, 24, 20, "ui_icon_chat_split", empBg.r, empBg.g, empBg.b, 0.65, empBdr.r, empBdr.g, empBdr.b, 0.65, 155, 162, 175, 0.65)
+    -- Sync Copy Button glass visibility if present
+    local copyBtn = prefix .. "ArtemisCopyBtn"
+    if DoesWindowExist(copyBtn) then
+        WindowSetShowing(copyBtn, chromeVis)
+        if chromeVis and ArtemisChatCopy and ArtemisChatCopy.StyleHeaderCopyButton then
+            pcall(ArtemisChatCopy.StyleHeaderCopyButton, wndNum)
         end
-        WindowSetShowing(btnSplit, true)
     end
 
-    -- 3. Filter / Settings Button (3D Gear Cogwheel Icon)
-    StyleHeaderIconButton(btnFilter, 24, 20, "ui_icon_chat_settings", btnBg.r, btnBg.g, btnBg.b, 0.90, btnBdr.r, btnBdr.g, btnBdr.b, 0.92, 255, 255, 255, 0.98)
-    WindowSetShowing(btnFilter, true)
+    -- Legacy header buttons (removed from XML; kept hidden for compatibility)
+    if DoesWindowExist(btnSizeLock) then WindowSetShowing(btnSizeLock, false) end
+    if DoesWindowExist(btnSplit)    then WindowSetShowing(btnSplit, false) end
+    if DoesWindowExist(btnFilter)   then WindowSetShowing(btnFilter, false) end
+    if DoesWindowExist(btnAlpha)    then WindowSetShowing(btnAlpha, false) end
+    if DoesWindowExist(btnFont)     then WindowSetShowing(btnFont, false) end
+    if DoesWindowExist(btnTS)       then WindowSetShowing(btnTS, false) end
 
-    -- 4. Opacity Button (3D Crystal Droplet Icon) & 5. Font Button (3D Typography "A" + Quill Icon)
-    if isCompact then
-        WindowSetShowing(btnAlpha, false)
-        WindowSetShowing(btnFont, false)
-        WindowClearAnchors(btnTS)
-        WindowAddAnchor(btnTS, "topleft", btnFilter, "topright", -2, 0)
-    else
-        WindowSetShowing(btnAlpha, true)
-        WindowSetShowing(btnFont, true)
-        StyleHeaderIconButton(btnAlpha, 24, 20, "ui_icon_chat_alpha", btnBg.r, btnBg.g, btnBg.b, 0.90, btnBdr.r, btnBdr.g, btnBdr.b, 0.92, 255, 255, 255, 0.98)
-        StyleHeaderIconButton(btnFont,  24, 20, "ui_icon_chat_font",  btnBg.r, btnBg.g, btnBg.b, 0.90, btnBdr.r, btnBdr.g, btnBdr.b, 0.92, 255, 255, 255, 0.98)
-        WindowClearAnchors(btnTS)
-        WindowAddAnchor(btnTS, "topleft", btnFont, "topright", -2, 0)
-    end
-
-    -- 6. Timestamp Toggle Button (3D Golden Pocket Watch Icon)
-    if wnd.showTimestamp then
-        StyleHeaderIconButton(btnTS, 24, 20, "ui_icon_chat_ts", 52, 42, 16, 0.95, 225, 190, 68, 0.98, 255, 255, 255, 1.0)
-    else
-        local tsOffCol = T.IsLightTheme and (T.TextSecondary or { r = 128, g = 96, b = 52 }) or { r = 185, g = 192, b = 205 }
-        StyleHeaderIconButton(btnTS, 24, 20, "ui_icon_chat_ts", btnBg.r, btnBg.g, btnBg.b, 0.86, btnBdr.r, btnBdr.g, btnBdr.b, 0.88, tsOffCol.r, tsOffCol.g, tsOffCol.b, 0.85)
-    end
-
-    -- Header Tab Buttons (1..MAX_TABS_PER_WINDOW)
-    local rightReserved = isCompact and 130 or 182
-    local availTabArea  = math.max(80, winW - rightReserved - 26)
+    -- Borderless Modern Underline Header Tabs (1..MAX_TABS_PER_WINDOW)
+    local rightReserved = 48
+    local availTabArea  = math.max(80, winW - rightReserved - 10)
     local numTabs       = math.min(#wnd.Tabs, MAX_TABS_PER_WINDOW)
     wnd.numTabs         = numTabs
-    local tabWidth      = math.max(46, math.min(78, math.floor((availTabArea - (numTabs * 2)) / math.max(1, numTabs))))
+    local tabWidth      = math.max(46, math.min(72, math.floor((availTabArea - (numTabs * 2)) / math.max(1, numTabs))))
 
-    local actTabTxt   = T.IsLightTheme and (T.BtnTextPrimary or { r = 32, g = 12, b = 0 })  or { r = 255, g = 245, b = 200 }
-    local inactTabTxt = T.IsLightTheme and (T.TextSecondary  or { r = 88, g = 54, b = 20 }) or { r = 178, g = 188, b = 202 }
-    local addBtnTxt   = T.IsLightTheme and (T.TextPrimary    or { r = 48, g = 22, b = 4 })  or { r = 215, g = 225, b = 240 }
+    local actTabBg    = C.TAB_ACT_BG
+    local actTabTxt   = C.TAB_ACT_TXT
+    local inactTabTxt = C.TAB_INACT_TXT
 
     local lastTabBtn = nil
     for i = 1, MAX_TABS_PER_WINDOW do
@@ -1128,27 +1444,43 @@ function ChatWindow.UpdateWindowChrome(wndNum)
                 tab.tabButton = tabBtn
                 tab.wndNum    = wndNum
                 local isActive = (i == (wnd.activeTab or 1))
+                local tabX     = 5 + (i - 1) * (tabWidth + 2)
                 WindowSetId(tabBtn, i)
                 WindowSetShowing(tabBtn, true)
+                WindowClearAnchors(tabBtn)
+                WindowAddAnchor(tabBtn, "topleft", prefix, "topleft", tabX, 1)
 
+                local dispTabName = ResolveTabDisplayName(tab.tabNum, tab.labelName)
                 if isActive then
-                    StyleFlatButton(tabBtn, tabWidth, 20, tab.labelName,
-                        priBg.r, priBg.g, priBg.b, 0.96,
-                        priBdr.r, priBdr.g, priBdr.b, 0.98,
-                        actTabTxt.r, actTabTxt.g, actTabTxt.b)
+                    local bgA = (isGlass and not chromeVis) and 0.16 or 0.42
+                    StyleFlatButton(tabBtn, tabWidth, 24, dispTabName,
+                        actTabBg.r, actTabBg.g, actTabBg.b, bgA,
+                        0, 0, 0, 0.0,
+                        actTabTxt.r, actTabTxt.g, actTabTxt.b, 0.76)
                     if DoesWindowExist(tabBtn .. "Accent") then
+                        WindowClearAnchors(tabBtn .. "Accent")
+                        WindowAddAnchor(tabBtn .. "Accent", "bottomleft", tabBtn, "bottomleft", 2, 0)
+                        WindowAddAnchor(tabBtn .. "Accent", "bottomright", tabBtn, "bottomright", -2, 0)
+                        WindowSetDimensions(tabBtn .. "Accent", math.max(10, tabWidth - 4), 2)
                         WindowSetTintColor(tabBtn .. "Accent", accentCol.r, accentCol.g, accentCol.b)
-                        WindowSetAlpha(tabBtn .. "Accent", 1.0)
+                        WindowSetAlpha(tabBtn .. "Accent", (isGlass and not chromeVis) and 0.65 or 1.0)
                         WindowSetShowing(tabBtn .. "Accent", true)
                     end
                 else
-                    StyleFlatButton(tabBtn, tabWidth, 20, tab.labelName,
-                        empBg.r, empBg.g, empBg.b, 0.88,
-                        empBdr.r, empBdr.g, empBdr.b, 0.86,
-                        inactTabTxt.r, inactTabTxt.g, inactTabTxt.b)
+                    StyleFlatButton(tabBtn, tabWidth, 24, dispTabName,
+                        0, 0, 0, 0.0,
+                        0, 0, 0, 0.0,
+                        inactTabTxt.r, inactTabTxt.g, inactTabTxt.b, 0.74)
+                    if DoesWindowExist(tabBtn .. "Label") then
+                        WindowSetFontAlpha(tabBtn .. "Label", (isGlass and not chromeVis) and 0.62 or 0.92)
+                    end
                     if DoesWindowExist(tabBtn .. "Accent") then
                         WindowSetShowing(tabBtn .. "Accent", false)
                     end
+                end
+                if DoesWindowExist(tabBtn .. "Label") then
+                    WindowClearAnchors(tabBtn .. "Label")
+                    WindowAddAnchor(tabBtn .. "Label", "center", tabBtn, "center", 0, 0)
                 end
                 lastTabBtn = tabBtn
             else
@@ -1157,17 +1489,18 @@ function ChatWindow.UpdateWindowChrome(wndNum)
         end
     end
 
-    -- Position "+" Add Tab Button right after the last visible tab
+    -- Position "+" Add Tab Button right after the last visible tab (hidden when idle in Glass mode)
     local btnAdd = prefix .. "BtnAddTab"
     if DoesWindowExist(btnAdd) then
         local totalTabsCount = 0
         for _, w in pairs(ChatWindow.Windows) do
             if w and w.Tabs then totalTabsCount = totalTabsCount + #w.Tabs end
         end
-        if lastTabBtn and totalTabsCount < MAX_TOTAL_TABS and numTabs < MAX_TABS_PER_WINDOW then
+        if chromeVis and lastTabBtn and totalTabsCount < MAX_TOTAL_TABS and numTabs < MAX_TABS_PER_WINDOW then
+            local addX = 5 + numTabs * (tabWidth + 2) + 2
             WindowClearAnchors(btnAdd)
-            WindowAddAnchor(btnAdd, "topright", lastTabBtn, "topleft", 3, 0)
-            StyleFlatButton(btnAdd, 20, 20, "+", btnBg.r, btnBg.g, btnBg.b, 0.88, btnBdr.r, btnBdr.g, btnBdr.b, 0.90, addBtnTxt.r, addBtnTxt.g, addBtnTxt.b)
+            WindowAddAnchor(btnAdd, "topleft", prefix, "topleft", addX, 4)
+            StyleFlatButton(btnAdd, 18, 18, "+", toolBg.r, toolBg.g, toolBg.b, 0.86, toolBdr.r, toolBdr.g, toolBdr.b, 0.85, 215, 225, 240, 0.76)
             WindowSetShowing(btnAdd, true)
         else
             WindowSetShowing(btnAdd, false)
@@ -1176,69 +1509,134 @@ function ChatWindow.UpdateWindowChrome(wndNum)
 end
 
 ----------------------------------------------------------------
--- Integrated Chat Input Bar Styling & Channel Management
+-- Integrated Flush Chat Input Bar & Color-Linked Channel Pill
 ----------------------------------------------------------------
+local function GetShortChannelPillText(activeCh)
+    if activeCh == SystemData.ChatLogFilters.TELL_SEND and whisperTarget then
+        local raw = (Artemis and Artemis.S and Artemis.S(whisperTarget)) or tostring(whisperTarget)
+        if string.len(raw) > 8 then raw = string.sub(raw, 1, 8) end
+        return raw .. " ▾"
+    end
+    local f = SystemData and SystemData.ChatLogFilters or {}
+    if activeCh == f.SAY          then return "SAY ▾" end
+    if activeCh == f.PARTY        then return "PARTY ▾" end
+    if activeCh == f.GUILD        then return "GUILD ▾" end
+    if activeCh == f.ALLIANCE     then return "ALLY ▾" end
+    if activeCh == f.YELL         then return "YELL ▾" end
+    if activeCh == f.EMOTE        then return "EMOTE ▾" end
+    if activeCh == f.WHISPER      then return "WHISP ▾" end
+    if activeCh == f.GLOBAL_CHAT  then return "GCHAT ▾" end
+    if activeCh == f.CUSTOM       then return "CHAT ▾" end
+    if activeCh == f.GM           then return "GM ▾" end
+    return "SAY ▾"
+end
+
 function ChatWindow.RefreshInputBarStyle()
     if not DoesWindowExist("ChatWindowContainer") then return end
 
-    local T      = (Artemis and Artemis.Config and Artemis.Config.Theme) or {}
-    local inpBg  = T.IsLightTheme
-                 and (T.TooltipBG or T.GaugeBG or { r = 24, g = 18, b = 16 })
-                 or  (T.InputBG   or { r = 10, g = 14, b = 20 })
-    local wBdr   = T.WindowBorder     or { r = 52, g = 66, b = 88 }
-    local priBdr = T.BtnPrimaryBorder or { r = 90, g = 175, b = 245 }
-    local btnBg  = T.IsLightTheme
-                 and (T.GaugeBG or { r = 34, g = 24, b = 20 })
-                 or  (T.BtnNormalBG or { r = 24, g = 32, b = 44 })
-    local btnBdr = T.BtnNormalBorder  or { r = 68, g = 86, b = 114 }
+    local C         = ChatWindow.DARK_CHROME
+    local isGlass   = ChatWindow.IsGlassMode()
+    local chromeVis = ChatWindow.IsChromeVisible(1)
+    local hasFocus  = IsTextInputWindowActive()
 
     local activeCh = curChannel or prevChannel or SystemData.ChatLogFilters.SAY
     if not ChatSettings.Channels[activeCh] then
         activeCh = SystemData.ChatLogFilters.SAY
     end
 
-    -- Always use exact Default UI channel color (no AdaptColor distortion)
     local col = ChatSettings.ChannelColors[activeCh]
              or (ChatSettings.Channels[activeCh] and ChatSettings.Channels[activeCh].defaultColor)
              or { r = 215, g = 215, b = 1 }
 
-    local hasFocus = IsTextInputWindowActive()
+    -- BUG-459: Strict diff cache — avoid calling C++ UI/EditBox setters when nothing changed
+    local hideChrome = (isGlass and not chromeVis)
+    local cr, cg, cb = tonumber(col.r) or 215, tonumber(col.g) or 215, tonumber(col.b) or 1
+
+    -- Flush 1px top divider line between log area and bottom input bar
     if DoesWindowExist("ChatWindowContainerBorder") then
+        local br, bg, bb, ba
         if hasFocus then
-            WindowSetTintColor("ChatWindowContainerBorder", priBdr.r, priBdr.g, priBdr.b)
-            WindowSetAlpha("ChatWindowContainerBorder", 0.98)
+            br, bg, bb, ba = C.FOCUS_BORDER.r, C.FOCUS_BORDER.g, C.FOCUS_BORDER.b, 0.90
+        elseif hideChrome then
+            br, bg, bb, ba = C.DIVIDER.r, C.DIVIDER.g, C.DIVIDER.b, 0.0
         else
-            WindowSetTintColor("ChatWindowContainerBorder", wBdr.r, wBdr.g, wBdr.b)
-            WindowSetAlpha("ChatWindowContainerBorder", 0.88)
+            br, bg, bb, ba = C.DIVIDER.r, C.DIVIDER.g, C.DIVIDER.b, 0.92
+        end
+        local borderKey = string.format("%d,%d,%d,%.2f", br, bg, bb, ba)
+        if ChatWindow._LastBorderKey ~= borderKey then
+            ChatWindow._LastBorderKey = borderKey
+            WindowSetTintColor("ChatWindowContainerBorder", br, bg, bb)
+            WindowSetAlpha("ChatWindowContainerBorder", ba)
         end
     end
     if DoesWindowExist("ChatWindowContainerBG") then
-        WindowSetTintColor("ChatWindowContainerBG", inpBg.r, inpBg.g, inpBg.b)
-        WindowSetAlpha("ChatWindowContainerBG", hasFocus and 0.98 or 0.90)
-    end
-    if DoesWindowExist("ChatWindowContainerChannelBtn") then
-        StyleFlatButton("ChatWindowContainerChannelBtn", 20, 20, "▼",
-            btnBg.r, btnBg.g, btnBg.b, 0.92,
-            btnBdr.r, btnBdr.g, btnBdr.b, 0.92,
-            col.r, col.g, col.b, 0.72)
-    end
-    if DoesWindowExist("ChatWindowContainerChannelLabel") then
-        WindowSetScale("ChatWindowContainerChannelLabel", MENU_FONT_SCALE)
-        LabelSetTextColor("ChatWindowContainerChannelLabel", col.r, col.g, col.b)
-        local lblText = L"[SAY]:"
-        if activeCh == SystemData.ChatLogFilters.TELL_SEND and whisperTarget then
-            lblText = ChatWindow.FormatWhisperPrompt(whisperTarget)
-        elseif ChatSettings.Channels[activeCh] and ChatSettings.Channels[activeCh].labelText then
-            lblText = ChatSettings.Channels[activeCh].labelText
+        local igr, igg, igb = C.INPUT_BG.r, C.INPUT_BG.g, C.INPUT_BG.b
+        local iga = hideChrome and 0.0 or (hasFocus and 0.96 or 0.88)
+        local bgKey = string.format("%d,%d,%d,%.2f", igr, igg, igb, iga)
+        if ChatWindow._LastBgKey ~= bgKey then
+            ChatWindow._LastBgKey = bgKey
+            WindowSetTintColor("ChatWindowContainerBG", igr, igg, igb)
+            WindowSetAlpha("ChatWindowContainerBG", iga)
         end
-        LabelSetText("ChatWindowContainerChannelLabel", lblText)
+    end
+
+    -- Unified Color-Linked Channel Pill ([SAY ▾] / [PARTY ▾] / [GUILD ▾] / [ALLY ▾] ...)
+    if DoesWindowExist("ChatWindowContainerChannelBtn") then
+        local pillText = GetShortChannelPillText(activeCh)
+        local pillW = math.max(50, math.min(82, string.len(pillText) * 6 + 14))
+        local pillKey = string.format("%s|%d|%d,%d,%d|%d|%d", pillText, pillW, cr, cg, cb, hideChrome and 1 or 0, hasFocus and 1 or 0)
+        if ChatWindow._LastPillKey ~= pillKey then
+            ChatWindow._LastPillKey = pillKey
+            local pillBgR = math.max(12, math.floor(cr * 0.16))
+            local pillBgG = math.max(14, math.floor(cg * 0.16))
+            local pillBgB = math.max(20, math.floor(cb * 0.16))
+            if hideChrome then
+                StyleFlatButton("ChatWindowContainerChannelBtn", pillW, 18, pillText,
+                    pillBgR, pillBgG, pillBgB, 0.0,
+                    cr, cg, cb, 0.0,
+                    cr, cg, cb, 0.70)
+                if DoesWindowExist("ChatWindowContainerChannelBtnLabel") then
+                    WindowSetFontAlpha("ChatWindowContainerChannelBtnLabel", 0.58)
+                end
+            else
+                StyleFlatButton("ChatWindowContainerChannelBtn", pillW, 18, pillText,
+                    pillBgR, pillBgG, pillBgB, hasFocus and 0.95 or 0.86,
+                    cr, cg, cb, hasFocus and 0.95 or 0.65,
+                    cr, cg, cb, 0.72)
+            end
+        end
+    end
+    if not ChatWindow._LastChannelLblHidden and DoesWindowExist("ChatWindowContainerChannelLabel") then
+        ChatWindow._LastChannelLblHidden = true
+        WindowSetShowing("ChatWindowContainerChannelLabel", false)
     end
     if DoesWindowExist("ChatWindowContainerTextInput") then
         if TextEditBoxSetFont then
-            local inpFont = ChatWindow.ResolveEngineFont("UO_Chat_UMEGOTHIC_15pt", false)
-            pcall(TextEditBoxSetFont, "ChatWindowContainerTextInput", inpFont)
+            -- BUG-117 / BUG-131 / BUG-459: 13pt UMEGOTHIC preserves Japanese cursor accuracy;
+            -- NEVER call TextEditBoxSetFont while focused (resets C++ caret/scroll/IME). Defer until focus leaves.
+            local inpFont = ChatWindow.ResolveEngineFont("UO_Chat_UMEGOTHIC_13pt", false)
+            if hasFocus then
+                if ChatWindow._LastInputFont ~= inpFont then
+                    ChatWindow._PendingInputFont = inpFont
+                else
+                    ChatWindow._PendingInputFont = nil
+                end
+            else
+                local wantFont = ChatWindow._PendingInputFont or inpFont
+                if ChatWindow._LastInputFont ~= wantFont then
+                    local ok = pcall(TextEditBoxSetFont, "ChatWindowContainerTextInput", wantFont)
+                    if ok then
+                        ChatWindow._LastInputFont = wantFont
+                    end
+                end
+                ChatWindow._PendingInputFont = nil
+            end
         end
-        TextEditBoxSetTextColor("ChatWindowContainerTextInput", col.r, col.g, col.b)
+        local colorKey = string.format("%d,%d,%d", cr, cg, cb)
+        if ChatWindow._LastInputColor ~= colorKey then
+            ChatWindow._LastInputColor = colorKey
+            TextEditBoxSetTextColor("ChatWindowContainerTextInput", cr, cg, cb)
+        end
     end
 end
 
@@ -1250,7 +1648,45 @@ end
 ----------------------------------------------------------------
 -- Initialization & Shutdown
 ----------------------------------------------------------------
+-- BUG-354: Check whether any EditBox other than ChatWindowContainerTextInput currently holds focus
+local function HasAnyOtherEditFocus()
+    if not WindowHasFocus then
+        return false
+    end
+    if DoesWindowExist("ChatWindowRenameWindowText") and WindowHasFocus("ChatWindowRenameWindowText") == true then
+        return true
+    end
+    if Artemis and Artemis.UI and type(Artemis.UI.Edits) == "table" then
+        for inputName, _ in pairs(Artemis.UI.Edits) do
+            if type(inputName) == "string" and DoesWindowExist(inputName) and WindowHasFocus(inputName) == true then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+-- BUG-354: UOSA.exe CEditBox::OnSetFocus (0x8fd925) early-returns if bFocus == bHasFocus,
+-- so calling WindowAssignFocus(eb, false) on an initially unfocused EditBox skips DisableIME (0xbd9320).
+-- Synchronously pulsing true -> false guarantees ImmAssociateContext(hwnd, NULL) runs on world entry / reloadui.
+function ChatWindow.ForceDetachIME()
+    if not WindowAssignFocus or not DoesWindowExist("ChatWindowContainerTextInput") then
+        return
+    end
+    pcall(WindowAssignFocus, "ChatWindowContainerTextInput", true)
+    pcall(WindowAssignFocus, "ChatWindowContainerTextInput", false)
+    ChatWindow._LastInputFocus = false
+end
+
 function ChatWindow.Initialize()
+    -- BUG-459: Reset input bar diff cache on init/recreate
+    ChatWindow._LastInputFont        = nil
+    ChatWindow._PendingInputFont     = nil
+    ChatWindow._LastInputColor       = nil
+    ChatWindow._LastPillKey          = nil
+    ChatWindow._LastBorderKey        = nil
+    ChatWindow._LastBgKey            = nil
+    ChatWindow._LastChannelLblHidden = nil
     ChatSettings.SetupChannelColorDefaults(false)
 
     -- Restore saved channel colors from DataStore
@@ -1269,8 +1705,8 @@ function ChatWindow.Initialize()
     end
     WindowSetParent("ChatWindowContainer", "ChatWindow")
     WindowClearAnchors("ChatWindowContainer")
-    WindowAddAnchor("ChatWindowContainer", "bottomleft", "ChatWindow", "bottomleft", 4, -3)
-    WindowAddAnchor("ChatWindowContainer", "bottomright", "ChatWindow", "bottomright", -22, -3)
+    WindowAddAnchor("ChatWindowContainer", "bottomleft", "ChatWindow", "bottomleft", 1, -1)
+    WindowAddAnchor("ChatWindowContainer", "bottomright", "ChatWindow", "bottomright", -20, -1)
     WindowSetShowing("ChatWindowContainer", true)
     WindowSetAlpha("ChatWindowContainer", 1.0)
     WindowSetAlpha("ChatWindowContainerTextInput", 1.0)
@@ -1345,7 +1781,8 @@ function ChatWindow.Initialize()
     curChannel  = SystemData.ChatLogFilters.SAY
     prevChannel = SystemData.ChatLogFilters.SAY
     ChatWindow.SwitchToChatChannel(curChannel, ChatSettings.Channels[curChannel].labelText, L"")
-    WindowAssignFocus("ChatWindowContainerTextInput", false)
+    ChatWindow.ForceDetachIME()
+    ChatWindow._PostLoginImeDetachTimer = 0.60
     ChatWindow.RefreshInputBarStyle()
 
     -- Sync existing "Chat" TextLog entries and render all windows
@@ -1433,8 +1870,8 @@ function ChatWindow.EnsureVisibleAfterBoot()
     if DoesWindowExist("ChatWindowContainer") then
         WindowSetParent("ChatWindowContainer", "ChatWindow")
         WindowClearAnchors("ChatWindowContainer")
-        WindowAddAnchor("ChatWindowContainer", "bottomleft", "ChatWindow", "bottomleft", 4, -3)
-        WindowAddAnchor("ChatWindowContainer", "bottomright", "ChatWindow", "bottomright", -22, -3)
+        WindowAddAnchor("ChatWindowContainer", "bottomleft", "ChatWindow", "bottomleft", 1, -1)
+        WindowAddAnchor("ChatWindowContainer", "bottomright", "ChatWindow", "bottomright", -20, -1)
         WindowSetShowing("ChatWindowContainer", true)
         WindowSetAlpha("ChatWindowContainer", 1.0)
     end
@@ -1446,6 +1883,16 @@ function ChatWindow.EnsureVisibleAfterBoot()
 end
 
 function ChatWindow.Shutdown()
+    ChatWindow._LastInputFont        = nil
+    ChatWindow._PendingInputFont     = nil
+    ChatWindow._LastInputColor       = nil
+    ChatWindow._LastPillKey          = nil
+    ChatWindow._LastBorderKey        = nil
+    ChatWindow._LastBgKey            = nil
+    ChatWindow._LastChannelLblHidden = nil
+    if ChatWindow.CancelTabDrag then
+        ChatWindow.CancelTabDrag()
+    end
     ChatWindow.SaveSettings()
     if GameData and GameData.ChatData and DoesWindowExist("ChatWindowContainerTextInput") then
         GameData.ChatData.history = TextEditBoxGetHistory("ChatWindowContainerTextInput")
@@ -1507,10 +1954,16 @@ local function ApplySavedWindowGeometry(wndNum, wndName, defX, defY, defW, defH)
     local x = LoadNum("ArtemisChat_Wnd" .. wndNum .. "_X", -9999)
     local y = LoadNum("ArtemisChat_Wnd" .. wndNum .. "_Y", -9999)
     if x > -9000 and y > -9000 then
+        if wndNum == 1 then
+            ChatWindow._SynthesizedDefaultPosThisBoot = false
+        end
         -- Preserve valid edge positions (including x = 0 / -1 border snap and y = 0)
         x = math.max(-16, math.min(math.max(0, screenX - 60), x))
         y = math.max(-8, math.min(math.max(0, screenY - 50), y))
     else
+        if wndNum == 1 then
+            ChatWindow._SynthesizedDefaultPosThisBoot = true
+        end
         x = tonumber(defX) or 8
         if defY and defY < 0 then
             y = math.max(40, screenY - h + defY)
@@ -1552,6 +2005,8 @@ function ChatWindow.LoadSettings()
     ChatWindow.windowLocked = LoadBool("ArtemisChat_Locked", false)
     ChatWindow.sizeLocked   = LoadBool("ArtemisChat_SizeLocked", false)
     ChatWindow.autohide     = LoadBool("ArtemisChat_AutoHide", false)
+    local savedStyle        = LoadStr(ChatWindow.STYLE_SAVE_KEY, "standard")
+    ChatWindow.styleMode    = (savedStyle == "glass") and "glass" or "standard"
 
     local fontScaleMigrated = LoadBool("ArtemisChat_FontScaleV2", false)
     local defaultFont = LoadStr("ArtemisChat_DefaultFont", "UO_Chat_UMEGOTHIC_13pt")
@@ -1573,6 +2028,9 @@ function ChatWindow.LoadSettings()
         local defTitle  = isSys and W("システム") or (isJournal and W("ログ") or W("タブ" .. tId))
         local defLog    = isJournal and "Journal" or "Chat"
         local savedName = LoadWStr("ArtemisChat_Tab" .. tId .. "_Name", defTitle)
+        if isSys or isJournal then
+            savedName = ResolveTabDisplayName(tId, savedName)
+        end
         local savedFont = LoadStr("ArtemisChat_Tab" .. tId .. "_Font", defaultFont)
 
         -- Remove discontinued 21pt and step down old default on first V2 migration
@@ -1681,18 +2139,34 @@ function ChatWindow.SaveSettings()
     if not ChatWindow._SettingsLoaded then
         return
     end
+    -- [BUG-403] Never flush synthesized default coordinates before initial profile check completes
+    local initDone = (not Artemis or not Artemis.LayoutTemplates) or (Artemis.LayoutTemplates._InitialProfileCheckedThisBoot == true)
+    if not initDone and ChatWindow._SynthesizedDefaultPosThisBoot and not (Interface and Interface.IsShuttingDown) then
+        return
+    end
 
     SaveBool("ArtemisChat_Locked", ChatWindow.windowLocked == true)
     SaveBool("ArtemisChat_SizeLocked", ChatWindow.sizeLocked == true)
     SaveBool("ArtemisChat_AutoHide", ChatWindow.autohide == true)
+    SaveStr(ChatWindow.STYLE_SAVE_KEY, ChatWindow.GetStyleMode())
 
     local orderedTabs = {}
     for idxW, wnd in ipairs(ChatWindow.Windows) do
         if wnd and wnd.wndName and DoesWindowExist(wnd.wndName) then
             local w, h = WindowGetDimensions(wnd.wndName)
             local x, y
-            if ChatWindow._AnchorsReady then
-                x, y = WindowGetScreenPosition(wnd.wndName)
+            if WindowGetScreenPosition then
+                local sx, sy = WindowGetScreenPosition(wnd.wndName)
+                sx = tonumber(sx)
+                sy = tonumber(sy)
+                if sx ~= nil and sy ~= nil and (ChatWindow._AnchorsReady or sx ~= 0 or sy ~= 0) then
+                    x = math.floor(sx + 0.5)
+                    y = math.floor(sy + 0.5)
+                    local scale = WindowGetScale(wnd.wndName) or 1.0
+                    if scale <= 0 then scale = 1.0 end
+                    wnd.lastTopX = math.floor(x / scale + 0.5)
+                    wnd.lastTopY = math.floor(y / scale + 0.5)
+                end
             end
             if type(w) ~= "number" or w <= 0 then w = wnd.savedW or 500 end
             if type(h) ~= "number" or h <= 0 then h = wnd.savedH or 225 end
@@ -1758,6 +2232,17 @@ function ChatWindow.ShowTab(wndNum, tabNum)
 end
 
 function ChatWindow.OnSelectTab()
+    if ChatWindow._TabDrag then
+        local wasActive = (ChatWindow._TabDrag.active == true)
+        ChatWindow.FinishTabDrag(false)
+        if wasActive then
+            return
+        end
+    end
+    if ChatWindow._SuppressTabClickOnce then
+        ChatWindow._SuppressTabClickOnce = false
+        return
+    end
     local btnName = SystemData.ActiveWindow and SystemData.ActiveWindow.name
     if not btnName then return end
     local wndNum = FindWindowIndexFromChild(btnName) or 1
@@ -1765,7 +2250,253 @@ function ChatWindow.OnSelectTab()
     ChatWindow.ShowTab(wndNum, tabIdx)
 end
 
-function ChatWindow.SeparateActiveTab(wndNum, tabIdx)
+----------------------------------------------------------------
+-- Tab Drag-to-Separate & Drag-to-ReMerge (BUG-062)
+-- (Zero overhead when idle; disabled while windowLocked == true)
+----------------------------------------------------------------
+local TAB_DRAG_GHOST = "ArtemisChatTabDragGhost"
+local TAB_DRAG_THRESHOLD = 12
+
+local function EnsureTabDragGhost()
+    if not DoesWindowExist(TAB_DRAG_GHOST) then
+        CreateWindowFromTemplate(TAB_DRAG_GHOST, TAB_DRAG_GHOST, "Root")
+    end
+    return DoesWindowExist(TAB_DRAG_GHOST)
+end
+
+local function HideTabDragGhost()
+    if DoesWindowExist(TAB_DRAG_GHOST) then
+        WindowSetShowing(TAB_DRAG_GHOST, false)
+    end
+end
+
+local function RestoreChatWindowsMovable()
+    local unlocked = (ChatWindow.windowLocked ~= true) and not (Artemis and Artemis.UILock)
+    for _, wnd in pairs(ChatWindow.Windows) do
+        if wnd and wnd.wndName and DoesWindowExist(wnd.wndName) then
+            WindowSetMoving(wnd.wndName, false)
+            WindowSetMovable(wnd.wndName, unlocked)
+        end
+    end
+end
+
+local function IsPointInsideWindow(wndName, px, py, pad)
+    if not wndName or not DoesWindowExist(wndName) then return false end
+    local sx, sy = WindowGetScreenPosition(wndName)
+    local ww, wh = WindowGetDimensions(wndName)
+    local sc = WindowGetScale(wndName) or 1.0
+    if sc <= 0 then sc = 1.0 end
+    if type(sx) ~= "number" or type(sy) ~= "number" or type(ww) ~= "number" or type(wh) ~= "number" then
+        return false
+    end
+    local p = tonumber(pad) or 0
+    local x1 = sx - p
+    local y1 = sy - p
+    local x2 = sx + (ww * sc) + p
+    local y2 = sy + (wh * sc) + p
+    return (px >= x1 and px <= x2 and py >= y1 and py <= y2)
+end
+
+function ChatWindow.CancelTabDrag()
+    if ChatWindow._TabDrag then
+        ChatWindow._TabDrag = nil
+        HideTabDragGhost()
+        RestoreChatWindowsMovable()
+    end
+end
+
+function ChatWindow.OnTabLButtonDown()
+    if isResizingWndIdx then return end
+    if ChatWindow.windowLocked == true or (Artemis and Artemis.UILock) then
+        return
+    end
+    local btnName = SystemData.ActiveWindow and SystemData.ActiveWindow.name
+    if not btnName then return end
+    local wndNum = FindWindowIndexFromChild(btnName) or 1
+    local tabIdx = WindowGetId(btnName) or 1
+    local wnd = ChatWindow.Windows[wndNum]
+    local tab = wnd and wnd.Tabs and wnd.Tabs[tabIdx]
+    if not wnd or not tab then return end
+
+    -- Lock parent window movability while evaluating tab drag so the whole window does not move
+    if wnd.wndName and DoesWindowExist(wnd.wndName) then
+        WindowSetMoving(wnd.wndName, false)
+        WindowSetMovable(wnd.wndName, false)
+    end
+
+    local mx = (SystemData and SystemData.MousePosition and SystemData.MousePosition.x) or 0
+    local my = (SystemData and SystemData.MousePosition and SystemData.MousePosition.y) or 0
+    ChatWindow._TabDrag = {
+        wndNum  = wndNum,
+        tabIdx  = tabIdx,
+        tabName = tab.labelName or W("タブ"),
+        startX  = mx,
+        startY  = my,
+        active  = false,
+        action  = "none",
+    }
+end
+
+function ChatWindow.UpdateTabDrag()
+    local drag = ChatWindow._TabDrag
+    if not drag then return end
+    if ChatWindow.windowLocked == true or (Artemis and Artemis.UILock) then
+        ChatWindow.CancelTabDrag()
+        return
+    end
+    local wnd = ChatWindow.Windows[drag.wndNum]
+    if not wnd or not wnd.wndName or not DoesWindowExist(wnd.wndName) then
+        ChatWindow.CancelTabDrag()
+        return
+    end
+
+    WindowSetMoving(wnd.wndName, false)
+    WindowSetMovable(wnd.wndName, false)
+
+    local mx = (SystemData and SystemData.MousePosition and SystemData.MousePosition.x) or drag.startX
+    local my = (SystemData and SystemData.MousePosition and SystemData.MousePosition.y) or drag.startY
+    local dx = mx - drag.startX
+    local dy = my - drag.startY
+    if not drag.active then
+        if (dx * dx + dy * dy) < (TAB_DRAG_THRESHOLD * TAB_DRAG_THRESHOLD) then
+            return
+        end
+        drag.active = true
+        ChatWindow.HideTooltip()
+    end
+
+    -- Determine drop action
+    local action = "none"
+    local hintText = ""
+    if drag.wndNum == 1 then
+        if wnd.Tabs and #wnd.Tabs >= 2 then
+            local outsideWin = not IsPointInsideWindow("ChatWindow", mx, my, 4)
+            local sx, sy = WindowGetScreenPosition("ChatWindow")
+            local sc = WindowGetScale("ChatWindow") or 1.0
+            local outsideHeader = (type(sy) == "number") and (my < sy - 18 or my > sy + (28 * sc) + 20)
+            if outsideWin or outsideHeader then
+                action = "separate"
+                hintText = "離して別ウィンドウへ分離"
+            else
+                hintText = "窓の外へドラッグして分離"
+            end
+        else
+            hintText = "最後の1タブは分離できません"
+        end
+    else
+        if IsPointInsideWindow("ChatWindow", mx, my, 12) then
+            action = "merge"
+            hintText = "ドロップしてメインへ結合"
+        else
+            hintText = "メイン窓へドロップして結合"
+        end
+    end
+    drag.action = action
+
+    if EnsureTabDragGhost() then
+        local T = (Artemis and Artemis.Config and Artemis.Config.Theme) or {}
+        local bgCol  = T.HeaderBG         or { r = 18, g = 24, b = 36 }
+        local bdrCol = (action == "separate" or action == "merge")
+            and (T.BtnPrimaryBorder or { r = 95, g = 185, b = 255 })
+            or  (T.WindowBorder     or { r = 82, g = 100, b = 128 })
+        local accCol = (action == "merge")
+            and { r = 95, g = 230, b = 155 }
+            or  (T.WindowAccent or { r = 240, g = 198, b = 82 })
+
+        if DoesWindowExist(TAB_DRAG_GHOST .. "Border") then
+            WindowSetTintColor(TAB_DRAG_GHOST .. "Border", bdrCol.r, bdrCol.g, bdrCol.b)
+            WindowSetAlpha(TAB_DRAG_GHOST .. "Border", 0.98)
+        end
+        if DoesWindowExist(TAB_DRAG_GHOST .. "BG") then
+            WindowSetTintColor(TAB_DRAG_GHOST .. "BG", bgCol.r, bgCol.g, bgCol.b)
+            WindowSetAlpha(TAB_DRAG_GHOST .. "BG", 0.94)
+        end
+        if DoesWindowExist(TAB_DRAG_GHOST .. "Accent") then
+            WindowSetTintColor(TAB_DRAG_GHOST .. "Accent", accCol.r, accCol.g, accCol.b)
+            WindowSetAlpha(TAB_DRAG_GHOST .. "Accent", 1.0)
+        end
+        if DoesWindowExist(TAB_DRAG_GHOST .. "Title") then
+            LabelSetText(TAB_DRAG_GHOST .. "Title", drag.tabName)
+            LabelSetTextColor(TAB_DRAG_GHOST .. "Title", 255, 245, 205)
+        end
+        if DoesWindowExist(TAB_DRAG_GHOST .. "Hint") then
+            LabelSetText(TAB_DRAG_GHOST .. "Hint", W(hintText))
+            if action == "separate" then
+                LabelSetTextColor(TAB_DRAG_GHOST .. "Hint", 135, 215, 255)
+            elseif action == "merge" then
+                LabelSetTextColor(TAB_DRAG_GHOST .. "Hint", 130, 240, 175)
+            else
+                LabelSetTextColor(TAB_DRAG_GHOST .. "Hint", 180, 192, 210)
+            end
+        end
+
+        local uiScale = (InterfaceCore and tonumber(InterfaceCore.scale)) or WindowGetScale(TAB_DRAG_GHOST) or 1.0
+        if uiScale <= 0 then uiScale = 1.0 end
+        local gx = math.floor((mx + 14) / uiScale + 0.5)
+        local gy = math.floor((my - 10) / uiScale + 0.5)
+        WindowClearAnchors(TAB_DRAG_GHOST)
+        WindowAddAnchor(TAB_DRAG_GHOST, "topleft", "Root", "topleft", gx, gy)
+        WindowSetShowing(TAB_DRAG_GHOST, true)
+    end
+end
+
+function ChatWindow.FinishTabDrag(cancelled)
+    local drag = ChatWindow._TabDrag
+    if not drag then return end
+    ChatWindow._TabDrag = nil
+    HideTabDragGhost()
+    RestoreChatWindowsMovable()
+
+    if cancelled or not drag.active then
+        return
+    end
+
+    local mx = (SystemData and SystemData.MousePosition and SystemData.MousePosition.x) or drag.startX
+    local my = (SystemData and SystemData.MousePosition and SystemData.MousePosition.y) or drag.startY
+    ChatWindow._SuppressTabClickOnce = true
+
+    if drag.action == "separate" then
+        ChatWindow.SeparateActiveTab(drag.wndNum, drag.tabIdx, mx, my)
+    elseif drag.action == "merge" then
+        ChatWindow.MoveTabToMainWindow(drag.wndNum, drag.tabIdx)
+    end
+end
+
+function ChatWindow.MoveTabToMainWindow(sourceWndNum, tabIdx)
+    sourceWndNum = tonumber(sourceWndNum) or 2
+    if sourceWndNum <= 1 then return end
+    local wndSrc  = ChatWindow.Windows[sourceWndNum]
+    local wndMain = ChatWindow.Windows[1]
+    if not wndSrc or not wndMain or not wndSrc.Tabs or #wndSrc.Tabs == 0 then return end
+
+    if #wndSrc.Tabs <= 1 then
+        ChatWindow.MergeSecondaryWindow(sourceWndNum)
+        return
+    end
+
+    tabIdx = tonumber(tabIdx) or wndSrc.activeTab or 1
+    if tabIdx < 1 or tabIdx > #wndSrc.Tabs then tabIdx = 1 end
+
+    local movingTab = table.remove(wndSrc.Tabs, tabIdx)
+    if not movingTab then return end
+    movingTab.wndNum = 1
+    table.insert(wndMain.Tabs, movingTab)
+    wndMain.numTabs   = #wndMain.Tabs
+    wndMain.activeTab = #wndMain.Tabs
+
+    wndSrc.numTabs   = #wndSrc.Tabs
+    wndSrc.activeTab = math.max(1, math.min(#wndSrc.Tabs, wndSrc.activeTab or 1))
+
+    ChatWindow.activeWindow = 1
+    ChatWindow._UserModifiedGeometry = true
+    ChatWindow.RefreshAllWindows(true)
+    ChatWindow.SaveSettings()
+    if ChatFiltersWindow and ChatFiltersWindow.TabChanged then
+        ChatFiltersWindow.TabChanged()
+    end
+end
+
+function ChatWindow.SeparateActiveTab(wndNum, tabIdx, dropX, dropY)
     wndNum = tonumber(wndNum) or ChatWindow.activeWindow or 1
     local wnd = ChatWindow.Windows[wndNum]
     if not wnd or not wnd.Tabs or #wnd.Tabs < 2 then
@@ -1796,9 +2527,30 @@ function ChatWindow.SeparateActiveTab(wndNum, tabIdx)
         wnd2.windowMinAlpha = wnd.windowMinAlpha
         wnd2.windowMaxAlpha = wnd.windowMaxAlpha
 
-        -- Position next to Window 1 if no saved position exists
+        -- Position at drag drop coordinates if provided; otherwise saved or next to Window 1
         local savedX = LoadNum("ArtemisChat_Wnd2_X", -9999)
-        if savedX > -9000 then
+        if type(dropX) == "number" and type(dropY) == "number" then
+            local _, h1 = WindowGetDimensions(wnd.wndName)
+            local w2 = LoadNum("ArtemisChat_Wnd2_W", 460)
+            local h2 = LoadNum("ArtemisChat_Wnd2_H", tonumber(h1) or 225)
+            local screenX, screenY = GetActualScreenResolution()
+            w2 = math.max(MIN_WINDOW_WIDTH, math.min(screenX - 40, w2))
+            h2 = math.max(MIN_WINDOW_HEIGHT, math.min(screenY - 40, h2))
+            local scale = WindowGetScale(wndName2) or 1.0
+            if scale <= 0 then scale = 1.0 end
+            local newX = math.max(4, math.min(math.max(4, screenX - w2 - 8), math.floor(dropX - 60 + 0.5)))
+            local newY = math.max(4, math.min(math.max(4, screenY - h2 - 8), math.floor(dropY - 12 + 0.5)))
+            WindowSetDimensions(wndName2, w2, h2)
+            WindowClearAnchors(wndName2)
+            WindowAddAnchor(wndName2, "topleft", "Root", "topleft", math.floor(newX / scale + 0.5), math.floor(newY / scale + 0.5))
+            wnd2.savedW = w2
+            wnd2.savedH = h2
+            wnd2.savedX = newX
+            wnd2.savedY = newY
+            wnd2.lastTopX = math.floor(newX / scale + 0.5)
+            wnd2.lastTopY = math.floor(newY / scale + 0.5)
+            ChatWindow._UserModifiedGeometry = true
+        elseif savedX > -9000 then
             ApplySavedWindowGeometry(2, wndName2, 516, -115, 460, 225)
         else
             local w1, h1 = WindowGetDimensions(wnd.wndName)
@@ -2100,6 +2852,9 @@ end
 
 function ChatWindow.LockWindow(isLocked)
     ChatWindow.windowLocked = (isLocked == true)
+    if ChatWindow.windowLocked and ChatWindow.CancelTabDrag then
+        ChatWindow.CancelTabDrag()
+    end
     for idxW, _ in pairs(ChatWindow.Windows) do
         ChatWindow.UpdateWindowChrome(idxW)
     end
@@ -2148,8 +2903,16 @@ function ChatWindow.OnMouseOver()
     local wndNum = GetMouseOverChatWindowIndex()
     local wnd    = ChatWindow.Windows[wndNum]
     if not wnd then return end
+    local wasOver = (wnd.isMouseOver == true)
     wnd.isMouseOver = true
-    if ChatWindow.autohide then
+    if ChatWindow.IsGlassMode() then
+        if not wasOver then
+            ChatWindow.UpdateWindowChrome(wndNum)
+            if wndNum == 1 then
+                ChatWindow.RefreshInputBarStyle()
+            end
+        end
+    elseif ChatWindow.autohide then
         ChatWindow.ApplyWindowOpacity(wndNum, wnd.windowMaxAlpha)
     end
 end
@@ -2158,9 +2921,18 @@ function ChatWindow.OnMouseOverEnd()
     for idxW, wnd in pairs(ChatWindow.Windows) do
         if wnd then
             local overIdx = (SystemData and SystemData.MouseOverWindow and FindWindowIndexFromChild(SystemData.MouseOverWindow.name)) or nil
-            if overIdx ~= idxW then
+            local stillInside = (overIdx == idxW) or IsMouseInsideWindow(wnd.wndName)
+            if not stillInside then
+                local wasOver = (wnd.isMouseOver == true)
                 wnd.isMouseOver = false
-                if ChatWindow.autohide and not IsTextInputWindowActive() then
+                if ChatWindow.IsGlassMode() then
+                    if wasOver then
+                        ChatWindow.UpdateWindowChrome(idxW)
+                        if idxW == 1 then
+                            ChatWindow.RefreshInputBarStyle()
+                        end
+                    end
+                elseif ChatWindow.autohide and not IsTextInputWindowActive() then
                     ChatWindow.ApplyWindowOpacity(idxW, wnd.windowMinAlpha)
                 end
             end
@@ -2211,11 +2983,14 @@ function ChatWindow.OnTabMouseOver()
     local tab    = wnd and wnd.Tabs and wnd.Tabs[tabIdx]
     if not tab then return end
 
+    local dragLine = ChatWindow.windowLocked
+        and "右クリック: チャットメニューを開く（位置固定中はドラッグ分離OFF）"
+        or  "右クリック: メニュー / 窓外へドラッグ: 別窓へ分離・メインへ結合"
     ChatWindow.ShowTooltip(
         btnName,
-        tab.labelName,
+        ResolveTabDisplayName(tab.tabNum, tab.labelName),
         "左クリック: 表示タブ切替",
-        "右クリック: チャットメニューを開く"
+        dragLine
     )
 end
 
@@ -2401,32 +3176,44 @@ function ChatWindow.OnResizeEnd()
 end
 
 function ChatWindow.OnGlobalLButtonUp()
+    if ChatWindow._TabDrag then
+        ChatWindow.FinishTabDrag(false)
+        return
+    end
     if isResizingWndIdx then
         ChatWindow.OnResizeEnd()
         return
     end
-    -- If the user finished dragging/moving a window, normalize its anchor to "topleft" and mark dirty
-    if not ChatWindow.windowLocked and ChatWindow._AnchorsReady then
+    -- If the user finished dragging/moving a window, normalize its anchor to "topleft" and save immediately
+    local initDone = (not Artemis or not Artemis.LayoutTemplates) or (Artemis.LayoutTemplates._InitialProfileCheckedThisBoot == true)
+    if not ChatWindow.windowLocked and initDone then
+        local anyMoved = false
         for _, wnd in pairs(ChatWindow.Windows) do
             if wnd and wnd.wndName and DoesWindowExist(wnd.wndName) then
+                if WindowGetMoving and WindowGetMoving(wnd.wndName) then
+                    WindowSetMoving(wnd.wndName, false)
+                end
                 local sx, sy = WindowGetScreenPosition(wnd.wndName)
-                if type(sx) == "number" and type(sy) == "number" then
+                if type(sx) == "number" and type(sy) == "number" and (ChatWindow._AnchorsReady or sx ~= 0 or sy ~= 0) then
                     local scale = WindowGetScale(wnd.wndName) or 1.0
                     if scale <= 0 then scale = 1.0 end
                     local topX = math.floor(sx / scale + 0.5)
                     local topY = math.floor(sy / scale + 0.5)
-                    if wnd.lastTopX ~= topX or wnd.lastTopY ~= topY then
+                    if wnd.lastTopX ~= topX or wnd.lastTopY ~= topY or wnd.savedX ~= math.floor(sx + 0.5) or wnd.savedY ~= math.floor(sy + 0.5) then
                         wnd.lastTopX = topX
                         wnd.lastTopY = topY
-                        wnd.savedX   = sx
-                        wnd.savedY   = sy
+                        wnd.savedX   = math.floor(sx + 0.5)
+                        wnd.savedY   = math.floor(sy + 0.5)
                         ChatWindow._UserModifiedGeometry = true
                         WindowClearAnchors(wnd.wndName)
                         WindowAddAnchor(wnd.wndName, "topleft", "Root", "topleft", topX, topY)
-                        bDirty = true
+                        anyMoved = true
                     end
                 end
             end
+        end
+        if anyMoved then
+            ChatWindow.SaveSettings()
         end
     end
 end
@@ -2470,11 +3257,32 @@ function ChatWindow.OnOpenChatMenu()
     if ContextMenu and ContextMenu.CreateLuaContextMenuItemWithString then
         ContextMenu.CleanUp()
 
-        -- 1. Timestamp Toggle
+        -- [Group 1: Tab Operations]
+        ContextMenu.CreateLuaContextMenuItemWithString(W("新規タブを追加 (+)"), 0, "add_tab", wndNum, false)
+        if wndNum > 1 then
+            ContextMenu.CreateLuaContextMenuItemWithString(W("このタブをメインへ戻す"), 0, "return_single_tab", wndNum, false)
+            ContextMenu.CreateLuaContextMenuItemWithString(W("メインウィンドウにすべて結合する"), 0, "merge_tab", wndNum, false)
+        elseif #wnd.Tabs >= 2 then
+            ContextMenu.CreateLuaContextMenuItemWithString(W("このタブを別ウィンドウに分離する"), 0, "split_tab", wndNum, false)
+        end
+        ContextMenu.CreateLuaContextMenuItemWithString(W("タブの名前を変更..."), 0, "rename_tab", wndNum, false)
+        local canDel = CanRemoveTab(wndNum, menuTargetTabIdx)
+        ContextMenu.CreateLuaContextMenuItemWithString(W("このタブを削除"), canDel and 0 or 1, "remove_tab", wndNum, false)
+
+        -- BUG-438: Non-destructive display clear & restore
+        ContextMenu.CreateLuaContextMenuItemWithString(W("このタブの表示をクリア"), 0, "clear_tab_log", wndNum, false)
+        ContextMenu.CreateLuaContextMenuItemWithString(W("全タブの表示をクリア"), 0, "clear_all_logs", wndNum, false)
+        if tab and (tonumber(tab.clearAfterSeq) or 0) > 0 then
+            ContextMenu.CreateLuaContextMenuItemWithString(W("クリア前の履歴を再表示"), 0, "restore_tab_log", wndNum, false)
+        end
+
+        -- [Group 2: Display & Channel Settings]
+        ContextMenu.CreateLuaContextMenuItemWithString(W("表示チャンネル設定 (フィルター)..."), 0, "open_filters", wndNum, false)
+        ContextMenu.CreateLuaContextMenuItemWithString(W("チャンネル文字色の変更..."), 0, "open_colors", wndNum, false)
+
         local tsLabel = W("タイムスタンプ表示 ([HH:MM:SS]): " .. (wnd.showTimestamp and "ON" or "OFF"))
         ContextMenu.CreateLuaContextMenuItemWithString(tsLabel, 0, "toggle_ts", wndNum, wnd.showTimestamp == true)
 
-        -- 2. Quick Font Size Submenu + Font Dialog (10pt / 11pt / 13pt [Default] / 15pt / 18pt)
         local curFont = (tab and tab.font) or "UO_Chat_UMEGOTHIC_13pt"
         local fontSub = {
             { str = W("ゴシック - 最小 (10pt)"), flags = 0, returnCode = "font_gothic_10", param = wndNum, pressed = (curFont == "UO_Chat_UMEGOTHIC_10pt") },
@@ -2491,11 +3299,6 @@ function ChatWindow.OnOpenChatMenu()
         }
         ContextMenu.CreateLuaContextMenuItemWithString(W("フォント・文字サイズ"), 0, 0, "null", false, fontSub)
 
-        -- 3. Channel Filters & Colors
-        ContextMenu.CreateLuaContextMenuItemWithString(W("表示チャンネル設定 (フィルター)..."), 0, "open_filters", wndNum, false)
-        ContextMenu.CreateLuaContextMenuItemWithString(W("チャンネル文字色の変更 (ギルド・同盟等)..."), 0, "open_colors", wndNum, false)
-
-        -- 4. Background Opacity Submenu
         local curAlphaPct = math.floor(((wnd.windowMaxAlpha or DEFAULT_WINDOW_MAX_ALPHA) * 100) + 0.5)
         local alphaSub = {
             { str = W("不透過・濃 (90%)"), flags = 0, returnCode = "alpha_90", param = wndNum, pressed = (math.abs(curAlphaPct - 90) <= 5) },
@@ -2508,21 +3311,16 @@ function ChatWindow.OnOpenChatMenu()
         }
         ContextMenu.CreateLuaContextMenuItemWithString(W("背景・枠の透過度 (" .. tostring(curAlphaPct) .. "%)"), 0, 0, "null", false, alphaSub)
 
-        -- 5. Tab Separation / Merging & Management
-        if wndNum > 1 then
-            ContextMenu.CreateLuaContextMenuItemWithString(W("メインウィンドウに結合する"), 0, "merge_tab", wndNum, false)
-        elseif #wnd.Tabs >= 2 then
-            ContextMenu.CreateLuaContextMenuItemWithString(W("このタブを別ウィンドウに分離する"), 0, "split_tab", wndNum, false)
-        end
+        local curStyle = ChatWindow.GetStyleMode()
+        local styleSub = {
+            { str = W("スリムダーク枠 (標準)"), flags = 0, returnCode = "style_standard", param = wndNum, pressed = (curStyle == "standard") },
+            { str = W("シームレス・グラス (ホバー時のみ枠表示)"), flags = 0, returnCode = "style_glass", param = wndNum, pressed = (curStyle == "glass") },
+        }
+        ContextMenu.CreateLuaContextMenuItemWithString(W("表示スタイル切替"), 0, 0, "null", false, styleSub)
 
-        ContextMenu.CreateLuaContextMenuItemWithString(W("新規タブを追加 (+)"), 0, "add_tab", wndNum, false)
-        ContextMenu.CreateLuaContextMenuItemWithString(W("タブの名前を変更..."), 0, "rename_tab", wndNum, false)
-        local canDel = CanRemoveTab(wndNum, menuTargetTabIdx)
-        ContextMenu.CreateLuaContextMenuItemWithString(W("このタブを削除"), canDel and 0 or 1, "remove_tab", wndNum, false)
-
-        -- 6. Window Position Lock & Size Lock
-        local posLockLabel  = W("チャットの位置固定 (ピン留め): " .. (ChatWindow.windowLocked and "ON (LOCK)" or "OFF (FREE)"))
-        local sizeLockLabel = W("チャットのサイズ固定: " .. (ChatWindow.sizeLocked and "ON (LOCK)" or "OFF (FREE)"))
+        -- [Group 3: Window Lock]
+        local posLockLabel  = W("チャットの位置固定 (ピン留め): " .. (ChatWindow.windowLocked and "ON" or "OFF"))
+        local sizeLockLabel = W("チャットのサイズ固定: " .. (ChatWindow.sizeLocked and "ON" or "OFF"))
         ContextMenu.CreateLuaContextMenuItemWithString(posLockLabel, 0, "toggle_lock", wndNum, ChatWindow.windowLocked == true)
         ContextMenu.CreateLuaContextMenuItemWithString(sizeLockLabel, 0, "toggle_size_lock", wndNum, ChatWindow.sizeLocked == true)
 
@@ -2602,6 +3400,8 @@ function ChatWindow.ContextMenuCallback(returnCode, param)
         ChatWindow.OnWindowOptionsSetAlpha()
     elseif returnCode == "split_tab" then
         ChatWindow.SeparateActiveTab(wndNum, menuTargetTabIdx)
+    elseif returnCode == "return_single_tab" then
+        ChatWindow.MoveTabToMainWindow(wndNum, menuTargetTabIdx)
     elseif returnCode == "merge_tab" then
         ChatWindow.MergeSecondaryWindow(wndNum)
     elseif returnCode == "add_tab" then
@@ -2610,10 +3410,20 @@ function ChatWindow.ContextMenuCallback(returnCode, param)
         ChatWindow.OnRenameTab()
     elseif returnCode == "remove_tab" then
         ChatWindow.OnRemoveTab()
+    elseif returnCode == "clear_tab_log" then
+        ChatWindow.ClearTabLog(wndNum, menuTargetTabIdx)
+    elseif returnCode == "clear_all_logs" then
+        ChatWindow.ClearAllTabsLog()
+    elseif returnCode == "restore_tab_log" then
+        ChatWindow.RestoreTabLog(wndNum, menuTargetTabIdx)
     elseif returnCode == "toggle_lock" then
         ChatWindow.OnLockButtonClicked()
     elseif returnCode == "toggle_size_lock" then
         ChatWindow.OnSizeLockButtonClicked()
+    elseif returnCode == "style_standard" then
+        ChatWindow.SetStyleMode("standard")
+    elseif returnCode == "style_glass" then
+        ChatWindow.SetStyleMode("glass")
     end
 end
 
@@ -2706,15 +3516,39 @@ end
 -- Update Loop & Overhead Text Event Handler
 ----------------------------------------------------------------
 function ChatWindow.OnUpdate(elapsedTime)
-    ChatWindow._AnchorsReady = true
+    -- [BUG-092] Run OnUpdate only once per frame from main "ChatWindow" (never duplicate from separated windows)
+    local activeWnd = SystemData and SystemData.ActiveWindow and SystemData.ActiveWindow.name
+    if activeWnd and activeWnd ~= "ChatWindow" then
+        return
+    end
+    local initDone = (not Artemis or not Artemis.LayoutTemplates) or (Artemis.LayoutTemplates._InitialProfileCheckedThisBoot == true)
+
+    -- 0a. Active tab drag-to-separate / merge tracking (zero cost when idle)
+    if ChatWindow._TabDrag then
+        ChatWindow.UpdateTabDrag()
+    end
+
+    -- 0b. [BUG-354] One-shot post-world-entry IME detach pulse (~0.6s after Initialize)
+    --     Catches delayed login-transition focus restoration; zero cost once consumed.
+    if ChatWindow._PostLoginImeDetachTimer then
+        local dtIme = tonumber(elapsedTime) or 0.016
+        ChatWindow._PostLoginImeDetachTimer = ChatWindow._PostLoginImeDetachTimer - dtIme
+        if ChatWindow._PostLoginImeDetachTimer <= 0 then
+            ChatWindow._PostLoginImeDetachTimer = nil
+            if not IsTextInputWindowActive() and not HasAnyOtherEditFocus() then
+                ChatWindow.ForceDetachIME()
+                ChatWindow.RefreshInputBarStyle()
+            end
+        end
+    end
 
     -- 0. Ensure integrated ChatWindowContainer stays visible & anchored to ChatWindow
     --    (protects against legacy ModSettings.xml hiding or mis-anchoring it after OnInitialize)
     if DoesWindowExist("ChatWindowContainer") and not WindowGetShowing("ChatWindowContainer") then
         WindowSetParent("ChatWindowContainer", "ChatWindow")
         WindowClearAnchors("ChatWindowContainer")
-        WindowAddAnchor("ChatWindowContainer", "bottomleft", "ChatWindow", "bottomleft", 4, -3)
-        WindowAddAnchor("ChatWindowContainer", "bottomright", "ChatWindow", "bottomright", -22, -3)
+        WindowAddAnchor("ChatWindowContainer", "bottomleft", "ChatWindow", "bottomleft", 1, -1)
+        WindowAddAnchor("ChatWindowContainer", "bottomright", "ChatWindow", "bottomright", -20, -1)
         WindowSetShowing("ChatWindowContainer", true)
         WindowSetAlpha("ChatWindowContainer", 1.0)
         ChatWindow.RefreshInputBarStyle()
@@ -2749,25 +3583,86 @@ function ChatWindow.OnUpdate(elapsedTime)
         end
     end
 
-    -- 2. Check if text input box focus changed or slash command typed
-    if IsTextInputWindowActive() then
-        ChatWindow.DoChatTextReplacement()
+    -- 2. Check if a chat window was moved by C++ native dragging or SnapUtils
+    if initDone and not isResizingWndIdx and not ChatWindow.windowLocked and ChatWindow._AnchorsReady then
+        for _, wnd in pairs(ChatWindow.Windows) do
+            if wnd and wnd.wndName and DoesWindowExist(wnd.wndName) and not (WindowGetMoving and WindowGetMoving(wnd.wndName)) then
+                local sx, sy = WindowGetScreenPosition(wnd.wndName)
+                if type(sx) == "number" and type(sy) == "number" then
+                    local scale = WindowGetScale(wnd.wndName) or 1.0
+                    if scale <= 0 then scale = 1.0 end
+                    local topX = math.floor(sx / scale + 0.5)
+                    local topY = math.floor(sy / scale + 0.5)
+                    if wnd.lastTopX ~= topX or wnd.lastTopY ~= topY then
+                        wnd.lastTopX = topX
+                        wnd.lastTopY = topY
+                        wnd.savedX   = math.floor(sx + 0.5)
+                        wnd.savedY   = math.floor(sy + 0.5)
+                        ChatWindow._UserModifiedGeometry = true
+                        WindowClearAnchors(wnd.wndName)
+                        WindowAddAnchor(wnd.wndName, "topleft", "Root", "topleft", topX, topY)
+                        bDirty = true
+                    end
+                end
+            end
+        end
     end
 
-    -- 3. Poll "Chat" TextLog for new entries
-    local logUpdated = ChatWindow.SyncLogEntries()
-    if logUpdated then
-        for idxW, _ in pairs(ChatWindow.Windows) do
-            ChatWindow.RenderWindow(idxW, false)
+    -- 2b. Check if text input box focus changed or slash command typed
+    local inputFocused = IsTextInputWindowActive()
+    if inputFocused then
+        ChatWindow.DoChatTextReplacement()
+    end
+    if ChatWindow._LastInputFocus ~= inputFocused then
+        ChatWindow._LastInputFocus = inputFocused
+        if ChatWindow.IsGlassMode() then
+            ChatWindow.UpdateWindowChrome(1)
+        elseif ChatWindow.autohide then
+            ChatWindow.ApplyWindowOpacity(1)
+        end
+        ChatWindow.RefreshInputBarStyle()
+    end
+
+    -- 3. [BUG-092] 10Hz (0.10s) batched "Chat" TextLog sync & render (coalesces EM event message bursts)
+    local dt = tonumber(elapsedTime) or 0.016
+    ChatWindow._LogRenderAccum = (ChatWindow._LogRenderAccum or 0) + dt
+    local pollInterval = (ChatWindow._DirtyLog or ChatWindow.IsGlassMode()) and 0.10 or 0.25
+    if ChatWindow._LogRenderAccum >= pollInterval then
+        ChatWindow._LogRenderAccum = 0
+        if ChatWindow.IsGlassMode() then
+            local overIdx = (SystemData and SystemData.MouseOverWindow and FindWindowIndexFromChild(SystemData.MouseOverWindow.name)) or nil
+            for idxW, wnd in pairs(ChatWindow.Windows) do
+                if wnd and wnd.wndName then
+                    local nowOver = (overIdx == idxW) or IsMouseInsideWindow(wnd.wndName)
+                    if (wnd.isMouseOver == true) ~= nowOver then
+                        wnd.isMouseOver = nowOver
+                        ChatWindow.UpdateWindowChrome(idxW)
+                        if idxW == 1 then
+                            ChatWindow.RefreshInputBarStyle()
+                        end
+                    end
+                end
+            end
+        end
+        local wasDirty = (ChatWindow._DirtyLog == true)
+        ChatWindow._DirtyLog = false
+        local logUpdated = ChatWindow.SyncLogEntries()
+        if logUpdated or wasDirty then
+            for idxW, _ in pairs(ChatWindow.Windows) do
+                ChatWindow.RenderWindow(idxW, false)
+            end
         end
     end
 
     -- 4. Periodic deferred save
     if fDirtyDelay > 0 then
-        fDirtyDelay = math.max(0, fDirtyDelay - (tonumber(elapsedTime) or 0.016))
-    elseif bDirty then
+        fDirtyDelay = math.max(0, fDirtyDelay - dt)
+    elseif bDirty and initDone then
         ChatWindow.SaveSettings()
     end
+
+    -- [BUG-403] Arm anchor readiness at the end of the first OnUpdate tick to prevent same-frame false drift
+    ChatWindow._AnchorsReady = true
 end
 
 function ChatWindow.UpdateNewTextAlert(wndNum)
@@ -2776,11 +3671,8 @@ function ChatWindow.UpdateNewTextAlert(wndNum)
             OverheadText.ShowOverheadText()
         end
     end
-    if ChatWindow.SyncLogEntries() then
-        for idxW, _ in pairs(ChatWindow.Windows) do
-            ChatWindow.RenderWindow(idxW, false)
-        end
-    end
+    -- [BUG-092] Mark dirty for 10Hz batch render instead of synchronously re-rendering on every packet
+    ChatWindow._DirtyLog = true
 end
 
 function ChatWindow.ScrollToBottom(windowId)
@@ -2810,6 +3702,60 @@ function ChatWindow.Print(text, channelId)
         logName = ChatSettings.Channels[channelId].logName
     end
     TextLogAddEntry(logName, validId, text)
+end
+
+-- [BUG-342] Color-coded Skill Gain (sky blue) / Skill Loss (coral red) chat notification
+-- Writes directly to C++ TextLog("Chat") with virtual filter ID 201/202 for Journal, ChatCopy, and /reloadui persistence.
+local _skillFiltersRegistered = false
+function ChatWindow.AddSkillChangeMessage(textW, isIncrease)
+    if not textW or textW == L"" then return end
+    local filterId = isIncrease and ChatWindow.FILTER_SKILL_GAIN or ChatWindow.FILTER_SKILL_LOSS
+    local wroteVirtual = false
+
+    if TextLogAddEntry then
+        if not _skillFiltersRegistered then
+            _skillFiltersRegistered = true
+            if TextLogAddFilterType then
+                pcall(TextLogAddFilterType, "Chat", ChatWindow.FILTER_SKILL_GAIN, L"")
+                pcall(TextLogAddFilterType, "Chat", ChatWindow.FILTER_SKILL_LOSS, L"")
+            end
+        end
+        local beforeNum = (TextLogGetNumEntries and TextLogGetNumEntries("Chat")) or -1
+        local okAdd = pcall(TextLogAddEntry, "Chat", filterId, textW)
+        if okAdd then
+            local afterNum = (TextLogGetNumEntries and TextLogGetNumEntries("Chat")) or -1
+            if afterNum > beforeNum then
+                wroteVirtual = true
+            elseif afterNum > 0 and TextLogGetEntry then
+                local _, lastF = TextLogGetEntry("Chat", afterNum - 1)
+                if lastF == filterId then
+                    wroteVirtual = true
+                end
+            end
+        end
+    end
+
+    if wroteVirtual then
+        ChatWindow._DirtyLog = true
+        if ChatWindow.SyncLogEntries then
+            local updated = ChatWindow.SyncLogEntries()
+            if updated then
+                ChatWindow._DirtyLog = false
+                for idxW, _ in pairs(ChatWindow.Windows) do
+                    ChatWindow.RenderWindow(idxW, false)
+                end
+            end
+        end
+        return
+    end
+
+    if PrintWStringToChatWindow and SystemData and SystemData.ChatLogFilters then
+        PrintWStringToChatWindow(textW, SystemData.ChatLogFilters.SYSTEM)
+    end
+end
+ChatWindow.AddStatChangeMessage = ChatWindow.AddSkillChangeMessage
+function ChatWindow.AddWarningMessage(textW)
+    return ChatWindow.AddSkillChangeMessage(textW, false)
 end
 
 function ChatWindow.UpdateCurrentChannel(icurChannel)
@@ -2858,6 +3804,20 @@ function ChatWindow.SwitchToChatChannel(ichannelIdx, ichannelPrompt, iexistingTe
 end
 
 function ChatWindow.SwitchChannelWithExistingText(existingText)
+    -- [BUG-405] Auto-reveal hidden ChatWindow (and detached windows) when user presses Enter so IME focus is never trapped invisibly
+    local wasHidden = (DoesWindowExist("ChatWindow") and not WindowGetShowing("ChatWindow"))
+    if wasHidden then
+        WindowSetShowing("ChatWindow", true)
+        if ChatWindow.Windows then
+            for _, w in pairs(ChatWindow.Windows) do
+                if w and w.wndName and DoesWindowExist(w.wndName) then
+                    WindowSetShowing(w.wndName, true)
+                end
+            end
+        end
+        if ChatWindow.SyncLogEntries then pcall(ChatWindow.SyncLogEntries) end
+        if ChatWindow.RefreshAllWindows then pcall(ChatWindow.RefreshAllWindows, true) end
+    end
     WindowSetShowing("ChatWindowContainer", true)
     WindowSetShowing("ChatWindowContainerTextInput", true)
     WindowAssignFocus("ChatWindowContainerTextInput", true)
@@ -2878,6 +3838,10 @@ function ChatWindow.SwitchChannelWithExistingText(existingText)
         ChatWindow.SwitchToChatChannel(targetCh, ChatSettings.Channels[targetCh].labelText, existingText)
     end
     WindowAssignFocus("ChatWindowContainerTextInput", true)
+    ChatWindow._LastInputFocus = true
+    if ChatWindow.IsGlassMode() then
+        ChatWindow.UpdateWindowChrome(1)
+    end
     ChatWindow.RefreshInputBarStyle()
 end
 
@@ -2897,8 +3861,9 @@ end
 
 function ChatWindow.OnInputTextChanged()
     if IsTextInputWindowActive() then
+        -- BUG-459: Channel switch via prefix (/p, /g, etc.) already triggers RefreshInputBarStyle inside SwitchToChatChannel.
+        -- Do not call RefreshInputBarStyle unconditionally on every keystroke.
         ChatWindow.DoChatTextReplacement()
-        ChatWindow.RefreshInputBarStyle()
     end
 end
 
@@ -2924,13 +3889,40 @@ function ChatWindow.OnKeyEnter()
 
     ChatWindow.ResetTextBox()
     WindowAssignFocus("ChatWindowContainerTextInput", false)
+    ChatWindow._LastInputFocus = false
+    if ChatWindow.IsGlassMode() then
+        ChatWindow.UpdateWindowChrome(1)
+    elseif ChatWindow.autohide then
+        ChatWindow.ApplyWindowOpacity(1)
+    end
     ChatWindow.RefreshInputBarStyle()
 end
 
 function ChatWindow.OnKeyEscape()
+    if ChatWindow._TabDrag then
+        ChatWindow.CancelTabDrag()
+        return
+    end
+    local hadText = false
+    if DoesWindowExist("ChatWindowContainerTextInput") then
+        local txt = TextEditBoxGetText("ChatWindowContainerTextInput")
+        if txt ~= nil and txt ~= L"" then
+            hadText = true
+        end
+    end
     ChatWindow.ResetTextBox()
     WindowAssignFocus("ChatWindowContainerTextInput", false)
+    ChatWindow._LastInputFocus = false
+    if ChatWindow.IsGlassMode() then
+        ChatWindow.UpdateWindowChrome(1)
+    elseif ChatWindow.autohide then
+        ChatWindow.ApplyWindowOpacity(1)
+    end
     ChatWindow.RefreshInputBarStyle()
+    -- If the chat input box was empty when ESC was pressed, also toggle the ESC Main Menu!
+    if not hadText and Actions and Actions.ToggleMainMenu then
+        pcall(Actions.ToggleMainMenu)
+    end
 end
 
 function ChatWindow.OnKeyTab()
@@ -3129,6 +4121,10 @@ function ChatWindow.SwitchToSelectedChannel()
     ChatWindow.HideChannelSelectionMenu()
     WindowSetShowing("ChatWindowContainer", true)
     WindowAssignFocus("ChatWindowContainerTextInput", true)
+    ChatWindow._LastInputFocus = true
+    if ChatWindow.IsGlassMode() then
+        ChatWindow.UpdateWindowChrome(1)
+    end
     ChatWindow.RefreshInputBarStyle()
 end
 

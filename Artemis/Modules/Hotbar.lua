@@ -61,9 +61,150 @@ function Hotbar.ClearHotbarItem(hotbarId, slot, bUnregister)
 	HotbarSystem.ClearActionIcon(element, hotbarId, itemIndex, 0, bUnregister)
 end
 
+Hotbar._SlotInterceptors     = Hotbar._SlotInterceptors or {}
+Hotbar._SlotInterceptorOrder = Hotbar._SlotInterceptorOrder or {}
+Hotbar._PostUseHooks         = Hotbar._PostUseHooks or {}
+
+function Hotbar.RegisterSlotInterceptor(id, fn)
+	if type(id) ~= "string" or id == "" or type(fn) ~= "function" then return end
+	if not Hotbar._SlotInterceptors[id] then
+		table.insert(Hotbar._SlotInterceptorOrder, id)
+	end
+	Hotbar._SlotInterceptors[id] = fn
+end
+
+function Hotbar.UnregisterSlotInterceptor(id)
+	if type(id) == "string" then
+		Hotbar._SlotInterceptors[id] = nil
+	end
+end
+
+function Hotbar.RegisterPostUseHook(id, fn)
+	if type(id) == "string" and id ~= "" and type(fn) == "function" then
+		Hotbar._PostUseHooks[id] = fn
+	end
+end
+
+function Hotbar.UnregisterPostUseHook(id)
+	if type(id) == "string" then
+		Hotbar._PostUseHooks[id] = nil
+	end
+end
+
 function Hotbar.UseSlot(hotbarId, slot)
 	if HotbarHasItem(hotbarId, slot) then
-		if UserActionGetType and UserActionGetId and SystemData and SystemData.UserAction then
+		if HotbarSystem and HotbarSystem.NotifyVirtueSlotUsed then
+			pcall(HotbarSystem.NotifyVirtueSlotUsed, hotbarId, slot, 0)
+		end
+		if Hotbar._SlotInterceptorOrder and not Hotbar._BypassInterceptors then
+			for i = 1, #Hotbar._SlotInterceptorOrder do
+				local key = Hotbar._SlotInterceptorOrder[i]
+				local fn  = key and Hotbar._SlotInterceptors[key]
+				if type(fn) == "function" then
+					local okInt, handled = pcall(fn, hotbarId, slot)
+					if okInt and handled == true then
+						return
+					end
+				end
+			end
+		end
+		-- R-01-71: C++ TYPE_TARGET_BY_OBJECT_ID (0x549420) does nothing when no target cursor is up.
+		-- Invoke HandleSingleLeftClkTarget(tgtId) directly so clicking a Target-By-Object-ID slot
+		-- both sets WindowData.CurrentTarget.TargetId when idle and answers target cursors when active.
+		if UserActionGetType and SystemData and SystemData.UserAction then
+			local actType = UserActionGetType(hotbarId, slot, 0)
+			if actType == SystemData.UserAction.TYPE_SPELL then
+				local spId  = UserActionGetId and tonumber((UserActionGetId(hotbarId, slot, 0))) or 0
+				local logTT = UserActionGetTargetType and tonumber(UserActionGetTargetType(hotbarId, slot, 0)) or 0
+				local logId = UserActionGetTargetId and tonumber(UserActionGetTargetId(hotbarId, slot, 0)) or 0
+				-- [BUG-173 / BUG-176] Hybrid One-Shot Current-Target cursor cast (prevents mid-cast out-of-range misfires & guarantees cursor wait at 11+ tiles)
+				local usedCursorFallback = false
+				if Artemis and Artemis.AutoTarget then
+					if Artemis.AutoTarget.PrepareOneShotCurrentCast then
+						local okOs, osActive = pcall(Artemis.AutoTarget.PrepareOneShotCurrentCast, hotbarId, slot, spId, logTT, logId)
+						if okOs and osActive == true then
+							usedCursorFallback = true
+						end
+					end
+					if not usedCursorFallback and Artemis.AutoTarget.SyncOutOfRangeFallback then
+						local okFb, fbActive = pcall(Artemis.AutoTarget.SyncOutOfRangeFallback, hotbarId, slot, spId)
+						if okFb and fbActive == true then
+							usedCursorFallback = true
+						end
+					end
+				end
+				if Artemis and Artemis.AutoTarget and Artemis.AutoTarget.OnSpellCast then
+					pcall(Artemis.AutoTarget.OnSpellCast, spId, logTT, logId)
+				end
+				local effTT = logTT
+				if usedCursorFallback and SystemData and SystemData.Hotbar and SystemData.Hotbar.TargetType then
+					effTT = SystemData.Hotbar.TargetType.TARGETTYPE_CURSOR or 2
+				end
+				if Artemis and Artemis.FieldEffect and Artemis.FieldEffect.OnPlayerSpellTargetMeta then
+					pcall(Artemis.FieldEffect.OnPlayerSpellTargetMeta, spId, effTT, logId)
+				end
+			elseif actType == SystemData.UserAction.TYPE_TARGET_BY_OBJECT_ID then
+				local tgtId = 0
+				if HotbarSystem and HotbarSystem.GetEffectiveTargetId then
+					tgtId = tonumber(HotbarSystem.GetEffectiveTargetId(hotbarId, slot, 0)) or 0
+				end
+				if tgtId <= 0 and UserActionGetTargetId then
+					tgtId = tonumber(UserActionGetTargetId(hotbarId, slot, 0)) or 0
+				end
+				if tgtId > 0 and HandleSingleLeftClkTarget then
+					HandleSingleLeftClkTarget(tgtId)
+					return
+				end
+			elseif actType == SystemData.UserAction.TYPE_SPEECH_USER_COMMAND
+				and UserActionGetId and UserActionSpeechGetText and UserActionSpeechSetText then
+				-- R-01-95: Last-chance self-heal if a custom command slot (>= 5000) has empty text before HotbarExecuteItem
+				local cmdId = tonumber((UserActionGetId(hotbarId, slot, 0))) or 0
+				local isPicker = (cmdId == 5207
+					or (cmdId >= 5500 and cmdId < 5600)
+					or (cmdId >= 5600 and cmdId < 5700)
+					or (cmdId >= 5800 and cmdId < 5900)
+					or cmdId == 5156
+					or cmdId == 5736)
+				if cmdId >= 5000 and not isPicker then
+					local okSp, rawSp = pcall(UserActionSpeechGetText, hotbarId, slot, 0)
+					local spTxt = (okSp and rawSp) and ((Artemis and Artemis.S and Artemis.S(rawSp)) or WStringToString(rawSp)) or ""
+					if string.gsub(spTxt, "^%s*(.-)%s*$", "%1") == "" and ActionsWindow then
+						local aData = (ActionsWindow.GetActionDataForID and ActionsWindow.GetActionDataForID(cmdId))
+							or (ActionsWindow.ActionData and ActionsWindow.ActionData[cmdId])
+						if aData and aData.callback and aData.callback ~= L"" then
+							pcall(UserActionSpeechSetText, hotbarId, slot, 0, aData.callback)
+						end
+					end
+				end
+			end
+		end
+		-- BUG-032: Intercept mouse clicks on built-in Bandage Self (86) / Target (87) when bandages are in First Aid Belt
+		if HotbarSystem and HotbarSystem.FindBandageInBackpackOrBelt and UserActionGetType and SystemData and SystemData.UserAction then
+			local bType = UserActionGetType(hotbarId, slot, 0)
+			if bType == SystemData.UserAction.TYPE_BANDAGE_SELF or bType == SystemData.UserAction.TYPE_BANDAGE_SELECTED_TARGET then
+				local bpB, beltB, waistId, waistLoaded = HotbarSystem.FindBandageInBackpackOrBelt()
+				if bpB == 0 and (beltB > 0 or (waistId > 0 and not waistLoaded)) then
+					if bType == SystemData.UserAction.TYPE_BANDAGE_SELF then
+						HotbarSystem.UseBandageSelf()
+					else
+						HotbarSystem.UseBandageTarget()
+					end
+					return
+				end
+			end
+		end
+		if Artemis and Artemis.TreasureHuntNavi and Artemis.TreasureHuntNavi.TryInterceptHotbarDigSlot then
+			local okThn, thnHandled = pcall(Artemis.TreasureHuntNavi.TryInterceptHotbarDigSlot, hotbarId, slot)
+			if okThn and thnHandled then
+				return
+			end
+		end
+		if HotbarSystem and HotbarSystem.PrepareAndExecuteItemSlot then
+			local handled = HotbarSystem.PrepareAndExecuteItemSlot(hotbarId, slot)
+			if handled then
+				return
+			end
+		elseif UserActionGetType and UserActionGetId and SystemData and SystemData.UserAction then
 			local actType = UserActionGetType(hotbarId, slot, 0)
 			if actType == SystemData.UserAction.TYPE_USE_ITEM then
 				local actId = UserActionGetId(hotbarId, slot, 0)
@@ -72,7 +213,53 @@ function Hotbar.UseSlot(hotbarId, slot)
 				end
 			end
 		end
+		if UserActionGetType and UserActionGetId and SystemData and SystemData.UserAction then
+			local skType = UserActionGetType(hotbarId, slot, 0)
+			if skType == SystemData.UserAction.TYPE_SKILL then
+				local skId = tonumber((UserActionGetId(hotbarId, slot, 0))) or -1
+				local tgtType = (HotbarSystem and HotbarSystem.GetEffectiveTargetType)
+					and HotbarSystem.GetEffectiveTargetType(hotbarId, slot, 0)
+					or (UserActionGetTargetType and UserActionGetTargetType(hotbarId, slot, 0))
+				if skId >= 0 and HotbarSystem and HotbarSystem.OnSkillRequested then
+					pcall(HotbarSystem.OnSkillRequested, skId, tgtType)
+				end
+				if skId == 14 and Artemis and Artemis.FieldEffect and Artemis.FieldEffect.OnSkillUsed then
+					pcall(Artemis.FieldEffect.OnSkillUsed, skId, tgtType)
+				end
+			elseif skType == SystemData.UserAction.TYPE_MACRO_REFERENCE and MacroSystemGetMacroIndexById and UserActionMacroGetNumActions then
+				local mId = tonumber((UserActionGetId(hotbarId, slot, 0))) or 0
+				local mIdx = (mId > 0) and MacroSystemGetMacroIndexById(mId) or nil
+				local staticId = SystemData.MacroSystem and SystemData.MacroSystem.STATIC_MACRO_ID
+				if mIdx and staticId then
+					local nAct = tonumber(UserActionMacroGetNumActions(staticId, mIdx)) or 0
+					local notifiedCd = false
+					local notifiedDh = false
+					for sub = 1, nAct do
+						if UserActionGetType(staticId, mIdx, sub) == SystemData.UserAction.TYPE_SKILL then
+							local subSkillId = tonumber((UserActionGetId(staticId, mIdx, sub))) or -1
+							local tgtType = UserActionGetTargetType and UserActionGetTargetType(staticId, mIdx, sub)
+							if not notifiedCd and subSkillId >= 0 and HotbarSystem and HotbarSystem.OnSkillRequested then
+								pcall(HotbarSystem.OnSkillRequested, subSkillId, tgtType)
+								notifiedCd = true
+							end
+							if not notifiedDh and subSkillId == 14 and Artemis and Artemis.FieldEffect and Artemis.FieldEffect.OnSkillUsed then
+								pcall(Artemis.FieldEffect.OnSkillUsed, 14, tgtType)
+								notifiedDh = true
+							end
+							if notifiedCd and notifiedDh then break end
+						end
+					end
+				end
+			end
+		end
 		HotbarExecuteItem(hotbarId, slot)
+		if Hotbar._PostUseHooks and not Hotbar._BypassInterceptors then
+			for _, fn in pairs(Hotbar._PostUseHooks) do
+				if type(fn) == "function" then
+					pcall(fn, hotbarId, slot)
+				end
+			end
+		end
 	end
 end
 
@@ -96,9 +283,9 @@ function Hotbar.GetDefaultHotbarPosition(hotbarId, barW, barH)
 	barW = tonumber(barW) or ((Hotbar.NUM_BUTTONS * Hotbar.BUTTON_SIZE) + Hotbar.HANDLE_OFFSET)
 	barH = tonumber(barH) or Hotbar.BUTTON_SIZE
 	if tonumber(hotbarId) == (HotbarSystem and HotbarSystem.STATIC_HOTBAR_ID or 1) then
-		-- Default Hotbar1: Bottom-left of screen (horizontal 1x12)
-		local defX = 40
-		local defY = math.max(60, resY - barH - 36)
+		-- Default Hotbar1: Bottom-center of screen (x=396 on 1280x720, right between ChatWindow and Backpack)
+		local defX = math.max(396, math.floor((resX - barW) * 0.5))
+		local defY = math.max(60, resY - barH - 8)
 		return defX, defY
 	else
 		local step = ((tonumber(hotbarId) or 2) - 2) % 10
@@ -122,8 +309,13 @@ function Hotbar.GetSavedWindowPositionEntry(windowName)
 	return nil, nil, nil, nil, nil
 end
 
-function Hotbar.SaveHotbarPosition(windowName, closing, explicitX, explicitY)
+Hotbar._MigratedLegacyPosThisBoot = Hotbar._MigratedLegacyPosThisBoot or {}
+
+function Hotbar.SaveHotbarPosition(windowName, closing, explicitX, explicitY, fromInitMigration)
 	if not windowName or type(windowName) ~= "string" then return end
+	if not fromInitMigration and Hotbar._MigratedLegacyPosThisBoot then
+		Hotbar._MigratedLegacyPosThisBoot[windowName] = false
+	end
 	if WindowUtils and WindowUtils.openWindows then
 		if closing == true then
 			WindowUtils.openWindows[windowName] = nil
@@ -137,19 +329,20 @@ function Hotbar.SaveHotbarPosition(windowName, closing, explicitX, explicitY)
 
 	local x, y = explicitX, explicitY
 	if (x == nil or y == nil) and DoesWindowNameExist(windowName) then
-		local ox, oy = WindowGetOffsetFromParent(windowName)
+		local barScale = tonumber(WindowGetScale(windowName)) or 1.0
+		if barScale <= 0 then barScale = 1.0 end
 		local sx, sy = WindowGetScreenPosition(windowName)
-		local _, _, scale = Hotbar.GetScreenBounds()
-		ox = tonumber(ox)
-		oy = tonumber(oy)
+		local ox, oy = WindowGetOffsetFromParent(windowName)
 		sx = tonumber(sx)
 		sy = tonumber(sy)
-		if ox ~= nil and oy ~= nil and (ox ~= 0 or oy ~= 0) then
+		ox = tonumber(ox)
+		oy = tonumber(oy)
+		if sx ~= nil and sy ~= nil and (sx ~= 0 or sy ~= 0) then
+			x = math.floor((sx / barScale) + 0.5)
+			y = math.floor((sy / barScale) + 0.5)
+		elseif ox ~= nil and oy ~= nil and (ox ~= 0 or oy ~= 0) then
 			x = math.floor(ox + 0.5)
 			y = math.floor(oy + 0.5)
-		elseif sx ~= nil and sy ~= nil and (sx ~= 0 or sy ~= 0) then
-			x = math.floor((sx / scale) + 0.5)
-			y = math.floor((sy / scale) + 0.5)
 		elseif Hotbar.LastKnownPos[windowName] then
 			x = Hotbar.LastKnownPos[windowName].x
 			y = Hotbar.LastKnownPos[windowName].y
@@ -181,6 +374,27 @@ function Hotbar.SaveHotbarPosition(windowName, closing, explicitX, explicitY)
 		if wp.WindowWidth and wp.WindowHeight then
 			wp.WindowWidth[index]  = 0
 			wp.WindowHeight[index] = 0
+		end
+	end
+end
+
+function Hotbar.SaveAllHotbarPositions()
+	local isPreInit = not (Artemis and Artemis.LayoutTemplates and Artemis.LayoutTemplates._InitialProfileCheckedThisBoot == true)
+	if SystemData and SystemData.Hotbar and SystemData.Hotbar.HotbarIds then
+		for _, id in pairs(SystemData.Hotbar.HotbarIds) do
+			local hid = tonumber(id)
+			if hid then
+				local barName = "Hotbar" .. tostring(hid)
+				if DoesWindowNameExist(barName) then
+					Hotbar.SaveHotbarPosition(barName, false, nil, nil, isPreInit)
+				end
+			end
+		end
+	end
+	for i = 1, 20 do
+		local barName = "Hotbar" .. tostring(i)
+		if DoesWindowNameExist(barName) then
+			Hotbar.SaveHotbarPosition(barName, false, nil, nil, isPreInit)
 		end
 	end
 end
@@ -253,22 +467,26 @@ end
 function Hotbar.ClampCoordinatesToScreen(x, y, barW, barH, barScale)
 	local resX, resY = Hotbar.GetScreenBounds()
 	barScale = tonumber(barScale) or 1.0
+	if barScale <= 0 then barScale = 1.0 end
 	local effW = math.floor((tonumber(barW) or 548) * barScale + 0.5)
 	local effH = math.floor((tonumber(barH) or 44) * barScale + 0.5)
 
-	x = tonumber(x) or 40
-	y = tonumber(y) or math.max(60, resY - effH - 36)
+	x = tonumber(x) or math.floor(40 / barScale + 0.5)
+	y = tonumber(y) or math.floor(math.max(60, resY - effH - 36) / barScale + 0.5)
 
-	if x < 0 then
+	local screenX = x * barScale
+	local screenY = y * barScale
+
+	if screenX < 0 then
 		x = 0
-	elseif resX > effW and (x + effW > resX) then
-		x = math.max(0, resX - effW)
+	elseif resX > effW and (screenX + effW > resX) then
+		x = math.max(0, (resX - effW) / barScale)
 	end
 
-	if y < 0 then
+	if screenY < 0 then
 		y = 0
-	elseif resY > effH and (y + effH > resY) then
-		y = math.max(0, resY - effH - 8)
+	elseif resY > effH and (screenY + effH > resY) then
+		y = math.max(0, (resY - effH) / barScale)
 	end
 
 	return math.floor(x + 0.5), math.floor(y + 0.5)
@@ -279,33 +497,62 @@ function Hotbar.ResolveAndApplyPosition(hotbarId, normW, normH, isInit)
 	if not DoesWindowNameExist(hotbar) then return end
 
 	local barScale = WindowGetScale(hotbar) or 1.0
+	if barScale <= 0 then barScale = 1.0 end
 	local x, y = nil, nil
+	local migratedThisInit = false
 
 	if isInit then
 		local _, wpX, wpY = Hotbar.GetSavedWindowPositionEntry(hotbar)
 		local uvX = Interface and Interface.LoadNumber and Interface.LoadNumber(hotbar .. "_ArtemisPosX", nil)
 		local uvY = Interface and Interface.LoadNumber and Interface.LoadNumber(hotbar .. "_ArtemisPosY", nil)
-		if wpX ~= nil and wpY ~= nil and not (wpX == 0 and wpY == 0 and uvX ~= nil and uvY ~= nil) then
-			x, y = wpX, wpY
-		elseif uvX ~= nil and uvY ~= nil then
+		if uvX ~= nil and uvY ~= nil and not (uvX == 0 and uvY == 0 and tonumber(hotbarId) == 1) then
 			x, y = uvX, uvY
+		elseif wpX ~= nil and wpY ~= nil and not (wpX == 0 and wpY == 0) then
+			-- BUG-327: Mark legacy WindowPositions migration so first Artemis login on an existing non-Artemis character is not treated as an existing Artemis layout
+			migratedThisInit = true
+			Hotbar._MigratedLegacyPosThisBoot = Hotbar._MigratedLegacyPosThisBoot or {}
+			Hotbar._MigratedLegacyPosThisBoot[hotbar] = true
+			x, y = wpX, wpY
 		else
-			x, y = Hotbar.GetDefaultHotbarPosition(hotbarId, normW, normH)
+			-- BUG-291 / BUG-327: Mark synthesized Hotbar fallback position so EnsureDefaultHotbar / EnsureInitialCharacterProfile do not treat it as an existing profile
+			migratedThisInit = true
+			Hotbar._MigratedLegacyPosThisBoot = Hotbar._MigratedLegacyPosThisBoot or {}
+			Hotbar._MigratedLegacyPosThisBoot[hotbar] = true
+			if tonumber(hotbarId) == 1 then
+				Hotbar._SynthesizedDefaultPosHotbar1ThisBoot = true
+				if HotbarSystem then
+					HotbarSystem._CreatedFreshDefaultHotbar = true
+				end
+			end
+			local defSX, defSY = Hotbar.GetDefaultHotbarPosition(hotbarId, normW, normH)
+			x = math.floor(defSX / barScale + 0.5)
+			y = math.floor(defSY / barScale + 0.5)
 		end
 	else
+		local sx, sy = WindowGetScreenPosition(hotbar)
 		local ox, oy = WindowGetOffsetFromParent(hotbar)
+		sx = tonumber(sx)
+		sy = tonumber(sy)
 		ox = tonumber(ox)
 		oy = tonumber(oy)
 		if ox ~= nil and oy ~= nil and (ox ~= 0 or oy ~= 0) then
 			x, y = ox, oy
+		elseif sx ~= nil and sy ~= nil and (sx ~= 0 or sy ~= 0) then
+			x, y = math.floor((sx / barScale) + 0.5), math.floor((sy / barScale) + 0.5)
 		elseif Hotbar.LastKnownPos[hotbar] then
 			x, y = Hotbar.LastKnownPos[hotbar].x, Hotbar.LastKnownPos[hotbar].y
 		else
+			local uvX = Interface and Interface.LoadNumber and Interface.LoadNumber(hotbar .. "_ArtemisPosX", nil)
+			local uvY = Interface and Interface.LoadNumber and Interface.LoadNumber(hotbar .. "_ArtemisPosY", nil)
 			local _, wpX, wpY = Hotbar.GetSavedWindowPositionEntry(hotbar)
-			if wpX ~= nil and wpY ~= nil then
+			if uvX ~= nil and uvY ~= nil and not (uvX == 0 and uvY == 0 and tonumber(hotbarId) == 1) then
+				x, y = uvX, uvY
+			elseif wpX ~= nil and wpY ~= nil then
 				x, y = wpX, wpY
 			else
-				x, y = Hotbar.GetDefaultHotbarPosition(hotbarId, normW, normH)
+				local defSX, defSY = Hotbar.GetDefaultHotbarPosition(hotbarId, normW, normH)
+				x = math.floor(defSX / barScale + 0.5)
+				y = math.floor(defSY / barScale + 0.5)
 			end
 		end
 	end
@@ -313,7 +560,7 @@ function Hotbar.ResolveAndApplyPosition(hotbarId, normW, normH, isInit)
 	x, y = Hotbar.ClampCoordinatesToScreen(x, y, normW, normH, barScale)
 	WindowClearAnchors(hotbar)
 	WindowSetOffsetFromParent(hotbar, x, y)
-	Hotbar.SaveHotbarPosition(hotbar, false, x, y)
+	Hotbar.SaveHotbarPosition(hotbar, false, x, y, migratedThisInit)
 end
 
 ----------------------------------------------------------------
@@ -360,14 +607,6 @@ function Hotbar.ReloadHotbar(hotbarId)
 	if Interface and Interface.SaveNumber then
 		Interface.SaveNumber(hotbar .. "SizeW", normW)
 		Interface.SaveNumber(hotbar .. "SizeH", normH)
-	end
-
-	-- Default Hotbar1 must never start collapsed/closed on login
-	if tonumber(hotbarId) == (HotbarSystem and HotbarSystem.STATIC_HOTBAR_ID or 1) and Hotbar.IsInitializing[hotbar] then
-		if Interface and Interface.SaveBoolean then
-			Interface.SaveBoolean(hotbar .. "Closed", false)
-			Interface.SaveBoolean(hotbar .. "Fade", false)
-		end
 	end
 
 	local closed = (Interface and Interface.LoadBoolean and Interface.LoadBoolean(hotbar .. "Closed", false)) == true
@@ -417,8 +656,7 @@ function Hotbar.ReloadHotbar(hotbarId)
 		WindowSetShowing(hotbar .. "NameHrev", width < height)
 	end
 
-	local T = (Artemis and Artemis.Config and Artemis.Config.Theme) or {}
-	local defGrip = T.WindowAccent or { r = 90, g = 145, b = 215 }
+	local defGrip = { r = 122, g = 143, b = 168 } -- #7A8FA8 BUG-143 Plan 2 Balanced Slate
 	local color = (Interface and Interface.LoadColor and Interface.LoadColor(hotbar .. "HandleColor", nil)) or defGrip
 	if DoesWindowNameExist(hotbar .. "HorizHandleGrip") then
 		WindowSetTintColor(hotbar .. "HorizHandleGrip", color.r, color.g, color.b)
@@ -437,29 +675,36 @@ function Hotbar.ReloadHotbar(hotbarId)
 	-- 7. Finalize slot anchors & visibility
 	Hotbar.OnResizeEnd(hotbar)
 	Hotbar.HideBar(hotbar)
+	if HotbarSystem and HotbarSystem.AreHotbarsHidden and HotbarSystem.AreHotbarsHidden() then
+		WindowSetShowing(hotbar, false)
+	end
 end
 
 function Hotbar.UpdateHandleTextures(hotbarId, width, height)
 	local hotbar = "Hotbar" .. hotbarId
 	if not DoesWindowNameExist(hotbar) then return end
-	local T = (Artemis and Artemis.Config and Artemis.Config.Theme) or {}
-	local hBorder = T.HotbarHandleBorder or { r = 58, g = 90, b = 136, a = 0.96 }
-	local hBg     = T.HotbarHandleBG     or { r = 16, g = 23, b = 36,  a = 0.94 }
-	local nBorder = T.BtnNormalBorder    or { r = 75, g = 120, b = 180 }
-	local nBg     = T.BtnNormalBG        or { r = 24, g = 36,  b = 56  }
-	local pBorder = T.BtnPrimaryBorder   or { r = 100, g = 181, b = 246 }
-	local pBg     = T.BtnPrimaryBG       or { r = 34,  g = 62,  b = 98  }
-	local accent  = T.WindowAccent       or { r = 100, g = 181, b = 246 }
+
+	-- BUG-143 Plan 2: Balanced Slate Palette harmonizing with standard UO light silver-blue icons
+	local hBorder = { r = 100, g = 116, b = 139, a = 0.92 } -- #64748B
+	local hBg     = { r = 33,  g = 43,  b = 59,  a = 0.86 } -- #212B3B
+	local nBorder = { r = 86,  g = 104, b = 130 }           -- #566882
+	local nBg     = { r = 43,  g = 56,  b = 77  }           -- #2B384D
+	local mBar    = { r = 163, g = 184, b = 212 }           -- #A3B8D4
+	local xBar    = { r = 192, g = 212, b = 236 }           -- #C0D4EC
+	local rBorder = { r = 100, g = 116, b = 139 }           -- #64748B
+	local rBg     = { r = 43,  g = 56,  b = 77  }           -- #2B384D
+	local rDiag   = { r = 148, g = 163, b = 184 }           -- #94A3B8
+	local unlockDot = { r = 88, g = 156, b = 204 }          -- #589CCC subtle cyan-slate
 
 	-- 1. Style Horizontal & Vertical Handle Frames
 	for _, hPrefix in ipairs({ hotbar .. "HorizHandle", hotbar .. "VertHandle" }) do
 		if DoesWindowNameExist(hPrefix .. "Border") then
 			WindowSetTintColor(hPrefix .. "Border", hBorder.r, hBorder.g, hBorder.b)
-			WindowSetAlpha(hPrefix .. "Border", hBorder.a or 0.96)
+			WindowSetAlpha(hPrefix .. "Border", hBorder.a)
 		end
 		if DoesWindowNameExist(hPrefix .. "Bg") then
 			WindowSetTintColor(hPrefix .. "Bg", hBg.r, hBg.g, hBg.b)
-			WindowSetAlpha(hPrefix .. "Bg", hBg.a or 0.94)
+			WindowSetAlpha(hPrefix .. "Bg", hBg.a)
 		end
 	end
 
@@ -467,30 +712,42 @@ function Hotbar.UpdateHandleTextures(hotbarId, width, height)
 	for _, mPrefix in ipairs({ hotbar .. "MinimizeButtonH", hotbar .. "MinimizeButtonV" }) do
 		if DoesWindowNameExist(mPrefix .. "Border") then WindowSetTintColor(mPrefix .. "Border", nBorder.r, nBorder.g, nBorder.b) end
 		if DoesWindowNameExist(mPrefix .. "Bg")     then WindowSetTintColor(mPrefix .. "Bg", nBg.r, nBg.g, nBg.b) end
-		if DoesWindowNameExist(mPrefix .. "Bar")    then WindowSetTintColor(mPrefix .. "Bar", accent.r, accent.g, accent.b) end
+		if DoesWindowNameExist(mPrefix .. "Bar")    then WindowSetTintColor(mPrefix .. "Bar", mBar.r, mBar.g, mBar.b) end
 	end
 	for _, xPrefix in ipairs({ hotbar .. "MaximizeButtonH", hotbar .. "MaximizeButtonV" }) do
-		if DoesWindowNameExist(xPrefix .. "Border") then WindowSetTintColor(xPrefix .. "Border", pBorder.r, pBorder.g, pBorder.b) end
-		if DoesWindowNameExist(xPrefix .. "Bg")     then WindowSetTintColor(xPrefix .. "Bg", pBg.r, pBg.g, pBg.b) end
-		if DoesWindowNameExist(xPrefix .. "Bar")    then WindowSetTintColor(xPrefix .. "Bar", accent.r, accent.g, accent.b) end
+		if DoesWindowNameExist(xPrefix .. "Border") then WindowSetTintColor(xPrefix .. "Border", hBorder.r, hBorder.g, hBorder.b) end
+		if DoesWindowNameExist(xPrefix .. "Bg")     then WindowSetTintColor(xPrefix .. "Bg", nBg.r, nBg.g, nBg.b) end
+		if DoesWindowNameExist(xPrefix .. "Bar")    then WindowSetTintColor(xPrefix .. "Bar", xBar.r, xBar.g, xBar.b) end
 	end
 
-	-- 3. Style Resize Grip
+	-- 3. Style Subtle Dark Corner Resize Grip (replaces bright sky-blue square)
 	if DoesWindowNameExist(hotbar .. "ResizeButtonBorder") then
-		WindowSetTintColor(hotbar .. "ResizeButtonBorder", pBorder.r, pBorder.g, pBorder.b)
+		WindowSetTintColor(hotbar .. "ResizeButtonBorder", rBorder.r, rBorder.g, rBorder.b)
+		WindowSetAlpha(hotbar .. "ResizeButtonBorder", 0.85)
 	end
 	if DoesWindowNameExist(hotbar .. "ResizeButtonBg") then
-		WindowSetTintColor(hotbar .. "ResizeButtonBg", pBg.r, pBg.g, pBg.b)
+		WindowSetTintColor(hotbar .. "ResizeButtonBg", rBg.r, rBg.g, rBg.b)
+		WindowSetAlpha(hotbar .. "ResizeButtonBg", 0.90)
+	end
+	if DoesWindowNameExist(hotbar .. "ResizeButtonDiag1") then
+		WindowSetTintColor(hotbar .. "ResizeButtonDiag1", rDiag.r, rDiag.g, rDiag.b)
+		WindowSetAlpha(hotbar .. "ResizeButtonDiag1", 0.90)
+	end
+	if DoesWindowNameExist(hotbar .. "ResizeButtonDiag2") then
+		WindowSetTintColor(hotbar .. "ResizeButtonDiag2", rDiag.r, rDiag.g, rDiag.b)
+		WindowSetAlpha(hotbar .. "ResizeButtonDiag2", 0.90)
 	end
 
-	-- 4. Position & Style Lock Micro-Button
+	-- 4. Position & Style Lock Micro-Button (BUG-141: symmetric 16x13 horiz / 13x16 vert for 14px center grip)
 	if width >= height then
 		if DoesWindowNameExist(hotbar .. "Lock") and DoesWindowNameExist(hotbar .. "HorizHandle") then
+			WindowSetDimensions(hotbar .. "Lock", 16, 13)
 			WindowClearAnchors(hotbar .. "Lock")
 			WindowAddAnchor(hotbar .. "Lock", "bottomleft", hotbar .. "HorizHandle", "bottomleft", 2, -2)
 		end
 	else
 		if DoesWindowNameExist(hotbar .. "Lock") and DoesWindowNameExist(hotbar .. "VertHandle") then
+			WindowSetDimensions(hotbar .. "Lock", 13, 16)
 			WindowClearAnchors(hotbar .. "Lock")
 			WindowAddAnchor(hotbar .. "Lock", "topleft", hotbar .. "VertHandle", "topleft", 2, 2)
 		end
@@ -503,14 +760,14 @@ function Hotbar.UpdateHandleTextures(hotbarId, width, height)
 	end
 	if DoesWindowNameExist(hotbar .. "LockDot") then
 		if lockWithHandle or isLocked then
-			WindowSetTintColor(hotbar .. "LockDot", 255, 200, 70)
+			WindowSetTintColor(hotbar .. "LockDot", 245, 190, 68)
 		else
-			WindowSetTintColor(hotbar .. "LockDot", accent.r, accent.g, accent.b)
+			WindowSetTintColor(hotbar .. "LockDot", unlockDot.r, unlockDot.g, unlockDot.b)
 		end
 	end
 	if DoesWindowNameExist(hotbar .. "LockBorder") then
 		if lockWithHandle or isLocked then
-			WindowSetTintColor(hotbar .. "LockBorder", 230, 175, 55)
+			WindowSetTintColor(hotbar .. "LockBorder", 184, 138, 46)
 		else
 			WindowSetTintColor(hotbar .. "LockBorder", nBorder.r, nBorder.g, nBorder.b)
 		end
@@ -518,6 +775,7 @@ function Hotbar.UpdateHandleTextures(hotbarId, width, height)
 end
 
 function Hotbar.Shutdown()
+	if Interface and Interface.IsShuttingDown then return end
 	local this = SystemData.ActiveWindow.name
 	local hotbarId = WindowGetId(this)
 	if SnapUtils and SnapUtils.SnappableWindows then
@@ -538,6 +796,39 @@ function Hotbar.SetLocked(hotbarId, locked)
 		SystemData.Hotbar[hotbarId].Locked = locked
 	end
 	Hotbar.OnResizeEnd(curWindow)
+end
+
+-- BUG-351: Unified Ctrl+MouseWheel hotbar scaling (0.60..1.50 in 0.05 steps; respects Artemis.UILock & Hotbar.Locked)
+function Hotbar.OnMouseWheel(x, y, delta, flags)
+	local UI = Artemis and Artemis.UI
+	if not UI or not UI.IsCtrlWheel or not UI.IsCtrlWheel(flags) then
+		return
+	end
+	local d = tonumber(delta) or 0
+	if d == 0 then return end
+	local actWin = SystemData.ActiveWindow and SystemData.ActiveWindow.name
+	if not actWin then return end
+	local topWin = (WindowUtils and WindowUtils.GetTopmostDialog and WindowUtils.GetTopmostDialog(actWin)) or actWin
+	local hotbarId = tonumber(WindowGetId(topWin)) or tonumber(string.match(tostring(topWin), "^Hotbar(%d+)")) or 0
+	if hotbarId <= 0 then return end
+	if UI.IsGlobalFrameLocked and UI.IsGlobalFrameLocked() then return end
+	if SystemData and SystemData.Hotbar and SystemData.Hotbar[hotbarId] and SystemData.Hotbar[hotbarId].Locked == true then
+		return
+	end
+	local cur = tonumber(WindowGetScale(topWin)) or 1.0
+	local step = (d > 0) and 0.05 or -0.05
+	local nextScale = math.floor(((cur + step) * 20) + 0.5) / 20
+	nextScale = math.max(0.60, math.min(1.50, nextScale))
+	if math.abs(nextScale - cur) < 0.005 then return end
+	local HM = Artemis and Artemis.HotbarManager
+	if HM and HM.SetHotbarScale then
+		HM.SetHotbarScale(hotbarId, nextScale)
+	else
+		WindowSetScale(topWin, nextScale)
+		if Interface and Interface.SaveNumber then
+			Interface.SaveNumber(topWin .. "SC", nextScale)
+		end
+	end
 end
 
 ----------------------------------------------------------------
@@ -878,53 +1169,268 @@ end
 ----------------------------------------------------------------
 -- Handle Dragging, Group Movement & Locking
 ----------------------------------------------------------------
+function Hotbar.HasShiftFlag(flags)
+	local f = tonumber(flags) or 0
+	local s = (SystemData and SystemData.ButtonFlags and tonumber(SystemData.ButtonFlags.SHIFT)) or 4
+	if s <= 0 then return false end
+	if f == s then return true end
+	return (math.floor(f / s) % 2) == 1
+end
+
+function Hotbar.HasCtrlFlag(flags)
+	local f = tonumber(flags) or 0
+	local c = (SystemData and SystemData.ButtonFlags and tonumber(SystemData.ButtonFlags.CONTROL)) or 8
+	if c <= 0 then return false end
+	if f == c then return true end
+	return (math.floor(f / c) % 2) == 1
+end
+
+function Hotbar.SetHotbarScreenPosition(hbar, screenX, screenY)
+	if type(hbar) ~= "string" or hbar == "" or not DoesWindowNameExist(hbar) then
+		return nil, nil
+	end
+	local uiScale = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
+	local barScale = tonumber(WindowGetScale(hbar)) or uiScale
+	if barScale <= 0 then barScale = 1.0 end
+	local offX = math.floor(((tonumber(screenX) or 0) / barScale) + 0.5)
+	local offY = math.floor(((tonumber(screenY) or 0) / barScale) + 0.5)
+	WindowClearAnchors(hbar)
+	WindowSetOffsetFromParent(hbar, offX, offY)
+	return offX, offY
+end
+
 function Hotbar.FindHotbarGroup(curWindow)
 	local group = {}
+	if type(curWindow) ~= "string" or curWindow == "" then return group, 0 end
 	group[curWindow] = true
 	if not DoesWindowNameExist(curWindow) then return group, 1 end
 
-	local added = true
-	while added do
-		added = false
-		for hbar, _ in pairs(group) do
-			if DoesWindowNameExist(hbar) then
-				local x0, y0 = WindowGetScreenPosition(hbar)
-				local w0, h0 = WindowGetDimensions(hbar)
-				local s0 = WindowGetScale(hbar) or 1.0
-				local r0 = x0 + (w0 * s0)
-				local b0 = y0 + (h0 * s0)
+	local candidates = {}
+	local rects = {}
+	local uiScale = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
 
-				if SystemData and SystemData.Hotbar and SystemData.Hotbar.HotbarIds then
-					for _, id in pairs(SystemData.Hotbar.HotbarIds) do
-						local other = "Hotbar" .. tostring(id)
-						if not group[other] and DoesWindowNameExist(other) and WindowGetShowing(other) then
-							local x1, y1 = WindowGetScreenPosition(other)
-							local w1, h1 = WindowGetDimensions(other)
-							local s1 = WindowGetScale(other) or 1.0
-							local r1 = x1 + (w1 * s1)
-							local b1 = y1 + (h1 * s1)
+	local function registerCandidate(winName)
+		if type(winName) ~= "string" or winName == "" or candidates[winName] then return end
+		if not DoesWindowNameExist(winName) then return end
+		if winName ~= curWindow and not WindowGetShowing(winName) then return end
+		local sx, sy = WindowGetScreenPosition(winName)
+		local rw, rh = WindowGetDimensions(winName)
+		local sc = tonumber(WindowGetScale(winName)) or uiScale
+		if sc <= 0 then sc = uiScale end
+		local pw = (tonumber(rw) or 0) * sc
+		local ph = (tonumber(rh) or 0) * sc
+		if pw <= 4 or ph <= 4 then return end
+		sx = tonumber(sx) or 0
+		sy = tonumber(sy) or 0
+		candidates[winName] = true
+		rects[winName] = {
+			x = sx,
+			y = sy,
+			r = sx + pw,
+			b = sy + ph,
+			w = pw,
+			h = ph,
+			scale = sc,
+		}
+	end
 
-							local horizTouch = (math.abs(r0 - x1) <= 6 or math.abs(r1 - x0) <= 6 or (x0 <= r1 and r0 >= x1))
-							local vertTouch  = (math.abs(b0 - y1) <= 6 or math.abs(b1 - y0) <= 6 or (y0 <= b1 and b0 >= y1))
-							local edgeTouch  = (math.abs(r0 - x1) <= 6 and vertTouch)
-								or (math.abs(r1 - x0) <= 6 and vertTouch)
-								or (math.abs(b0 - y1) <= 6 and horizTouch)
-								or (math.abs(b1 - y0) <= 6 and horizTouch)
+	registerCandidate(curWindow)
+	if SystemData and SystemData.Hotbar and SystemData.Hotbar.HotbarIds then
+		for _, id in pairs(SystemData.Hotbar.HotbarIds) do
+			registerCandidate("Hotbar" .. tostring(id))
+		end
+	end
+	if SnapUtils and SnapUtils.SnappableWindows then
+		for wName, _ in pairs(SnapUtils.SnappableWindows) do
+			if type(wName) == "string" and string.find(wName, "^Hotbar%d+$") then
+				registerCandidate(wName)
+			end
+		end
+	end
 
-							if edgeTouch then
-								group[other] = true
-								added = true
-							end
-						end
+	-- BUG-237: BFS edge-touch connectivity (<= 10px physical tolerance, >= 8px orthogonal overlap)
+	local EDGE_TOL = 10
+	local MIN_OVERLAP = 8
+	local queue = { curWindow }
+	local head = 1
+
+	while head <= #queue do
+		local hbar = queue[head]
+		head = head + 1
+		local a = rects[hbar]
+		if a then
+			for other, b in pairs(rects) do
+				if not group[other] then
+					local vOverlap = math.min(a.b, b.b) - math.max(a.y, b.y)
+					local hOverlap = math.min(a.r, b.r) - math.max(a.x, b.x)
+					local leftRightTouch = (math.abs(a.r - b.x) <= EDGE_TOL or math.abs(b.r - a.x) <= EDGE_TOL)
+						and (vOverlap >= MIN_OVERLAP)
+					local topBottomTouch = (math.abs(a.b - b.y) <= EDGE_TOL or math.abs(b.b - a.y) <= EDGE_TOL)
+						and (hOverlap >= MIN_OVERLAP)
+					if leftRightTouch or topBottomTouch then
+						group[other] = true
+						queue[#queue + 1] = other
 					end
 				end
 			end
 		end
 	end
 
-	local count = 0
-	for _ in pairs(group) do count = count + 1 end
-	return group, count
+	return group, #queue
+end
+
+Hotbar.ActiveMovingGroup = {}
+Hotbar.GroupMoveState = nil
+
+-- BUG-237: Rigid leader-follow group move (zero layout drift, zero self-snap, unified screen clamp)
+function Hotbar.BeginGroupMove(leaderWindow)
+	if Artemis and Artemis.UILock then return false end
+	if type(leaderWindow) ~= "string" or leaderWindow == "" or not DoesWindowNameExist(leaderWindow) then
+		return false
+	end
+	if Hotbar.GroupMoveState then
+		Hotbar.EndGroupMove(true)
+	end
+
+	local grp, count = Hotbar.FindHotbarGroup(leaderWindow)
+	local lx0, ly0 = WindowGetScreenPosition(leaderWindow)
+	lx0 = tonumber(lx0) or 0
+	ly0 = tonumber(ly0) or 0
+
+	local uiScale = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
+	local members = {}
+	local ignored = {}
+	for hbar, _ in pairs(grp) do
+		if DoesWindowNameExist(hbar) then
+			local mx, my = WindowGetScreenPosition(hbar)
+			local mw, mh = WindowGetDimensions(hbar)
+			local ms = tonumber(WindowGetScale(hbar)) or uiScale
+			if ms <= 0 then ms = uiScale end
+			mx = tonumber(mx) or 0
+			my = tonumber(my) or 0
+			members[hbar] = {
+				dx = mx - lx0,
+				dy = my - ly0,
+				pixelW = (tonumber(mw) or 0) * ms,
+				pixelH = (tonumber(mh) or 0) * ms,
+				scale = ms,
+			}
+			ignored[hbar] = true
+		end
+	end
+
+	Hotbar.GroupMoveState = {
+		leader = leaderWindow,
+		leaderX = lx0,
+		leaderY = ly0,
+		lastLX = lx0,
+		lastLY = ly0,
+		members = members,
+		count = count,
+		finishing = false,
+	}
+	Hotbar.ActiveMovingGroup = grp
+	Hotbar.InMovement[leaderWindow] = true
+	Hotbar.CurrentUseHotbar = nil
+	Hotbar.CurrentUseSlot = nil
+
+	if SnapUtils then
+		SnapUtils.GroupIgnoredWindows = ignored
+	end
+
+	-- Move ONLY the leader window; SnapUtils.SnapUpdate syncs all group members rigidly every frame
+	WindowSetMoving(leaderWindow, true)
+	return true
+end
+
+function Hotbar.SyncGroupMoveMembers()
+	local st = Hotbar.GroupMoveState
+	if not st or st.finishing then return end
+	local leader = st.leader
+	if not leader or not DoesWindowNameExist(leader) then return end
+
+	local lx, ly = WindowGetScreenPosition(leader)
+	lx = tonumber(lx) or 0
+	ly = tonumber(ly) or 0
+	if lx == st.lastLX and ly == st.lastLY then return end
+	st.lastLX = lx
+	st.lastLY = ly
+
+	for hbar, m in pairs(st.members) do
+		if hbar ~= leader and DoesWindowNameExist(hbar) then
+			Hotbar.SetHotbarScreenPosition(hbar, lx + m.dx, ly + m.dy)
+		end
+	end
+end
+
+function Hotbar.EndGroupMove(skipStopMoving)
+	local st = Hotbar.GroupMoveState
+	if not st or st.finishing then return false end
+	st.finishing = true
+
+	local leader = st.leader
+	if leader and DoesWindowNameExist(leader) then
+		if not skipStopMoving and WindowGetMoving and WindowGetMoving(leader) then
+			-- ControlBar's WindowSetMoving wrapper runs SnapUtils.EndWindowSnap(leader) for external snap!
+			WindowSetMoving(leader, false)
+		end
+	end
+
+	local lx, ly = st.lastLX or st.leaderX or 0, st.lastLY or st.leaderY or 0
+	if st.snappedLX ~= nil and st.snappedLY ~= nil then
+		lx = st.snappedLX
+		ly = st.snappedLY
+	elseif leader and DoesWindowNameExist(leader) then
+		local curX, curY = WindowGetScreenPosition(leader)
+		lx = tonumber(curX) or lx
+		ly = tonumber(curY) or ly
+	end
+
+	-- Compute unified group bounding box so screen clamp shifts the entire block rigidly without breaking alignment
+	local shiftX, shiftY = 0, 0
+	if Artemis and Artemis.ClampToScreen then
+		local sw = (SystemData and SystemData.screenResolution and tonumber(SystemData.screenResolution.x)) or 1920
+		local sh = (SystemData and SystemData.screenResolution and tonumber(SystemData.screenResolution.y)) or 1080
+		local minX, minY, maxR, maxB = 999999, 999999, -999999, -999999
+		for hbar, m in pairs(st.members) do
+			if DoesWindowNameExist(hbar) then
+				local bx = lx + m.dx
+				local by = ly + m.dy
+				if bx < minX then minX = bx end
+				if by < minY then minY = by end
+				if (bx + m.pixelW) > maxR then maxR = bx + m.pixelW end
+				if (by + m.pixelH) > maxB then maxB = by + m.pixelH end
+			end
+		end
+		if minX < 999999 then
+			if maxR > sw then shiftX = sw - maxR end
+			if (minX + shiftX) < 0 then shiftX = -minX end
+			if maxB > sh then shiftY = sh - maxB end
+			if (minY + shiftY) < 0 then shiftY = -minY end
+		end
+	end
+
+	local finalLX = lx + shiftX
+	local finalLY = ly + shiftY
+
+	for hbar, m in pairs(st.members) do
+		if DoesWindowNameExist(hbar) then
+			local targetX = finalLX + m.dx
+			local targetY = finalLY + m.dy
+			local offX, offY = Hotbar.SetHotbarScreenPosition(hbar, targetX, targetY)
+			Hotbar.SaveHotbarPosition(hbar, false, offX, offY)
+		end
+	end
+
+	if leader then
+		Hotbar.InMovement[leader] = nil
+	end
+	Hotbar.GroupMoveState = nil
+	Hotbar.ActiveMovingGroup = {}
+	if SnapUtils then
+		SnapUtils.GroupIgnoredWindows = nil
+	end
+	return true
 end
 
 function Hotbar.OnHandleLButDown(flags)
@@ -935,45 +1441,57 @@ function Hotbar.OnHandleLButUp()
 	Hotbar.OnHandleLButtonUp(SystemData.ActiveWindow.name)
 end
 
-Hotbar.ActiveMovingGroup = {}
-
 function Hotbar.OnHandleLButtonDown(flags, window)
-	local curWindow = WindowGetParent(window or SystemData.ActiveWindow.name)
+	local handleWin = (type(window) == "string" and window ~= "") and window
+		or (SystemData and SystemData.ActiveWindow and SystemData.ActiveWindow.name)
+	if type(handleWin) ~= "string" or handleWin == "" then return end
+	local curWindow = WindowGetParent(handleWin)
+	if type(curWindow) ~= "string" or curWindow == "" then return end
+
+	-- BUG-237: Shift+Drag or Ctrl+Drag on handle moves the snapped hotbar group rigidly (even if individually locked; blocked only by global UILock)
+	if Hotbar.HasShiftFlag(flags) or Hotbar.HasCtrlFlag(flags) then
+		Hotbar.BeginGroupMove(curWindow)
+		return
+	end
+
 	local hotbarId = WindowGetId(curWindow)
+	local hbData = SystemData and SystemData.Hotbar and SystemData.Hotbar[hotbarId]
+	local isLocked = (hbData and hbData.Locked == true) or false
 	local lockWithHandle = (Interface and Interface.LoadBoolean and Interface.LoadBoolean(curWindow .. "LockWithHandle", false)) == true
 
-	if not SystemData.Hotbar[hotbarId].Locked and not lockWithHandle then
+	if not isLocked and not lockWithHandle then
 		Hotbar.InMovement[curWindow] = true
 		Hotbar.ActiveMovingGroup = {}
-
+		Hotbar.ActiveMovingGroup[curWindow] = true
 		-- Normal drag: move ONLY this hotbar so snapped bars can always be separated freely!
-		-- Shift+Drag or Ctrl+Drag: move the touching group of hotbars together as a block.
-		if flags == SystemData.ButtonFlags.SHIFT or flags == SystemData.ButtonFlags.CONTROL then
-			local grp = Hotbar.FindHotbarGroup(curWindow)
-			for hbar, _ in pairs(grp) do
-				Hotbar.ActiveMovingGroup[hbar] = true
-				WindowSetMoving(hbar, true)
-			end
-		else
-			Hotbar.ActiveMovingGroup[curWindow] = true
-			WindowSetMoving(curWindow, true)
-			if SnapUtils and SnapUtils.StartWindowSnap then
-				SnapUtils.StartWindowSnap(curWindow)
-			end
+		WindowSetMoving(curWindow, true)
+		if not (Artemis and Artemis._RawWindowSetMoving) and SnapUtils and SnapUtils.StartWindowSnap then
+			SnapUtils.StartWindowSnap(curWindow)
 		end
 	end
 end
 
 function Hotbar.OnHandleLButtonUp(window)
-	local curWindow = WindowGetParent(window or SystemData.ActiveWindow.name)
-	Hotbar.InMovement[curWindow] = nil
+	if Hotbar.GroupMoveState then
+		Hotbar.EndGroupMove(false)
+		return
+	end
+
+	local handleWin = (type(window) == "string" and window ~= "") and window
+		or (SystemData and SystemData.ActiveWindow and SystemData.ActiveWindow.name)
+	local curWindow = (type(handleWin) == "string" and handleWin ~= "") and WindowGetParent(handleWin) or nil
+	if type(curWindow) == "string" and curWindow ~= "" then
+		Hotbar.InMovement[curWindow] = nil
+	end
 
 	local toStop = Hotbar.ActiveMovingGroup or {}
-	toStop[curWindow] = true
+	if type(curWindow) == "string" and curWindow ~= "" then
+		toStop[curWindow] = true
+	end
 	Hotbar.ActiveMovingGroup = {}
 
 	for hbar, _ in pairs(toStop) do
-		if DoesWindowNameExist(hbar) then
+		if type(hbar) == "string" and hbar ~= "" and DoesWindowNameExist(hbar) then
 			WindowSetMoving(hbar, false)
 			Hotbar.SaveHotbarPosition(hbar, false)
 		end
@@ -1059,6 +1577,17 @@ function Hotbar.LockTooltip()
 end
 
 function Hotbar.ResizeTooltip()
+	local btn = SystemData and SystemData.ActiveWindow and SystemData.ActiveWindow.name
+	if btn and DoesWindowNameExist(btn .. "Border") then
+		WindowSetTintColor(btn .. "Border", 120, 146, 182)
+		WindowSetAlpha(btn .. "Border", 0.96)
+	end
+	if btn and DoesWindowNameExist(btn .. "Diag1") then
+		WindowSetTintColor(btn .. "Diag1", 170, 194, 224)
+	end
+	if btn and DoesWindowNameExist(btn .. "Diag2") then
+		WindowSetTintColor(btn .. "Diag2", 170, 194, 224)
+	end
 	local w = (Artemis and Artemis.W) or towstring
 	Tooltips.CreateTextOnlyTooltip(SystemData.ActiveWindow.name, w("ドラッグ: 枠数 (1〜12枠) と縦横の向きを自由に変更"))
 	Tooltips.Finalize()
@@ -1073,22 +1602,33 @@ function Hotbar.ItemLButtonDown(flags)
 	local hotbarId = WindowGetId(WindowUtils.GetActiveDialog())
 	local barName = "Hotbar" .. tostring(hotbarId)
 
+	local hasTargetCursor = (WindowData and WindowData.Cursor and WindowData.Cursor.target == true)
+	local hasDragItem = (SystemData and SystemData.DragItem and SystemData.DragItem.DragType ~= SystemData.DragItem.TYPE_NONE)
+
+	-- BUG-237: Default UI compatible Shift+Left-Drag on any slot (occupied or empty) moves the snapped hotbar group rigidly
+	if not hasTargetCursor and not hasDragItem and Hotbar.HasShiftFlag(flags) then
+		Hotbar.BeginGroupMove(barName)
+		return
+	end
+
 	-- Block-bar single-slot group move support
 	if Interface.LoadBoolean(barName .. "_IsBlockbar", false)
-		and flags == SystemData.ButtonFlags.CONTROL
+		and Hotbar.HasCtrlFlag(flags)
 		and not Interface.LoadBoolean(barName .. "LockWithHandle", false) then
-		local grp = Hotbar.FindHotbarGroup(barName)
-		for hbar, _ in pairs(grp) do
-			WindowSetMoving(hbar, true)
-		end
+		Hotbar.BeginGroupMove(barName)
 		return
 	end
 
 	-- Target cursor active: allow clicking an item slot on the hotbar to target that item
 	if WindowData and WindowData.Cursor and WindowData.Cursor.target == true and hotbarId ~= 0 then
+		local element = barName .. "Button" .. tostring(slot)
 		local actType = UserActionGetType(hotbarId, slot, 0)
 		if actType == SystemData.UserAction.TYPE_USE_ITEM then
 			local objID = UserActionGetId(hotbarId, slot, 0)
+			if objID and objID ~= 0 and DoesPlayerHaveItem and not DoesPlayerHaveItem(objID) and HotbarSystem and HotbarSystem.FindBestMatchingObjectInBackpack then
+				local bestOid = HotbarSystem.FindBestMatchingObjectInBackpack(element, 0, 0, 0, 0, nil)
+				if bestOid and bestOid > 0 then objID = bestOid end
+			end
 			if objID and objID ~= 0 and HandleSingleLeftClkTarget then
 				HandleSingleLeftClkTarget(objID)
 				Hotbar.CurrentUseHotbar = nil
@@ -1097,8 +1637,12 @@ function Hotbar.ItemLButtonDown(flags)
 			end
 		elseif actType == SystemData.UserAction.TYPE_USE_OBJECTTYPE then
 			local specID = UserActionGetId(hotbarId, slot, 0)
-			if specID and specID ~= 0 and UserActionGetNextObjectId and HandleSingleLeftClkTarget then
-				local objID = UserActionGetNextObjectId(specID)
+			if specID and specID ~= 0 and HandleSingleLeftClkTarget then
+				local objID = (UserActionGetNextObjectId and UserActionGetNextObjectId(specID)) or 0
+				if HotbarSystem and HotbarSystem.FindBestMatchingObjectInBackpack then
+					local bestOid = HotbarSystem.FindBestMatchingObjectInBackpack(element, specID, 0, 0, objID, nil)
+					if bestOid and bestOid > 0 then objID = bestOid end
+				end
 				if objID and objID ~= 0 then
 					HandleSingleLeftClkTarget(objID)
 					Hotbar.CurrentUseHotbar = nil
@@ -1289,7 +1833,10 @@ function Hotbar.TryDropSplitItemToHotbar(hotbarId, slot)
 
 	-- Register the stackable item action on the Hotbar slot and merge the split item back into remainingStackObjId!
 	local actType = SystemData.UserAction.TYPE_USE_OBJECTTYPE
-	local actId   = (itemType * 65536) + itemHueId
+	local actId   = (itemType * 65536) + (itemHueId % 65536)
+	if actId >= 2147483648 then
+		actId = actId - 4294967296
+	end
 	HotbarCreateNewAction(actType, actId, itemType, hotbarId, slot)
 
 	if DragWindow then
@@ -1315,7 +1862,7 @@ function Hotbar.TryDropSplitItemToHotbar(hotbarId, slot)
 
 	local dropGrid = (ContainerWindow and ContainerWindow.ViewModes and ContainerWindow.ViewModes[srcCid] == "Grid") and (targetGridIdx or 0) or 0
 	DragSlotDropObjectToObjectAtIndex(remainingStackObjId, dropGrid)
-	return true
+	return true, remainingStackObjId
 end
 
 function Hotbar.ItemLButtonUp(flags)
@@ -1323,12 +1870,18 @@ function Hotbar.ItemLButtonUp(flags)
 	local slot = WindowGetId(SystemData.ActiveWindow.name)
 	local barName = "Hotbar" .. tostring(hotbarId)
 
+	-- BUG-237: Finalize active Shift+Drag group move cleanly and never misfire slot action/drop
+	if Hotbar.GroupMoveState then
+		Hotbar.EndGroupMove(false)
+		Hotbar.CurrentUseHotbar = nil
+		Hotbar.CurrentUseSlot = nil
+		return
+	end
 	if WindowGetMoving(barName) then
-		local grp = Hotbar.FindHotbarGroup(barName)
-		for hbar, _ in pairs(grp) do
-			WindowSetMoving(hbar, false)
-			Hotbar.SaveHotbarPosition(hbar, false)
-		end
+		WindowSetMoving(barName, false)
+		Hotbar.SaveHotbarPosition(barName, false)
+		Hotbar.CurrentUseHotbar = nil
+		Hotbar.CurrentUseSlot = nil
 		return
 	end
 
@@ -1339,14 +1892,25 @@ function Hotbar.ItemLButtonUp(flags)
 			return
 		end
 
-		local draggedObjId = 0
+		local draggedObjId   = 0
+		local draggedObjType = 0
+		local draggedHueId   = 0
 		if SystemData.DragItem.DragType == SystemData.DragItem.TYPE_ITEM then
 			draggedObjId = tonumber(SystemData.DragItem.itemId)
 				or (DragWindow and DragWindow.LastDraggedItem and tonumber(DragWindow.LastDraggedItem.itemId))
 				or 0
+			draggedObjType = tonumber(SystemData.DragItem.itemType)
+				or (DragWindow and DragWindow.LastDraggedItem and tonumber(DragWindow.LastDraggedItem.objectType))
+				or 0
+			draggedHueId = tonumber(SystemData.DragItem.itemHueId)
+				or (DragWindow and DragWindow.LastDraggedItem and tonumber(DragWindow.LastDraggedItem.hueId))
+				or 0
 		end
 
-		local dropSuccess = Hotbar.TryDropSplitItemToHotbar(hotbarId, slot)
+		local dropSuccess, splitRemainId = Hotbar.TryDropSplitItemToHotbar(hotbarId, slot)
+		if splitRemainId and splitRemainId > 0 then
+			draggedObjId = splitRemainId
+		end
 		if not dropSuccess then
 			dropSuccess = DragSlotDropAction(hotbarId, slot, 0)
 		end
@@ -1360,8 +1924,14 @@ function Hotbar.ItemLButtonUp(flags)
 		if dropSuccess then
 			Hotbar.ClearHotbarItem(hotbarId, slot, true)
 			local slotWindow = "Hotbar" .. hotbarId .. "Button" .. slot
+			if HotbarSystem and HotbarSystem.ClearSlotItemMeta then
+				HotbarSystem.ClearSlotItemMeta(slotWindow)
+			end
 			if HotbarSystem and HotbarSystem.SetSlotPreferredObjectId then
 				HotbarSystem.SetSlotPreferredObjectId(slotWindow, draggedObjId)
+			end
+			if HotbarSystem and HotbarSystem.SetSlotItemMeta and (draggedObjType > 0 or draggedHueId > 0) then
+				HotbarSystem.SetSlotItemMeta(slotWindow, draggedObjType, draggedHueId, nil, nil)
 			end
 			if DoesWindowNameExist(slotWindow .. "BandageTime") then
 				LabelSetText(slotWindow .. "BandageTime", L"")
@@ -1397,10 +1967,27 @@ function Hotbar.ItemLButtonUp(flags)
 					elseif ((actionId >= 5600 and actionId < 5700) or (actionId >= 5800 and actionId < 5900) or actionId == 5156 or actionId == 5736) and Actions and Actions.TargetMount then
 						Actions.ActionEditRequest = { ActionId = actionId, HotbarId = hotbarId, ItemIndex = slot, SubIndex = 0 }
 						Actions.TargetMount()
-					elseif ActionsWindow.ActionData and ActionsWindow.ActionData[actionId] and ActionsWindow.ActionData[actionId].callback then
-						UserActionSpeechSetText(hotbarId, slot, 0, ActionsWindow.ActionData[actionId].callback)
-						if Artemis and Artemis.SmartTarget and Artemis.SmartTarget.OnActionDroppedToSlot then
-							Artemis.SmartTarget.OnActionDroppedToSlot(hotbarId, slot, 0, actionId)
+					else
+						local dropActionData = (ActionsWindow.GetActionDataForID and ActionsWindow.GetActionDataForID(actionId))
+							or (ActionsWindow.ActionData and ActionsWindow.ActionData[actionId])
+						if dropActionData and dropActionData.callback then
+							UserActionSpeechSetText(hotbarId, slot, 0, dropActionData.callback)
+							local cIcon = tonumber(dropActionData.iconId) or 0
+							if cIcon > 0 and UserActionSetIconId then
+								pcall(UserActionSetIconId, hotbarId, slot, 0, cIcon)
+								Hotbar.SetHotbarItem(hotbarId, slot)
+							end
+							if Artemis and Artemis.SmartTarget and Artemis.SmartTarget.OnActionDroppedToSlot then
+								Artemis.SmartTarget.OnActionDroppedToSlot(hotbarId, slot, 0, actionId)
+							end
+							if Artemis and Artemis.ArcaneEquip and Artemis.ArcaneEquip.OnActionDroppedToSlot then
+								Artemis.ArcaneEquip.OnActionDroppedToSlot(hotbarId, slot, 0, actionId)
+							end
+							if actionId == 5769 and HotbarSystem and HotbarSystem.EnsureWwaRunnerOnSlot then
+								HotbarSystem.EnsureWwaRunnerOnSlot(hotbarId, slot)
+							elseif (actionId == 5766 or actionId == 5767 or actionId == 5768) and HotbarSystem and HotbarSystem.EnsureNinjaRunnerOnSlot then
+								HotbarSystem.EnsureNinjaRunnerOnSlot(hotbarId, slot, actionId)
+							end
 						end
 					end
 				elseif ActionEditWindow and ActionEditWindow.OpenEditWindow then
@@ -1444,8 +2031,13 @@ function Hotbar.ItemMouseOver()
 		notarget = true
 	end
 
-	if UserActionHasTargetType(hotbarId, itemIndex, 0) and SystemData.Settings.GameOptions.legacyTargeting == false and not notarget then
-		local targetType = UserActionGetTargetType(hotbarId, itemIndex, 0)
+	local hasTgtSupport = (HotbarSystem and HotbarSystem.HasTargetTypeSupport)
+		and HotbarSystem.HasTargetTypeSupport(hotbarId, itemIndex, 0)
+		or UserActionHasTargetType(hotbarId, itemIndex, 0)
+	if hasTgtSupport and SystemData.Settings.GameOptions.legacyTargeting == false and not notarget then
+		local targetType = (HotbarSystem and HotbarSystem.GetEffectiveTargetType)
+			and HotbarSystem.GetEffectiveTargetType(hotbarId, itemIndex, 0)
+			or UserActionGetTargetType(hotbarId, itemIndex, 0)
 		targetText = GetStringFromTid(Hotbar.TID_TARGET)
 		if targetType == SystemData.Hotbar.TargetType.TARGETTYPE_SELF then
 			targetText = targetText .. L" " .. GetStringFromTid(HotbarSystem.TID_SELF)
@@ -1469,19 +2061,38 @@ function Hotbar.ItemMouseOver()
 			hotbarId   = SystemData.MacroSystem.STATIC_MACRO_ID
 			itemIndex  = macroIndex
 		end
+		-- BUG-287: Guard legacy Smart Vendor Search slots (old Action ID 5752) against OneOnReferee (5752) tooltip hijack
+		local isLegacyVendorSearch5752 = (actionId == 5752
+			and Artemis and Artemis.VendorSearch and Artemis.VendorSearch.IsVendorSearchSlot
+			and Artemis.VendorSearch.IsVendorSearchSlot(hotbarId, itemIndex, 0))
 		if actionId == 5704 and Artemis and Artemis.AFK and Artemis.AFK.ShowSlotTooltip then
 			Artemis.AFK.ShowSlotTooltip(windowName, this, bindingText)
-		elseif actionId == 5750 and Artemis and Artemis.TreasureHuntNavi and Artemis.TreasureHuntNavi.ShowSlotTooltip then
+		elseif Artemis and Artemis.TreasureHuntNavi and Artemis.TreasureHuntNavi.ShowSlotTooltip
+			and (actionId == 5750 or (Artemis.TreasureHuntNavi.IsTreasureHuntSlot and Artemis.TreasureHuntNavi.IsTreasureHuntSlot(hotbarId, itemIndex, 0))) then
 			Artemis.TreasureHuntNavi.ShowSlotTooltip(windowName, this, bindingText)
-		elseif (actionId == 5751 or actionId == 5752) and Artemis and Artemis.OneOnReferee and Artemis.OneOnReferee.ShowSlotTooltip then
+		elseif (actionId == 5751 or (actionId == 5752 and not isLegacyVendorSearch5752)) and Artemis and Artemis.OneOnReferee and Artemis.OneOnReferee.ShowSlotTooltip then
 			Artemis.OneOnReferee.ShowSlotTooltip(windowName, this, bindingText, actionId)
+		elseif HotbarSystem and HotbarSystem.ShowWwaRunnerTooltip
+			and HotbarSystem.ShowWwaRunnerTooltip(windowName, this, hotbarId, itemIndex, bindingText) then
+			-- Handled by WWA_Auto runner tooltip
+		elseif HotbarSystem and HotbarSystem.ShowNinjaRunnerTooltip
+			and HotbarSystem.ShowNinjaRunnerTooltip(windowName, this, hotbarId, itemIndex, bindingText) then
+			-- Handled by NinjaRange_Auto / Fukiya_Auto / ShurikenBelt_Auto runner tooltip
+		elseif Artemis and Artemis.ArcaneEquip and Artemis.ArcaneEquip.ShowSlotTooltip
+			and Artemis.ArcaneEquip.ShowSlotTooltip(windowName, this, hotbarId, itemIndex, bindingText) then
+			-- Handled by ArcaneEquip rich tooltip
 		elseif Artemis and Artemis.SmartTarget and Artemis.SmartTarget.ShowSlotTooltip
 			and Artemis.SmartTarget.ShowSlotTooltip(windowName, this, hotbarId, itemIndex, bindingText) then
 			-- Handled by SmartTarget rich tooltip
 		elseif ItemProperties and ItemProperties.SetActiveItem then
+			-- BUG-013: ItemPropertiesBridge subtracts 1 for TYPE_SKILL to avoid colliding with CurrentHover == 0 sentinel (Alchemy = 0)
+			local propItemId = isLegacyVendorSearch5752 and (Artemis.VendorSearch.ACTION_ID or 5755) or actionId
+			if actionType == SystemData.UserAction.TYPE_SKILL then
+				propItemId = (tonumber(actionId) or 0) + 1
+			end
 			local itemData = {
 				windowName  = windowName,
-				itemId      = actionId,
+				itemId      = propItemId,
 				itemType    = WindowData.ItemProperties.TYPE_ACTION,
 				actionType  = actionType,
 				detail      = ItemProperties.DETAIL_SHORT,
@@ -1499,6 +2110,19 @@ function Hotbar.ItemMouseOver()
 end
 
 function Hotbar.ItemMouseOverEnd()
+	local activeName = SystemData and SystemData.ActiveWindow and SystemData.ActiveWindow.name
+	if activeName and string.find(activeName, "ResizeButton", 1, true) then
+		if DoesWindowNameExist(activeName .. "Border") then
+			WindowSetTintColor(activeName .. "Border", 78, 88, 104)
+			WindowSetAlpha(activeName .. "Border", 0.85)
+		end
+		if DoesWindowNameExist(activeName .. "Diag1") then
+			WindowSetTintColor(activeName .. "Diag1", 100, 116, 139)
+		end
+		if DoesWindowNameExist(activeName .. "Diag2") then
+			WindowSetTintColor(activeName .. "Diag2", 100, 116, 139)
+		end
+	end
 	local windowName = WindowUtils.GetActiveDialog()
 	if not Hotbar.InMovement[windowName] then
 		Hotbar.HideBar(windowName)
@@ -1521,25 +2145,62 @@ function Hotbar.ItemRButtonUp()
 	if HotbarHasItem(hotbarId, slot) then
 		local actionType = UserActionGetType(hotbarId, slot, 0)
 		local actionId = UserActionGetId(hotbarId, slot, 0)
-		if actionId == 5704 and Artemis and Artemis.AFK and Artemis.AFK.AppendSlotContextMenu then
+		-- BUG-287: Guard legacy Smart Vendor Search slots (old Action ID 5752) against OneOnReferee (5752) context menu hijack
+		local isLegacyVendorSearch5752 = (actionId == 5752
+			and Artemis and Artemis.VendorSearch and Artemis.VendorSearch.IsVendorSearchSlot
+			and Artemis.VendorSearch.IsVendorSearchSlot(hotbarId, slot, 0))
+		if Artemis and Artemis.AutoTarget and Artemis.AutoTarget.IsAutoTargetSlot and Artemis.AutoTarget.IsAutoTargetSlot(hotbarId, slot, 0) and Artemis.AutoTarget.AppendSlotContextMenu then
+			Artemis.AutoTarget.AppendSlotContextMenu(param)
+		elseif actionId == 5704 and Artemis and Artemis.AFK and Artemis.AFK.AppendSlotContextMenu then
 			Artemis.AFK.AppendSlotContextMenu(param)
 		elseif actionId == 5705 and Artemis and Artemis.Entertainment and Artemis.Entertainment.AppendSlotContextMenu then
 			Artemis.Entertainment.AppendSlotContextMenu(param)
-		elseif actionId == 5750 and Artemis and Artemis.TreasureHuntNavi and Artemis.TreasureHuntNavi.AppendSlotContextMenu then
+		elseif Artemis and Artemis.TreasureHuntNavi and Artemis.TreasureHuntNavi.AppendSlotContextMenu
+			and (actionId == 5750 or (Artemis.TreasureHuntNavi.IsTreasureHuntSlot and Artemis.TreasureHuntNavi.IsTreasureHuntSlot(hotbarId, slot, 0))) then
 			Artemis.TreasureHuntNavi.AppendSlotContextMenu(param)
-		elseif (actionId == 5751 or actionId == 5752) and Artemis and Artemis.OneOnReferee and Artemis.OneOnReferee.AppendSlotContextMenu then
+		elseif (actionId == 5751 or (actionId == 5752 and not isLegacyVendorSearch5752)) and Artemis and Artemis.OneOnReferee and Artemis.OneOnReferee.AppendSlotContextMenu then
 			Artemis.OneOnReferee.AppendSlotContextMenu(param, actionId)
 		elseif actionId >= 5706 and actionId <= 5710 and Artemis and Artemis.Agents and Artemis.Agents.AppendSlotContextMenu then
-			Artemis.Agents.AppendSlotContextMenu(actionId, param)
+			-- BUG-399: 旧他UI（Onion）の 5706 = EquipInspector.StartTarget() 等がスロットに書き込まれている場合は
+			-- Agents 右クリックメニューで乗っ取らないよう speech テキストを検証する（未初期化の空テキストは許可）
+			local allowAgentMenu = true
+			if UserActionSpeechGetText then
+				local okSp, spW = pcall(UserActionSpeechGetText, hotbarId, slot, 0)
+				if okSp and spW and spW ~= L"" then
+					local spLow = string.lower(tostring(spW))
+					if not string.find(spLow, "artemis.agents.", 1, true) then
+						allowAgentMenu = false
+					end
+				end
+			end
+			if allowAgentMenu then
+				Artemis.Agents.AppendSlotContextMenu(actionId, param)
+			end
+		elseif Artemis and Artemis.ArcaneEquip and Artemis.ArcaneEquip.IsArcaneEquipSlot
+			and Artemis.ArcaneEquip.IsArcaneEquipSlot(hotbarId, slot, 0)
+			and Artemis.ArcaneEquip.AppendSlotContextMenu then
+			Artemis.ArcaneEquip.AppendSlotContextMenu(param)
 		elseif Artemis and Artemis.SmartTarget and Artemis.SmartTarget.IsFilterableSlot
 			and Artemis.SmartTarget.IsFilterableSlot(hotbarId, slot, 0)
 			and Artemis.SmartTarget.AppendSlotContextMenu then
 			Artemis.SmartTarget.AppendSlotContextMenu(param)
+		elseif actionType == SystemData.UserAction.TYPE_BANDAGE_SELF or actionType == SystemData.UserAction.TYPE_BANDAGE_SELECTED_TARGET then
+			local isEn = (Artemis and Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
+			local convLabel = isEn
+				and "★ Convert to First Aid Belt Edition (Hotkey Ready)"
+				or "★ 応急処置ベルト対応版に変換（キーボード対応）"
+			local convCode = (actionType == SystemData.UserAction.TYPE_BANDAGE_SELF)
+				and "artemis_hb_convert_belt_bandage_self"
+				or "artemis_hb_convert_belt_bandage_target"
+			ContextMenu.CreateLuaContextMenuItemWithString(W(convLabel), 0, convCode, param, false)
 		elseif actionType == SystemData.UserAction.TYPE_PLAYER_STATS then
 			ContextMenu.CreateLuaContextMenuItemWithString(
 				W("★ キャラクターメニューを開く (忠誠度・保険・ベンダー検索等)"),
 				0, "artemis_hb_open_player_menu", param, false
 			)
+		end
+		if Artemis and Artemis.FieldEffect and Artemis.FieldEffect.AppendSlotContextMenu then
+			Artemis.FieldEffect.AppendSlotContextMenu(actionType, actionId, param)
 		end
 	end
 
@@ -1555,8 +2216,9 @@ function Hotbar.ItemRButtonUp()
 		ContextMenu.CreateLuaContextMenuItemWithString(W("キー割り当てを解除"), 0, "artemis_hb_unbind_key", param, false)
 	end
 
-	-- 3. Lock / Unlock Hotbar
-	if SystemData.Hotbar[hotbarId].Locked then
+	-- 3. Lock / Unlock Hotbar (BUG-190: nil-safe for orphaned windows)
+	local hbData = SystemData and SystemData.Hotbar and SystemData.Hotbar[hotbarId]
+	if hbData and hbData.Locked then
 		ContextMenu.CreateLuaContextMenuItem(HotbarSystem.TID_UNLOCK_HOTBAR, 0, HotbarSystem.ContextReturnCodes.LOCK_HOTBAR, param)
 	else
 		ContextMenu.CreateLuaContextMenuItem(HotbarSystem.TID_LOCK_HOTBAR, 0, HotbarSystem.ContextReturnCodes.LOCK_HOTBAR, param)
@@ -1597,13 +2259,20 @@ function Hotbar.ItemRButtonUp()
 		{ str = W("縦 4スロット"),  flags = 0, returnCode = "artemis_hb_v_4",  param = param, pressed = false },
 	}
 	ContextMenu.CreateLuaContextMenuItemWithString(W("★ スロット数・向き変更"), 0, 0, param, false, layoutSub)
-	ContextMenu.CreateLuaContextMenuItemWithString(W("★ 呪文パレット＆バー管理を開く"), 0, "artemis_hb_open_panel", param, false)
+	ContextMenu.CreateLuaContextMenuItemWithString(W("★ クイックパレットを開く"), 0, "artemis_hb_open_panel", param, false)
+	ContextMenu.CreateLuaContextMenuItemWithString(W("★ 全ホットバーを非表示にする (キー動作・RG維持)"), 0, "artemis_hb_hide_all", param, false)
 	ContextMenu.CreateLuaContextMenuItemWithString(W("★ 全ホットバーを初期化 (全消去)"), 0, "artemis_hb_reset_all", param, false)
 
 	ContextMenu.ActivateLuaContextMenu(Hotbar.ContextMenuCallback)
 end
 
 function Hotbar.ContextMenuCallback(returnCode, param)
+	if Artemis and Artemis.FieldEffect and Artemis.FieldEffect.HandleContextMenuReturnCode and Artemis.FieldEffect.HandleContextMenuReturnCode(returnCode, param) then
+		return
+	end
+	if Artemis and Artemis.AutoTarget and Artemis.AutoTarget.HandleContextMenuReturnCode and Artemis.AutoTarget.HandleContextMenuReturnCode(returnCode, param) then
+		return
+	end
 	if Artemis and Artemis.AFK and Artemis.AFK.HandleContextMenuReturnCode and Artemis.AFK.HandleContextMenuReturnCode(returnCode, param) then
 		return
 	end
@@ -1619,13 +2288,44 @@ function Hotbar.ContextMenuCallback(returnCode, param)
 	if Artemis and Artemis.Agents and Artemis.Agents.HandleContextMenuReturnCode and Artemis.Agents.HandleContextMenuReturnCode(returnCode, param) then
 		return
 	end
+	if Artemis and Artemis.ArcaneEquip and Artemis.ArcaneEquip.HandleContextMenuReturnCode and Artemis.ArcaneEquip.HandleContextMenuReturnCode(returnCode, param) then
+		return
+	end
 	if Artemis and Artemis.SmartTarget and Artemis.SmartTarget.HandleContextMenuReturnCode and Artemis.SmartTarget.HandleContextMenuReturnCode(returnCode, param) then
 		return
 	end
 	if type(returnCode) == "string" and param and param.HotbarId then
 		local hid = param.HotbarId
 		local HM = Artemis and Artemis.HotbarManager
-		if returnCode == "artemis_hb_open_player_menu" then
+		if returnCode == "artemis_hb_convert_belt_bandage_self" or returnCode == "artemis_hb_convert_belt_bandage_target" then
+			local slotIdx = param.ItemIndex
+			local targetActId = (returnCode == "artemis_hb_convert_belt_bandage_self") and 5760 or 5761
+			local targetIconId = (targetActId == 5760) and 793 or 794
+			local speechTxt = (targetActId == 5760)
+				and L"script HotbarSystem.UseBandageSelf()"
+				or L"script HotbarSystem.UseBandageTarget()"
+			if slotIdx and UserActionSetAction and SystemData and SystemData.UserAction then
+				pcall(UserActionSetAction, hid, slotIdx, 0, SystemData.UserAction.TYPE_SPEECH_USER_COMMAND, targetActId, targetIconId, 0)
+				if UserActionSetIconId then
+					pcall(UserActionSetIconId, hid, slotIdx, 0, targetIconId)
+				end
+				if UserActionSpeechSetText then
+					pcall(UserActionSpeechSetText, hid, slotIdx, 0, speechTxt)
+				end
+				if Hotbar.ClearHotbarItem and Hotbar.SetHotbarItem then
+					Hotbar.ClearHotbarItem(hid, slotIdx, true)
+					Hotbar.SetHotbarItem(hid, slotIdx)
+				end
+				if WindowUtils and WindowUtils.ChatPrint then
+					local isEn = (Artemis and Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
+					local msg = isEn
+						and "[Artemis] Converted slot to First Aid Belt-compatible bandage action (hotkey preserved)."
+						or "[Artemis] 応急処置ベルト対応版の包帯アクションへ変換しました（キー割り当て維持）。"
+					WindowUtils.ChatPrint(W(msg), SystemData.ChatLogFilters.SYSTEM)
+				end
+			end
+			return
+		elseif returnCode == "artemis_hb_open_player_menu" then
 			local pid = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
 			if pid > 0 then
 				if ContextMenu and ContextMenu.RequestServerContextMenu then
@@ -1669,6 +2369,11 @@ function Hotbar.ContextMenuCallback(returnCode, param)
 				HM.TogglePanel()
 			end
 			return
+		elseif returnCode == "artemis_hb_hide_all" then
+			if HotbarSystem and HotbarSystem.SetAllHotbarsHidden then
+				HotbarSystem.SetAllHotbarsHidden(true)
+			end
+			return
 		elseif returnCode == "artemis_hb_reset_all" then
 			if HotbarSystem and HotbarSystem.ResetAllHotbarsToClean then
 				HotbarSystem.ResetAllHotbarsToClean()
@@ -1682,10 +2387,22 @@ function Hotbar.ContextMenuCallback(returnCode, param)
 		if bHandled == false then
 			if returnCode == HotbarSystem.ContextReturnCodes.CLEAR_ITEM then
 				local slotWin = param.SlotWindow or ("Hotbar" .. param.HotbarId .. "Button" .. param.ItemIndex)
+				if HotbarSystem and HotbarSystem.ClearSlotItemMeta then
+					HotbarSystem.ClearSlotItemMeta(slotWin)
+				end
 				HotbarSystem.ClearActionIcon(slotWin, param.HotbarId, param.ItemIndex, param.SubIndex or 0, true)
 				HotbarClearItem(param.HotbarId, param.ItemIndex)
 				if Artemis and Artemis.SmartTarget and Artemis.SmartTarget.CleanupOrphanedRunnerMacros then
 					pcall(Artemis.SmartTarget.CleanupOrphanedRunnerMacros)
+				end
+				if Artemis and Artemis.ArcaneEquip and Artemis.ArcaneEquip.CleanupOrphanedRunnerMacros then
+					pcall(Artemis.ArcaneEquip.CleanupOrphanedRunnerMacros)
+				end
+				if HotbarSystem and HotbarSystem.CleanupOrphanedWwaRunnerMacros then
+					pcall(HotbarSystem.CleanupOrphanedWwaRunnerMacros)
+				end
+				if HotbarSystem and HotbarSystem.CleanupOrphanedNinjaRunnerMacros then
+					pcall(HotbarSystem.CleanupOrphanedNinjaRunnerMacros)
 				end
 			elseif returnCode == HotbarSystem.ContextReturnCodes.ASSIGN_KEY then
 				WindowClearAnchors("AssignHotkeyInfo")
@@ -1699,16 +2416,23 @@ function Hotbar.ContextMenuCallback(returnCode, param)
 				HotbarSystem.SpawnNewHotbar()
 			elseif returnCode == HotbarSystem.ContextReturnCodes.DESTROY_HOTBAR then
 				if DialogManager and DialogManager.MakeTwoButtonDialog then
-					local okayButton = { textTid = Hotbar.TID_YES, callback = function() HotbarSystem.DestroyHotbar(param.HotbarId) end }
-					local cancelButton = { textTid = Hotbar.TID_NO }
-					DialogManager.MakeTwoButtonDialog(HotbarSystem.TID_DESTROY_CONFIRM, okayButton.textTid, okayButton.callback, cancelButton.textTid)
+					local confirmText = (GetStringFromTid and GetStringFromTid(HotbarSystem.TID_DESTROY_CONFIRM)) or W("このホットバーを削除しますか？")
+					local yesText     = (GetStringFromTid and GetStringFromTid(Hotbar.TID_YES)) or W("はい")
+					local noText      = (GetStringFromTid and GetStringFromTid(Hotbar.TID_NO)) or W("いいえ")
+					local okDlg = pcall(DialogManager.MakeTwoButtonDialog, confirmText, yesText, function() HotbarSystem.DestroyHotbar(param.HotbarId) end, noText)
+					if not okDlg then
+						HotbarSystem.DestroyHotbar(param.HotbarId)
+					end
 				else
 					HotbarSystem.DestroyHotbar(param.HotbarId)
 				end
 			elseif returnCode == HotbarSystem.ContextReturnCodes.LOCK_HOTBAR then
 				local curWindow = "Hotbar" .. param.HotbarId
 				Interface.SaveBoolean(curWindow .. "LockWithHandle", false)
-				Hotbar.SetLocked(param.HotbarId, not SystemData.Hotbar[param.HotbarId].Locked)
+				local hbEntry = SystemData and SystemData.Hotbar and SystemData.Hotbar[param.HotbarId]
+				if hbEntry then
+					Hotbar.SetLocked(param.HotbarId, not hbEntry.Locked)
+				end
 			end
 		end
 	end
@@ -1766,7 +2490,12 @@ function Hotbar.KeyRecorded()
 				local body = GetStringFromTid(Hotbar.TID_BINDING_CONFLICT_BODY) .. L"\n\n"
 					.. HotbarSystem.GetKeyName(SystemData.BindingConflictHotbarId, SystemData.BindingConflictItemIndex, SystemData.BindingConflictType)
 					.. L"\n\n" .. GetStringFromTid(Hotbar.TID_BINDING_CONFLICT_QUESTION)
-				DialogManager.MakeTwoButtonDialog(body, Hotbar.TID_YES, doReplace, Hotbar.TID_NO)
+				local yesText = (GetStringFromTid and GetStringFromTid(Hotbar.TID_YES)) or W("はい")
+				local noText  = (GetStringFromTid and GetStringFromTid(Hotbar.TID_NO)) or W("いいえ")
+				local okDlg = pcall(DialogManager.MakeTwoButtonDialog, body, yesText, doReplace, noText)
+				if not okDlg then
+					doReplace()
+				end
 			else
 				doReplace()
 			end

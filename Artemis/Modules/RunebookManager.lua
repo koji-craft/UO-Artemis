@@ -27,9 +27,12 @@ local UI = Artemis.UI
 RB.RUNEBOOK_WIN = "ArtemisRunebookWindow"
 RB.ATLAS_WIN    = "ArtemisRunicAtlasWindow"
 
-RB.BOOK_SCALE = 1.0
-RB.BOOK_W     = 760
-RB.BOOK_H     = 500
+RB.BOOK_SCALE    = 1.0
+RB.BOOK_W        = 760
+RB.BOOK_H        = 500
+RB.SCALE_CHOICES = { 0.70, 0.80, 0.90, 1.00, 1.10, 1.20 }
+RB.SCALE_KEY     = "Artemis_Runebook_Scale"
+RB._CachedScale  = nil
 
 RB.GEO = {
 	runebook = {
@@ -221,7 +224,7 @@ local function GetFacetFromAtlasRGB(r, g, b)
 	then
 		return RB.FacetPalette.malas
 	end
-	return RB.FacetPalette.malas
+	return nil
 end
 
 ----------------------------------------------------------------
@@ -474,9 +477,14 @@ function RB.OnBookItemUsed(itemId)
 		RB.LastUsedAtlasTime    = now
 		RB.LastUsedRunebookTime = -999
 	else
-		-- Clear stale typed book timestamps so locked-down ground books never inherit a previous backpack book's serial
-		RB.LastUsedRunebookTime = -999
-		RB.LastUsedAtlasTime    = -999
+		-- BUG-238: Preserve explicit typed book timestamp set by ExecuteRuneCast / caller for the same itemId within 1.5s
+		local keepAtlas = (RB.LastUsedAtlasId == itemId and (now - (RB.LastUsedAtlasTime or -999)) <= 1.5)
+		local keepRunebook = (RB.LastUsedRunebookId == itemId and (now - (RB.LastUsedRunebookTime or -999)) <= 1.5)
+		if not keepAtlas and not keepRunebook then
+			-- Clear stale typed book timestamps so locked-down ground books never inherit a previous backpack book's serial
+			RB.LastUsedRunebookTime = -999
+			RB.LastUsedAtlasTime    = -999
+		end
 	end
 end
 
@@ -513,8 +521,12 @@ function RB.ResolveBookObjectId(state)
 		end
 	end
 
-	-- 3. Fallback ONLY for locked-down ground books whose ObjectInfo is not in any open container
+	-- 3. Fallback ONLY for locked-down ground books or uncached sub-bag books whose ObjectInfo is not in any open container
 	--    (never accept a known Runebook serial for an Atlas or vice versa, and never steal a random backpack book!)
+	if recentTypedUsed > 0 and not IsPlayerSerial(recentTypedUsed) and not RB.IsIncompatibleBookItemId(recentTypedUsed, state.isAtlas) then
+		state.bookObjectId = recentTypedUsed
+		return recentTypedUsed
+	end
 	if currentId > 0 and not IsPlayerSerial(currentId) and not RB.IsIncompatibleBookItemId(currentId, state.isAtlas) then
 		return currentId
 	end
@@ -547,7 +559,7 @@ local function FindFallbackBookForReopen(isAtlas)
 			local item = cData.ContainedItems[i]
 			if item then
 				local itemObjId = SafeToNumber(item.objectId, 0)
-				local oType     = SafeToNumber(item.objectType, 0)
+				local oType     = (itemObjId > 0 and RB.GetItemObjectType) and RB.GetItemObjectType(itemObjId) or SafeToNumber(item.objectType, 0)
 				if itemObjId > 0 and oType > 0 then
 					RB.KnownItemTypes[itemObjId] = oType
 					if isAtlas and (oType == 39958 or oType == 39959) then
@@ -707,7 +719,8 @@ local function SetGemIcon(gemWin, gemY, stateType)
 	DynamicImageSetTextureScale(gemWin, 1.0)
 end
 
-local function HideRawGumpWindow(rawWin)
+-- [BUG-091] Move raw Runic Atlas off-screen (-5000, -5000) with alpha=0 BEFORE Show so Frame-0 never flashes in-viewport
+function RB.StageRawAtlasOffscreen(rawWin)
 	if not rawWin or rawWin == "" or not DoesWindowNameExist(rawWin) then
 		return
 	end
@@ -715,6 +728,37 @@ local function HideRawGumpWindow(rawWin)
 	WindowSetFontAlpha(rawWin, 0.0)
 	WindowClearAnchors(rawWin)
 	WindowAddAnchor(rawWin, "topleft", "Root", "topleft", -5000, -5000)
+	if WindowForceProcessAnchors then
+		pcall(WindowForceProcessAnchors, rawWin)
+	end
+	if not WindowGetShowing(rawWin) then
+		WindowSetShowing(rawWin, true)
+	end
+end
+
+local function HideRawGumpWindow(rawWin, gumpId)
+	if not rawWin or rawWin == "" or not DoesWindowNameExist(rawWin) then
+		return
+	end
+	WindowSetAlpha(rawWin, 0.0)
+	WindowSetFontAlpha(rawWin, 0.0)
+	if DoesWindowNameExist(rawWin .. "Book") then
+		WindowSetShowing(rawWin .. "Book", false)
+	end
+	if DoesWindowNameExist(rawWin .. "Chrome") then
+		WindowSetShowing(rawWin .. "Chrome", false)
+	end
+	WindowClearAnchors(rawWin)
+	WindowAddAnchor(rawWin, "topleft", "Root", "topleft", -5000, -5000)
+	if WindowForceProcessAnchors then
+		pcall(WindowForceProcessAnchors, rawWin)
+	end
+	WindowSetShowing(rawWin, false)
+	-- [BUG-091] Sync GumpsParsing.ToShow[gid] = 0 so GumpsParsing.ShowHide() never fights HideRawGumpWindow
+	local gid = tonumber(gumpId) or (WindowGetId and tonumber(WindowGetId(rawWin))) or 0
+	if gid > 0 and GumpsParsing and GumpsParsing.ToShow then
+		GumpsParsing.ToShow[gid] = 0
+	end
 end
 
 local function PressRawGumpButton(rawWin, btnWin)
@@ -1387,9 +1431,11 @@ function RB.IsTravelActionUsable(state, actKey)
 	if actKey == "RECALL_CHARGE" then
 		return ((tonumber(state.chargesCur) or 0) > 0)
 	elseif actKey == "GATE_TRAVEL" then
-		return (GetTempSkillValue(25) >= 660)
+		local hasData = (WindowData and WindowData.SkillDynamicData and WindowData.SkillDynamicData[25] ~= nil)
+		return (not hasData) or (GetTempSkillValue(25) >= 660)
 	elseif actKey == "SACRED_JOURNEY" then
-		return (GetTempSkillValue(51) >= 150)
+		local hasData = (WindowData and WindowData.SkillDynamicData and WindowData.SkillDynamicData[51] ~= nil)
+		return (not hasData) or (GetTempSkillValue(51) >= 150)
 	end
 	return true
 end
@@ -1425,7 +1471,7 @@ function RB.SyncBookPosLock(state)
 			icon    = isLocked and "ui_icon_pos_locked" or "ui_icon_pos_unlocked",
 			bg      = bgCol,
 			border  = borderCol,
-			tooltip = isLocked and "位置固定 ON (クリックでドラッグ移動を許可)" or "位置固定 OFF (クリックで現在の表示位置に固定)",
+			tooltip = isLocked and "位置固定 ON (ドラッグ移動・Ctrl+ホイール拡大縮小をロック中 / クリックで解除)" or "位置固定 OFF (クリックで現在の表示位置を固定 / Ctrl+ホイールで倍率変更可)",
 		})
 		if UI.Buttons and UI.Buttons[lockBtn] then
 			UI.Buttons[lockBtn].hoverBg     = hovBg
@@ -1442,6 +1488,74 @@ function RB.ToggleBookPosLock(state)
 	local nextLocked = not RB.IsBookPosLocked(state)
 	Interface.SaveBoolean(geo.posLockKey, nextLocked)
 	RB.SyncBookPosLock(state)
+end
+
+----------------------------------------------------------------
+-- BUG-352: Runebook / Runic Atlas Display Scale (Ctrl+MouseWheel)
+----------------------------------------------------------------
+function RB.GetWindowScale()
+	if RB._CachedScale and RB._CachedScale >= 0.70 and RB._CachedScale <= 1.20 then
+		return RB._CachedScale
+	end
+	local sc = 1.0
+	if Artemis and Artemis.DataStore and Artemis.DataStore.LoadNumber then
+		sc = tonumber(Artemis.DataStore.LoadNumber(RB.SCALE_KEY, 1.0)) or 1.0
+	elseif Interface and Interface.LoadNumber then
+		sc = tonumber(Interface.LoadNumber(RB.SCALE_KEY, 1.0)) or 1.0
+	end
+	sc = math.max(0.70, math.min(1.20, sc))
+	RB._CachedScale = sc
+	return sc
+end
+
+function RB.ApplyBookScale(winName, forceRefresh)
+	if not winName or not DoesWindowNameExist(winName) then
+		return
+	end
+	local uiScale  = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
+	local effScale = RB.GetWindowScale() * uiScale
+	if UI and UI.SetWindowScale then
+		UI.SetWindowScale(winName, effScale, forceRefresh == true)
+	else
+		WindowSetScale(winName, effScale)
+	end
+	if forceRefresh and not (Artemis and Artemis.UILock) and WindowGetScreenPosition then
+		local sw = (SystemData and SystemData.screenResolution and tonumber(SystemData.screenResolution.x)) or 0
+		local sh = (SystemData and SystemData.screenResolution and tonumber(SystemData.screenResolution.y)) or 0
+		if sw > 100 and sh > 100 then
+			local sx, sy = WindowGetScreenPosition(winName)
+			if sx and sy then
+				local pw = RB.BOOK_W * effScale
+				local ph = RB.BOOK_H * effScale
+				local nx = math.max(0, math.min(sx, math.max(0, sw - pw)))
+				local ny = math.max(0, math.min(sy, math.max(0, sh - ph)))
+				if math.abs(nx - sx) >= 1 or math.abs(ny - sy) >= 1 then
+					UI.Anchor(winName, "topleft", "Root", "topleft", math.floor(nx / uiScale + 0.5), math.floor(ny / uiScale + 0.5))
+				end
+			end
+		end
+	end
+end
+
+function RB.SetWindowScale(newScale)
+	local sc = tonumber(newScale)
+	if not sc then return end
+	sc = math.max(0.70, math.min(1.20, math.floor(sc * 100 + 0.5) / 100))
+	if math.abs(RB.GetWindowScale() - sc) < 0.005 then
+		return
+	end
+	RB._CachedScale = sc
+	if Artemis and Artemis.DataStore and Artemis.DataStore.SaveNumber then
+		pcall(Artemis.DataStore.SaveNumber, RB.SCALE_KEY, sc)
+	end
+	if Interface and Interface.SaveNumber then
+		pcall(Interface.SaveNumber, RB.SCALE_KEY, sc)
+	end
+	if Tooltips and Tooltips.ClearTooltip then
+		pcall(Tooltips.ClearTooltip)
+	end
+	RB.ApplyBookScale(RB.RUNEBOOK_WIN, true)
+	RB.ApplyBookScale(RB.ATLAS_WIN, true)
 end
 
 ----------------------------------------------------------------
@@ -1474,10 +1588,19 @@ function RB.EnsureBookWindow(state)
 		visible    = false,
 		savePos    = true,
 		showAccent = false,
-		bg         = { r = 0, g = 0, b = 0, a = 0.0 },
-		border     = { r = 0, g = 0, b = 0, a = 0.0 },
-		accent     = { r = 0, g = 0, b = 0, a = 0.0 },
-		onRClick   = function()
+		bg            = { r = 0, g = 0, b = 0, a = 0.0 },
+		border        = { r = 0, g = 0, b = 0, a = 0.0 },
+		accent        = { r = 0, g = 0, b = 0, a = 0.0 },
+		isScaleLocked = function()
+			return RB.IsBookPosLocked(state)
+		end,
+		onCtrlWheel   = function(_, _, _, delta)
+			local nextScale = UI.StepChoiceValue(RB.GetWindowScale(), RB.SCALE_CHOICES, delta)
+			if nextScale then
+				RB.SetWindowScale(nextScale)
+			end
+		end,
+		onRClick      = function()
 			RB.CloseBook(state)
 		end,
 	})
@@ -1888,19 +2011,37 @@ function RB.EnsureBookWindow(state)
 		})
 	end
 
+	RB.ApplyBookScale(winName, true)
 	return winName
 end
 
 ----------------------------------------------------------------
 -- Render / Refresh Visual State of the Open-Book Window
 ----------------------------------------------------------------
+-- BUG-502: Suppress custom book window rendering during TreasureHuntNavi silent travel casts
+local function IsSilentBookSuppressed(state)
+	if not state then return false end
+	local THN = Artemis and Artemis.TreasureHuntNavi
+	if THN and THN.IsSilentBookCastActive then
+		return THN.IsSilentBookCastActive(state.isAtlas == true) == true
+	end
+	return false
+end
+
 function RB.RenderBookWindow(state)
+	if IsSilentBookSuppressed(state) then
+		if state and state.winName and DoesWindowNameExist(state.winName) then
+			WindowSetShowing(state.winName, false)
+		end
+		return
+	end
 	local winName = RB.EnsureBookWindow(state)
 	if not DoesWindowNameExist(winName) then
 		return
 	end
 
 	RB.SyncBookPosLock(state)
+	RB.ApplyBookScale(winName, false)
 
 	-- Re-assert warm parchment plaque surfaces so global gump themes never darken them
 	UI.ApplyStyle(winName .. "CoordsPlaqueCardBG",       { r = 248, g = 238, b = 214, a = 0.64 })
@@ -2090,6 +2231,10 @@ function RB.RenderBookWindow(state)
 		SetParchmentRowEnabled(actWin, travelEnabledMap[act.key] == true, isDef and RB.GemY.yellow or RB.GemY.default)
 	end
 
+	-- [BUG-091] Flush anchors before initial Show so lazily-built children never flash at (0,0) on Frame-0
+	if WindowForceProcessAnchors then
+		pcall(WindowForceProcessAnchors, winName)
+	end
 	WindowSetShowing(winName, true)
 end
 
@@ -2226,8 +2371,13 @@ function RB.OpenRunebook(rbSelf)
 		LegacyRunebook.CurrentSelection = sel
 	end
 
-	RB.RenderBookWindow(state)
-	if DoesWindowNameExist(state.winName) and WindowGetShowing(state.winName) then
+	local isSilent = IsSilentBookSuppressed(state)
+	if not isSilent then
+		RB.RenderBookWindow(state)
+	elseif DoesWindowNameExist(state.winName) then
+		WindowSetShowing(state.winName, false)
+	end
+	if isSilent or (DoesWindowNameExist(state.winName) and WindowGetShowing(state.winName)) then
 		HideRawGumpWindow(rbSelf.windowName)
 	end
 	if Artemis and Artemis.TreasureHuntNavi and Artemis.TreasureHuntNavi.OnRunebookStateUpdated then
@@ -2310,7 +2460,12 @@ local function IsSextantCoordLabelW(txtW)
 		return false, false
 	end
 	local low = string.lower(s)
-	if low == "nowhere" then
+	if low == "nowhere"
+		or string.find(low, "i cannot tell where i am", 1, true)
+		or string.find(s, "現在位置が分かりません", 1, true)
+		or string.find(s, "現在位置がわかりません", 1, true)
+		or string.find(s, "どこにいるか", 1, true)
+	then
 		return false, true
 	end
 	if string.find(s, "%d+%s*/%s*%d+") then
@@ -2371,6 +2526,8 @@ local function ClassifyAtlasActionLabel(txtW, tid)
 
 	if string.find(low, "rename book", 1, true)
 		or string.find(s, "本の名前変更", 1, true)
+		or string.find(s, "本の名前を変更", 1, true)
+		or string.find(s, "ブックの名前", 1, true)
 		or string.find(s, "書名変更", 1, true)
 	then
 		return "RENAME_BOOK"
@@ -2489,6 +2646,7 @@ local function IsRunicAtlasWindow(topWin, gumpID, gumpData)
 
 	return (matchScore >= 3)
 end
+RB.IsRunicAtlasWindow = IsRunicAtlasWindow
 
 -- Discover any active Runic Atlas GenericGump window across GumpData.Gumps AND GenericGump.LabelsByWindow
 function RB.FindActiveRunicAtlas()
@@ -2640,15 +2798,25 @@ function RB.OnRunicAtlasUpdated(gumpID, gumpData, explicitRawWin)
 		return
 	end
 
-	-- Ensure rawWin is marked showing (with alpha 0 so it never flashes) so UOSA C++ computes child screen positions!
-	WindowSetAlpha(rawWin, 0.0)
-	WindowSetFontAlpha(rawWin, 0.0)
-	if not WindowGetShowing(rawWin) then
-		WindowSetShowing(rawWin, true)
-	end
+	-- [BUG-091] Stage rawWin off-screen (-5000, -5000) with alpha=0 BEFORE Show so UOSA C++ computes relative child positions invisibly
+	RB.StageRawAtlasOffscreen(rawWin)
 
 	local now = (Interface and Interface.TimeSinceLogin) or 0
 	local state = RB.AtlasState
+
+	-- BUG-015: Ignore stale rawWin with unchanged signature briefly after clicking page/row/action button
+	if state.staleIgnoreUntil and now < state.staleIgnoreUntil and state.staleRawWin and rawWin == state.staleRawWin then
+		local curSig = RB.ComputeAtlasSignature(rawWin)
+		if curSig == state.staleRawSig then
+			if DoesWindowNameExist(state.winName) and WindowGetShowing(state.winName) then
+				HideRawGumpWindow(rawWin)
+			end
+			return
+		end
+	end
+	state.staleRawWin      = nil
+	state.staleRawSig      = nil
+	state.staleIgnoreUntil = 0
 
 	-- 1. Collect all unique visible labels & buttons in rawWin FIRST and verify C++ layout readiness BEFORE mutating state!
 	local function GatherGumpWidgets(requireVisible)
@@ -2812,14 +2980,15 @@ function RB.OnRunicAtlasUpdated(gumpID, gumpData, explicitRawWin)
 	local switchedToNewBook = (recentUsedAtlas > 0 and recentUsedAtlas ~= SafeToNumber(state.bookObjectId, 0))
 		or (recentUsedAtlas <= 0 and recentUsedAny > 0 and not RB.IsIncompatibleBookItemId(recentUsedAny, true) and recentUsedAny ~= SafeToNumber(state.bookObjectId, 0))
 	if switchedToNewBook then
-		state.bookObjectId       = (recentUsedAtlas > 0) and recentUsedAtlas or recentUsedAny
-		state.pageSpread         = 1
-		state.selectedSlot       = nil
-		state.selectingSlot      = nil
-		state.serverSelectedSlot = nil
+		state.bookObjectId         = (recentUsedAtlas > 0) and recentUsedAtlas or recentUsedAny
+		state.pageSpread           = 1
+		state.selectedSlot         = nil
+		state.selectingSlot        = nil
+		state.serverSelectedSlot   = nil
 		state.waitingForSelectSync = false
-		state.waitingForPageSync = false
-		state.expectRefreshUntil = 0
+		state.waitingForPageSync   = false
+		state.expectRefreshUntil   = 0
+		state.selFacetByName       = {}
 	end
 
 	local isRefreshCycle = (not switchedToNewBook)
@@ -2837,19 +3006,23 @@ function RB.OnRunicAtlasUpdated(gumpID, gumpData, explicitRawWin)
 	state.waitingForPageSync  = false
 	state.expectRefreshUntil  = 0
 
-	if not isRefreshCycle or not state.bookObjectId or state.bookObjectId <= 0 or not RB.IsBookItemId(state.bookObjectId, true) then
+	-- BUG-240: During a same-book refresh cycle (slot select / page turn), keep existing bookObjectId
+	-- even if RB.IsBookItemId(state.bookObjectId, true) is false (locked-down house atlas / uncached sub-bag atlas)!
+	local keepExistingRefreshId = isRefreshCycle and (SafeToNumber(state.bookObjectId, 0) > 0)
+	if not keepExistingRefreshId and (not isRefreshCycle or not state.bookObjectId or state.bookObjectId <= 0 or not RB.IsBookItemId(state.bookObjectId, true)) then
 		if not isRefreshCycle then
 			state.bookObjectId = 0
 		end
+		local noActiveId = (not state.bookObjectId or state.bookObjectId <= 0)
 		local freshCandidates = {
 			(gumpData and SafeToNumber(gumpData.objectID, 0)) or 0,
 			recentUsedAtlas,
-			-- Only fall back to hover candidates if we don't already have an active open Atlas ID,
-			-- so moving the mouse over another Atlas in the backpack never hijacks the open book's ID!
-			(not state.bookObjectId or state.bookObjectId <= 0) and SafeToNumber(RB.LastHoveredAtlasId, 0) or 0,
-			Interface and SafeToNumber(Interface.LastItem, 0) or 0,
-			(not state.bookObjectId or state.bookObjectId <= 0) and ((WindowData and WindowData.ItemProperties and SafeToNumber(WindowData.ItemProperties.CurrentHover, 0)) or 0) or 0,
-			(not state.bookObjectId or state.bookObjectId <= 0) and SafeToNumber(RB.LastHoveredItemId, 0) or 0,
+			-- Only fall back to hover / Interface.LastItem candidates if we don't already have an active open Atlas ID,
+			-- so moving the mouse over another Atlas or clicking another item never hijacks the open book's ID!
+			noActiveId and SafeToNumber(RB.LastHoveredAtlasId, 0) or 0,
+			noActiveId and (Interface and SafeToNumber(Interface.LastItem, 0) or 0) or 0,
+			noActiveId and ((WindowData and WindowData.ItemProperties and SafeToNumber(WindowData.ItemProperties.CurrentHover, 0)) or 0) or 0,
+			noActiveId and SafeToNumber(RB.LastHoveredItemId, 0) or 0,
 		}
 		for _, cand in ipairs(freshCandidates) do
 			if cand and cand > 0 and RB.IsBookItemId(cand, true) then
@@ -2878,6 +3051,9 @@ function RB.OnRunicAtlasUpdated(gumpID, gumpData, explicitRawWin)
 				end
 				break
 			elseif isNowhere and not coordLblY then
+				if preCoordsW == L"" then
+					preCoordsW = lbl.textW
+				end
 				lbl.isCoords = true
 				if lbl.y and lbl.y > 0 then
 					coordLblY = lbl.y
@@ -2938,7 +3114,8 @@ function RB.OnRunicAtlasUpdated(gumpID, gumpData, explicitRawWin)
 		end
 	end
 
-	-- Match RENAME_BOOK from the label side first (restricting to x = 68..234 so top-left PREV_PAGE at x ~ 24 is never stolen!)
+	-- R-01-99: Match RENAME_BOOK from the label side first without a <235 cap (server places Rename Book at x ~ 240..265).
+	-- Keep b.x >= 50 so top-left PREV_PAGE is protected; dy<=18 and dx in [-16, 75] prevents stealing far-right NEXT_PAGE.
 	local usedHeaderBtns = {}
 	for _, lbl in ipairs(labelList) do
 		if not lbl.paired and not lbl.isCoords and lbl.y < 52 then
@@ -2947,10 +3124,10 @@ function RB.OnRunicAtlasUpdated(gumpID, gumpData, explicitRawWin)
 				local bestBtn   = nil
 				local bestScore = 99999
 				for _, b in ipairs(headerBtns) do
-					if not usedHeaderBtns[b.btnWin] and b.x >= 68 and b.x < 235 then
+					if not usedHeaderBtns[b.btnWin] and b.x >= 50 then
 						local dy = math.abs(lbl.y - b.y)
 						local dx = lbl.x - b.x
-						if dy <= 18 and dx >= -12 and dx <= 65 then
+						if dy <= 18 and dx >= -16 and dx <= 75 then
 							local score = dy * 10 + math.abs(dx)
 							if score < bestScore then
 								bestScore = score
@@ -2968,14 +3145,44 @@ function RB.OnRunicAtlasUpdated(gumpID, gumpData, explicitRawWin)
 			end
 		end
 	end
+
+	-- R-01-99: Select leftmost PREV_PAGE and rightmost NEXT_PAGE from remaining header buttons (never blindly overwrite!)
+	local rawW = 0
+	if rawWin and DoesWindowNameExist(rawWin) and WindowGetDimensions then
+		local rw = WindowGetDimensions(rawWin)
+		rawW = tonumber(rw) or 0
+	end
+	local nextMinX = actionButtons["RENAME_BOOK"]
+		and math.max(235, maxBodyX + 25)
+		or math.max(280, maxBodyX + 55, (rawW >= 320) and (rawW - 115) or 0)
+
+	local bestPrevBtn, bestPrevX = nil, 99999
+	local bestNextBtn, bestNextX = nil, -99999
 	for _, b in ipairs(headerBtns) do
 		if not usedHeaderBtns[b.btnWin] then
-			if b.x >= 235 then
-				actionButtons["NEXT_PAGE"] = b.btnWin
-			elseif b.x >= 0 and b.x <= 85 then
-				actionButtons["PREV_PAGE"] = b.btnWin
-			elseif not actionButtons["RENAME_BOOK"] then
+			if b.x >= 0 and b.x <= 85 and b.x < bestPrevX then
+				bestPrevX   = b.x
+				bestPrevBtn = b
+			elseif b.x >= nextMinX and b.x > bestNextX then
+				bestNextX   = b.x
+				bestNextBtn = b
+			end
+		end
+	end
+	if bestPrevBtn then
+		actionButtons["PREV_PAGE"]       = bestPrevBtn.btnWin
+		usedHeaderBtns[bestPrevBtn.btnWin] = true
+	end
+	if bestNextBtn then
+		actionButtons["NEXT_PAGE"]       = bestNextBtn.btnWin
+		usedHeaderBtns[bestNextBtn.btnWin] = true
+	end
+	if not actionButtons["RENAME_BOOK"] then
+		for _, b in ipairs(headerBtns) do
+			if not usedHeaderBtns[b.btnWin] and b.x > 85 and b.x < nextMinX then
 				actionButtons["RENAME_BOOK"] = b.btnWin
+				usedHeaderBtns[b.btnWin]     = true
+				break
 			end
 		end
 	end
@@ -3041,11 +3248,13 @@ function RB.OnRunicAtlasUpdated(gumpID, gumpData, explicitRawWin)
 	end
 
 	-- Only infer pageSpread from missing PREV_PAGE/NEXT_PAGE if one of them is actually absent;
-	-- if the server sends both dog-ears on all pages, preserve state.pageSpread (defaulting to 1).
+	-- BUG-240: Preserve pageSpread == 2 on 2-page atlases (PREV_PAGE present, NEXT_PAGE absent after 1->2 advance).
 	if not actionButtons["PREV_PAGE"] and actionButtons["NEXT_PAGE"] then
 		state.pageSpread = 1
 	elseif actionButtons["PREV_PAGE"] and not actionButtons["NEXT_PAGE"] then
-		state.pageSpread = 3
+		if not state.pageSpread or state.pageSpread <= 1 then
+			state.pageSpread = 3
+		end
 	elseif not state.pageSpread or state.pageSpread < 1 or state.pageSpread > 3 then
 		state.pageSpread = 1
 	end
@@ -3079,10 +3288,15 @@ function RB.OnRunicAtlasUpdated(gumpID, gumpData, explicitRawWin)
 				if isSelHi and not highlightedSlot then
 					highlightedSlot = i
 				end
-				local cKey  = spreadKeyPrefix .. tostring(i) .. ":" .. Artemis.S(nameW)
-				local facet = lbl and GetFacetFromAtlasRGB(lbl.r, lbl.g, lbl.b) or nil
+				local nameStr = Artemis.S(nameW)
+				local cKey    = spreadKeyPrefix .. tostring(i) .. ":" .. nameStr
+				local facet   = lbl and GetFacetFromAtlasRGB(lbl.r, lbl.g, lbl.b) or nil
 				if facet then
 					state.slotFacetCache[cKey] = facet
+					state.selFacetByName = state.selFacetByName or {}
+					if nameStr ~= "" then
+						state.selFacetByName[nameStr] = facet
+					end
 				elseif isSelHi and state.slotFacetCache[cKey] then
 					facet = state.slotFacetCache[cKey]
 				end
@@ -3165,6 +3379,8 @@ function RB.OnRunicAtlasUpdated(gumpID, gumpData, explicitRawWin)
 	local serverSelNameW = (selNameLbl and not IsEmptyRuneLabelW(selNameLbl.textW, selNameLbl.tid)) and selNameLbl.textW or L""
 	local serverSelFacet = selNameLbl and GetFacetFromAtlasRGB(selNameLbl.r, selNameLbl.g, selNameLbl.b) or nil
 
+	-- BUG-035: Fail-Closed serverSelectedSlot confirmation (never guess on empty label or cross-page duplicate)
+	state.serverSelectedByHighlight = (highlightedSlot ~= nil)
 	if highlightedSlot then
 		state.serverSelectedSlot = highlightedSlot
 		state.selectingSlot      = nil
@@ -3175,10 +3391,8 @@ function RB.OnRunicAtlasUpdated(gumpID, gumpData, explicitRawWin)
 		local candIdx  = state.selectingSlot
 		state.selectingSlot = nil
 		local candSlot = slots[candIdx]
-		if candSlot and not candSlot.isEmpty then
-			if serverSelNameW == L"" or candSlot.nameW == serverSelNameW then
-				state.serverSelectedSlot = candIdx
-			end
+		if candSlot and not candSlot.isEmpty and serverSelNameW ~= L"" and candSlot.nameW == serverSelNameW then
+			state.serverSelectedSlot = candIdx
 		end
 	end
 
@@ -3196,13 +3410,25 @@ function RB.OnRunicAtlasUpdated(gumpID, gumpData, explicitRawWin)
 		if not state.selectedSlot and firstMatch then
 			state.selectedSlot = firstMatch
 		end
-		if not state.serverSelectedSlot and matchCount == 1 and firstMatch then
-			state.serverSelectedSlot = firstMatch
+		-- BUG-244: Preserve serverSelectedSlot across 2nd-frame GumpsParsing re-parses when serverSelNameW uniquely matches
+		if not state.serverSelectedSlot then
+			if matchCount == 1 and firstMatch then
+				state.serverSelectedSlot = firstMatch
+			elseif matchCount > 1 and state.selectedSlot and slots[state.selectedSlot]
+				and not slots[state.selectedSlot].isEmpty and slots[state.selectedSlot].nameW == serverSelNameW then
+				state.serverSelectedSlot = state.selectedSlot
+			end
 		end
 	end
 
 	if state.serverSelectedSlot and slots[state.serverSelectedSlot] and slots[state.serverSelectedSlot].facet == RB.FacetPalette.unknown and serverSelFacet then
 		slots[state.serverSelectedSlot].facet = serverSelFacet
+	elseif not serverSelFacet then
+		if state.serverSelectedSlot and slots[state.serverSelectedSlot] and slots[state.serverSelectedSlot].facet and slots[state.serverSelectedSlot].facet ~= RB.FacetPalette.unknown then
+			serverSelFacet = slots[state.serverSelectedSlot].facet
+		elseif serverSelNameW ~= L"" and state.selFacetByName then
+			serverSelFacet = state.selFacetByName[Artemis.S(serverSelNameW)]
+		end
 	end
 
 	state.bookId              = state.bookObjectId
@@ -3213,7 +3439,7 @@ function RB.OnRunicAtlasUpdated(gumpID, gumpData, explicitRawWin)
 	state.serverSelNameW      = serverSelNameW
 	state.serverSelFacetColor = serverSelFacet and serverSelFacet.text or nil
 	state.facetText           = (serverSelFacet and serverSelFacet.name) or ""
-	state.lastSignature       = RB.ComputeAtlasSignature(rawWin)
+	state.updateSeq           = (state.updateSeq or 0) + 1
 
 	if state.serverSelectedSlot and state.slots[state.serverSelectedSlot] and not state.slots[state.serverSelectedSlot].isEmpty then
 		state.slots[state.serverSelectedSlot].coordsW = coordsW
@@ -3221,10 +3447,17 @@ function RB.OnRunicAtlasUpdated(gumpID, gumpData, explicitRawWin)
 		state.slots[state.selectedSlot].coordsW = coordsW
 	end
 
-	RB.RenderBookWindow(state)
-	if DoesWindowNameExist(state.winName) and WindowGetShowing(state.winName) then
-		HideRawGumpWindow(rawWin)
+	local isSilent = IsSilentBookSuppressed(state)
+	if not isSilent then
+		RB.RenderBookWindow(state)
+	elseif DoesWindowNameExist(state.winName) then
+		WindowSetShowing(state.winName, false)
 	end
+	if isSilent or (DoesWindowNameExist(state.winName) and WindowGetShowing(state.winName)) then
+		HideRawGumpWindow(rawWin, gumpID)
+	end
+	-- BUG-035: Compute signature AFTER HideRawGumpWindow so staleRawSig matches OnFastTick 100%
+	state.lastSignature = RB.ComputeAtlasSignature(rawWin)
 	if Artemis and Artemis.TreasureHuntNavi and Artemis.TreasureHuntNavi.OnAtlasStateUpdated then
 		pcall(Artemis.TreasureHuntNavi.OnAtlasStateUpdated, state)
 	end
@@ -3233,7 +3466,7 @@ end
 ----------------------------------------------------------------
 -- 3. User Interaction Handlers (Row Click, Page Turn, Actions)
 ----------------------------------------------------------------
-function RB.OnRuneRowClicked(state, slotIndex)
+function RB.OnRuneRowClicked(state, slotIndex, forcePress)
 	local slot = state.slots and state.slots[slotIndex]
 	if not slot or slot.isEmpty then
 		return
@@ -3244,14 +3477,18 @@ function RB.OnRuneRowClicked(state, slotIndex)
 	if state.isAtlas then
 		RB.RenderBookWindow(state)
 		if state.rawWindowName and DoesWindowNameExist(state.rawWindowName) then
-			if state.serverSelectedSlot == slotIndex then
+			if not forcePress and state.serverSelectedSlot == slotIndex then
 				return
 			end
 			if slot.btnWin and DoesWindowNameExist(slot.btnWin) then
 				local rawWin = state.rawWindowName
+				local nowClk = (Interface and Interface.TimeSinceLogin) or 0
+				state.staleRawWin          = rawWin
+				state.staleRawSig          = (state.lastSignature and state.lastSignature ~= "") and state.lastSignature or RB.ComputeAtlasSignature(rawWin)
+				state.staleIgnoreUntil     = nowClk + 1.25
 				state.selectingSlot        = slotIndex
 				state.serverSelectedSlot   = nil
-				state.expectRefreshUntil   = (Interface.TimeSinceLogin or 0) + 2.5
+				state.expectRefreshUntil   = nowClk + 2.5
 				state.waitingForSelectSync = true
 				state.rawWindowName        = nil
 				state.lastSignature        = ""
@@ -3304,6 +3541,9 @@ function RB.OnRuneRowDoubleClicked(state, slotIndex)
 
 		if slot.btnWin and DoesWindowNameExist(slot.btnWin) and state.rawWindowName and DoesWindowNameExist(state.rawWindowName) then
 			local rawWin = state.rawWindowName
+			state.staleRawWin          = rawWin
+			state.staleRawSig          = (state.lastSignature and state.lastSignature ~= "") and state.lastSignature or RB.ComputeAtlasSignature(rawWin)
+			state.staleIgnoreUntil     = now + 1.25
 			state.selectingSlot        = slotIndex
 			state.serverSelectedSlot   = nil
 			state.pendingActionKey     = travelKey
@@ -3355,13 +3595,17 @@ function RB.OnPageButtonClicked(state, pageActionKey)
 		state.pageSpread = (cur < 3) and (cur + 1) or 1
 	end
 	local rawWin = state.rawWindowName
+	local nowClk = (Interface and Interface.TimeSinceLogin) or 0
+	state.staleRawWin          = rawWin
+	state.staleRawSig          = (state.lastSignature and state.lastSignature ~= "") and state.lastSignature or RB.ComputeAtlasSignature(rawWin)
+	state.staleIgnoreUntil     = nowClk + 1.25
 	state.selectedSlot         = nil
 	state.selectingSlot        = nil
 	state.serverSelectedSlot   = nil
 	state.pendingActionKey     = nil
 	state.waitingForSelectSync = false
 	state.waitingForPageSync   = true
-	state.expectRefreshUntil   = (Interface.TimeSinceLogin or 0) + 2.5
+	state.expectRefreshUntil   = nowClk + 2.5
 	state.rawWindowName        = nil
 	state.lastSignature        = ""
 
@@ -3416,8 +3660,11 @@ function RB.OnActionClicked(state, actKey)
 		end
 
 		local rawWin = state.rawWindowName
-		state.rawWindowName = nil
-		state.lastSignature = ""
+		state.staleRawWin      = rawWin
+		state.staleRawSig      = (state.lastSignature and state.lastSignature ~= "") and state.lastSignature or RB.ComputeAtlasSignature(rawWin)
+		state.staleIgnoreUntil = now + 1.25
+		state.rawWindowName    = nil
+		state.lastSignature    = ""
 		PressRawGumpButton(rawWin, btnWin)
 
 		if actKey == "RECALL_SPELL" or actKey == "RECALL_CHARGE" or actKey == "GATE_TRAVEL" or actKey == "SACRED_JOURNEY" or actKey == "DROP_RUNE" then
@@ -3530,13 +3777,24 @@ function RB.CloseBook(state)
 	state.queuedSelectAfterReopen = nil
 	state.queuedActionAfterReopen = nil
 	state.queuedPageAfterReopen   = nil
+	-- BUG-242: Fully clear book ID, action buttons, slots, and coordinate strings on close so old book state never leaks into next book
+	state.bookObjectId            = 0
+	state.bookId                  = 0
+	state.actionButtons           = {}
+	state.slots                   = {}
+	state.serverSelNameW          = L""
+	state.coordsText              = ""
 
 	if state.isAtlas then
 		local rawWin = state.rawWindowName
-		state.rawWindowName = nil
-		state.lastSignature = ""
-		state.pageSpread    = 1
-		state.selectedSlot  = nil
+		state.rawWindowName    = nil
+		state.lastSignature    = ""
+		state.staleRawWin      = nil
+		state.staleRawSig      = nil
+		state.staleIgnoreUntil = 0
+		state.selFacetByName   = {}
+		state.pageSpread       = 1
+		state.selectedSlot     = nil
 		if rawWin and DoesWindowNameExist(rawWin) then
 			local gumpId = WindowGetId(rawWin)
 			if gumpId and gumpId ~= 0 and GenericGumpOnRClicked then
@@ -3620,7 +3878,15 @@ function RB.OnFastTick()
 	-- 1. Check Runebook (GumpID 89)
 	local rbState = RB.RunebookState
 	ProcessPendingReopen(rbState, now)
-	if DoesWindowNameExist(rbState.winName) and WindowGetShowing(rbState.winName) then
+	local isSilentRb = IsSilentBookSuppressed(rbState)
+	if isSilentRb then
+		if rbState.rawWindowName and DoesWindowNameExist(rbState.rawWindowName) then
+			HideRawGumpWindow(rbState.rawWindowName)
+		end
+		if DoesWindowNameExist(rbState.winName) and WindowGetShowing(rbState.winName) then
+			WindowSetShowing(rbState.winName, false)
+		end
+	elseif DoesWindowNameExist(rbState.winName) and WindowGetShowing(rbState.winName) then
 		if rbState.rawWindowName and DoesWindowNameExist(rbState.rawWindowName) then
 			HideRawGumpWindow(rbState.rawWindowName)
 			if rbState.queuedActionAfterReopen then
@@ -3645,11 +3911,26 @@ function RB.OnFastTick()
 			pcall(GenericGump.FixGarbledLabels)
 		end
 		local sig = RB.ComputeAtlasSignature(atlasWin)
-		local renameBtnDead = aState.actionButtons and aState.actionButtons["RENAME_BOOK"] and not DoesWindowNameExist(aState.actionButtons["RENAME_BOOK"])
-		if sig ~= aState.lastSignature or aState.rawWindowName ~= atlasWin or renameBtnDead or not DoesWindowNameExist(aState.winName) or not WindowGetShowing(aState.winName) then
-			RB.OnRunicAtlasUpdated(atlasGumpId, atlasGump, atlasWin)
-		elseif DoesWindowNameExist(aState.winName) and WindowGetShowing(aState.winName) then
-			HideRawGumpWindow(atlasWin)
+		local isSilentAtlas = IsSilentBookSuppressed(aState)
+		local isStaleSameGump = (aState.staleIgnoreUntil ~= nil and now < aState.staleIgnoreUntil
+			and aState.staleRawWin == atlasWin and sig == aState.staleRawSig)
+		if isStaleSameGump then
+			if isSilentAtlas or (DoesWindowNameExist(aState.winName) and WindowGetShowing(aState.winName)) then
+				HideRawGumpWindow(atlasWin, atlasGumpId)
+			end
+		else
+			if aState.staleRawWin then
+				aState.staleRawWin      = nil
+				aState.staleRawSig      = nil
+				aState.staleIgnoreUntil = 0
+			end
+			local renameBtnDead = aState.actionButtons and aState.actionButtons["RENAME_BOOK"] and not DoesWindowNameExist(aState.actionButtons["RENAME_BOOK"])
+			local needShowWin   = (not isSilentAtlas) and (not DoesWindowNameExist(aState.winName) or not WindowGetShowing(aState.winName))
+			if sig ~= aState.lastSignature or aState.rawWindowName ~= atlasWin or renameBtnDead or needShowWin then
+				RB.OnRunicAtlasUpdated(atlasGumpId, atlasGump, atlasWin)
+			elseif isSilentAtlas or (DoesWindowNameExist(aState.winName) and WindowGetShowing(aState.winName)) then
+				HideRawGumpWindow(atlasWin, atlasGumpId)
+			end
 		end
 
 		if aState.rawWindowName and DoesWindowNameExist(aState.rawWindowName) then
@@ -3681,8 +3962,11 @@ function RB.OnFastTick()
 			end
 		end
 	else
-		aState.rawWindowName = nil
-		aState.lastSignature = ""
+		aState.rawWindowName    = nil
+		aState.lastSignature    = ""
+		aState.staleRawWin      = nil
+		aState.staleRawSig      = nil
+		aState.staleIgnoreUntil = 0
 		ProcessPendingReopen(aState, now)
 		if DoesWindowNameExist(aState.winName) and WindowGetShowing(aState.winName) then
 			if not aState.pendingReopen and now >= (aState.expectRefreshUntil or 0) then
@@ -3698,9 +3982,9 @@ function RB.OnFastTick()
 end
 
 function RB.Initialize()
-	RB.EnsureBookWindow(RB.RunebookState)
-	RB.EnsureBookWindow(RB.AtlasState)
-
+	-- Lazy-build: ArtemisRunebookWindow and ArtemisRunicAtlasWindow (760x500 open-book UIs
+	-- with ~400 C++ child widgets) are built on demand inside RB.RenderBookWindow -> RB.EnsureBookWindow
+	-- when the player actually opens a Runebook or Runic Atlas!
 	if Artemis.Scheduler and Artemis.Scheduler.Register then
 		Artemis.Scheduler.Register("RunebookManagerSync", "fast", RB.OnFastTick)
 	end

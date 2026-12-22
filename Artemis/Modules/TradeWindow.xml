@@ -3,10 +3,11 @@
 	<Windows>
 		<!-- ================================================================ -->
 		<!-- Artemis Modern Trade Item Row Template ("TradeItemTemplate")     -->
+		<!-- BUG-124: 324x52 row, 13pt Name + 11pt SubText (Zero Clipping)    -->
 		<!-- ================================================================ -->
 		<Window name="TradeItemTemplate" draganddrop="true" movable="false" handleinput="true">
 			<Size>
-				<AbsPoint x="306" y="52" />
+				<AbsPoint x="324" y="52" />
 			</Size>
 			<EventHandlers>
 				<EventHandler event="OnLButtonDown" function="TradeWindow.OnItemDragStart" />
@@ -78,9 +79,9 @@
 				</DynamicImage>
 
 				<!-- Stack Quantity Badge on Icon Bottom-Right -->
-				<Label name="$parentQtyBadge" font="UO_Default_Outline_Text" maxchars="12" textalign="right" wordwrap="false" handleinput="false" layer="popup">
+				<Label name="$parentQtyBadge" font="UO_Chat_UMEGOTHIC_11pt" maxchars="12" linespacing="12" textalign="right" wordwrap="false" handleinput="false" layer="popup">
 					<Size>
-						<AbsPoint x="40" y="15" />
+						<AbsPoint x="40" y="14" />
 					</Size>
 					<Anchors>
 						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parentIconHolder">
@@ -90,10 +91,10 @@
 					<Color r="255" g="240" b="150" a="255" />
 				</Label>
 
-				<!-- Primary Item Name -->
-				<Label name="$parentName" font="UO_DefaultText" maxchars="96" linespacing="18" textalign="left" wordwrap="false" handleinput="false" layer="overlay">
+				<!-- Primary Item Name (13pt, 264px width) -->
+				<Label name="$parentName" font="UO_Chat_UMEGOTHIC_13pt" maxchars="120" linespacing="14" textalign="left" wordwrap="false" handleinput="false" layer="overlay">
 					<Size>
-						<AbsPoint x="246" y="20" />
+						<AbsPoint x="264" y="18" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
@@ -103,10 +104,10 @@
 					<Color r="245" g="248" b="255" a="255" />
 				</Label>
 
-				<!-- Secondary Property Preview (Bank Check Value / Insured / Charges / Weight) -->
-				<Label name="$parentSubText" font="UO_DefaultText" maxchars="96" linespacing="16" textalign="left" wordwrap="false" handleinput="false" layer="overlay">
+				<!-- Secondary Property Preview (11pt, 264px width) -->
+				<Label name="$parentSubText" font="UO_Chat_UMEGOTHIC_11pt" maxchars="120" linespacing="12" textalign="left" wordwrap="false" handleinput="false" layer="overlay">
 					<Size>
-						<AbsPoint x="246" y="18" />
+						<AbsPoint x="264" y="16" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
@@ -120,10 +121,11 @@
 
 		<!-- ================================================================ -->
 		<!-- Left Column: My Gold & Platinum Offer Input + Quick Steppers     -->
+		<!-- BUG-124: 344x100, 13pt EditBox (122px inner width, horz scroll)  -->
 		<!-- ================================================================ -->
 		<Window name="MyTradeTotalGoldTemplate" handleinput="true">
 			<Size>
-				<AbsPoint x="326" y="92" />
+				<AbsPoint x="344" y="100" />
 			</Size>
 			<Windows>
 				<FullResizeImage name="$parentFrame" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
@@ -143,14 +145,14 @@
 					</Anchors>
 				</FullResizeImage>
 
-				<!-- Row 1: Gold Offer Input (y = 5) -->
+				<!-- Row 1: Gold Offer Input (y = 6) -->
 				<DynamicImage name="$parentImageGold" layer="overlay">
 					<Size>
-						<AbsPoint x="34" y="24" />
+						<AbsPoint x="30" y="22" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="6" y="5" />
+							<AbsPoint x="6" y="6" />
 						</Anchor>
 					</Anchors>
 					<EventHandlers>
@@ -159,13 +161,13 @@
 					</EventHandlers>
 				</DynamicImage>
 
-				<Label name="$parentGoldTag" font="UO_DefaultText" maxchars="16" textalign="left" wordwrap="false" handleinput="false" layer="overlay">
+				<Label name="$parentGoldTag" font="UO_Chat_UMEGOTHIC_13pt" maxchars="16" linespacing="14" textalign="left" wordwrap="false" handleinput="false" layer="overlay">
 					<Size>
-						<AbsPoint x="44" y="20" />
+						<AbsPoint x="40" y="18" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="42" y="8" />
+							<AbsPoint x="38" y="8" />
 						</Anchor>
 					</Anchors>
 					<Color r="245" g="210" b="95" a="255" />
@@ -173,32 +175,32 @@
 
 				<FullResizeImage name="$parentGoldInputBorder" inherits="ArtemisOverlayRectTemplate" layer="default" handleinput="false">
 					<Size>
-						<AbsPoint x="116" y="24" />
+						<AbsPoint x="132" y="24" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="86" y="5" />
+							<AbsPoint x="80" y="5" />
 						</Anchor>
 					</Anchors>
 				</FullResizeImage>
 				<FullResizeImage name="$parentGoldInputBG" inherits="ArtemisOverlayRectTemplate" layer="default" handleinput="false">
 					<Size>
-						<AbsPoint x="114" y="22" />
+						<AbsPoint x="130" y="22" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="87" y="6" />
+							<AbsPoint x="81" y="6" />
 						</Anchor>
 					</Anchors>
 				</FullResizeImage>
 
-				<EditBox name="$parentAmountGold" font="UO_DefaultText" maxchars="9" textalign="left" scrolling="horz" layer="popup" input="numbers">
+				<EditBox name="$parentAmountGold" font="UO_Chat_UMEGOTHIC_13pt" maxchars="9" textalign="left" scrolling="horz" layer="popup" input="numbers">
 					<Size>
-						<AbsPoint x="108" y="20" />
+						<AbsPoint x="122" y="20" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="90" y="7" />
+							<AbsPoint x="85" y="7" />
 						</Anchor>
 					</Anchors>
 					<EventHandlers>
@@ -211,13 +213,13 @@
 				</EditBox>
 
 				<!-- Live Comma-Formatted Readout alongside EditBox (kept with exact name $parentAmountGoldWtihCommas) -->
-				<Label name="$parentAmountGoldWtihCommas" font="UO_DefaultText" maxchars="20" linespacing="20" textalign="right" wordwrap="false" autoresize="false" layer="overlay">
+				<Label name="$parentAmountGoldWtihCommas" font="UO_Chat_UMEGOTHIC_13pt" maxchars="24" linespacing="14" textalign="right" wordwrap="false" autoresize="false" layer="overlay">
 					<Size>
-						<AbsPoint x="112" y="20" />
+						<AbsPoint x="120" y="18" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="206" y="8" />
+							<AbsPoint x="216" y="8" />
 						</Anchor>
 					</Anchors>
 					<EventHandlers>
@@ -226,14 +228,14 @@
 					<Color r="250" g="215" b="90" a="255" />
 				</Label>
 
-				<!-- Row 2: Platinum Offer Input (y = 33) -->
+				<!-- Row 2: Platinum Offer Input (y = 35) -->
 				<DynamicImage name="$parentImagePlat" layer="overlay">
 					<Size>
-						<AbsPoint x="34" y="24" />
+						<AbsPoint x="30" y="22" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="6" y="33" />
+							<AbsPoint x="6" y="35" />
 						</Anchor>
 					</Anchors>
 					<EventHandlers>
@@ -242,13 +244,13 @@
 					</EventHandlers>
 				</DynamicImage>
 
-				<Label name="$parentPlatTag" font="UO_DefaultText" maxchars="16" textalign="left" wordwrap="false" handleinput="false" layer="overlay">
+				<Label name="$parentPlatTag" font="UO_Chat_UMEGOTHIC_13pt" maxchars="16" linespacing="14" textalign="left" wordwrap="false" handleinput="false" layer="overlay">
 					<Size>
-						<AbsPoint x="44" y="20" />
+						<AbsPoint x="40" y="18" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="42" y="36" />
+							<AbsPoint x="38" y="37" />
 						</Anchor>
 					</Anchors>
 					<Color r="185" g="225" b="255" a="255" />
@@ -256,32 +258,32 @@
 
 				<FullResizeImage name="$parentPlatInputBorder" inherits="ArtemisOverlayRectTemplate" layer="default" handleinput="false">
 					<Size>
-						<AbsPoint x="116" y="24" />
+						<AbsPoint x="132" y="24" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="86" y="33" />
+							<AbsPoint x="80" y="34" />
 						</Anchor>
 					</Anchors>
 				</FullResizeImage>
 				<FullResizeImage name="$parentPlatInputBG" inherits="ArtemisOverlayRectTemplate" layer="default" handleinput="false">
 					<Size>
-						<AbsPoint x="114" y="22" />
+						<AbsPoint x="130" y="22" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="87" y="34" />
+							<AbsPoint x="81" y="35" />
 						</Anchor>
 					</Anchors>
 				</FullResizeImage>
 
-				<EditBox name="$parentAmountPlat" font="UO_DefaultText" maxchars="9" textalign="left" scrolling="horz" layer="popup" input="numbers">
+				<EditBox name="$parentAmountPlat" font="UO_Chat_UMEGOTHIC_13pt" maxchars="9" textalign="left" scrolling="horz" layer="popup" input="numbers">
 					<Size>
-						<AbsPoint x="108" y="20" />
+						<AbsPoint x="122" y="20" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="90" y="35" />
+							<AbsPoint x="85" y="36" />
 						</Anchor>
 					</Anchors>
 					<EventHandlers>
@@ -293,13 +295,13 @@
 					<Color r="255" g="255" b="255" a="255" />
 				</EditBox>
 
-				<Label name="$parentAmountPlatWtihCommas" font="UO_DefaultText" maxchars="20" linespacing="20" textalign="right" wordwrap="false" autoresize="false" layer="overlay">
+				<Label name="$parentAmountPlatWtihCommas" font="UO_Chat_UMEGOTHIC_13pt" maxchars="24" linespacing="14" textalign="right" wordwrap="false" autoresize="false" layer="overlay">
 					<Size>
-						<AbsPoint x="112" y="20" />
+						<AbsPoint x="120" y="18" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="206" y="36" />
+							<AbsPoint x="216" y="37" />
 						</Anchor>
 					</Anchors>
 					<EventHandlers>
@@ -308,84 +310,84 @@
 					<Color r="185" g="225" b="255" a="255" />
 				</Label>
 
-				<!-- Row 3: Quick Gold Stepper Buttons (y = 62) -->
+				<!-- Row 3: Quick Gold Stepper Buttons (y = 66, h = 26, right edge 338 <= 344) -->
 				<Button name="$parentBtnGoldClear" inherits="ArtemisFlatButtonTemplate" id="0" layer="popup">
 					<Size>
-						<AbsPoint x="58" y="24" />
+						<AbsPoint x="66" y="26" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="6" y="62" />
+							<AbsPoint x="6" y="66" />
 						</Anchor>
 					</Anchors>
 					<EventHandlers>
 						<EventHandler event="OnLButtonUp" function="TradeWindow.OnQuickGoldButton" />
 						<EventHandler event="OnMouseOver" function="TradeWindow.OnQuickGoldTooltip" />
-						<EventHandler event="OnMouseOverEnd" function="TradeWindow.ItemMouseOverEnd" />
+						<EventHandler event="OnMouseOverEnd" function="TradeWindow.OnQuickGoldMouseOverEnd" />
 					</EventHandlers>
 				</Button>
 
 				<Button name="$parentBtnGold10k" inherits="ArtemisFlatButtonTemplate" id="10000" layer="popup">
 					<Size>
-						<AbsPoint x="60" y="24" />
+						<AbsPoint x="62" y="26" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="68" y="62" />
+							<AbsPoint x="76" y="66" />
 						</Anchor>
 					</Anchors>
 					<EventHandlers>
 						<EventHandler event="OnLButtonUp" function="TradeWindow.OnQuickGoldButton" />
 						<EventHandler event="OnMouseOver" function="TradeWindow.OnQuickGoldTooltip" />
-						<EventHandler event="OnMouseOverEnd" function="TradeWindow.ItemMouseOverEnd" />
+						<EventHandler event="OnMouseOverEnd" function="TradeWindow.OnQuickGoldMouseOverEnd" />
 					</EventHandlers>
 				</Button>
 
 				<Button name="$parentBtnGold100k" inherits="ArtemisFlatButtonTemplate" id="100000" layer="popup">
 					<Size>
-						<AbsPoint x="64" y="24" />
+						<AbsPoint x="68" y="26" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="132" y="62" />
+							<AbsPoint x="142" y="66" />
 						</Anchor>
 					</Anchors>
 					<EventHandlers>
 						<EventHandler event="OnLButtonUp" function="TradeWindow.OnQuickGoldButton" />
 						<EventHandler event="OnMouseOver" function="TradeWindow.OnQuickGoldTooltip" />
-						<EventHandler event="OnMouseOverEnd" function="TradeWindow.ItemMouseOverEnd" />
+						<EventHandler event="OnMouseOverEnd" function="TradeWindow.OnQuickGoldMouseOverEnd" />
 					</EventHandlers>
 				</Button>
 
 				<Button name="$parentBtnGold1m" inherits="ArtemisFlatButtonTemplate" id="1000000" layer="popup">
 					<Size>
-						<AbsPoint x="58" y="24" />
+						<AbsPoint x="58" y="26" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="200" y="62" />
+							<AbsPoint x="214" y="66" />
 						</Anchor>
 					</Anchors>
 					<EventHandlers>
 						<EventHandler event="OnLButtonUp" function="TradeWindow.OnQuickGoldButton" />
 						<EventHandler event="OnMouseOver" function="TradeWindow.OnQuickGoldTooltip" />
-						<EventHandler event="OnMouseOverEnd" function="TradeWindow.ItemMouseOverEnd" />
+						<EventHandler event="OnMouseOverEnd" function="TradeWindow.OnQuickGoldMouseOverEnd" />
 					</EventHandlers>
 				</Button>
 
 				<Button name="$parentBtnGold10m" inherits="ArtemisFlatButtonTemplate" id="10000000" layer="popup">
 					<Size>
-						<AbsPoint x="58" y="24" />
+						<AbsPoint x="62" y="26" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="262" y="62" />
+							<AbsPoint x="276" y="66" />
 						</Anchor>
 					</Anchors>
 					<EventHandlers>
 						<EventHandler event="OnLButtonUp" function="TradeWindow.OnQuickGoldButton" />
 						<EventHandler event="OnMouseOver" function="TradeWindow.OnQuickGoldTooltip" />
-						<EventHandler event="OnMouseOverEnd" function="TradeWindow.ItemMouseOverEnd" />
+						<EventHandler event="OnMouseOverEnd" function="TradeWindow.OnQuickGoldMouseOverEnd" />
 					</EventHandlers>
 				</Button>
 			</Windows>
@@ -393,10 +395,11 @@
 
 		<!-- ================================================================ -->
 		<!-- Right Column: Partner Gold & Platinum Offer + Safety Alert       -->
+		<!-- BUG-124: 344x100, 120px Tags, 11pt 320px Safety Banner           -->
 		<!-- ================================================================ -->
 		<Window name="TheirTradeTotalGoldTemplate" handleinput="true">
 			<Size>
-				<AbsPoint x="326" y="92" />
+				<AbsPoint x="344" y="100" />
 			</Size>
 			<Windows>
 				<FullResizeImage name="$parentFrame" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
@@ -416,14 +419,14 @@
 					</Anchors>
 				</FullResizeImage>
 
-				<!-- Row 1: Partner Gold Offer (y = 5) -->
+				<!-- Row 1: Partner Gold Offer (y = 6) -->
 				<DynamicImage name="$parentImageGold" layer="overlay">
 					<Size>
-						<AbsPoint x="34" y="24" />
+						<AbsPoint x="30" y="22" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="8" y="5" />
+							<AbsPoint x="8" y="6" />
 						</Anchor>
 					</Anchors>
 					<EventHandlers>
@@ -432,38 +435,38 @@
 					</EventHandlers>
 				</DynamicImage>
 
-				<Label name="$parentGoldTag" font="UO_DefaultText" maxchars="24" textalign="left" wordwrap="false" handleinput="false" layer="overlay">
+				<Label name="$parentGoldTag" font="UO_Chat_UMEGOTHIC_13pt" maxchars="28" linespacing="14" textalign="left" wordwrap="false" handleinput="false" layer="overlay">
 					<Size>
-						<AbsPoint x="108" y="20" />
+						<AbsPoint x="120" y="18" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="46" y="8" />
+							<AbsPoint x="42" y="8" />
 						</Anchor>
 					</Anchors>
 					<Color r="245" g="210" b="95" a="255" />
 				</Label>
 
-				<Label name="$parentAmountGold" font="UO_DefaultText" maxchars="24" textalign="right" wordwrap="false" handleinput="false" layer="overlay">
+				<Label name="$parentAmountGold" font="UO_Chat_UMEGOTHIC_13pt" maxchars="28" linespacing="14" textalign="right" wordwrap="false" handleinput="false" layer="overlay">
 					<Size>
-						<AbsPoint x="160" y="20" />
+						<AbsPoint x="170" y="18" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="156" y="8" />
+							<AbsPoint x="164" y="8" />
 						</Anchor>
 					</Anchors>
 					<Color r="250" g="215" b="90" a="255" />
 				</Label>
 
-				<!-- Row 2: Partner Platinum Offer (y = 33) -->
+				<!-- Row 2: Partner Platinum Offer (y = 35) -->
 				<DynamicImage name="$parentImagePlat" layer="overlay">
 					<Size>
-						<AbsPoint x="34" y="24" />
+						<AbsPoint x="30" y="22" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="8" y="33" />
+							<AbsPoint x="8" y="35" />
 						</Anchor>
 					</Anchors>
 					<EventHandlers>
@@ -472,48 +475,48 @@
 					</EventHandlers>
 				</DynamicImage>
 
-				<Label name="$parentPlatTag" font="UO_DefaultText" maxchars="24" textalign="left" wordwrap="false" handleinput="false" layer="overlay">
+				<Label name="$parentPlatTag" font="UO_Chat_UMEGOTHIC_13pt" maxchars="28" linespacing="14" textalign="left" wordwrap="false" handleinput="false" layer="overlay">
 					<Size>
-						<AbsPoint x="108" y="20" />
+						<AbsPoint x="120" y="18" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="46" y="36" />
+							<AbsPoint x="42" y="37" />
 						</Anchor>
 					</Anchors>
 					<Color r="185" g="225" b="255" a="255" />
 				</Label>
 
-				<Label name="$parentAmountPlat" font="UO_DefaultText" maxchars="24" textalign="right" wordwrap="false" handleinput="false" layer="overlay">
+				<Label name="$parentAmountPlat" font="UO_Chat_UMEGOTHIC_13pt" maxchars="28" linespacing="14" textalign="right" wordwrap="false" handleinput="false" layer="overlay">
 					<Size>
-						<AbsPoint x="160" y="20" />
+						<AbsPoint x="170" y="18" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="156" y="36" />
+							<AbsPoint x="164" y="37" />
 						</Anchor>
 					</Anchors>
 					<Color r="185" g="225" b="255" a="255" />
 				</Label>
 
-				<!-- Row 3: Anti-Scam Safety Status Banner (y = 63) -->
+				<!-- Row 3: Anti-Scam Safety Status Banner (y = 66, h = 26, 11pt crisp text) -->
 				<FullResizeImage name="$parentSafetyBG" inherits="ArtemisOverlayRectTemplate" layer="default" handleinput="false">
 					<Size>
-						<AbsPoint x="312" y="22" />
+						<AbsPoint x="328" y="26" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="7" y="63" />
+							<AbsPoint x="8" y="66" />
 						</Anchor>
 					</Anchors>
 				</FullResizeImage>
-				<Label name="$parentSafetyNote" font="UO_DefaultText" maxchars="64" textalign="center" wordwrap="false" handleinput="false" layer="overlay">
+				<Label name="$parentSafetyNote" font="UO_Chat_UMEGOTHIC_11pt" maxchars="96" linespacing="12" textalign="center" wordwrap="false" handleinput="false" layer="overlay">
 					<Size>
-						<AbsPoint x="308" y="18" />
+						<AbsPoint x="320" y="16" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="9" y="65" />
+							<AbsPoint x="12" y="71" />
 						</Anchor>
 					</Anchors>
 					<Color r="165" g="180" b="205" a="255" />
@@ -523,10 +526,11 @@
 
 		<!-- ================================================================ -->
 		<!-- Bottom Left: Player Accept Action Bar ("TradeAcceptTemplate")    -->
+		<!-- BUG-124: 344x48, Name 152px + Check + 144x32 Accept Button       -->
 		<!-- ================================================================ -->
 		<Window name="TradeAcceptTemplate">
 			<Size>
-				<AbsPoint x="326" y="44" />
+				<AbsPoint x="344" y="48" />
 			</Size>
 			<Windows>
 				<FullResizeImage name="$parentFrame" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
@@ -546,13 +550,13 @@
 					</Anchors>
 				</FullResizeImage>
 
-				<Label name="$parentName" font="UO_DefaultText" maxchars="64" textalign="left" wordwrap="false" handleinput="false" layer="overlay">
+				<Label name="$parentName" font="UO_Chat_UMEGOTHIC_13pt" maxchars="64" linespacing="14" textalign="left" wordwrap="false" handleinput="false" layer="overlay">
 					<Size>
-						<AbsPoint x="142" y="20" />
+						<AbsPoint x="152" y="18" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="10" y="12" />
+							<AbsPoint x="10" y="15" />
 						</Anchor>
 					</Anchors>
 					<Color r="240" g="245" b="255" a="255" />
@@ -561,21 +565,7 @@
 				<Button name="$parentCheck" inherits="UO_Default_Check_Button" layer="popup">
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="156" y="12" />
-						</Anchor>
-					</Anchors>
-					<EventHandlers>
-						<EventHandler event="OnLButtonDown" function="TradeWindow.OnAccept" />
-					</EventHandlers>
-				</Button>
-
-				<Button name="$parentButton" inherits="ArtemisFlatButtonTemplate" layer="popup">
-					<Size>
-						<AbsPoint x="136" y="30" />
-					</Size>
-					<Anchors>
-						<Anchor point="topright" relativePoint="topright">
-							<AbsPoint x="-8" y="7" />
+							<AbsPoint x="168" y="15" />
 						</Anchor>
 					</Anchors>
 					<EventHandlers>
@@ -584,15 +574,32 @@
 						<EventHandler event="OnMouseOverEnd" function="TradeWindow.ItemMouseOverEnd" />
 					</EventHandlers>
 				</Button>
+
+				<Button name="$parentButton" inherits="ArtemisFlatButtonTemplate" layer="popup">
+					<Size>
+						<AbsPoint x="144" y="32" />
+					</Size>
+					<Anchors>
+						<Anchor point="topright" relativePoint="topright">
+							<AbsPoint x="-8" y="8" />
+						</Anchor>
+					</Anchors>
+					<EventHandlers>
+						<EventHandler event="OnLButtonDown" function="TradeWindow.OnAccept" />
+						<EventHandler event="OnMouseOver" function="TradeWindow.OnAcceptButtonMouseOver" />
+						<EventHandler event="OnMouseOverEnd" function="TradeWindow.OnAcceptButtonMouseOverEnd" />
+					</EventHandlers>
+				</Button>
 			</Windows>
 		</Window>
 
 		<!-- ================================================================ -->
 		<!-- Bottom Right: Partner Accept Status Bar ("TradeWaitTemplate")    -->
+		<!-- BUG-124: 344x48, Name 152px + Check + 144x30 Status Pill         -->
 		<!-- ================================================================ -->
 		<Window name="TradeWaitTemplate">
 			<Size>
-				<AbsPoint x="326" y="44" />
+				<AbsPoint x="344" y="48" />
 			</Size>
 			<Windows>
 				<FullResizeImage name="$parentFrame" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
@@ -612,13 +619,13 @@
 					</Anchors>
 				</FullResizeImage>
 
-				<Label name="$parentName" font="UO_DefaultText" maxchars="64" textalign="left" wordwrap="false" handleinput="false" layer="overlay">
+				<Label name="$parentName" font="UO_Chat_UMEGOTHIC_13pt" maxchars="64" linespacing="14" textalign="left" wordwrap="false" handleinput="false" layer="overlay">
 					<Size>
-						<AbsPoint x="148" y="20" />
+						<AbsPoint x="152" y="18" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="10" y="12" />
+							<AbsPoint x="10" y="15" />
 						</Anchor>
 					</Anchors>
 					<Color r="245" g="215" b="130" a="255" />
@@ -627,29 +634,29 @@
 				<Button name="$parentCheck" inherits="UO_Default_Check_Button" handleinput="false" layer="popup">
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="162" y="12" />
+							<AbsPoint x="168" y="15" />
 						</Anchor>
 					</Anchors>
 				</Button>
 
 				<FullResizeImage name="$parentStatusPill" inherits="ArtemisOverlayRectTemplate" layer="default" handleinput="false">
 					<Size>
-						<AbsPoint x="132" y="28" />
+						<AbsPoint x="144" y="30" />
 					</Size>
 					<Anchors>
 						<Anchor point="topright" relativePoint="topright">
-							<AbsPoint x="-8" y="8" />
+							<AbsPoint x="-8" y="9" />
 						</Anchor>
 					</Anchors>
 				</FullResizeImage>
 
-				<Label name="$parentLabel" font="UO_DefaultText" maxchars="64" textalign="center" wordwrap="false" handleinput="false" layer="overlay">
+				<Label name="$parentLabel" font="UO_Chat_UMEGOTHIC_13pt" maxchars="64" linespacing="14" textalign="center" wordwrap="false" handleinput="false" layer="overlay">
 					<Size>
-						<AbsPoint x="128" y="20" />
+						<AbsPoint x="136" y="18" />
 					</Size>
 					<Anchors>
 						<Anchor point="topright" relativePoint="topright">
-							<AbsPoint x="-10" y="12" />
+							<AbsPoint x="-12" y="15" />
 						</Anchor>
 					</Anchors>
 					<Color r="255" g="255" b="255" a="255" />
@@ -659,10 +666,11 @@
 
 		<!-- ================================================================ -->
 		<!-- Scrollable Item List Container ("TradeItemList")                 -->
+		<!-- BUG-124: 344x300, ScrollWindow 336x292, ScrollChild 324x292      -->
 		<!-- ================================================================ -->
 		<Window name="TradeItemList" draganddrop="true" handleinput="true">
 			<Size>
-				<AbsPoint x="326" y="304" />
+				<AbsPoint x="344" y="300" />
 			</Size>
 			<EventHandlers>
 				<EventHandler event="OnLButtonUp" function="TradeWindow.OnContainerRelease" />
@@ -687,7 +695,7 @@
 
 				<ScrollWindow name="$parentScrollWindow" childscrollwindow="$parentScrollChild" scrollbar="$parentScrollbar" lineheight="54" autoHideScrollBar="true" layer="default">
 					<Size>
-						<AbsPoint x="318" y="296" />
+						<AbsPoint x="336" y="292" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
@@ -697,7 +705,7 @@
 					<Windows>
 						<Window name="$parentScrollChild" popable="false">
 							<Size>
-								<AbsPoint x="306" y="296" />
+								<AbsPoint x="324" y="292" />
 							</Size>
 						</Window>
 						<VerticalScrollbar name="$parentScrollbar" inherits="StandardVertScroll" />
@@ -707,11 +715,11 @@
 		</Window>
 
 		<!-- ================================================================ -->
-		<!-- C++ Engine Entry Window Template: "TradeWindow" (684x568)        -->
+		<!-- C++ Engine Entry Window Template: "TradeWindow" (720x580)        -->
 		<!-- ================================================================ -->
 		<Window name="TradeWindow" movable="true" popable="true" layer="default">
 			<Size>
-				<AbsPoint x="684" y="568" />
+				<AbsPoint x="720" y="580" />
 			</Size>
 			<Anchors>
 				<Anchor point="center" relativePoint="center" relativeTo="Root">
@@ -725,7 +733,7 @@
 			</EventHandlers>
 
 			<Windows>
-				<!-- 1. Theme-Aware Flat Dark Frame -->
+				<!-- 1. Theme-Aware Flat Frame -->
 				<FullResizeImage name="$parentFrameBorder" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" />
@@ -752,7 +760,7 @@
 				<!-- 2. Top Header Bar (y = 1..35) -->
 				<FullResizeImage name="$parentHeaderBar" inherits="ArtemisSolidRectTemplate" layer="default" handleinput="false">
 					<Size>
-						<AbsPoint x="682" y="34" />
+						<AbsPoint x="718" y="34" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
@@ -762,7 +770,7 @@
 				</FullResizeImage>
 				<FullResizeImage name="$parentHeaderAccent" inherits="ArtemisOverlayRectTemplate" layer="overlay" handleinput="false">
 					<Size>
-						<AbsPoint x="682" y="2" />
+						<AbsPoint x="718" y="2" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
@@ -771,13 +779,13 @@
 					</Anchors>
 				</FullResizeImage>
 
-				<Label name="$parentTitle" font="UO_DefaultText" maxchars="64" textalign="left" wordwrap="false" handleinput="false" layer="overlay">
+				<Label name="$parentTitle" font="UO_Chat_UMEGOTHIC_13pt" maxchars="96" linespacing="14" textalign="left" wordwrap="false" handleinput="false" layer="overlay">
 					<Size>
-						<AbsPoint x="460" y="22" />
+						<AbsPoint x="662" y="20" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="12" y="8" />
+							<AbsPoint x="12" y="9" />
 						</Anchor>
 					</Anchors>
 					<Color r="248" g="212" b="108" a="255" />
@@ -795,14 +803,14 @@
 					<EventHandlers>
 						<EventHandler event="OnLButtonUp" function="TradeWindow.OnCloseButtonClicked" />
 						<EventHandler event="OnMouseOver" function="TradeWindow.OnCloseButtonTooltip" />
-						<EventHandler event="OnMouseOverEnd" function="TradeWindow.ItemMouseOverEnd" />
+						<EventHandler event="OnMouseOverEnd" function="TradeWindow.OnCloseButtonMouseOverEnd" />
 					</EventHandlers>
 				</Button>
 
-				<!-- 3. Account Balance Bar ($parentBalanceDesc, y = 40..72) -->
+				<!-- 3. Account Balance Bar ($parentBalanceDesc, x = 12, y = 40, w = 696, h = 32) -->
 				<Window name="$parentBalanceDesc" handleinput="true">
 					<Size>
-						<AbsPoint x="660" y="32" />
+						<AbsPoint x="696" y="32" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
@@ -827,9 +835,9 @@
 							</Anchors>
 						</FullResizeImage>
 
-						<Label name="$parentCaption" font="UO_DefaultText" maxchars="48" textalign="left" wordwrap="false" handleinput="false" layer="overlay">
+						<Label name="$parentCaption" font="UO_Chat_UMEGOTHIC_13pt" maxchars="48" linespacing="14" textalign="left" wordwrap="false" handleinput="false" layer="overlay">
 							<Size>
-								<AbsPoint x="220" y="20" />
+								<AbsPoint x="156" y="18" />
 							</Size>
 							<Anchors>
 								<Anchor point="topleft" relativePoint="topleft">
@@ -841,11 +849,11 @@
 
 						<DynamicImage name="$parentImageGold" layer="overlay">
 							<Size>
-								<AbsPoint x="34" y="24" />
+								<AbsPoint x="30" y="22" />
 							</Size>
 							<Anchors>
 								<Anchor point="topleft" relativePoint="topleft">
-									<AbsPoint x="234" y="4" />
+									<AbsPoint x="172" y="5" />
 								</Anchor>
 							</Anchors>
 							<EventHandlers>
@@ -854,13 +862,13 @@
 							</EventHandlers>
 						</DynamicImage>
 
-						<Label name="$parentBalanceGold" font="UO_DefaultText" maxchars="24" textalign="left" wordwrap="false" handleinput="false" layer="overlay">
+						<Label name="$parentBalanceGold" font="UO_Chat_UMEGOTHIC_13pt" maxchars="32" linespacing="14" textalign="left" wordwrap="false" handleinput="false" layer="overlay">
 							<Size>
-								<AbsPoint x="164" y="20" />
+								<AbsPoint x="210" y="18" />
 							</Size>
 							<Anchors>
 								<Anchor point="topleft" relativePoint="topleft">
-									<AbsPoint x="274" y="7" />
+									<AbsPoint x="212" y="7" />
 								</Anchor>
 							</Anchors>
 							<Color r="250" g="215" b="90" a="255" />
@@ -868,11 +876,11 @@
 
 						<DynamicImage name="$parentImagePlat" layer="overlay">
 							<Size>
-								<AbsPoint x="34" y="24" />
+								<AbsPoint x="30" y="22" />
 							</Size>
 							<Anchors>
 								<Anchor point="topleft" relativePoint="topleft">
-									<AbsPoint x="448" y="4" />
+									<AbsPoint x="432" y="5" />
 								</Anchor>
 							</Anchors>
 							<EventHandlers>
@@ -881,13 +889,13 @@
 							</EventHandlers>
 						</DynamicImage>
 
-						<Label name="$parentBalancePlat" font="UO_DefaultText" maxchars="24" textalign="left" wordwrap="false" handleinput="false" layer="overlay">
+						<Label name="$parentBalancePlat" font="UO_Chat_UMEGOTHIC_13pt" maxchars="32" linespacing="14" textalign="left" wordwrap="false" handleinput="false" layer="overlay">
 							<Size>
-								<AbsPoint x="164" y="20" />
+								<AbsPoint x="214" y="18" />
 							</Size>
 							<Anchors>
 								<Anchor point="topleft" relativePoint="topleft">
-									<AbsPoint x="488" y="7" />
+									<AbsPoint x="472" y="7" />
 								</Anchor>
 							</Anchors>
 							<Color r="185" g="225" b="255" a="255" />
@@ -895,20 +903,20 @@
 					</Windows>
 				</Window>
 
-				<!-- 4. Column Section Headers ($parentItemDesc, y = 76..102) -->
+				<!-- 4. Column Section Headers ($parentItemDesc, x = 12, y = 78, w = 696, h = 26) -->
 				<Window name="$parentItemDesc" handleinput="false">
 					<Size>
-						<AbsPoint x="660" y="26" />
+						<AbsPoint x="696" y="26" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
-							<AbsPoint x="12" y="76" />
+							<AbsPoint x="12" y="78" />
 						</Anchor>
 					</Anchors>
 					<Windows>
 						<FullResizeImage name="$parentLeftBG" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
 							<Size>
-								<AbsPoint x="326" y="26" />
+								<AbsPoint x="344" y="26" />
 							</Size>
 							<Anchors>
 								<Anchor point="topleft" relativePoint="topleft">
@@ -918,34 +926,34 @@
 						</FullResizeImage>
 						<FullResizeImage name="$parentRightBG" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
 							<Size>
-								<AbsPoint x="326" y="26" />
+								<AbsPoint x="344" y="26" />
 							</Size>
 							<Anchors>
 								<Anchor point="topleft" relativePoint="topleft">
-									<AbsPoint x="334" y="0" />
+									<AbsPoint x="352" y="0" />
 								</Anchor>
 							</Anchors>
 						</FullResizeImage>
 
-						<Label name="$parentMyOffer" font="UO_DefaultText" maxchars="64" textalign="left" wordwrap="false" handleinput="false" layer="overlay">
+						<Label name="$parentMyOffer" font="UO_Chat_UMEGOTHIC_13pt" maxchars="64" linespacing="14" textalign="left" wordwrap="false" handleinput="false" layer="overlay">
 							<Size>
-								<AbsPoint x="310" y="20" />
+								<AbsPoint x="324" y="18" />
 							</Size>
 							<Anchors>
 								<Anchor point="topleft" relativePoint="topleft">
-									<AbsPoint x="8" y="4" />
+									<AbsPoint x="10" y="5" />
 								</Anchor>
 							</Anchors>
 							<Color r="130" g="225" b="255" a="255" />
 						</Label>
 
-						<Label name="$parentTradeOffer" font="UO_DefaultText" maxchars="64" textalign="left" wordwrap="false" handleinput="false" layer="overlay">
+						<Label name="$parentTradeOffer" font="UO_Chat_UMEGOTHIC_13pt" maxchars="64" linespacing="14" textalign="left" wordwrap="false" handleinput="false" layer="overlay">
 							<Size>
-								<AbsPoint x="310" y="20" />
+								<AbsPoint x="324" y="18" />
 							</Size>
 							<Anchors>
 								<Anchor point="topleft" relativePoint="topleft">
-									<AbsPoint x="342" y="4" />
+									<AbsPoint x="362" y="5" />
 								</Anchor>
 							</Anchors>
 							<Color r="250" g="210" b="110" a="255" />
@@ -953,33 +961,33 @@
 					</Windows>
 				</Window>
 
-				<!-- 5. Left & Right Item Lists (y = 104..408) -->
+				<!-- 5. Left & Right Item Lists (y = 106..406, w = 344, h = 300) -->
 				<Window name="$parentPlayerList" inherits="TradeItemList">
 					<Size>
-						<AbsPoint x="326" y="304" />
+						<AbsPoint x="344" y="300" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
-							<AbsPoint x="12" y="104" />
+							<AbsPoint x="12" y="106" />
 						</Anchor>
 					</Anchors>
 				</Window>
 
 				<Window name="$parentTraderList" inherits="TradeItemList">
 					<Size>
-						<AbsPoint x="326" y="304" />
+						<AbsPoint x="344" y="300" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
-							<AbsPoint x="346" y="104" />
+							<AbsPoint x="364" y="106" />
 						</Anchor>
 					</Anchors>
 				</Window>
 
-				<!-- 6. Left & Right Gold/Platinum Panels (y = 412..504) -->
+				<!-- 6. Left & Right Gold/Platinum Panels (y = 412..512, w = 344, h = 100) -->
 				<Window name="$parentPlayerAcceptGold" inherits="MyTradeTotalGoldTemplate">
 					<Size>
-						<AbsPoint x="326" y="92" />
+						<AbsPoint x="344" y="100" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
@@ -990,34 +998,34 @@
 
 				<Window name="$parentPlayerWaitingGold" inherits="TheirTradeTotalGoldTemplate">
 					<Size>
-						<AbsPoint x="326" y="92" />
+						<AbsPoint x="344" y="100" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
-							<AbsPoint x="346" y="412" />
+							<AbsPoint x="364" y="412" />
 						</Anchor>
 					</Anchors>
 				</Window>
 
-				<!-- 7. Left & Right Accept / Status Bars (y = 510..554) -->
+				<!-- 7. Left & Right Accept / Status Bars (y = 518..566, w = 344, h = 48) -->
 				<Window name="$parentPlayerAccept" inherits="TradeAcceptTemplate">
 					<Size>
-						<AbsPoint x="326" y="44" />
+						<AbsPoint x="344" y="48" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
-							<AbsPoint x="12" y="510" />
+							<AbsPoint x="12" y="518" />
 						</Anchor>
 					</Anchors>
 				</Window>
 
 				<Window name="$parentTradeAccept" inherits="TradeWaitTemplate">
 					<Size>
-						<AbsPoint x="326" y="44" />
+						<AbsPoint x="344" y="48" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
-							<AbsPoint x="346" y="510" />
+							<AbsPoint x="364" y="518" />
 						</Anchor>
 					</Anchors>
 				</Window>

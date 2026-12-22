@@ -55,7 +55,7 @@
 		</Button>
 
 		<!-- Top Pinned Primary / Secondary Weapon Ability Card Template (2 cards x 264px + 8px gap = 536px) -->
-		<Button name="CharacterAbilitiesActiveCardDef" drawchildrenfirst="true" layer="popup" handleinput="true">
+		<Button name="CharacterAbilitiesActiveCardDef" drawchildrenfirst="true" layer="popup" handleinput="true" draganddrop="true">
 			<Size>
 				<AbsPoint x="264" y="80" />
 			</Size>
@@ -153,7 +153,7 @@
 		</Button>
 
 		<!-- Pooled Encyclopedia / Racial Ability Row Template (10 fixed slots, width 536px) -->
-		<Button name="CharacterAbilitiesRowDef" drawchildrenfirst="true" layer="popup" handleinput="true">
+		<Button name="CharacterAbilitiesRowDef" drawchildrenfirst="true" layer="popup" handleinput="true" draganddrop="true">
 			<Size>
 				<AbsPoint x="536" y="31" />
 			</Size>
@@ -250,7 +250,7 @@
 		</Button>
 
 		<!-- Main Unified CharacterAbilities Window -->
-		<Window name="CharacterAbilities" movable="true" popable="true" handleinput="true" layer="default">
+		<Window name="CharacterAbilities" movable="true" popable="true" handleinput="true" draganddrop="true" layer="default">
 			<Size>
 				<AbsPoint x="556" y="542" />
 			</Size>

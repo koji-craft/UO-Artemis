@@ -67,7 +67,7 @@
         </Window>
 
         <!-- ================================================================ -->
-        <!-- Artemis Pure-Lua Chat Line & Header Button Templates             -->
+        <!-- Artemis Pure-Lua Chat Line, Two-Tone Row & Slim Scroll Templates -->
         <!-- ================================================================ -->
         <Label name="ArtemisChatLineTemplate" font="UO_Chat_UMEGOTHIC_18pt" linespacing="19" autoresize="true" wordwrap="true" maxchars="1024" textalign="left" handleinput="false" layer="default">
             <Size>
@@ -76,11 +76,90 @@
             <Color r="255" g="255" b="255" a="255" />
         </Label>
 
+        <!-- Two-Tone Chat Row (BUG-131: Subtle Slate #7E8FA6 Timestamp + Channel-Colored Body) -->
+        <Window name="ArtemisChatRowTemplate" movable="false" popable="false" handleinput="false" layer="default">
+            <Size>
+                <AbsPoint x="440" y="20" />
+            </Size>
+            <Windows>
+                <Label name="$parentTS" font="UO_Chat_UMEGOTHIC_13pt" linespacing="15" autoresize="false" wordwrap="false" maxchars="16" textalign="left" handleinput="false" layer="default">
+                    <Size>
+                        <AbsPoint x="66" y="18" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+                            <AbsPoint x="0" y="0" />
+                        </Anchor>
+                    </Anchors>
+                    <Color r="126" g="143" b="166" a="255" />
+                </Label>
+                <Label name="$parentText" font="UO_Chat_UMEGOTHIC_13pt" linespacing="15" autoresize="true" wordwrap="true" maxchars="1024" textalign="left" handleinput="false" layer="default">
+                    <Size>
+                        <AbsPoint x="370" y="18" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+                            <AbsPoint x="70" y="0" />
+                        </Anchor>
+                    </Anchors>
+                    <Color r="255" g="255" b="255" a="255" />
+                </Label>
+            </Windows>
+        </Window>
+
+        <!-- Slim Arrowless Modern Dark Scrollbar (10px wide, BUG-131) -->
+        <Button name="ArtemisChatSlimScrollStubBtn" handleinput="false" backgroundtexture="artemis_chat_scroll" highlighttexture="artemis_chat_scroll">
+            <Size>
+                <AbsPoint x="6" y="1" />
+            </Size>
+            <TexCoords>
+                <Normal x="0" y="16" />
+                <NormalHighlit x="0" y="16" />
+                <Pressed x="0" y="16" />
+                <PressedHighlit x="0" y="16" />
+            </TexCoords>
+        </Button>
+        <VerticalResizeImage name="ArtemisChatSlimScrollThumb" texture="artemis_chat_scroll">
+            <Size>
+                <AbsPoint x="6" y="16" />
+            </Size>
+            <Sizes top="3" middle="10" bottom="3" />
+            <TexCoords>
+                <Top x="0" y="0" />
+                <Middle x="0" y="3" />
+                <Bottom x="0" y="13" />
+            </TexCoords>
+        </VerticalResizeImage>
+        <VerticalResizeImage name="ArtemisChatSlimScrollGutter" texture="artemis_chat_scroll">
+            <Size>
+                <AbsPoint x="6" y="16" />
+            </Size>
+            <Sizes top="3" middle="10" bottom="3" />
+            <TexCoords>
+                <Top x="8" y="0" />
+                <Middle x="8" y="3" />
+                <Bottom x="8" y="13" />
+            </TexCoords>
+        </VerticalResizeImage>
+        <VerticalScrollbar name="ArtemisChatSlimVertScroll" up="ArtemisChatSlimScrollStubBtn" down="ArtemisChatSlimScrollStubBtn" thumb="ArtemisChatSlimScrollThumb" gutter="ArtemisChatSlimScrollGutter">
+            <Anchors>
+                <Anchor point="topright" relativePoint="topleft">
+                    <AbsPoint x="-8" y="2" />
+                </Anchor>
+                <Anchor point="bottomright" relativePoint="bottomright">
+                    <AbsPoint x="-2" y="-2" />
+                </Anchor>
+            </Anchors>
+            <ActiveZoneOffset x="500" y="500" />
+            <ThumbOffset x="0" y="0" />
+        </VerticalScrollbar>
+
         <Button name="ArtemisChatTabButtonTemplate" layer="secondary" popable="false" handleinput="true" font="UO_DefaultText" textalign="center">
             <Size>
-                <AbsPoint x="72" y="21" />
+                <AbsPoint x="68" y="24" />
             </Size>
             <EventHandlers>
+                <EventHandler event="OnLButtonDown" function="ChatWindow.OnTabLButtonDown" />
                 <EventHandler event="OnLButtonUp" function="ChatWindow.OnSelectTab" />
                 <EventHandler event="OnRButtonUp" function="ChatWindow.OnOpenChatMenu" />
                 <EventHandler event="OnMouseOver" function="ChatWindow.OnTabMouseOver" />
@@ -95,37 +174,33 @@
                 </FullResizeImage>
                 <FullResizeImage name="$parentBG" inherits="ArtemisSolidRectTemplate" layer="background">
                     <Anchors>
-                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
-                            <AbsPoint x="1" y="1" />
-                        </Anchor>
-                        <Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
-                            <AbsPoint x="-1" y="-1" />
-                        </Anchor>
+                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" />
+                        <Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent" />
                     </Anchors>
                 </FullResizeImage>
                 <FullResizeImage name="$parentAccent" inherits="ArtemisOverlayRectTemplate" layer="default">
                     <Size>
-                        <AbsPoint x="70" y="2" />
+                        <AbsPoint x="68" y="2" />
                     </Size>
                     <Anchors>
                         <Anchor point="bottomleft" relativePoint="bottomleft" relativeTo="$parent">
-                            <AbsPoint x="1" y="-1" />
+                            <AbsPoint x="0" y="0" />
                         </Anchor>
                         <Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
-                            <AbsPoint x="-1" y="-1" />
+                            <AbsPoint x="0" y="0" />
                         </Anchor>
                     </Anchors>
                 </FullResizeImage>
                 <Label name="$parentLabel" font="UO_DefaultText" maxchars="64" textalign="center" handleinput="false" wordwrap="false" layer="overlay">
                     <Size>
-                        <AbsPoint x="68" y="18" />
+                        <AbsPoint x="64" y="18" />
                     </Size>
                     <Anchors>
-                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
-                            <AbsPoint x="2" y="2" />
+                        <Anchor point="center" relativePoint="center" relativeTo="$parent">
+                            <AbsPoint x="0" y="0" />
                         </Anchor>
                     </Anchors>
-                    <Color r="240" g="245" b="255" a="255" />
+                    <Color r="241" g="245" b="249" a="255" />
                 </Label>
             </Windows>
         </Button>
@@ -283,7 +358,6 @@
                 <AbsPoint x="500" y="225" />
             </Size>
             <EventHandlers>
-                <EventHandler event="OnUpdate" function="ChatWindow.OnUpdate" />
                 <EventHandler event="OnMouseOver" function="ChatWindow.OnMouseOver" />
                 <EventHandler event="OnMouseOverEnd" function="ChatWindow.OnMouseOverEnd" />
                 <EventHandler event="OnRButtonUp" function="ChatWindow.OnOpenChatMenu" />
@@ -404,31 +478,14 @@
                     </Anchors>
                 </Button>
 
-                <!-- Add Tab Button (+) -->
-                <Button name="$parentBtnAddTab" inherits="ArtemisChatHeaderBtnTemplate" id="10">
-                    <Size>
-                        <AbsPoint x="20" y="20" />
-                    </Size>
-                    <Anchors>
-                        <Anchor point="topright" relativePoint="topleft" relativeTo="$parentTab2">
-                            <AbsPoint x="3" y="0" />
-                        </Anchor>
-                    </Anchors>
-                    <EventHandlers>
-                        <EventHandler event="OnLButtonUp" function="ChatWindow.OnAddTabButton" />
-                        <EventHandler event="OnMouseOver" function="ChatWindow.OnHeaderBtnMouseOver" />
-                        <EventHandler event="OnMouseOverEnd" function="ChatWindow.OnHeaderBtnMouseOverEnd" />
-                    </EventHandlers>
-                </Button>
-
-                <!-- Header Right-Side Control Buttons -->
+                <!-- Header Right-Side Control Buttons (Compact 18x18 Dark Tools: Copy + Pin) -->
                 <Button name="$parentBtnLock" inherits="ArtemisChatHeaderBtnTemplate" id="16">
                     <Size>
-                        <AbsPoint x="24" y="20" />
+                        <AbsPoint x="18" y="18" />
                     </Size>
                     <Anchors>
                         <Anchor point="topright" relativePoint="topright" relativeTo="$parent">
-                            <AbsPoint x="-3" y="3" />
+                            <AbsPoint x="-4" y="3" />
                         </Anchor>
                     </Anchors>
                     <EventHandlers>
@@ -439,116 +496,14 @@
                     </EventHandlers>
                 </Button>
 
-                <Button name="$parentBtnSizeLock" inherits="ArtemisChatHeaderBtnTemplate" id="17">
-                    <Size>
-                        <AbsPoint x="24" y="20" />
-                    </Size>
-                    <Anchors>
-                        <Anchor point="topleft" relativePoint="topright" relativeTo="$parentBtnLock">
-                            <AbsPoint x="-2" y="0" />
-                        </Anchor>
-                    </Anchors>
-                    <EventHandlers>
-                        <EventHandler event="OnLButtonUp" function="ChatWindow.OnSizeLockButtonClicked" />
-                        <EventHandler event="OnRButtonUp" function="ChatWindow.OnOpenChatMenu" />
-                        <EventHandler event="OnMouseOver" function="ChatWindow.OnHeaderBtnMouseOver" />
-                        <EventHandler event="OnMouseOverEnd" function="ChatWindow.OnHeaderBtnMouseOverEnd" />
-                    </EventHandlers>
-                </Button>
-
-                <Button name="$parentBtnSplit" inherits="ArtemisChatHeaderBtnTemplate" id="15">
-                    <Size>
-                        <AbsPoint x="24" y="20" />
-                    </Size>
-                    <Anchors>
-                        <Anchor point="topleft" relativePoint="topright" relativeTo="$parentBtnSizeLock">
-                            <AbsPoint x="-2" y="0" />
-                        </Anchor>
-                    </Anchors>
-                    <EventHandlers>
-                        <EventHandler event="OnLButtonUp" function="ChatWindow.OnSplitOrMergeButton" />
-                        <EventHandler event="OnRButtonUp" function="ChatWindow.OnOpenChatMenu" />
-                        <EventHandler event="OnMouseOver" function="ChatWindow.OnHeaderBtnMouseOver" />
-                        <EventHandler event="OnMouseOverEnd" function="ChatWindow.OnHeaderBtnMouseOverEnd" />
-                    </EventHandlers>
-                </Button>
-
-                <Button name="$parentBtnFilter" inherits="ArtemisChatHeaderBtnTemplate" id="14">
-                    <Size>
-                        <AbsPoint x="24" y="20" />
-                    </Size>
-                    <Anchors>
-                        <Anchor point="topleft" relativePoint="topright" relativeTo="$parentBtnSplit">
-                            <AbsPoint x="-2" y="0" />
-                        </Anchor>
-                    </Anchors>
-                    <EventHandlers>
-                        <EventHandler event="OnLButtonUp" function="ChatWindow.OnFilterButtonClicked" />
-                        <EventHandler event="OnRButtonUp" function="ChatWindow.OnColorButtonClicked" />
-                        <EventHandler event="OnMouseOver" function="ChatWindow.OnHeaderBtnMouseOver" />
-                        <EventHandler event="OnMouseOverEnd" function="ChatWindow.OnHeaderBtnMouseOverEnd" />
-                    </EventHandlers>
-                </Button>
-
-                <Button name="$parentBtnAlpha" inherits="ArtemisChatHeaderBtnTemplate" id="13">
-                    <Size>
-                        <AbsPoint x="24" y="20" />
-                    </Size>
-                    <Anchors>
-                        <Anchor point="topleft" relativePoint="topright" relativeTo="$parentBtnFilter">
-                            <AbsPoint x="-2" y="0" />
-                        </Anchor>
-                    </Anchors>
-                    <EventHandlers>
-                        <EventHandler event="OnLButtonUp" function="ChatWindow.OnAlphaButtonCycle" />
-                        <EventHandler event="OnRButtonUp" function="ChatWindow.OnWindowOptionsSetAlpha" />
-                        <EventHandler event="OnMouseOver" function="ChatWindow.OnHeaderBtnMouseOver" />
-                        <EventHandler event="OnMouseOverEnd" function="ChatWindow.OnHeaderBtnMouseOverEnd" />
-                    </EventHandlers>
-                </Button>
-
-                <Button name="$parentBtnFont" inherits="ArtemisChatHeaderBtnTemplate" id="12">
-                    <Size>
-                        <AbsPoint x="24" y="20" />
-                    </Size>
-                    <Anchors>
-                        <Anchor point="topleft" relativePoint="topright" relativeTo="$parentBtnAlpha">
-                            <AbsPoint x="-2" y="0" />
-                        </Anchor>
-                    </Anchors>
-                    <EventHandlers>
-                        <EventHandler event="OnLButtonUp" function="ChatWindow.OnFontButtonClicked" />
-                        <EventHandler event="OnRButtonUp" function="ChatWindow.OnFontSizeCycle" />
-                        <EventHandler event="OnMouseOver" function="ChatWindow.OnHeaderBtnMouseOver" />
-                        <EventHandler event="OnMouseOverEnd" function="ChatWindow.OnHeaderBtnMouseOverEnd" />
-                    </EventHandlers>
-                </Button>
-
-                <Button name="$parentBtnTS" inherits="ArtemisChatHeaderBtnTemplate" id="11">
-                    <Size>
-                        <AbsPoint x="24" y="20" />
-                    </Size>
-                    <Anchors>
-                        <Anchor point="topleft" relativePoint="topright" relativeTo="$parentBtnFont">
-                            <AbsPoint x="-2" y="0" />
-                        </Anchor>
-                    </Anchors>
-                    <EventHandlers>
-                        <EventHandler event="OnLButtonUp" function="ChatWindow.OnTSButtonClicked" />
-                        <EventHandler event="OnRButtonUp" function="ChatWindow.OnOpenChatMenu" />
-                        <EventHandler event="OnMouseOver" function="ChatWindow.OnHeaderBtnMouseOver" />
-                        <EventHandler event="OnMouseOverEnd" function="ChatWindow.OnHeaderBtnMouseOverEnd" />
-                    </EventHandlers>
-                </Button>
-
                 <!-- Pure-Lua ScrollWindow for Chat & System Log Lines -->
                 <ScrollWindow name="$parentScroll" childscrollwindow="$parentScrollChild" scrollbar="$parentScrollbar" lineheight="18" autoHideScrollBar="true" popable="false" layer="default">
                     <Size>
-                        <AbsPoint x="490" y="163" />
+                        <AbsPoint x="492" y="166" />
                     </Size>
                     <Anchors>
                         <Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
-                            <AbsPoint x="6" y="28" />
+                            <AbsPoint x="5" y="27" />
                         </Anchor>
                     </Anchors>
                     <EventHandlers>
@@ -559,7 +514,7 @@
                     <Windows>
                         <Window name="$parentScrollChild" popable="false" handleinput="false">
                             <Size>
-                                <AbsPoint x="466" y="0" />
+                                <AbsPoint x="476" y="0" />
                             </Size>
                             <Anchors>
                                 <Anchor point="topleft" relativePoint="topleft" />
@@ -576,7 +531,7 @@
                             </Windows>
                         </Window>
 
-                        <VerticalScrollbar name="$parentScrollbar" inherits="StandardVertScroll" layer="secondary">
+                        <VerticalScrollbar name="$parentScrollbar" inherits="ArtemisChatSlimVertScroll" layer="secondary">
                             <EventHandlers>
                                 <EventHandler event="OnMouseOver" function="ChatWindow.OnMouseOver" />
                                 <EventHandler event="OnMouseOverEnd" function="ChatWindow.OnMouseOverEnd" />
@@ -585,14 +540,14 @@
                     </Windows>
                 </ScrollWindow>
 
-                <!-- Intuitive Bottom-Right Resize Grip (↘) -->
-                <Button name="$parentResizeButton" inherits="ArtemisChatHeaderBtnTemplate" layer="overlay">
+                <!-- Compact Bottom-Right Resize Grip (↘) (BUG-152: 16x18 clear of ChatWindowContainer) -->
+                <Button name="$parentResizeButton" inherits="ArtemisChatHeaderBtnTemplate" layer="popup">
                     <Size>
-                        <AbsPoint x="16" y="16" />
+                        <AbsPoint x="16" y="18" />
                     </Size>
                     <Anchors>
                         <Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
-                            <AbsPoint x="-2" y="-2" />
+                            <AbsPoint x="-2" y="-3" />
                         </Anchor>
                     </Anchors>
                     <EventHandlers>
@@ -851,45 +806,52 @@
         </Window>
 
         <!-- ================================================================ -->
-        <!-- Integrated Bottom Chat Input Bar ("ChatWindowContainer")         -->
-        <!-- Docked cleanly inside the bottom footer of ChatWindow            -->
+        <!-- Integrated Flush Bottom Chat Input Bar ("ChatWindowContainer")   -->
+        <!-- Flush 26px dark footer with color-linked Channel Pill (BUG-131)  -->
         <!-- ================================================================ -->
         <Window name="ChatWindowContainer" layer="overlay" sticky="false" savesettings="false">
             <Size>
-                <AbsPoint x="474" y="24" />
+                <AbsPoint x="498" y="26" />
             </Size>
             <Anchors>
                 <Anchor point="bottomleft" relativePoint="bottomleft" relativeTo="ChatWindow">
-                    <AbsPoint x="4" y="-3" />
+                    <AbsPoint x="1" y="-1" />
                 </Anchor>
                 <Anchor point="bottomright" relativePoint="bottomright" relativeTo="ChatWindow">
-                    <AbsPoint x="-22" y="-3" />
+                    <AbsPoint x="-20" y="-1" />
                 </Anchor>
             </Anchors>
+            <EventHandlers>
+                <EventHandler event="OnMouseOver" function="ChatWindow.OnMouseOver" />
+                <EventHandler event="OnMouseOverEnd" function="ChatWindow.OnMouseOverEnd" />
+            </EventHandlers>
             <Windows>
-                <FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" layer="background">
+                <FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+                    <Size>
+                        <AbsPoint x="498" y="1" />
+                    </Size>
                     <Anchors>
                         <Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" />
-                        <Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent" />
+                        <Anchor point="topright" relativePoint="topright" relativeTo="$parent" />
                     </Anchors>
                 </FullResizeImage>
-                <FullResizeImage name="$parentBG" inherits="ArtemisSolidRectTemplate" layer="background">
+                <FullResizeImage name="$parentBG" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
                     <Anchors>
                         <Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
-                            <AbsPoint x="1" y="1" />
+                            <AbsPoint x="0" y="1" />
                         </Anchor>
                         <Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
-                            <AbsPoint x="-1" y="-1" />
+                            <AbsPoint x="0" y="0" />
                         </Anchor>
                     </Anchors>
                 </FullResizeImage>
                 <Button name="$parentChannelBtn" inherits="ArtemisChatHeaderBtnTemplate" layer="overlay">
                     <Size>
-                        <AbsPoint x="20" y="20" />
+                        <AbsPoint x="56" y="18" />
                     </Size>
                     <Anchors>
                         <Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
-                            <AbsPoint x="2" y="2" />
+                            <AbsPoint x="5" y="4" />
                         </Anchor>
                     </Anchors>
                     <EventHandlers>
@@ -899,33 +861,27 @@
                         <EventHandler event="OnMouseOverEnd" function="ChatWindow.OnHeaderBtnMouseOverEnd" />
                     </EventHandlers>
                 </Button>
-                <Label name="$parentChannelLabel" font="UO_DefaultText" wordwrap="false" autoresizewidth="true" maxchars="50" textalign="left" sticky="false" layer="overlay">
+                <Label name="$parentChannelLabel" font="UO_DefaultText" wordwrap="false" autoresizewidth="true" maxchars="50" textalign="left" sticky="false" layer="overlay" showing="false">
                     <Size>
-                        <AbsPoint x="80" y="20" />
+                        <AbsPoint x="1" y="18" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+                            <AbsPoint x="5" y="4" />
+                        </Anchor>
+                    </Anchors>
+                </Label>
+                <EditBox name="$parentTextInput" maxchars="256" scrolling="horz" font="UO_Chat_UMEGOTHIC_13pt" history="15" layer="popup" sticky="false">
+                    <TextOffset x="2" y="3" />
+                    <Size>
+                        <AbsPoint x="400" y="22" />
                     </Size>
                     <Anchors>
                         <Anchor point="topright" relativePoint="topleft" relativeTo="$parentChannelBtn">
-                            <AbsPoint x="4" y="3" />
-                        </Anchor>
-                    </Anchors>
-                    <EventHandlers>
-                        <EventHandler event="OnLButtonUp" function="ChatWindow.OnOpenChannelMenu" />
-                        <EventHandler event="OnRButtonUp" function="ChatWindow.OnCycleInputChannel" />
-                        <EventHandler event="OnMouseOver" function="ChatWindow.OnInputTextButtonMouseOver" />
-                        <EventHandler event="OnMouseOverEnd" function="ChatWindow.OnHeaderBtnMouseOverEnd" />
-                    </EventHandlers>
-                </Label>
-                <EditBox name="$parentTextInput" maxchars="256" scrolling="horz" font="UO_Chat_UMEGOTHIC_15pt" history="15" layer="popup" sticky="false">
-                    <TextOffset x="2" y="2" />
-                    <Size>
-                        <AbsPoint x="320" y="22" />
-                    </Size>
-                    <Anchors>
-                        <Anchor point="topright" relativePoint="topleft" relativeTo="$parentChannelLabel">
-                            <AbsPoint x="4" y="-2" />
+                            <AbsPoint x="6" y="-2" />
                         </Anchor>
                         <Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
-                            <AbsPoint x="-3" y="-1" />
+                            <AbsPoint x="-4" y="-2" />
                         </Anchor>
                     </Anchors>
                     <EventHandlers>
@@ -933,6 +889,7 @@
                         <EventHandler event="OnKeyEscape" function="ChatWindow.OnKeyEscape" />
                         <EventHandler event="OnKeyTab" function="ChatWindow.OnKeyTab" />
                         <EventHandler event="OnTextChanged" function="ChatWindow.OnInputTextChanged" />
+                        <EventHandler event="OnMouseOver" function="ChatWindow.OnMouseOver" />
                     </EventHandlers>
                 </EditBox>
             </Windows>
@@ -948,5 +905,65 @@
                 </Anchor>
             </Anchors>
         </Label>
+
+        <!-- Lightweight Tab Drag-to-Separate / Merge Ghost (BUG-062) -->
+        <Window name="ArtemisChatTabDragGhost" layer="overlay" handleinput="false" savesettings="false">
+            <Size>
+                <AbsPoint x="196" y="42" />
+            </Size>
+            <Windows>
+                <FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" />
+                        <Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent" />
+                    </Anchors>
+                </FullResizeImage>
+                <FullResizeImage name="$parentBG" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+                            <AbsPoint x="1" y="1" />
+                        </Anchor>
+                        <Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+                            <AbsPoint x="-1" y="-1" />
+                        </Anchor>
+                    </Anchors>
+                </FullResizeImage>
+                <FullResizeImage name="$parentAccent" inherits="ArtemisOverlayRectTemplate" layer="default" handleinput="false">
+                    <Size>
+                        <AbsPoint x="194" y="2" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+                            <AbsPoint x="1" y="1" />
+                        </Anchor>
+                        <Anchor point="topright" relativePoint="topright" relativeTo="$parent">
+                            <AbsPoint x="-1" y="1" />
+                        </Anchor>
+                    </Anchors>
+                </FullResizeImage>
+                <Label name="$parentTitle" font="UO_DefaultText" maxchars="64" textalign="left" handleinput="false" wordwrap="false" layer="overlay">
+                    <Size>
+                        <AbsPoint x="182" y="18" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+                            <AbsPoint x="8" y="4" />
+                        </Anchor>
+                    </Anchors>
+                    <Color r="255" g="245" b="205" a="255" />
+                </Label>
+                <Label name="$parentHint" font="UO_DefaultText" maxchars="96" textalign="left" handleinput="false" wordwrap="false" layer="overlay">
+                    <Size>
+                        <AbsPoint x="182" y="16" />
+                    </Size>
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+                            <AbsPoint x="8" y="22" />
+                        </Anchor>
+                    </Anchors>
+                    <Color r="145" g="215" b="255" a="255" />
+                </Label>
+            </Windows>
+        </Window>
     </Windows>
 </Interface>

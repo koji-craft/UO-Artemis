@@ -4,15 +4,16 @@
 		<!-- ================================================================ -->
 		<!-- Artemis Modern NPC Vendor Row Template ("ShopItemTemplate")      -->
 		<!-- ================================================================ -->
-		<Window name="ShopItemTemplate" movable="false" handleinput="true">
+		<Window name="ShopItemTemplate" movable="false" handleinput="true" drawchildrenfirst="true">
 			<Size>
-				<AbsPoint x="530" y="44" />
+				<AbsPoint x="526" y="44" />
 			</Size>
 			<EventHandlers>
 				<EventHandler event="OnMouseOver" function="Shopkeeper.ItemMouseOver" />
 				<EventHandler event="OnMouseOverEnd" function="Shopkeeper.ClearMouseOverItem" />
 				<EventHandler event="OnLButtonDblClk" function="Shopkeeper.OnItemDoubleClick" />
 				<EventHandler event="OnRButtonUp" function="Shopkeeper.OnItemRightClick" />
+				<EventHandler event="OnMouseWheel" function="Shopkeeper.OnMouseWheel" />
 			</EventHandlers>
 			<Windows>
 				<FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
@@ -64,7 +65,7 @@
 				<!-- Item Name + Price & Stock Subline -->
 				<Label name="$parentName" font="UO_DefaultText" maxchars="96" textalign="left" wordwrap="false" handleinput="false" layer="overlay">
 					<Size>
-						<AbsPoint x="228" y="20" />
+						<AbsPoint x="224" y="20" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
@@ -75,7 +76,7 @@
 
 				<Label name="$parentCostStock" font="UO_DefaultText" maxchars="96" textalign="left" wordwrap="false" handleinput="false" layer="overlay">
 					<Size>
-						<AbsPoint x="228" y="18" />
+						<AbsPoint x="224" y="18" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
@@ -84,102 +85,116 @@
 					</Anchors>
 				</Label>
 
-				<!-- Quantity Steppers: [0] [-10] [-1] [CartQty] [+1] [+10] [Max] -->
-				<Button name="$parentBtnZero" inherits="ArtemisFlatButtonTemplate" id="0">
+				<!-- Quantity Steppers: [0] [-10] [-1] [CartQty] [+1] [+10] [全] -->
+				<Button name="$parentBtnZero" inherits="ArtemisFlatButtonTemplate" id="0" layer="popup" handleinput="true" draganddrop="false">
 					<Size>
 						<AbsPoint x="26" y="24" />
 					</Size>
 					<Anchors>
 						<Anchor point="left" relativePoint="left" relativeTo="$parent">
-							<AbsPoint x="282" y="0" />
+							<AbsPoint x="278" y="0" />
 						</Anchor>
 					</Anchors>
 					<EventHandlers>
 						<EventHandler event="OnLButtonUp" function="Shopkeeper.OnRowZero" />
+						<EventHandler event="OnLButtonDblClk" function="Shopkeeper.OnButtonDblClkAbsorb" />
+						<EventHandler event="OnMouseWheel" function="Shopkeeper.OnMouseWheel" />
 					</EventHandlers>
 				</Button>
 
-				<Button name="$parentBtnM10" inherits="ArtemisFlatButtonTemplate" id="1">
+				<Button name="$parentBtnM10" inherits="ArtemisFlatButtonTemplate" id="1" layer="popup" handleinput="true" draganddrop="false">
 					<Size>
 						<AbsPoint x="32" y="24" />
 					</Size>
 					<Anchors>
 						<Anchor point="left" relativePoint="left" relativeTo="$parent">
-							<AbsPoint x="310" y="0" />
+							<AbsPoint x="306" y="0" />
 						</Anchor>
 					</Anchors>
 					<EventHandlers>
 						<EventHandler event="OnLButtonUp" function="Shopkeeper.OnRowMinus10" />
+						<EventHandler event="OnLButtonDblClk" function="Shopkeeper.OnButtonDblClkAbsorb" />
+						<EventHandler event="OnMouseWheel" function="Shopkeeper.OnMouseWheel" />
 					</EventHandlers>
 				</Button>
 
-				<Button name="$parentBtnM1" inherits="ArtemisFlatButtonTemplate" id="2">
+				<Button name="$parentBtnM1" inherits="ArtemisFlatButtonTemplate" id="2" layer="popup" handleinput="true" draganddrop="false">
 					<Size>
 						<AbsPoint x="26" y="24" />
 					</Size>
 					<Anchors>
 						<Anchor point="left" relativePoint="left" relativeTo="$parent">
-							<AbsPoint x="344" y="0" />
+							<AbsPoint x="340" y="0" />
 						</Anchor>
 					</Anchors>
 					<EventHandlers>
 						<EventHandler event="OnLButtonUp" function="Shopkeeper.OnRowMinus1" />
+						<EventHandler event="OnLButtonDblClk" function="Shopkeeper.OnButtonDblClkAbsorb" />
+						<EventHandler event="OnMouseWheel" function="Shopkeeper.OnMouseWheel" />
 					</EventHandlers>
 				</Button>
 
-				<Button name="$parentBtnQty" inherits="ArtemisFlatButtonTemplate" id="3">
+				<Button name="$parentBtnQty" inherits="ArtemisFlatButtonTemplate" id="3" layer="popup" handleinput="true" draganddrop="false">
 					<Size>
 						<AbsPoint x="56" y="24" />
 					</Size>
 					<Anchors>
 						<Anchor point="left" relativePoint="left" relativeTo="$parent">
-							<AbsPoint x="372" y="0" />
+							<AbsPoint x="368" y="0" />
 						</Anchor>
 					</Anchors>
 					<EventHandlers>
 						<EventHandler event="OnLButtonUp" function="Shopkeeper.OnRowInputQty" />
+						<EventHandler event="OnLButtonDblClk" function="Shopkeeper.OnButtonDblClkAbsorb" />
+						<EventHandler event="OnMouseWheel" function="Shopkeeper.OnMouseWheel" />
 					</EventHandlers>
 				</Button>
 
-				<Button name="$parentBtnP1" inherits="ArtemisFlatButtonTemplate" id="4">
+				<Button name="$parentBtnP1" inherits="ArtemisFlatButtonTemplate" id="4" layer="popup" handleinput="true" draganddrop="false">
 					<Size>
 						<AbsPoint x="26" y="24" />
 					</Size>
 					<Anchors>
 						<Anchor point="left" relativePoint="left" relativeTo="$parent">
-							<AbsPoint x="430" y="0" />
+							<AbsPoint x="426" y="0" />
 						</Anchor>
 					</Anchors>
 					<EventHandlers>
 						<EventHandler event="OnLButtonUp" function="Shopkeeper.OnRowPlus1" />
+						<EventHandler event="OnLButtonDblClk" function="Shopkeeper.OnButtonDblClkAbsorb" />
+						<EventHandler event="OnMouseWheel" function="Shopkeeper.OnMouseWheel" />
 					</EventHandlers>
 				</Button>
 
-				<Button name="$parentBtnP10" inherits="ArtemisFlatButtonTemplate" id="5">
+				<Button name="$parentBtnP10" inherits="ArtemisFlatButtonTemplate" id="5" layer="popup" handleinput="true" draganddrop="false">
 					<Size>
 						<AbsPoint x="32" y="24" />
 					</Size>
 					<Anchors>
 						<Anchor point="left" relativePoint="left" relativeTo="$parent">
-							<AbsPoint x="458" y="0" />
+							<AbsPoint x="454" y="0" />
 						</Anchor>
 					</Anchors>
 					<EventHandlers>
 						<EventHandler event="OnLButtonUp" function="Shopkeeper.OnRowPlus10" />
+						<EventHandler event="OnLButtonDblClk" function="Shopkeeper.OnButtonDblClkAbsorb" />
+						<EventHandler event="OnMouseWheel" function="Shopkeeper.OnMouseWheel" />
 					</EventHandlers>
 				</Button>
 
-				<Button name="$parentBtnMax" inherits="ArtemisFlatButtonTemplate" id="6">
+				<Button name="$parentBtnMax" inherits="ArtemisFlatButtonTemplate" id="6" layer="popup" handleinput="true" draganddrop="false">
 					<Size>
 						<AbsPoint x="34" y="24" />
 					</Size>
 					<Anchors>
 						<Anchor point="left" relativePoint="left" relativeTo="$parent">
-							<AbsPoint x="492" y="0" />
+							<AbsPoint x="488" y="0" />
 						</Anchor>
 					</Anchors>
 					<EventHandlers>
 						<EventHandler event="OnLButtonUp" function="Shopkeeper.OnRowMax" />
+						<EventHandler event="OnLButtonDblClk" function="Shopkeeper.OnButtonDblClkAbsorb" />
+						<EventHandler event="OnMouseWheel" function="Shopkeeper.OnMouseWheel" />
 					</EventHandlers>
 				</Button>
 			</Windows>
@@ -188,9 +203,9 @@
 		<!-- ================================================================ -->
 		<!-- C++ Engine Entry Template: "Shopkeeper"                          -->
 		<!-- ================================================================ -->
-		<Window name="Shopkeeper" movable="true" popable="true" layer="default">
+		<Window name="Shopkeeper" movable="false" popable="true" handleinput="true" drawchildrenfirst="true" layer="default">
 			<Size>
-				<AbsPoint x="572" y="476" />
+				<AbsPoint x="572" y="496" />
 			</Size>
 			<Anchors>
 				<Anchor point="center" relativePoint="center" relativeTo="Root">
@@ -199,7 +214,9 @@
 			</Anchors>
 			<EventHandlers>
 				<EventHandler event="OnInitialize" function="Shopkeeper.Initialize" />
+				<EventHandler event="OnUpdate" function="Shopkeeper.OnUpdate" />
 				<EventHandler event="OnShutdown" function="Shopkeeper.Shutdown" />
+				<EventHandler event="OnMouseWheel" function="Shopkeeper.OnMouseWheel" />
 			</EventHandlers>
 			<Windows>
 				<!-- Theme-Aware Outer Border & Surface -->
@@ -226,8 +243,8 @@
 					</Anchors>
 				</FullResizeImage>
 
-				<!-- Top Header Bar -->
-				<FullResizeImage name="$parentHeaderBar" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+				<!-- Top Header Bar (Draggable handle) -->
+				<FullResizeImage name="$parentHeaderBar" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="true">
 					<Size>
 						<AbsPoint x="570" y="34" />
 					</Size>
@@ -236,6 +253,10 @@
 							<AbsPoint x="1" y="1" />
 						</Anchor>
 					</Anchors>
+					<EventHandlers>
+						<EventHandler event="OnLButtonDown" function="Shopkeeper.OnHeaderDragStart" />
+						<EventHandler event="OnLButtonUp" function="Shopkeeper.OnHeaderDragEnd" />
+					</EventHandlers>
 				</FullResizeImage>
 
 				<Label name="$parentTitle" font="UO_DefaultText" maxchars="64" textalign="left" wordwrap="false" handleinput="false" layer="overlay">
@@ -249,8 +270,8 @@
 					</Anchors>
 				</Label>
 
-				<!-- Header Buttons: [エージェント管理] + [X] -->
-				<Button name="$parentOpenHubBtn" inherits="ArtemisFlatButtonTemplate">
+				<!-- Header Buttons: [⚙ 自動売買リスト] + [X] -->
+				<Button name="$parentOpenHubBtn" inherits="ArtemisFlatButtonTemplate" layer="popup" handleinput="true" draganddrop="false">
 					<Size>
 						<AbsPoint x="124" y="22" />
 					</Size>
@@ -266,7 +287,7 @@
 					</EventHandlers>
 				</Button>
 
-				<Button name="$parentCloseBtn" inherits="ArtemisFlatButtonTemplate">
+				<Button name="$parentCloseBtn" inherits="ArtemisFlatButtonTemplate" layer="popup" handleinput="true" draganddrop="false">
 					<Size>
 						<AbsPoint x="22" y="22" />
 					</Size>
@@ -280,7 +301,7 @@
 					</EventHandlers>
 				</Button>
 
-				<!-- Toolbar Row (y = 40): Search Input + [クリア] + [★ エージェント反映] + [すべて0に戻す] -->
+				<!-- Toolbar Row (y = 40): Search Input + [解除] + [★ 自動購入リスト反映] + [カート全クリア] -->
 				<FullResizeImage name="$parentSearchBoxBG" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
 					<Size>
 						<AbsPoint x="206" y="26" />
@@ -305,7 +326,7 @@
 					</EventHandlers>
 				</EditBox>
 
-				<Button name="$parentClearSearchBtn" inherits="ArtemisFlatButtonTemplate">
+				<Button name="$parentClearSearchBtn" inherits="ArtemisFlatButtonTemplate" layer="popup" handleinput="true" draganddrop="false">
 					<Size>
 						<AbsPoint x="52" y="26" />
 					</Size>
@@ -319,7 +340,7 @@
 					</EventHandlers>
 				</Button>
 
-				<Button name="$parentAgentApplyBtn" inherits="ArtemisFlatButtonTemplate">
+				<Button name="$parentAgentApplyBtn" inherits="ArtemisFlatButtonTemplate" layer="popup" handleinput="true" draganddrop="false">
 					<Size>
 						<AbsPoint x="166" y="26" />
 					</Size>
@@ -336,7 +357,7 @@
 					</EventHandlers>
 				</Button>
 
-				<Button name="$parentClearCartBtn" inherits="ArtemisFlatButtonTemplate">
+				<Button name="$parentClearCartBtn" inherits="ArtemisFlatButtonTemplate" layer="popup" handleinput="true" draganddrop="false">
 					<Size>
 						<AbsPoint x="110" y="26" />
 					</Size>
@@ -350,27 +371,129 @@
 					</EventHandlers>
 				</Button>
 
-				<!-- Scrollable Merchant Inventory / Player Sell List (y = 72 .. 422) -->
-				<ScrollWindow name="$parentScrollWin" childscrollwindow="$parentScrollChild" scrollbar="$parentScrollbar" lineheight="46" autoHideScrollBar="false" layer="default">
-					<Size>
-						<AbsPoint x="550" y="348" />
-					</Size>
+				<!-- 8 Pooled Item Rows Directly Under Root Window (y = 72 .. 438) -->
+				<Window name="$parentRow1" inherits="ShopItemTemplate">
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
 							<AbsPoint x="12" y="72" />
 						</Anchor>
 					</Anchors>
-					<Windows>
-						<Window name="$parentScrollChild" popable="false">
-							<Size>
-								<AbsPoint x="530" y="46" />
-							</Size>
-						</Window>
-						<VerticalScrollbar name="$parentScrollbar" inherits="StandardVertScroll" />
-					</Windows>
-				</ScrollWindow>
+				</Window>
+				<Window name="$parentRow2" inherits="ShopItemTemplate">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="12" y="118" />
+						</Anchor>
+					</Anchors>
+				</Window>
+				<Window name="$parentRow3" inherits="ShopItemTemplate">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="12" y="164" />
+						</Anchor>
+					</Anchors>
+				</Window>
+				<Window name="$parentRow4" inherits="ShopItemTemplate">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="12" y="210" />
+						</Anchor>
+					</Anchors>
+				</Window>
+				<Window name="$parentRow5" inherits="ShopItemTemplate">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="12" y="256" />
+						</Anchor>
+					</Anchors>
+				</Window>
+				<Window name="$parentRow6" inherits="ShopItemTemplate">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="12" y="302" />
+						</Anchor>
+					</Anchors>
+				</Window>
+				<Window name="$parentRow7" inherits="ShopItemTemplate">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="12" y="348" />
+						</Anchor>
+					</Anchors>
+				</Window>
+				<Window name="$parentRow8" inherits="ShopItemTemplate">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="12" y="394" />
+						</Anchor>
+					</Anchors>
+				</Window>
 
-				<!-- Bottom Summary & Accept Bar (y = 428) -->
+				<!-- Custom Scrollbar (Up Arrow / Track / Draggable Thumb / Down Arrow at x = 542) -->
+				<Button name="$parentScrollUpBtn" inherits="ArtemisFlatButtonTemplate" layer="popup" handleinput="true" draganddrop="false">
+					<Size>
+						<AbsPoint x="18" y="22" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="542" y="72" />
+						</Anchor>
+					</Anchors>
+					<EventHandlers>
+						<EventHandler event="OnLButtonUp" function="Shopkeeper.OnScrollUp" />
+						<EventHandler event="OnLButtonDblClk" function="Shopkeeper.OnButtonDblClkAbsorb" />
+						<EventHandler event="OnMouseWheel" function="Shopkeeper.OnMouseWheel" />
+					</EventHandlers>
+				</Button>
+
+				<FullResizeImage name="$parentScrollTrack" inherits="ArtemisSolidRectTemplate" layer="default" handleinput="true">
+					<Size>
+						<AbsPoint x="18" y="320" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="542" y="96" />
+						</Anchor>
+					</Anchors>
+					<EventHandlers>
+						<EventHandler event="OnLButtonDown" function="Shopkeeper.OnScrollTrackClick" />
+						<EventHandler event="OnMouseWheel" function="Shopkeeper.OnMouseWheel" />
+					</EventHandlers>
+				</FullResizeImage>
+
+				<Button name="$parentScrollThumb" inherits="ArtemisFlatButtonTemplate" layer="popup" handleinput="true" draganddrop="false">
+					<Size>
+						<AbsPoint x="18" y="48" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="542" y="96" />
+						</Anchor>
+					</Anchors>
+					<EventHandlers>
+						<EventHandler event="OnLButtonDown" function="Shopkeeper.OnScrollThumbDown" />
+						<EventHandler event="OnLButtonUp" function="Shopkeeper.OnScrollThumbUp" />
+						<EventHandler event="OnMouseWheel" function="Shopkeeper.OnMouseWheel" />
+					</EventHandlers>
+				</Button>
+
+				<Button name="$parentScrollDownBtn" inherits="ArtemisFlatButtonTemplate" layer="popup" handleinput="true" draganddrop="false">
+					<Size>
+						<AbsPoint x="18" y="22" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="542" y="418" />
+						</Anchor>
+					</Anchors>
+					<EventHandlers>
+						<EventHandler event="OnLButtonUp" function="Shopkeeper.OnScrollDown" />
+						<EventHandler event="OnLButtonDblClk" function="Shopkeeper.OnButtonDblClkAbsorb" />
+						<EventHandler event="OnMouseWheel" function="Shopkeeper.OnMouseWheel" />
+					</EventHandlers>
+				</Button>
+
+				<!-- Bottom Summary & Accept Bar -->
 				<FullResizeImage name="$parentFooterBar" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
 					<Size>
 						<AbsPoint x="570" y="46" />
@@ -393,7 +516,7 @@
 					</Anchors>
 				</Label>
 
-				<Button name="$parentAcceptBtn" inherits="ArtemisFlatButtonTemplate">
+				<Button name="$parentAcceptBtn" inherits="ArtemisFlatButtonTemplate" layer="popup" handleinput="true" draganddrop="false">
 					<Size>
 						<AbsPoint x="164" y="32" />
 					</Size>

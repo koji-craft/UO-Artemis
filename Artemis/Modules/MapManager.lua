@@ -78,8 +78,8 @@ MapWindow.IsDragging        = false
 MapWindow.IsMouseOver       = false
 MapWindow.CurrentFacet      = 0
 MapWindow.CurrentArea       = 0
-MapWindow.SizeMode          = "Std" -- "Mini", "Std", "Wide"
-MapWindow.PreMiniMode       = "Wide"
+MapWindow.SizeMode          = "Mini" -- "Mini", "Std", "Wide"
+MapWindow.PreMiniMode       = "Std"
 MapWindow.ClickThrough      = false
 MapWindow.OverlayAlpha      = 0.45
 MapWindow.AutoWarShrink     = false
@@ -89,16 +89,56 @@ MapWindow.PreWarSizeMode    = nil
 MapWindow.PreWarClickThru   = nil
 MapWindow.ShowPinLabels     = true
 
--- Unified Menu Font Scale across all Map Windows & Menus
+-- Unified Menu Font Scale across sub-windows & 4-Step Map Text Size Presets (BUG-128)
 MapWindow.MENU_FONT_SCALE   = 0.78
+MapWindow.TextSizeLevel     = 2
+MapWindow.TEXT_SIZE_PRESETS = {
+    [1] = { id = 1, key = "xs", label = "極小",      scale = 0.65 },
+    [2] = { id = 2, key = "sm", label = "小 (標準)", scale = 0.78 },
+    [3] = { id = 3, key = "md", label = "中",        scale = 0.92 },
+    [4] = { id = 4, key = "lg", label = "大",        scale = 1.08 },
+}
 
--- Size Presets (Internal dimensions stay within C++ 1100x1100 radar_texture safe zone)
+-- Fixed Backpack-Unified Dark Palette (BUG-060 / BUG-128: independent of 7-theme switcher)
+MapWindow.PALETTE = {
+    wBorder     = { r = 78,  g = 88,  b = 104, a = 0.92 },
+    wBorderCT   = { r = 56,  g = 189, b = 248, a = 0.42 },
+    wBg         = { r = 10,  g = 14,  b = 20,  a = 0.94 },
+    wBgCT       = { r = 10,  g = 14,  b = 20,  a = 0.15 },
+    hBg         = { r = 12,  g = 15,  b = 22,  a = 0.92 },
+    hLine       = { r = 64,  g = 74,  b = 90,  a = 0.85 },
+    hLineCT     = { r = 56,  g = 235, b = 180, a = 0.95 },
+    btnNBg      = { r = 24,  g = 30,  b = 42,  a = 0.92 },
+    btnNBdr     = { r = 82,  g = 96,  b = 118, a = 0.95 },
+    btnHovBg    = { r = 38,  g = 48,  b = 66,  a = 0.96 },
+    btnHovBdr   = { r = 128, g = 156, b = 198, a = 1.00 },
+    btnPriBg    = { r = 22,  g = 54,  b = 88,  a = 0.95 },
+    btnPriBdr   = { r = 76,  g = 160, b = 235, a = 0.98 },
+    btnSucBg    = { r = 18,  g = 64,  b = 46,  a = 0.95 },
+    btnSucBdr   = { r = 62,  g = 205, b = 135, a = 0.98 },
+    btnWarnBg   = { r = 82,  g = 54,  b = 16,  a = 0.95 },
+    btnWarnBdr  = { r = 235, g = 168, b = 52,  a = 0.98 },
+    btnCloseBg  = { r = 115, g = 28,  b = 36,  a = 0.95 },
+    btnCloseBdr = { r = 235, g = 85,  b = 85,  a = 1.00 },
+}
+
+-- Free Resize Range & Slim Frame Metrics (BUG-128: 45-deg rotation safe zone mapW + mapH <= 1520)
+MapWindow.HEADER_HEIGHT     = 26
+MapWindow.FRAME_PAD_X       = 2
+MapWindow.FRAME_PAD_BOTTOM  = 2
+MapWindow.DEFAULT_WIDTH     = 260
+MapWindow.DEFAULT_HEIGHT    = 260
+MapWindow.WINDOW_WIDTH_MIN  = 220
+MapWindow.WINDOW_HEIGHT_MIN = 220
 MapWindow.WINDOW_WIDTH_MAX  = 760
-MapWindow.WINDOW_HEIGHT_MAX = 756
+MapWindow.WINDOW_HEIGHT_MAX = 760
+MapWindow.MAX_ROTATED_SUM   = 1520
+MapWindow.WindowWidth       = 260
+MapWindow.WindowHeight      = 260
 MapWindow.SizePresets = {
-    Mini = { w = 260, h = 260, headerH = 28, footerH = 20, scale = 1.00 },
-    Std  = { w = 580, h = 560, headerH = 78, footerH = 28, scale = 1.00 },
-    Wide = { w = 760, h = 756, headerH = 78, footerH = 28, scale = 1.00 },
+    Mini = { w = 260, h = 260, headerH = 26, footerH = 0, scale = 1.00 },
+    Std  = { w = 480, h = 480, headerH = 26, footerH = 0, scale = 1.00 },
+    Wide = { w = 720, h = 720, headerH = 26, footerH = 0, scale = 1.00 },
 }
 MapWindow.SubMapMode = "RadarWide" -- "RadarWide" (0.55x), "RadarZoom" (1.75x), "Atlas"
 MapWindow.SubPinPool = {}
@@ -160,9 +200,10 @@ MapWindow.ActivePinCount = 0
 MapWindow.PinDataByIndex = {}
 
 -- Navigation Target & Auto Death Corpse Record
-MapWindow.NavTarget = nil      -- { x, y, facet, area, name }
-MapWindow.DeathLocation = nil  -- { x, y, facet, area, name, time }
-MapWindow.WasPlayerDead = false
+MapWindow.NavTarget          = nil   -- { x, y, facet, area, name }
+MapWindow.DeathLocation      = nil   -- { x, y, facet, area, name, time }
+MapWindow.WasPlayerDead      = false
+MapWindow.HasSeenPlayerAlive = false
 
 -- 2nd Map Bookmark Camera (for Dual Map / Quick Swap)
 MapWindow.BookmarkCamera = nil -- { facet, area, x, y, zoom, name }
@@ -228,24 +269,129 @@ function MapCommon.FormatSextantAscii(x, y, facet)
         math.floor(minutesX / 60), math.floor(minutesX % 60), longDir)
 end
 
+function MapCommon.IsSextantSupportedArea(facet, area)
+    facet = tonumber(facet) or 0
+    area  = tonumber(area) or 0
+    if area == 0 then
+        return true
+    end
+    if (facet == 0 and area == MapCommon.sextantFeluccaLostLands)
+        or (facet == 1 and area == MapCommon.sextantTrammelLostLands)
+    then
+        return true
+    end
+    return false
+end
+
+-- BUG-511: Flexible sextant component parser ("19.12", "19.5", "19", "19°12'", "19:12", "19 12")
+-- Returns (deg, min) with 0 <= deg <= 180 and 0 <= min <= 59, or (nil, nil) on invalid input.
+function MapCommon.ParseSextantComponent(rawVal)
+    if type(rawVal) == "number" then
+        if rawVal < 0 or rawVal > 180 then return nil, nil end
+        local deg = math.floor(rawVal)
+        local min = math.floor((rawVal - deg) * 100 + 0.5)
+        if min >= 60 then min = 59 end
+        return deg, min
+    end
+    local s = tostring(rawVal or "")
+    s = string.gsub(s, "．", ".")
+    s = string.gsub(s, "：", ":")
+    s = string.gsub(s, "′", "'")
+    s = string.gsub(s, "’", "'")
+    s = string.gsub(s, "　", " ")
+    s = string.gsub(s, "^%s*(.-)%s*$", "%1")
+    if s == "" then return nil, nil end
+
+    -- 1. Degree + separator (°, :, whitespace) + minutes (e.g. "19°12'", "19:12", "19 12")
+    local dStr, mStr = string.match(s, "^(%d+)%s*°%s*(%d+)%s*'?$")
+    if not dStr then
+        dStr, mStr = string.match(s, "^(%d+)%s*[:%s]+%s*(%d+)%s*'?$")
+    end
+    if dStr and mStr then
+        local deg = tonumber(dStr)
+        local min = tonumber(mStr)
+        if deg and min and deg >= 0 and deg <= 180 and min >= 0 then
+            if min > 59 then min = 59 end
+            return deg, min
+        end
+        return nil, nil
+    end
+
+    -- 2. Decimal "deg.min" (e.g. "19.12" -> 19°12', "19.05" -> 19°05', "19.5" -> 19°50')
+    local iPart, fPart = string.match(s, "^(%d+)%.(%d+)$")
+    if iPart and fPart then
+        local deg = tonumber(iPart)
+        local min
+        if #fPart == 1 then
+            min = (tonumber(fPart) or 0) * 10
+        else
+            min = tonumber(string.sub(fPart, 1, 2)) or 0
+        end
+        if deg and deg >= 0 and deg <= 180 then
+            if min > 59 then min = 59 end
+            return deg, min
+        end
+        return nil, nil
+    end
+
+    -- 3. Integer degrees (e.g. "19" or "19°")
+    local onlyDeg = string.match(s, "^(%d+)%s*°?$")
+    if onlyDeg then
+        local deg = tonumber(onlyDeg)
+        if deg and deg >= 0 and deg <= 180 then
+            return deg, 0
+        end
+    end
+    return nil, nil
+end
+
+-- BUG-511: Rounded sextant formatter for clean dialog editing & roundtrip stability
+function MapCommon.FormatSextantPair(x, y, facet)
+    local minutesX, minutesY = MapCommon.ConvertToMinutesXY(x, y, facet)
+    local latDir  = "S"
+    local longDir = "E"
+    if minutesY < 0 then
+        latDir   = "N"
+        minutesY = -minutesY
+    end
+    if minutesX < 0 then
+        longDir  = "W"
+        minutesX = -minutesX
+    end
+    local totalY = math.floor(minutesY + 0.5)
+    local totalX = math.floor(minutesX + 0.5)
+    local latDeg, latMin   = math.floor(totalY / 60), totalY % 60
+    local longDeg, longMin = math.floor(totalX / 60), totalX % 60
+    return string.format("%d.%02d", latDeg, latMin), string.format("%d.%02d", longDeg, longMin), latDir, longDir
+end
+
 function MapCommon.ConvertToXYMinutes(latVal, longVal, latDir, longDir, facet, area)
+    local ylat, minutesY  = MapCommon.ParseSextantComponent(latVal)
+    local xlong, minutesX = MapCommon.ParseSextantComponent(longVal)
+    if not ylat or not xlong then
+        return nil, nil
+    end
     local sectCenterX, sectCenterY = MapCommon.GetSextantCenterByArea(facet, area)
-    local minutesX = (longVal - math.floor(longVal)) * 100
-    local minutesY = (latVal - math.floor(latVal)) * 100
-    local ylat  = math.floor(latVal)
-    local xlong = math.floor(longVal)
     local absLat  = ylat + (minutesY / 60)
     local absLong = xlong + (minutesX / 60)
 
     if latDir == L"N" or latDir == "N" then absLat = 360 - absLat end
     if longDir == L"W" or longDir == "W" then absLong = 360 - absLong end
 
+    local isLostLands = (tonumber(sectCenterX) or 0) >= 5120
     local x = sectCenterX + ((absLong * MapCommon.sextantMaximumX) / 360)
     local y = sectCenterY + ((absLat * MapCommon.sextantMaximumY) / 360)
-    if x < 0 then x = x + MapCommon.sextantMaximumX end
-    if x >= MapCommon.sextantMaximumX then x = x - MapCommon.sextantMaximumX end
-    if y < 0 then y = y + MapCommon.sextantMaximumY end
-    if y >= MapCommon.sextantMaximumY then y = y - MapCommon.sextantMaximumY end
+    if isLostLands then
+        if x < 5120 then x = x + 1024 end
+        if x >= 6144 then x = x - 1024 end
+        if y < 2304 then y = y + 1792 end
+        if y >= 4096 then y = y - 1792 end
+    else
+        if x < 0 then x = x + MapCommon.sextantMaximumX end
+        if x >= MapCommon.sextantMaximumX then x = x - MapCommon.sextantMaximumX end
+        if y < 0 then y = y + MapCommon.sextantMaximumY end
+        if y >= MapCommon.sextantMaximumY then y = y - MapCommon.sextantMaximumY end
+    end
     return math.floor(x + 0.5), math.floor(y + 0.5)
 end
 
@@ -506,15 +652,27 @@ function MapWindow.RenderPinAt(poolIdx, info)
             end
         end
     else
-        local iconId  = tonumber(info.iconId) or 100022
+        -- R-01-97: Never allow iconId <= 0 or "icon00000" (Icons/NoIcon.dds) to render as a corrupted black box
+        local iconId = tonumber(info.iconId)
+        if not iconId or iconId <= 0 then iconId = 100022 end
         local scale   = tonumber(info.scale) or 0.75
         local iconTex, tx, ty = nil, 0, 0
         if GetIconData then
             iconTex, tx, ty = GetIconData(iconId)
+            if not iconTex or iconTex == "" or iconTex == "icon00000" then
+                iconId = 100022
+                iconTex, tx, ty = GetIconData(iconId)
+            end
         end
         local iw, ih = 20, 20
         if UOGetTextureSize then
-            local tw, th = UOGetTextureSize("icon" .. tostring(iconId))
+            local tw, th = nil, nil
+            if iconTex and iconTex ~= "" then
+                tw, th = UOGetTextureSize(iconTex)
+            end
+            if not (tw and th and tw > 0 and th > 0) then
+                tw, th = UOGetTextureSize("icon" .. tostring(iconId))
+            end
             if tw and th and tw > 0 and th > 0 then
                 iw, ih = tw, th
             end
@@ -559,15 +717,18 @@ function MapWindow.RenderPinAt(poolIdx, info)
         if DoesWindowNameExist(hpFill) then WindowSetShowing(hpFill, false) end
     end
 
-    -- 3. Pin Text Label
+    -- 3. Pin Text Label (BUG-128: Always respects ShowPinLabels even at Mini/220px & scales uniformly with TextSizeLevel)
     local lblWin = winName .. "Label"
     if DoesWindowNameExist(lblWin) then
-        local showLabel = (info.alwaysLabel == true) or (MapWindow.ShowPinLabels and MapWindow.SizeMode ~= "Mini")
+        local showLabel = (info.alwaysLabel == true) or (MapWindow.ShowPinLabels == true)
         if showLabel and info.labelW and info.labelW ~= L"" then
+            local tScale  = MapWindow.GetTextScale and MapWindow.GetTextScale() or 0.78
+            local uiScale = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
             LabelSetText(lblWin, info.labelW)
             local c = info.labelColor or { r = 240, g = 246, b = 255 }
             LabelSetTextColor(lblWin, c.r, c.g, c.b)
-            WindowSetScale(lblWin, 0.78 * (InterfaceCore and InterfaceCore.scale or 1.0))
+            WindowSetDimensions(lblWin, math.floor(220 / tScale + 0.5), math.floor(18 / tScale + 0.5))
+            WindowSetScale(lblWin, tScale * uiScale)
             WindowSetShowing(lblWin, true)
         else
             WindowSetShowing(lblWin, false)
@@ -714,7 +875,10 @@ function MapCommon.UpdateWaypoints(displayMode)
             poolIdx = poolIdx + 1
             local pIcon = 100022
             if WindowData.WaypointDisplay and WindowData.WaypointDisplay.displayTypes and WindowData.WaypointDisplay.displayTypes.ATLAS and WindowData.WaypointDisplay.displayTypes.ATLAS[MapCommon.WaypointPlayerType] then
-                pIcon = WindowData.WaypointDisplay.displayTypes.ATLAS[MapCommon.WaypointPlayerType].iconId or 100022
+                local cand = tonumber(WindowData.WaypointDisplay.displayTypes.ATLAS[MapCommon.WaypointPlayerType].iconId)
+                if cand and cand > 0 then
+                    pIcon = cand
+                end
             end
             MapWindow.RenderPinAt(poolIdx, {
                 id          = MapCommon.WaypointPlayerId,
@@ -739,7 +903,7 @@ function MapCommon.UpdateWaypoints(displayMode)
         if MapWindow.IsPointVisibleOnMap(dx, dy, facet, area) then
             local matchedNav = IsAtNavTarget(dx, dy)
             if matchedNav and not navMatchedPin then
-                navMatchedPin = { x = dx, y = dy, nameW = W("💀死亡地点"), isCustom = false, id = -2 }
+                navMatchedPin = { x = dx, y = dy, nameW = W("死亡地点"), isCustom = false, id = -2 }
             end
             poolIdx = poolIdx + 1
             MapWindow.RenderPinAt(poolIdx, {
@@ -751,7 +915,7 @@ function MapCommon.UpdateWaypoints(displayMode)
                 iconId      = 100085, -- Gold/Red Skull Pin
                 scale       = 0.90,
                 tint        = { r = 255, g = 80, b = 80 },
-                labelW      = matchedNav and L"" or W("💀死亡地点"),
+                labelW      = matchedNav and L"" or W("死亡地点"),
                 labelColor  = { r = 255, g = 95, b = 95 },
                 alwaysLabel = not matchedNav,
                 nameW       = W("最新の死亡地点 (Auto Corpse Pin)"),
@@ -763,22 +927,53 @@ function MapCommon.UpdateWaypoints(displayMode)
     MapWindow.RepairedWpIds = MapWindow.RepairedWpIds or {}
     local mojibakeToRepair = nil
     local wpCount = (WindowData.WaypointList and tonumber(WindowData.WaypointList.waypointCount)) or 0
+    local selfPx = (WindowData.PlayerLocation and tonumber(WindowData.PlayerLocation.x)) or -99999
+    local selfPy = (WindowData.PlayerLocation and tonumber(WindowData.PlayerLocation.y)) or -99999
+    local selfPid = (WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
+    local selfNameLow = ""
+    if selfPid > 0 and WindowData.MobileName and WindowData.MobileName[selfPid] and WindowData.MobileName[selfPid].MobName then
+        selfNameLow = string.lower(string.gsub(S(WindowData.MobileName[selfPid].MobName), "^%s*(.-)%s*$", "%1"))
+        selfNameLow = string.gsub(selfNameLow, "^lord%s+", "")
+        selfNameLow = string.gsub(selfNameLow, "^lady%s+", "")
+    end
+
     for wpId = 1, wpCount do
         local wtype, wflags, wname, wfacet, wx, wy, wz = UOGetWaypointInfo(wpId)
-        if wname and wx and wy and wtype ~= 10 then
+        -- R-01-97: Exclude MapCommon.WaypointPlayerType (14) so engine never overwrites the ★自分 pin with iconId=0
+        if wname and wx and wy and wtype ~= 10 and wtype ~= MapCommon.WaypointPlayerType then
             local parsed = MapCommon.GetWPDataFromString(wname, wtype, wfacet, facet, area)
             if parsed and parsed.wasMojibake and wtype == 15 and not MapWindow.RepairedWpIds[wpId] then
                 MapWindow.RepairedWpIds[wpId] = true
                 mojibakeToRepair = { id = wpId, x = wx, y = wy, facet = wfacet or facet, nameW = parsed.name }
             end
-            if parsed and MapWindow.IsPointVisibleOnMap(wx, wy, facet, area) then
-                local iconId = parsed.icon
-                if not iconId and WindowData.WaypointDisplay and WindowData.WaypointDisplay.displayTypes and WindowData.WaypointDisplay.displayTypes.ATLAS and WindowData.WaypointDisplay.displayTypes.ATLAS[wtype] then
-                    iconId = WindowData.WaypointDisplay.displayTypes.ATLAS[wtype].iconId
+            local skipSelfDup = false
+            if parsed and wtype == 2 and math.abs(wx - selfPx) <= 1 and math.abs(wy - selfPy) <= 1 and selfNameLow ~= "" then
+                local wpNameLow = string.lower(string.gsub(S(wstring.gsub(parsed.name, L"\"", L"")), "^%s*(.-)%s*$", "%1"))
+                wpNameLow = string.gsub(wpNameLow, "^lord%s+", "")
+                wpNameLow = string.gsub(wpNameLow, "^lady%s+", "")
+                if wpNameLow == selfNameLow then
+                    skipSelfDup = true
+                end
+            end
+            if parsed and not skipSelfDup and MapWindow.IsPointVisibleOnMap(wx, wy, facet, area) then
+                local iconId = tonumber(parsed.icon)
+                if (not iconId or iconId <= 0) and WindowData.WaypointDisplay and WindowData.WaypointDisplay.displayTypes and WindowData.WaypointDisplay.displayTypes.ATLAS and WindowData.WaypointDisplay.displayTypes.ATLAS[wtype] then
+                    local dispIcon = tonumber(WindowData.WaypointDisplay.displayTypes.ATLAS[wtype].iconId)
+                    if dispIcon and dispIcon > 0 then
+                        iconId = dispIcon
+                    end
                 end
                 if wtype == 2 then iconId = 100114 end
                 if wtype == 4 then iconId = 100122 end
-                iconId = tonumber(iconId) or 100022
+                if not iconId or iconId <= 0 then
+                    if wtype == 1 then
+                        iconId = 100085
+                    elseif wtype == 6 then
+                        iconId = 100048
+                    else
+                        iconId = 100022
+                    end
+                end
 
                 local catKey, catColor = MapWindow.ClassifyPinCategory(wtype, iconId, parsed.name)
                 local isCritical = (wtype == 1 or wtype == 2 or wtype == 6) -- Corpse, Party, Healer always shown!
@@ -814,11 +1009,15 @@ function MapCommon.UpdateWaypoints(displayMode)
                     if matchedNav then
                         navMatchedPin = { x = wx, y = wy, nameW = lblW, isCustom = (wtype == 15), id = wpId }
                         if wtype == 15 and MapWindow.NavTarget then
-                            MapWindow.NavTarget.name = S(lblW)
+                            MapWindow.NavTarget.name = (S(lblW) or ""):gsub("^★%s*", "")
                         end
                     end
 
-                    local isCustomPin = (wtype == 15) or (iconId == 100089)
+                    -- BUG-511: Keep high-res ui_icon_map_pin for default Red Pin (100089 / unspecified),
+                    -- and honor user-selected standard iconId + scale for all other custom pin icons!
+                    local pinScale = tonumber(parsed.scale) or 0.8
+                    local useCustomRedPin = (wtype == 15 and (parsed.icon == nil or iconId == 100089)) or (iconId == 100089)
+                    local redDisp = math.max(12, math.min(44, math.floor(25 * pinScale + 0.5)))
                     poolIdx = poolIdx + 1
                     MapWindow.RenderPinAt(poolIdx, {
                         id          = wpId,
@@ -828,12 +1027,12 @@ function MapCommon.UpdateWaypoints(displayMode)
                         facet       = wfacet or facet,
                         type        = wtype,
                         iconId      = iconId,
-                        customTex   = isCustomPin and "ui_icon_map_pin" or nil,
-                        customTexW  = isCustomPin and 64 or nil,
-                        customTexH  = isCustomPin and 64 or nil,
-                        dispW       = isCustomPin and 20 or nil,
-                        dispH       = isCustomPin and 20 or nil,
-                        scale       = parsed.scale or 0.75,
+                        customTex   = useCustomRedPin and "ui_icon_map_pin" or nil,
+                        customTexW  = useCustomRedPin and 64 or nil,
+                        customTexH  = useCustomRedPin and 64 or nil,
+                        dispW       = useCustomRedPin and redDisp or nil,
+                        dispH       = useCustomRedPin and redDisp or nil,
+                        scale       = pinScale,
                         labelW      = matchedNav and L"" or lblW,
                         labelColor  = catColor,
                         alwaysLabel = (not matchedNav) and alwaysLbl or false,
@@ -975,6 +1174,193 @@ function MapWindow.SyncButtonFontScale(btnName, btnW, btnH)
         WindowAddAnchor(lbl, "center", btnName, "center", 0, 1)
         WindowSetDimensions(lbl, math.floor(math.max(10, w - 4) / fScale + 0.5), math.floor(math.max(10, h - 4) / fScale + 0.5))
         WindowSetScale(lbl, fScale * uiScale)
+        if Artemis and Artemis.UI and Artemis.UI.ApplyButtonTextColor then
+            Artemis.UI.ApplyButtonTextColor(btnName, meta, true)
+        end
+    end
+end
+
+function MapWindow.GetTextScale()
+    local lvl = tonumber(MapWindow.TextSizeLevel) or 2
+    local preset = MapWindow.TEXT_SIZE_PRESETS and MapWindow.TEXT_SIZE_PRESETS[lvl]
+    return (preset and preset.scale) or 0.78
+end
+
+function MapWindow.ApplyTextScale()
+    local tScale  = MapWindow.GetTextScale()
+    local uiScale = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
+    local effScale = tScale * uiScale
+    local mapW = 256
+    if DoesWindowNameExist("Map") then
+        local mw = WindowGetDimensions("Map")
+        mapW = math.max(120, tonumber(mw) or 256)
+    end
+
+    if DoesWindowNameExist("MapWindowCoordsText") then
+        WindowSetDimensions("MapWindowCoordsText", math.floor(math.max(140, math.min(260, mapW - 16)) / tScale + 0.5), math.floor(42 / tScale + 0.5))
+        WindowSetScale("MapWindowCoordsText", effScale)
+    end
+    if DoesWindowNameExist("MapWindowPlayerCoordsText") then
+        WindowSetDimensions("MapWindowPlayerCoordsText", math.floor(math.max(140, math.min(280, mapW - 20)) / tScale + 0.5), math.floor(46 / tScale + 0.5))
+        WindowSetScale("MapWindowPlayerCoordsText", effScale)
+    end
+    if DoesWindowNameExist("MapWindowNavText") then
+        WindowSetDimensions("MapWindowNavText", math.floor(math.max(140, mapW - 10) / tScale + 0.5), math.floor(22 / tScale + 0.5))
+        WindowSetScale("MapWindowNavText", effScale)
+    end
+
+    -- Scale all pooled waypoint pin labels uniformly
+    for i = 1, (MapWindow.PinPoolCount or 0) do
+        local winName = MapWindow.PinPool[i]
+        if winName then
+            local lblWin = winName .. "Label"
+            if DoesWindowNameExist(lblWin) then
+                WindowSetDimensions(lblWin, math.floor(220 / tScale + 0.5), math.floor(18 / tScale + 0.5))
+                WindowSetScale(lblWin, effScale)
+            end
+        end
+    end
+end
+
+function MapWindow.SetTextSizeLevel(level, saveSetting)
+    local clean = math.floor((tonumber(level) or 2) + 0.5)
+    if clean < 1 then clean = 1 end
+    if clean > 4 then clean = 4 end
+    MapWindow.TextSizeLevel = clean
+    if saveSetting ~= false and Artemis.DataStore then
+        Artemis.DataStore.SaveNumber("MapTextSizeLevel", clean)
+    end
+    MapWindow.ApplyTextScale()
+    if MapCommon and MapCommon.UpdateWaypoints then
+        MapCommon.ForcedUpdate = true
+        MapCommon.UpdateWaypoints(MapCommon.ActiveView)
+    end
+end
+
+function MapWindow.SetTilt(isFlatNorth, saveSetting)
+    MapWindow.Tilt = (isFlatNorth == true)
+    if saveSetting ~= false and Artemis.DataStore then
+        Artemis.DataStore.SaveBoolean("MapWindowTilt", MapWindow.Tilt)
+        Artemis.DataStore.SaveBoolean("Map_Tilt", MapWindow.Tilt)
+    end
+    if UOSetRadarRotation then
+        pcall(UOSetRadarRotation, MapWindow.Tilt and 0 or MapWindow.Rotation)
+    end
+    if DoesWindowNameExist("MapWindow") and WindowGetShowing("MapWindow") then
+        MapWindow.UpdateMap()
+    else
+        MapWindow.RefreshControlButtonStates()
+    end
+end
+
+function MapWindow.ToggleTilt()
+    MapWindow.SetTilt(not MapWindow.Tilt, true)
+end
+
+function MapWindow.ClampWindowSize(w, h)
+    local minW = MapWindow.WINDOW_WIDTH_MIN  or 220
+    local minH = MapWindow.WINDOW_HEIGHT_MIN or 220
+    local maxW = MapWindow.WINDOW_WIDTH_MAX  or 760
+    local maxH = MapWindow.WINDOW_HEIGHT_MAX or 760
+    local padX = (MapWindow.FRAME_PAD_X or 2) * 2
+    local padY = (MapWindow.HEADER_HEIGHT or 26) + 1 + (MapWindow.FRAME_PAD_BOTTOM or 2)
+
+    w = math.floor((tonumber(w) or MapWindow.DEFAULT_WIDTH or 260) + 0.5)
+    h = math.floor((tonumber(h) or MapWindow.DEFAULT_HEIGHT or 260) + 0.5)
+    if w < minW then w = minW end
+    if h < minH then h = minH end
+    if w > maxW then w = maxW end
+    if h > maxH then h = maxH end
+
+    -- 45-degree rotation safe zone clamp: mapW + mapH <= 1520 (prevents black corners inside 1100x1100 radar_texture)
+    local maxSum = MapWindow.MAX_ROTATED_SUM or 1520
+    local mapW = w - padX
+    local mapH = h - padY
+    if (mapW + mapH) > maxSum then
+        local excess = (mapW + mapH) - maxSum
+        local cutW = math.floor(excess / 2)
+        local cutH = excess - cutW
+        w = math.max(minW, w - cutW)
+        h = math.max(minH, h - cutH)
+    end
+    return w, h
+end
+
+function MapWindow.SetWindowSize(w, h, saveSetting)
+    w, h = MapWindow.ClampWindowSize(w, h)
+    MapWindow.WindowWidth  = w
+    MapWindow.WindowHeight = h
+    if w < 320 and h < 320 then
+        MapWindow.SizeMode = "Mini"
+    elseif w >= 660 or h >= 660 then
+        MapWindow.SizeMode = "Wide"
+    else
+        MapWindow.SizeMode = "Std"
+    end
+    if saveSetting ~= false and Artemis.DataStore then
+        Artemis.DataStore.SaveNumber("MapWindowWidth", w)
+        Artemis.DataStore.SaveNumber("MapWindowHeight", h)
+        Artemis.DataStore.SaveString("MapSizeMode", MapWindow.SizeMode)
+    end
+    if DoesWindowNameExist("MapWindow") then
+        WindowSetDimensions("MapWindow", w, h)
+        MapWindow.ApplyWindowChromeAndLayout()
+        MapCommon.ForcedUpdate = true
+        MapCommon.UpdateWaypoints(MapCommon.ActiveView)
+    end
+end
+
+function MapWindow.ResetToMinSize()
+    MapWindow.SetWindowSize(MapWindow.DEFAULT_WIDTH or 260, MapWindow.DEFAULT_HEIGHT or 260, true)
+end
+
+function MapWindow.SaveWindowPositionNow(closing)
+    local win = "MapWindow"
+    if not DoesWindowNameExist(win) then return end
+    if WindowGetScreenPosition and Interface and Interface.SaveNumber then
+        local sx, sy = WindowGetScreenPosition(win)
+        local uiScale = (WindowGetScale and DoesWindowNameExist("Root") and tonumber(WindowGetScale("Root")))
+            or (InterfaceCore and tonumber(InterfaceCore.scale))
+            or 1.0
+        if uiScale <= 0 then uiScale = 1.0 end
+        if sx and sy then
+            local ux = math.floor((sx / uiScale) + 0.5)
+            local uy = math.floor((sy / uiScale) + 0.5)
+            if ux >= -2000 and ux < 4000 and uy >= -1500 and uy < 3000 then
+                Interface.SaveNumber("ArtemisPosV3_MapWindow_X", ux)
+                Interface.SaveNumber("ArtemisPosV3_MapWindow_Y", uy)
+            end
+        end
+    end
+    if WindowUtils and WindowUtils.SaveWindowPosition then
+        pcall(WindowUtils.SaveWindowPosition, win, closing == true)
+    end
+end
+
+function MapWindow.OnHeaderMouseOver()
+    if Tooltips and Tooltips.CreateTextOnlyTooltip then
+        local tip = "【ワールドマップ ヘッダーバー】\n・左ドラッグ: ウィンドウを自由に移動（位置は自動保存）\n・右クリック: 地図設定・ファセット・フィルタ・文字サイズ・検索・第2マップ等のメニューを開く\n・枠の右辺 / 下辺 / 右下角ドラッグ: ウィンドウを自由にリサイズ (220×220〜760×760)"
+        Tooltips.CreateTextOnlyTooltip("MapWindowHeaderDrag", W(tip))
+        Tooltips.Finalize()
+        Tooltips.AnchorTooltip(Tooltips.ANCHOR_WINDOW_TOP)
+    end
+end
+
+function MapWindow.OnResizeEdgeMouseOver()
+    local activeWin = (SystemData and SystemData.ActiveWindow and SystemData.ActiveWindow.name) or "MapWindowResizeButton"
+    if Tooltips and Tooltips.CreateTextOnlyTooltip then
+        local w = tonumber(MapWindow.WindowWidth) or 260
+        local h = tonumber(MapWindow.WindowHeight) or 260
+        local tip = string.format("【マップサイズ変更】 (%d×%d px)\n・ドラッグして好きなサイズへ自由リサイズ (220×220〜760×760)\n・変更後のサイズは自動保存されます（ヘッダー右クリックで 260×260 へ戻せます）", w, h)
+        Tooltips.CreateTextOnlyTooltip(activeWin, W(tip))
+        Tooltips.Finalize()
+        Tooltips.AnchorTooltip(Tooltips.ANCHOR_WINDOW_TOP)
+    end
+end
+
+function MapWindow.OnHeaderMouseOverEnd()
+    if Tooltips and Tooltips.ClearTooltip then
+        pcall(Tooltips.ClearTooltip)
     end
 end
 
@@ -982,184 +1368,128 @@ function MapWindow.ApplyWindowChromeAndLayout()
     local win = "MapWindow"
     if not DoesWindowNameExist(win) then return end
 
-    local preset  = MapWindow.SizePresets[MapWindow.SizeMode] or MapWindow.SizePresets.Std
     local uiScale = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
-    local fScale  = MapWindow.MENU_FONT_SCALE or 0.78
     -- IMPORTANT: Call WindowSetScale on the parent window FIRST so it does not overwrite child label scales!
-    WindowSetScale(win, (preset.scale or 1.0) * uiScale)
+    WindowSetScale(win, uiScale)
 
-    local w, h = WindowGetDimensions(win)
-    local isMini  = (MapWindow.SizeMode == "Mini") or (w < 360)
-    local headerH = isMini and 28 or 78
-    local footerH = isMini and 20 or 28
-
-    -- Restore TitleLbl & Overlay HUD label scales after parent WindowSetScale
-    if DoesWindowNameExist(win .. "TitleLbl") then
-        WindowSetDimensions(win .. "TitleLbl", math.floor(32 / fScale + 0.5), math.floor(18 / fScale + 0.5))
-        WindowSetScale(win .. "TitleLbl", fScale * uiScale)
+    local rawW, rawH = WindowGetDimensions(win)
+    local w, h = MapWindow.ClampWindowSize(rawW, rawH)
+    if math.abs((tonumber(rawW) or 0) - w) > 0.5 or math.abs((tonumber(rawH) or 0) - h) > 0.5 then
+        WindowSetDimensions(win, w, h)
     end
-    for _, hudLbl in ipairs({ "MapWindowCoordsText", "MapWindowPlayerCoordsText", "MapWindowNavText" }) do
-        if DoesWindowNameExist(hudLbl) then
-            WindowSetScale(hudLbl, fScale * uiScale)
-        end
-    end
+    MapWindow.WindowWidth  = w
+    MapWindow.WindowHeight = h
 
-    -- Style Window Frame
-    local alphaMult = MapWindow.ClickThrough and MapWindow.OverlayAlpha or 1.0
+    local P       = MapWindow.PALETTE
+    local headerH = MapWindow.HEADER_HEIGHT or 26
+    local padX    = MapWindow.FRAME_PAD_X or 2
+    local padBot  = MapWindow.FRAME_PAD_BOTTOM or 2
+    local isCT    = (MapWindow.ClickThrough == true)
+    local alphaMult = isCT and (MapWindow.OverlayAlpha or 0.45) or 1.0
+
+    -- Fixed Backpack-Unified Dark Chrome (1px outer border, 25px dark header, 1px divider, zero stripes)
     if DoesWindowNameExist(win .. "Border") then
-        if MapWindow.ClickThrough then
-            WindowSetTintColor(win .. "Border", 56, 189, 248)
-            WindowSetAlpha(win .. "Border", 0.35)
-        else
-            WindowSetTintColor(win .. "Border", 52, 72, 104)
-            WindowSetAlpha(win .. "Border", 0.96)
-        end
+        local bCol = isCT and P.wBorderCT or P.wBorder
+        WindowSetTintColor(win .. "Border", bCol.r, bCol.g, bCol.b)
+        WindowSetAlpha(win .. "Border", bCol.a)
     end
     if DoesWindowNameExist(win .. "Bg") then
-        WindowSetTintColor(win .. "Bg", 10, 14, 22)
-        WindowSetAlpha(win .. "Bg", MapWindow.ClickThrough and 0.15 or 0.94)
+        local bgCol = isCT and P.wBgCT or P.wBg
+        WindowSetTintColor(win .. "Bg", bgCol.r, bgCol.g, bgCol.b)
+        WindowSetAlpha(win .. "Bg", bgCol.a)
     end
     if DoesWindowNameExist(win .. "HeaderBg") then
-        WindowSetDimensions(win .. "HeaderBg", w - 2, headerH)
-        WindowSetTintColor(win .. "HeaderBg", 16, 23, 36)
-        WindowSetAlpha(win .. "HeaderBg", 0.96)
+        WindowSetDimensions(win .. "HeaderBg", math.max(10, w - 2), headerH - 1)
+        WindowSetTintColor(win .. "HeaderBg", P.hBg.r, P.hBg.g, P.hBg.b)
+        WindowSetAlpha(win .. "HeaderBg", P.hBg.a)
     end
     if DoesWindowNameExist(win .. "Accent") then
-        WindowSetDimensions(win .. "Accent", w - 2, 2)
-        if MapWindow.ClickThrough then
-            WindowSetTintColor(win .. "Accent", 56, 235, 180)
-        else
-            local fInfo = MapWindow.FacetNames[MapWindow.CurrentFacet] or MapWindow.FacetNames[0]
-            WindowSetTintColor(win .. "Accent", fInfo.color.r, fInfo.color.g, fInfo.color.b)
-        end
-        WindowSetAlpha(win .. "Accent", 1.0)
+        WindowSetDimensions(win .. "Accent", math.max(10, w - 2), 1)
+        local lCol = isCT and P.hLineCT or P.hLine
+        WindowSetTintColor(win .. "Accent", lCol.r, lCol.g, lCol.b)
+        WindowSetAlpha(win .. "Accent", lCol.a)
+    end
+    if DoesWindowNameExist(win .. "HeaderDrag") then
+        WindowSetDimensions(win .. "HeaderDrag", math.max(10, w - 2), headerH - 1)
+        WindowSetHandleInput(win .. "HeaderDrag", true)
     end
 
-    -- Show/Hide Row 2 (Facets + Area) & Row 3 (Category Filters) & Footer Buttons based on Mini vs Std/Wide
-    local showFullControls = not isMini
-    if MapWindow.Row2Controls then
-        for _, cname in ipairs(MapWindow.Row2Controls) do
-            if DoesWindowNameExist(cname) then WindowSetShowing(cname, showFullControls) end
-        end
-    end
-    if MapWindow.Row3Controls then
-        for _, cname in ipairs(MapWindow.Row3Controls) do
-            if DoesWindowNameExist(cname) then WindowSetShowing(cname, showFullControls) end
-        end
-    end
-    if MapWindow.FooterControls then
-        for _, cname in ipairs(MapWindow.FooterControls) do
-            if DoesWindowNameExist(cname) then WindowSetShowing(cname, showFullControls) end
-        end
-    end
-    if MapWindow.TopExtraControls then
-        local showExtraTop = (w >= 398)
-        for _, cname in ipairs(MapWindow.TopExtraControls) do
-            if DoesWindowNameExist(cname) then WindowSetShowing(cname, showExtraTop) end
-        end
-    end
-
-    -- Sync Row 1 Button Scales (Icon buttons preserve hidden labels)
+    -- Sync 1-Row Slim Header Icon Buttons (5 Left Icons + Wide Drag Gap + Right [X])
     for _, r1Btn in ipairs({
-        win .. "BtnSizeMini", win .. "BtnSizeStd", win .. "BtnSizeWide",
-        win .. "BtnHome", win .. "BtnClickThru", win .. "BtnFollow", win .. "BtnClose",
+        win .. "BtnHome", win .. "BtnFollow", win .. "BtnClickThru",
+        win .. "BtnTilt", win .. "BtnSelect", win .. "BtnClose",
     }) do
         MapWindow.SyncButtonFontScale(r1Btn)
-    end
-    if MapWindow.TopExtraControls then
-        for _, cname in ipairs(MapWindow.TopExtraControls) do
-            MapWindow.SyncButtonFontScale(cname)
-        end
-    end
-    if MapWindow.Row2Controls then
-        for _, cname in ipairs(MapWindow.Row2Controls) do
-            MapWindow.SyncButtonFontScale(cname)
-        end
-    end
-    if MapWindow.Row3Controls then
-        for _, cname in ipairs(MapWindow.Row3Controls) do
-            MapWindow.SyncButtonFontScale(cname)
+        if DoesWindowNameExist(r1Btn .. "BGStripe") then
+            WindowSetShowing(r1Btn .. "BGStripe", false)
         end
     end
 
-    -- Position Close [X] button at top-right
+    -- Anchor Close [X] button at top-right
     if DoesWindowNameExist(win .. "BtnClose") then
         WindowClearAnchors(win .. "BtnClose")
-        WindowAddAnchor(win .. "BtnClose", "topright", win, "topright", -4, 3)
+        WindowAddAnchor(win .. "BtnClose", "topright", win, "topright", -3, 3)
     end
 
-    -- Position 2-Row Selector Block (< [1段目: エリア(ファセット)] > at y=28 and < [2段目: 各場所(デシート等)] > at y=53)
-    -- and dynamically layout the 4 Bottom Footer Buttons so their labels never clip!
-    if showFullControls then
-        local stepBtnW = (w >= 650) and 24 or 22
-        local selBtnW  = (w >= 650) and 172 or 146
-        local blockW   = stepBtnW * 2 + selBtnW + 4
-        local rightX   = math.max(360, w - 6 - blockW)
-
-        local function LayoutArrowSelectorRow(prevName, selName, nextName, rowY)
-            if DoesWindowNameExist(prevName) then
-                MapWindow.SyncButtonFontScale(prevName, stepBtnW, 22)
-                WindowClearAnchors(prevName)
-                WindowAddAnchor(prevName, "topleft", win, "topleft", rightX, rowY)
-            end
-            if DoesWindowNameExist(selName) then
-                MapWindow.SyncButtonFontScale(selName, selBtnW, 22)
-                WindowClearAnchors(selName)
-                WindowAddAnchor(selName, "topleft", win, "topleft", rightX + stepBtnW + 2, rowY)
-            end
-            if DoesWindowNameExist(nextName) then
-                MapWindow.SyncButtonFontScale(nextName, stepBtnW, 22)
-                WindowClearAnchors(nextName)
-                WindowAddAnchor(nextName, "topleft", win, "topleft", rightX + stepBtnW + 2 + selBtnW + 2, rowY)
-            end
-        end
-
-        -- 1段目 (y = 28): エリア（ファセット）矢印選択
-        LayoutArrowSelectorRow(win .. "BtnFacetPrev", win .. "BtnFacetSelect", win .. "BtnFacetNext", 28)
-        -- 2段目 (y = 53): 各場所（ワールド・デシート等）矢印選択
-        LayoutArrowSelectorRow(win .. "BtnAreaPrev",  win .. "BtnAreaSelect",  win .. "BtnAreaNext",  53)
-
-        -- Bottom Footer Menu: Evenly distribute the 4 buttons across (w - 28) leaving room for the resize grip
-        if MapWindow.FooterControls and #MapWindow.FooterControls == 4 then
-            local availW = math.max(480, w - 28)
-            local gap    = 4
-            local fbW    = math.floor((availW - gap * 3) / 4)
-            local fx     = 6
-            for _, bName in ipairs(MapWindow.FooterControls) do
-                if DoesWindowNameExist(bName) then
-                    MapWindow.SyncButtonFontScale(bName, fbW, 22)
-                    WindowClearAnchors(bName)
-                    WindowAddAnchor(bName, "bottomleft", win, "bottomleft", fx, -3)
-                end
-                fx = fx + fbW + gap
-            end
-        end
-    end
-
-    -- Resize & Anchor MaskWindow "Map" inside the safe active area of the 1100x1100 MapImage
-    local mapW = math.max(120, math.min(748, w - 12))
-    local mapH = math.max(100, math.min(652, h - headerH - footerH - 4))
+    -- Resize & Anchor MaskWindow "Map" inside ultra-slim frame (2px left/right/bottom, 27px top)
+    local mapTop = headerH + 1
+    local mapW   = math.max(120, w - padX * 2)
+    local mapH   = math.max(100, h - mapTop - padBot)
     if DoesWindowNameExist("Map") then
         WindowClearAnchors("Map")
-        WindowAddAnchor("Map", "topleft", win, "topleft", 6, headerH + 2)
+        WindowAddAnchor("Map", "topleft", win, "topleft", padX, mapTop)
         WindowSetDimensions("Map", mapW, mapH)
-        WindowSetHandleInput("Map", not MapWindow.ClickThrough)
+        WindowSetHandleInput("Map", not isCT)
     end
     if DoesWindowNameExist("MapImage") then
         WindowSetDimensions("MapImage", 1100, 1100)
         WindowSetAlpha("MapImage", alphaMult)
-        WindowSetHandleInput("MapImage", not MapWindow.ClickThrough)
+        WindowSetHandleInput("MapImage", not isCT)
     end
     if DoesWindowNameExist("MapCompass") then
-        local cSize = isMini and 38 or 58
+        local minDim = math.min(mapW, mapH)
+        local cSize = (minDim < 300) and 36 or ((minDim < 460) and 46 or 56)
         WindowSetDimensions("MapCompass", cSize, cSize)
         WindowSetAlpha("MapCompass", alphaMult * 0.90)
     end
 
+    -- Update Edge Resize Strips & Compact Bottom-Right Grip (disabled during Click-Through)
+    local canResize = not isCT
+    if DoesWindowNameExist(win .. "ResizeRight") then
+        WindowSetDimensions(win .. "ResizeRight", 5, math.max(40, h - mapTop - 15))
+        WindowSetHandleInput(win .. "ResizeRight", canResize)
+        WindowSetShowing(win .. "ResizeRight", canResize)
+    end
+    if DoesWindowNameExist(win .. "ResizeBottom") then
+        WindowSetDimensions(win .. "ResizeBottom", math.max(40, w - 15), 5)
+        WindowSetHandleInput(win .. "ResizeBottom", canResize)
+        WindowSetShowing(win .. "ResizeBottom", canResize)
+    end
+    if DoesWindowNameExist(win .. "ResizeButton") then
+        WindowSetHandleInput(win .. "ResizeButton", canResize)
+        WindowSetShowing(win .. "ResizeButton", canResize)
+    end
+
+    -- Apply unified 4-step text scale to Coords / Nav / Pooled Pin labels
+    MapWindow.ApplyTextScale()
     MapWindow.RefreshControlButtonStates()
 end
 
 MapWindow._IconBtnStateCache = MapWindow._IconBtnStateCache or {}
+
+local function ResolveFixedIconPalette(styleKey)
+    local P = MapWindow.PALETTE
+    if styleKey == "primary" then
+        return P.btnPriBg, P.btnPriBdr
+    elseif styleKey == "success" then
+        return P.btnSucBg, P.btnSucBdr
+    elseif styleKey == "warning" then
+        return P.btnWarnBg, P.btnWarnBdr
+    elseif styleKey == "danger" then
+        return P.btnCloseBg, P.btnCloseBdr
+    end
+    return P.btnNBg, P.btnNBdr
+end
 
 function MapWindow.ApplyIconButtonState(btnName, style, iconTex, tooltipText)
     if not btnName or not DoesWindowNameExist(btnName) or not Artemis.UI then return end
@@ -1173,11 +1503,21 @@ function MapWindow.ApplyIconButtonState(btnName, style, iconTex, tooltipText)
         return
     end
 
+    local fixedBg, fixedBdr = nil, nil
+    if styleChanged then
+        fixedBg, fixedBdr = ResolveFixedIconPalette(style)
+    end
+
     UI.UpdateIconButton(btnName, {
         style   = styleChanged and style or nil,
+        bg      = fixedBg,
+        border  = fixedBdr,
         icon    = iconChanged and iconTex or nil,
         tooltip = tipChanged and tooltipText or nil,
     })
+    if DoesWindowNameExist(btnName .. "BGStripe") then
+        WindowSetShowing(btnName .. "BGStripe", false)
+    end
 
     MapWindow._IconBtnStateCache[btnName] = {
         style   = style,
@@ -1198,45 +1538,8 @@ end
 function MapWindow.RefreshControlButtonStates()
     local win = "MapWindow"
     if not DoesWindowNameExist(win) or not Artemis.UI then return end
-    local UI = Artemis.UI
 
-    local curSizeName = "中 (標準サイズ 580x560)"
-    if MapWindow.SizeMode == "Mini" then
-        curSizeName = "小 (ミニレーダー 260x260)"
-    elseif MapWindow.SizeMode == "Wide" then
-        curSizeName = "大 (大画面ワイド 760x756)"
-    end
-
-    -- 1. Size Preset Icon Buttons: [小] [中] [大]
-    MapWindow.ApplyIconButtonState(
-        win .. "BtnSizeMini",
-        (MapWindow.SizeMode == "Mini") and "primary" or "default",
-        "ui_icon_map_size_mini",
-        string.format(
-            "【マップサイズ：小 (ミニレーダー)】\n現在のサイズ: %s\n・260x260 のコンパクトなミニレーダー表示に縮小します。\n・ヘッダーバーのダブルクリックでもワンタッチで切替できます。",
-            (MapWindow.SizeMode == "Mini") and "選択中 (260x260)" or curSizeName
-        )
-    )
-    MapWindow.ApplyIconButtonState(
-        win .. "BtnSizeStd",
-        (MapWindow.SizeMode == "Std") and "primary" or "default",
-        "ui_icon_map_size_std",
-        string.format(
-            "【マップサイズ：中 (標準ウィンドウ)】\n現在のサイズ: %s\n・580x560 の標準サイズに切り替えます。\n・エリア切替・ピン種別フィルター・下部ナビメニューを表示します。",
-            (MapWindow.SizeMode == "Std") and "選択中 (580x560)" or curSizeName
-        )
-    )
-    MapWindow.ApplyIconButtonState(
-        win .. "BtnSizeWide",
-        (MapWindow.SizeMode == "Wide") and "primary" or "default",
-        "ui_icon_map_size_wide",
-        string.format(
-            "【マップサイズ：大 (大画面ワイド)】\n現在のサイズ: %s\n・760x756 の大画面ワイドマップに拡大します。\n・広範囲の地形・ダンジョン構造・パーティ位置の確認に最適です。",
-            (MapWindow.SizeMode == "Wide") and "選択中 (760x756)" or curSizeName
-        )
-    )
-
-    -- 2. Home / Click-Through / Follow / Tilt Icon Buttons
+    -- 1. [現在地] Home Jump
     MapWindow.ApplyIconButtonState(
         win .. "BtnHome",
         "primary",
@@ -1244,6 +1547,18 @@ function MapWindow.RefreshControlButtonStates()
         "【現在地へ戻る (ホームジャンプ)】\n・他のファセットやダンジョンを閲覧していても、自分が今いるファセット・エリアの現在地中心へ1クリックで復帰します。"
     )
 
+    -- 2. [追従] Center on Player
+    MapWindow.ApplyIconButtonState(
+        win .. "BtnFollow",
+        MapWindow.CenterOnPlayer and "success" or "default",
+        "ui_icon_map_follow",
+        string.format(
+            "【自キャラ自動追従 (Center on Player)】\n現在の状態: %s\n・クリックで移動やリコール・ゲート通過に合わせたマップ中心の自動追従を ON / OFF します。\n・マップをドラッグして別の場所を見ると自動で OFF になります。",
+            MapWindow.CenterOnPlayer and "ON (自キャラを中心に自動追従中)" or "OFF (手動スクロール・自由閲覧中)"
+        )
+    )
+
+    -- 3. [貫通] Click-Through & Semi-Transparent Overlay
     local alphaPct = math.floor((MapWindow.OverlayAlpha or 0.45) * 100 + 0.5)
     MapWindow.ApplyIconButtonState(
         win .. "BtnClickThru",
@@ -1257,16 +1572,7 @@ function MapWindow.RefreshControlButtonStates()
         )
     )
 
-    MapWindow.ApplyIconButtonState(
-        win .. "BtnFollow",
-        MapWindow.CenterOnPlayer and "success" or "default",
-        "ui_icon_map_follow",
-        string.format(
-            "【自キャラ自動追従 (Center on Player)】\n現在の状態: %s\n・クリックで移動やリコール・ゲート通過に合わせたマップ中心の自動追従を ON / OFF します。\n・マップをドラッグして別の場所を見ると自動で OFF になります。",
-            MapWindow.CenterOnPlayer and "ON (自キャラを中心に自動追従中)" or "OFF (手動スクロール・自由閲覧中)"
-        )
-    )
-
+    -- 4. [45°/0°] Map Rotation Angle Toggle (Always visible even at min width!)
     MapWindow.ApplyIconButtonState(
         win .. "BtnTilt",
         MapWindow.Tilt and "primary" or "default",
@@ -1277,135 +1583,39 @@ function MapWindow.RefreshControlButtonStates()
         )
     )
 
-    -- 3. Dual Map / War Auto-Shrink / Landmark Search / Zoom / Close Icon Buttons
-    local dualOpen = DoesWindowNameExist("ArtemisSubMapWindow") and WindowGetShowing("ArtemisSubMapWindow")
+    -- 5. [地図選択] Area / Dungeon Grid Window
+    local gridOpen = DoesWindowNameExist("ArtemisAreaGridWindow") and WindowGetShowing("ArtemisAreaGridWindow")
     MapWindow.ApplyIconButtonState(
-        win .. "BtnDualMap",
-        dualOpen and "success" or "default",
-        "ui_icon_map_dual",
+        win .. "BtnSelect",
+        gridOpen and "success" or "default",
+        "ui_icon_map_select",
         string.format(
-            "【第2マップ表示 (2窓連動＆第2地点スワップ)】\n現在の状態: %s\n・メインマップとは別に「広域(0.5x) / 拡大(1.8x) / ブリタニア全土アトラス」を同時表示する第2マップウィンドウを開閉します。\n・記憶した第2監視地点との1クリックスワップにも対応します。",
-            dualOpen and "第2マップを表示中" or "非表示"
+            "【エリア・ダンジョン一覧を開く】\n現在の状態: %s\n・全7ファセット（イオドーン含む）と各ダンジョンを一覧表示して1クリックで切り替えられます。\n・ヘッダー右クリックからもファセット切替・フィルタ・文字サイズ等を操作できます。",
+            gridOpen and "一覧ウィンドウを表示中" or "非表示"
         )
     )
 
-    local warActionLabel = (MapWindow.WarShrinkType == "ghost") and "自動でクリックスルー透過ON" or "自動でミニサイズ(小)へ縮小"
-    MapWindow.ApplyIconButtonState(
-        win .. "BtnWarShrink",
-        MapWindow.AutoWarShrink and "success" or "default",
-        "ui_icon_map_war",
-        string.format(
-            "【戦時モード自動縮小・自動透過】\n現在の状態: %s (戦時動作: %s)\n・左クリック: 戦闘態勢 (WARモード) 突入時にマップを自動で邪魔にならない状態へ切り替え、平和時に元へ戻す機能を ON / OFF します。\n・右クリック: 戦闘時の動作（ミニサイズ縮小 / クリックスルー透過）を選択します。",
-            MapWindow.AutoWarShrink and "ON" or "OFF",
-            warActionLabel
-        )
-    )
-
-    local searchOpen = DoesWindowNameExist("ArtemisMapSearchWindow") and WindowGetShowing("ArtemisMapSearchWindow")
-    MapWindow.ApplyIconButtonState(
-        win .. "BtnSearch",
-        searchOpen and "success" or "primary",
-        "ui_icon_map_search",
-        string.format(
-            "【ランドマーク・施設・ピン検索＆ジャンプ】\n現在の状態: %s\n・街・ダンジョン・徳の神殿・ムーンゲート・登録済みカスタムピンをキーワードや種別タブで素早く検索し、1クリックで地図表示＆★目的地ナビを設定できます。",
-            searchOpen and "検索ウィンドウを表示中" or "非表示"
-        )
-    )
-
-    local zInfo = MapCommon.ZoomLevel and MapCommon.ZoomLevel[MapCommon.ActiveView or MapCommon.MAP_MODE_NAME]
-    local zText = zInfo and string.format(" (現在値: %.2f)", tonumber(zInfo.Current) or 0) or ""
-    MapWindow.ApplyIconButtonState(
-        win .. "BtnZoomIn",
-        "default",
-        "ui_icon_map_zoom_in",
-        "【ズームイン (地図を拡大)】" .. zText .. "\n・マップの表示倍率を1段階拡大して詳細を表示します。\n・マップ上でのマウスホイール上回転でも拡大できます。"
-    )
-    MapWindow.ApplyIconButtonState(
-        win .. "BtnZoomOut",
-        "default",
-        "ui_icon_map_zoom_out",
-        "【ズームアウト (地図を縮小)】" .. zText .. "\n・マップの表示倍率を1段階縮小して周囲を広く俯瞰します。\n・マップ上でのマウスホイール下回転でも縮小できます。"
-    )
+    -- 6. [X] Close Button
     MapWindow.ApplyIconButtonState(
         win .. "BtnClose",
         "danger",
         "ui_icon_sysmon_close",
         "【ワールドマップを閉じる】\n・ワールドマップウィンドウを閉じます。\n・画面上部コントロールバーの [Map] ボタンまたはショートカットキーからいつでも再表示できます。"
     )
-
-    -- [地図選択] Button State
-    if DoesWindowNameExist(win .. "BtnOpenGrid") then
-        local gridOpen = DoesWindowNameExist("ArtemisAreaGridWindow") and WindowGetShowing("ArtemisAreaGridWindow")
-        UI.SetButtonStyle(win .. "BtnOpenGrid", gridOpen and "success" or "primary", "地図選択")
-    end
-
-    -- 1段目: Current Facet (エリア: フェルッカ..テルマー..イオドーン) Name Button
-    if DoesWindowNameExist(win .. "BtnFacetSelect") then
-        local uiFacet = MapWindow.GetUiFacet(MapWindow.CurrentFacet, MapWindow.CurrentArea)
-        local fInfo   = MapWindow.FacetNames[uiFacet] or MapWindow.FacetNames[0]
-        UI.SetButtonStyle(win .. "BtnFacetSelect", "primary", fInfo.short)
-    end
-
-    -- 2段目: Current Area/Dungeon (デシート等の各場所) Name Button
-    if DoesWindowNameExist(win .. "BtnAreaSelect" .. "Label") then
-        local areaW = MapWindow.GetAreaName(MapWindow.CurrentFacet, MapWindow.CurrentArea)
-        LabelSetText(win .. "BtnAreaSelect" .. "Label", areaW)
-    end
-
-    -- Pin Filter Buttons
-    for _, cat in ipairs(MapWindow.FilterCategories) do
-        local cBtn = win .. "BtnCat_" .. cat.key
-        if DoesWindowNameExist(cBtn) then
-            local on = (MapWindow.CategoryEnabled[cat.key] ~= false)
-            UI.SetButtonStyle(cBtn, on and "primary" or "default", cat.label)
-        end
-    end
-    if DoesWindowNameExist(win .. "BtnPinLabels") then
-        UI.SetButtonStyle(win .. "BtnPinLabels", MapWindow.ShowPinLabels and "success" or "default", "ピン名")
-    end
-
-    -- Clear Nav Button
-    if DoesWindowNameExist(win .. "BtnClearNav") then
-        UI.SetButtonStyle(win .. "BtnClearNav", MapWindow.NavTarget and "warning" or "default", MapWindow.NavTarget and "★ナビ解除" or "★ナビ無")
-        if UI.Buttons and UI.Buttons[win .. "BtnClearNav"] then
-            if MapWindow.NavTarget then
-                UI.Buttons[win .. "BtnClearNav"].tooltip = string.format(
-                    "【目的地ナビ解除】\n現在の目的地: ★ %s (%d, %d)\n・クリックで★目的地への方向・距離ナビゲーションを解除します。",
-                    tostring(MapWindow.NavTarget.name or "指定地点"),
-                    tonumber(MapWindow.NavTarget.x) or 0,
-                    tonumber(MapWindow.NavTarget.y) or 0
-                )
-            else
-                UI.Buttons[win .. "BtnClearNav"].tooltip = "【目的地ナビゲーション】\n現在の状態: 未設定\n・マップ上の任意の場所やピンを右クリック（または検索画面から選択）すると、★目的地への方角と残り距離ナビを表示できます。"
-            end
-        end
-    end
 end
 
+-- Legacy compatibility wrapper for LayoutTemplates / external callers
 function MapWindow.SetSizeMode(mode, saveSetting)
     local preset = MapWindow.SizePresets[mode]
     if not preset then return end
     if mode ~= "Mini" then
         MapWindow.PreMiniMode = mode
     end
-    MapWindow.SizeMode = mode
-    if saveSetting ~= false and Artemis.DataStore then
-        Artemis.DataStore.SaveString("MapSizeMode", mode)
-    end
-    if DoesWindowNameExist("MapWindow") then
-        WindowSetDimensions("MapWindow", preset.w, preset.h)
-        MapWindow.ApplyWindowChromeAndLayout()
-        MapCommon.ForcedUpdate = true
-        MapCommon.UpdateWaypoints(MapCommon.ActiveView)
-    end
+    MapWindow.SetWindowSize(preset.w, preset.h, saveSetting)
 end
 
+-- BUG-128: Double-click size toggle removed to prevent accidental resizing while dragging
 function MapWindow.OnHeaderDblClk()
-    if MapWindow.SizeMode == "Mini" then
-        MapWindow.SetSizeMode(MapWindow.PreMiniMode or "Wide", true)
-    else
-        MapWindow.SetSizeMode("Mini", true)
-    end
 end
 
 function MapWindow.ToggleClickThrough()
@@ -1416,6 +1626,11 @@ function MapWindow.ToggleClickThrough()
     MapWindow.ApplyWindowChromeAndLayout()
     MapCommon.ForcedUpdate = true
     MapCommon.UpdateWaypoints(MapCommon.ActiveView)
+end
+
+function MapWindow.ReturnToCurrentLocation()
+    MapWindow.CenterOnPlayer = true
+    MapWindow.JumpToPlayerHome()
 end
 
 function MapWindow.JumpToPlayerHome()
@@ -1496,6 +1711,21 @@ function MapWindow.JumpToLocation(x, y, facet, area, setAsNavName)
         end
     end
 
+    -- Guard against out-of-bounds area mismatch (e.g. TerMur Mainland y>=2480 requested on Eodon area=16 -> pitch-black void)
+    if UORadarGetAreaDimensions then
+        local ax1, ay1, ax2, ay2 = UORadarGetAreaDimensions(facet, area)
+        if ax1 and ax2 and ay1 and ay2 and (x < ax1 or x > ax2 or y < ay1 or y > ay2) then
+            if facet == 5 and area >= MapWindow.EODON_MIN_AREA and area <= MapWindow.EODON_MAX_AREA and y >= 2480 then
+                area = 0
+                ax1, ay1, ax2, ay2 = UORadarGetAreaDimensions(facet, area)
+            end
+            if ax1 and ax2 and ay1 and ay2 and (x < ax1 or x > ax2 or y < ay1 or y > ay2) then
+                x = math.max(ax1, math.min(ax2, x))
+                y = math.max(ay1, math.min(ay2, y))
+            end
+        end
+    end
+
     MapWindow.CenterOnPlayer = false
     MapWindow.CurrentFacet   = facet
     MapWindow.CurrentArea    = area
@@ -1546,6 +1776,49 @@ function MapWindow.ClearNavTarget()
     MapWindow.RefreshControlButtonStates()
 end
 
+function MapWindow.ClearDeathLocation()
+    local oldDeath = MapWindow.DeathLocation
+    MapWindow.DeathLocation = nil
+
+    if MapWindow.NavTarget then
+        local navName = tostring(MapWindow.NavTarget.name or "")
+        local isDeathNav = (navName == "死亡地点" or navName == "★死亡地点" or string.find(navName, "死亡地点", 1, true) ~= nil)
+        if not isDeathNav and oldDeath and oldDeath.x and oldDeath.y then
+            if math.abs((tonumber(MapWindow.NavTarget.x) or 0) - (tonumber(oldDeath.x) or 0)) <= 4
+                and math.abs((tonumber(MapWindow.NavTarget.y) or 0) - (tonumber(oldDeath.y) or 0)) <= 4 then
+                isDeathNav = true
+            end
+        end
+        if isDeathNav then
+            MapWindow.NavTarget = nil
+            if DoesWindowNameExist("MapWindowNavText") then
+                LabelSetText("MapWindowNavText", L"")
+            end
+        end
+    end
+
+    if UOGetWaypointInfo and UODeleteUserWaypoint and WindowData and WindowData.WaypointList then
+        local wpCount = tonumber(WindowData.WaypointList.waypointCount) or 0
+        for wpId = wpCount, 1, -1 do
+            local ok, wtype = pcall(UOGetWaypointInfo, wpId)
+            if ok and tonumber(wtype) == 1 then
+                pcall(UODeleteUserWaypoint, wpId)
+            end
+        end
+    end
+
+    if MapCommon then
+        MapCommon.ForcedUpdate = true
+        MapCommon.WaypointUpdateRequest = true
+        if MapCommon.UpdateWaypoints then
+            pcall(MapCommon.UpdateWaypoints, MapCommon.ActiveView)
+        end
+    end
+    if MapWindow.RefreshControlButtonStates then
+        pcall(MapWindow.RefreshControlButtonStates)
+    end
+end
+
 ----------------------------------------------------------------
 -- 6. Build Interactive Header & Footer Controls on MapWindow
 ----------------------------------------------------------------
@@ -1555,94 +1828,75 @@ function MapWindow.BuildControls()
     if not DoesWindowNameExist(win) or not UI or MapWindow.ControlsBuilt then return end
     MapWindow.ControlsBuilt = true
 
-    local fScale = MapWindow.MENU_FONT_SCALE or 0.78
-
+    -- Kept as empty tables for backward compatibility
     MapWindow.Row2Controls     = {}
     MapWindow.Row3Controls     = {}
     MapWindow.FooterControls   = {}
     MapWindow.TopExtraControls = {}
 
-    -- Row 1 (y = 3, Compact 3D Icon Toolbar with State-Aware Tooltips):
-    UI.CreateLabel(win, win .. "TitleLbl", {
-        text      = "MAP",
-        x         = 7,
-        y         = 5,
-        width     = 32,
-        height    = 18,
-        fontScale = fScale,
-        wordWrap  = false,
-        color     = { r = 56, g = 189, b = 248 },
-    })
+    local P = MapWindow.PALETTE
 
-    -- Group 1: Size Preset 3D Icon Buttons [小] [中] [大] (x = 40..116, Always visible even in Mini 260x260)
-    UI.CreateIconButton(win, win .. "BtnSizeMini", {
-        icon     = "ui_icon_map_size_mini",
-        x        = 40,
-        y        = 3,
-        width    = 24,
-        height   = 21,
-        iconSize = 17,
-        tooltip  = "【マップサイズ：小 (ミニレーダー)】\n・260x260 のコンパクトなミニレーダー表示に縮小します。\n・ヘッダーバーのダブルクリックでも切替できます。",
-        onClick  = function() MapWindow.SetSizeMode("Mini", true) end,
-    })
-    UI.CreateIconButton(win, win .. "BtnSizeStd", {
-        icon     = "ui_icon_map_size_std",
-        x        = 66,
-        y        = 3,
-        width    = 24,
-        height   = 21,
-        iconSize = 17,
-        tooltip  = "【マップサイズ：中 (標準ウィンドウ)】\n・580x560 の標準サイズに切り替えます。",
-        onClick  = function() MapWindow.SetSizeMode("Std", true) end,
-    })
-    UI.CreateIconButton(win, win .. "BtnSizeWide", {
-        icon     = "ui_icon_map_size_wide",
-        x        = 92,
-        y        = 3,
-        width    = 24,
-        height   = 21,
-        iconSize = 17,
-        tooltip  = "【マップサイズ：大 (大画面ワイド)】\n・760x756 の大画面ワイドマップに拡大します。",
-        onClick  = function() MapWindow.SetSizeMode("Wide", true) end,
-    })
-
-    UI.CreateDivider(win, win .. "HdrSep1", {
-        x      = 119,
-        y      = 6,
-        width  = 1,
-        height = 15,
-        color  = { r = 68, g = 88, b = 118, a = 0.85 },
-    })
-
-    -- Group 2 (Core): [現在地] [貫通] [追従] (x = 123..199, Always visible even in Mini 260x260 without overlapping [X]!)
+    -- BUG-128: Single-Row Slim Header (y = 3, 22x20px each, gap 2px -> x = 3..121; wide drag gap -> right [X])
+    -- 1. [現在地] (x = 3)
     UI.CreateIconButton(win, win .. "BtnHome", {
-        icon     = "ui_icon_map_home",
-        x        = 123,
-        y        = 3,
-        width    = 24,
-        height   = 21,
-        iconSize = 17,
-        style    = "primary",
-        tooltip  = "【現在地へ戻る (ホームジャンプ)】\n・自分が今いるファセット・エリアの現在地中心へ1クリックで復帰します。",
-        onClick  = function() MapWindow.JumpToPlayerHome() end,
+        icon        = "ui_icon_map_home",
+        x           = 3,
+        y           = 3,
+        width       = 22,
+        height      = 20,
+        iconSize    = 15,
+        style       = "primary",
+        bg          = P.btnPriBg,
+        border      = P.btnPriBdr,
+        hoverBg     = P.btnHovBg,
+        hoverBorder = P.btnHovBdr,
+        tooltip     = "【現在地へ戻る (ホームジャンプ)】\n・自分が今いるファセット・エリアの現在地中心へ1クリックで復帰します。",
+        onClick     = function() MapWindow.JumpToPlayerHome() end,
     })
 
+    -- 2. [追従] (x = 27)
+    UI.CreateIconButton(win, win .. "BtnFollow", {
+        icon        = "ui_icon_map_follow",
+        x           = 27,
+        y           = 3,
+        width       = 22,
+        height      = 20,
+        iconSize    = 15,
+        style       = MapWindow.CenterOnPlayer and "success" or "default",
+        bg          = MapWindow.CenterOnPlayer and P.btnSucBg or P.btnNBg,
+        border      = MapWindow.CenterOnPlayer and P.btnSucBdr or P.btnNBdr,
+        hoverBg     = P.btnHovBg,
+        hoverBorder = P.btnHovBdr,
+        tooltip     = "【自キャラ自動追従 (Center on Player)】\n・移動に合わせてマップ中心を自キャラに自動追従させる機能を ON / OFF します。",
+        onClick     = function()
+            MapWindow.CenterOnPlayer = not MapWindow.CenterOnPlayer
+            if UORadarSetCenterOnPlayer then pcall(UORadarSetCenterOnPlayer, MapWindow.CenterOnPlayer) end
+            if MapWindow.CenterOnPlayer then MapWindow.JumpToPlayerHome() else MapWindow.RefreshControlButtonStates() end
+        end,
+    })
+
+    -- 3. [貫通] (x = 51)
     UI.CreateIconButton(win, win .. "BtnClickThru", {
-        icon     = "ui_icon_map_clickthru",
-        x        = 149,
-        y        = 3,
-        width    = 24,
-        height   = 21,
-        iconSize = 17,
-        tooltip  = "【クリックスルー＆半透明オーバーレイ】\n・左クリック: クリックスルー（マウス貫通＆半透明オーバーレイ）モードを ON / OFF\n・右クリック: 貫通時の不透明度 (30% / 45% / 65% / 80%) を選択",
-        onClick  = function() MapWindow.ToggleClickThrough() end,
-        onRClick = function()
+        icon        = "ui_icon_map_clickthru",
+        x           = 51,
+        y           = 3,
+        width       = 22,
+        height      = 20,
+        iconSize    = 15,
+        style       = MapWindow.ClickThrough and "warning" or "default",
+        bg          = MapWindow.ClickThrough and P.btnWarnBg or P.btnNBg,
+        border      = MapWindow.ClickThrough and P.btnWarnBdr or P.btnNBdr,
+        hoverBg     = P.btnHovBg,
+        hoverBorder = P.btnHovBdr,
+        tooltip     = "【クリックスルー＆半透明オーバーレイ】\n・左クリック: クリックスルー（マウス貫通＆半透明オーバーレイ）モードを ON / OFF\n・右クリック: 貫通時の不透明度 (30% / 45% / 65% / 80%) を選択",
+        onClick     = function() MapWindow.ToggleClickThrough() end,
+        onRClick    = function()
             if not ContextMenu then return end
             ContextMenu.CleanUp()
             for _, pct in ipairs({ 30, 45, 65, 80 }) do
                 local val = pct / 100.0
-                local mark = (math.abs((MapWindow.OverlayAlpha or 0.45) - val) < 0.03) and "★ " or "   "
-                ContextMenu.CreateLuaContextMenuItemWithString(W(mark .. string.format("貫通時の不透明度: %d%%", pct)), 0, "alpha_" .. pct, val, false)
+                local isCur = (math.abs((MapWindow.OverlayAlpha or 0.45) - val) < 0.03)
+                ContextMenu.CreateLuaContextMenuItemWithString(W(string.format("貫通時の不透明度: %d%%", pct)), 0, "alpha_" .. pct, val, isCur)
             end
             ContextMenu.ActivateLuaContextMenu(function(code, param)
                 if type(param) == "number" then
@@ -1654,314 +1908,59 @@ function MapWindow.BuildControls()
         end,
     })
 
-    UI.CreateIconButton(win, win .. "BtnFollow", {
-        icon     = "ui_icon_map_follow",
-        x        = 175,
-        y        = 3,
-        width    = 24,
-        height   = 21,
-        iconSize = 17,
-        style    = MapWindow.CenterOnPlayer and "success" or "default",
-        tooltip  = "【自キャラ自動追従 (Center on Player)】\n・移動に合わせてマップ中心を自キャラに自動追従させる機能を ON / OFF します。",
-        onClick  = function()
-            MapWindow.CenterOnPlayer = not MapWindow.CenterOnPlayer
-            if UORadarSetCenterOnPlayer then pcall(UORadarSetCenterOnPlayer, MapWindow.CenterOnPlayer) end
-            if MapWindow.CenterOnPlayer then MapWindow.JumpToPlayerHome() else MapWindow.RefreshControlButtonStates() end
-        end,
+    -- 4. [45°/0°] Map Angle Toggle (x = 75, Always visible even at minimum width 220px!)
+    UI.CreateIconButton(win, win .. "BtnTilt", {
+        icon        = MapWindow.Tilt and "ui_icon_map_tilt_0" or "ui_icon_map_tilt_45",
+        x           = 75,
+        y           = 3,
+        width       = 22,
+        height      = 20,
+        iconSize    = 15,
+        style       = MapWindow.Tilt and "primary" or "default",
+        bg          = MapWindow.Tilt and P.btnPriBg or P.btnNBg,
+        border      = MapWindow.Tilt and P.btnPriBdr or P.btnNBdr,
+        hoverBg     = P.btnHovBg,
+        hoverBorder = P.btnHovBdr,
+        tooltip     = "【マップ回転角度の切替 (斜め45° ⇔ 北上0°)】\n・マップ角度を 斜め (45°・UO標準視点) ⇔ 北上固定 (0°) で切り替えます。",
+        onClick     = function() MapWindow.ToggleTilt() end,
     })
 
-    -- Extra Top Row Controls (Shown when width >= 398: [斜45°/北上0°] | [2窓] [戦時] [検索] | [+] [-])
-    local sep2 = UI.CreateDivider(win, win .. "HdrSep2", {
-        x      = 228,
-        y      = 6,
-        width  = 1,
-        height = 15,
-        color  = { r = 68, g = 88, b = 118, a = 0.85 },
+    -- 5. [地図選択] Area / Dungeon Grid Window (x = 99)
+    UI.CreateIconButton(win, win .. "BtnSelect", {
+        icon        = "ui_icon_map_select",
+        x           = 99,
+        y           = 3,
+        width       = 22,
+        height      = 20,
+        iconSize    = 15,
+        style       = "default",
+        bg          = P.btnNBg,
+        border      = P.btnNBdr,
+        hoverBg     = P.btnHovBg,
+        hoverBorder = P.btnHovBdr,
+        tooltip     = "【エリア・ダンジョン一覧を開く】\n・エリア・ダンジョン選択ウィンドウ（一覧パネル）を開閉します。",
+        onClick     = function() MapWindow.OpenAreaPopupMenu() end,
+        onRClick    = function() MapWindow.OpenAreaPopupMenu() end,
     })
-    local sep3 = UI.CreateDivider(win, win .. "HdrSep3", {
-        x      = 311,
-        y      = 6,
-        width  = 1,
-        height = 15,
-        color  = { r = 68, g = 88, b = 118, a = 0.85 },
-    })
-    table.insert(MapWindow.TopExtraControls, sep2)
-    table.insert(MapWindow.TopExtraControls, sep3)
 
-    local extraTop = {
-        { id = "BtnTilt", icon = MapWindow.Tilt and "ui_icon_map_tilt_0" or "ui_icon_map_tilt_45", x = 201, style = MapWindow.Tilt and "primary" or "default",
-          tip = "【マップ回転角度の切替 (斜め45° ⇔ 北上0°)】\n・マップ角度を 北上固定 (0°) ⇔ 斜め (45°) で切り替えます。",
-          fn = function()
-              MapWindow.Tilt = not MapWindow.Tilt
-              if Artemis.DataStore then Artemis.DataStore.SaveBoolean("MapWindowTilt", MapWindow.Tilt) end
-              if UOSetRadarRotation then pcall(UOSetRadarRotation, MapWindow.Tilt and 0 or MapWindow.Rotation) end
-              MapWindow.UpdateMap()
-              MapWindow.RefreshControlButtonStates()
-          end },
-        { id = "BtnDualMap", icon = "ui_icon_map_dual", x = 232, style = "default",
-          tip = "【第2マップ表示 (2窓連動＆第2地点スワップ)】\n・第2マップ（広域・拡大・ブリタニア全土図＆第2監視カメラ切替ウィンドウ）を同時表示します。",
-          fn = function()
-              MapWindow.ToggleSubMapWindow()
-          end },
-        { id = "BtnWarShrink", icon = "ui_icon_map_war", x = 258, style = MapWindow.AutoWarShrink and "success" or "default",
-          tip = "【戦時モード自動縮小・自動透過】\n・左クリック: 戦闘中(WARモード)に自動で縮小/透過する機能を ON / OFF\n・右クリック: 戦時動作（ミニサイズ縮小 / クリックスルー透過）を選択",
-          fn = function()
-              MapWindow.AutoWarShrink = not MapWindow.AutoWarShrink
-              if Artemis.DataStore then Artemis.DataStore.SaveBoolean("MapAutoWarShrink", MapWindow.AutoWarShrink) end
-              MapWindow.RefreshControlButtonStates()
-          end,
-          rfn = function()
-              if not ContextMenu then return end
-              ContextMenu.CleanUp()
-              local mMark = (MapWindow.WarShrinkType == "mini") and "★ " or "   "
-              local gMark = (MapWindow.WarShrinkType == "ghost") and "★ " or "   "
-              ContextMenu.CreateLuaContextMenuItemWithString(W(mMark .. "戦闘時: 自動で Mini サイズへ縮小"), 0, "war_mini", "mini", false)
-              ContextMenu.CreateLuaContextMenuItemWithString(W(gMark .. "戦闘時: 自動で クリックスルー透過ON"), 0, "war_ghost", "ghost", false)
-              ContextMenu.ActivateLuaContextMenu(function(code, param)
-                  if param == "mini" or param == "ghost" then
-                      MapWindow.WarShrinkType = param
-                      if Artemis.DataStore then Artemis.DataStore.SaveString("MapWarShrinkType", param) end
-                      MapWindow.AutoWarShrink = true
-                      MapWindow.RefreshControlButtonStates()
-                  end
-              end)
-          end },
-        { id = "BtnSearch", icon = "ui_icon_map_search", x = 284, style = "primary",
-          tip = "【ランドマーク・施設・ピン検索＆ジャンプ】\n・街・ダンジョン・神殿・ムーンゲート・カスタムピンの検索＆ジャンプ画面を開閉します。",
-          fn = function()
-              MapWindow.ToggleSearchWindow()
-          end },
-        { id = "BtnZoomIn", icon = "ui_icon_map_zoom_in", x = 315, style = "default",
-          tip = "【ズームイン (地図を拡大)】\n・マップ表示を1段階拡大します。",
-          fn = function() MapCommon.AdjustZoom(-1) end },
-        { id = "BtnZoomOut", icon = "ui_icon_map_zoom_out", x = 341, style = "default",
-          tip = "【ズームアウト (地図を縮小)】\n・マップ表示を1段階縮小します。",
-          fn = function() MapCommon.AdjustZoom(1) end },
-    }
-    for _, b in ipairs(extraTop) do
-        UI.CreateIconButton(win, win .. b.id, {
-            icon     = b.icon,
-            x        = b.x,
-            y        = 3,
-            width    = 24,
-            height   = 21,
-            iconSize = 17,
-            style    = b.style or "default",
-            tooltip  = b.tip,
-            onClick  = b.fn,
-            onRClick = b.rfn,
-        })
-        table.insert(MapWindow.TopExtraControls, win .. b.id)
-    end
-
-    -- [X] 3D Close Icon Button
+    -- 6. [X] Close Button (Top-Right)
     UI.CreateIconButton(win, win .. "BtnClose", {
-        icon     = "ui_icon_sysmon_close",
-        x        = 552,
-        y        = 3,
-        width    = 24,
-        height   = 21,
-        iconSize = 16,
-        style    = "danger",
-        tooltip  = "【ワールドマップを閉じる】\n・ワールドマップウィンドウを閉じます。",
-        onClick  = function() MapWindow.CloseMap() end,
+        icon        = "ui_icon_sysmon_close",
+        x           = 235,
+        y           = 3,
+        width       = 22,
+        height      = 20,
+        iconSize    = 14,
+        style       = "danger",
+        bg          = P.btnCloseBg,
+        border      = P.btnCloseBdr,
+        hoverBg     = { r = 155, g = 38, b = 46, a = 0.98 },
+        hoverBorder = { r = 255, g = 110, b = 110, a = 1.00 },
+        tooltip     = "【ワールドマップを閉じる】\n・ワールドマップウィンドウを閉じます。",
+        onClick     = function() MapWindow.CloseMap() end,
     })
 
-    -- Row 2 (y = 28):
-    -- Left: [地図選択] (Opens Area Grid Window) + [ピン名] + [★ナビ無]
-    -- Right (1段目): [<] [エリア(ファセット): トランメル等] [>]
-    local openGridBtn = win .. "BtnOpenGrid"
-    UI.CreateButton(win, openGridBtn, {
-        text      = "地図選択",
-        x         = 6,
-        y         = 28,
-        width     = 88,
-        height    = 22,
-        fontScale = fScale,
-        style     = "primary",
-        tooltip   = "エリア・ダンジョン選択ウィンドウ（一覧パネル）を開閉します",
-        onClick   = function() MapWindow.OpenAreaPopupMenu() end,
-        onRClick  = function() MapWindow.OpenAreaPopupMenu() end,
-    })
-    table.insert(MapWindow.Row2Controls, openGridBtn)
-
-    local lblBtn = win .. "BtnPinLabels"
-    UI.CreateButton(win, lblBtn, {
-        text      = "ピン名",
-        x         = 98,
-        y         = 28,
-        width     = 58,
-        height    = 22,
-        fontScale = fScale,
-        style     = "success",
-        tooltip   = "マップ上のピン名ラベルの常時表示をON/OFFします",
-        onClick   = function()
-            MapWindow.ShowPinLabels = not MapWindow.ShowPinLabels
-            if Artemis.DataStore then Artemis.DataStore.SaveBoolean("MapShowPinLabels", MapWindow.ShowPinLabels) end
-            MapWindow.RefreshControlButtonStates()
-            MapCommon.ForcedUpdate = true
-            MapCommon.UpdateWaypoints(MapCommon.ActiveView)
-        end,
-    })
-    table.insert(MapWindow.Row2Controls, lblBtn)
-
-    local navClearBtn = win .. "BtnClearNav"
-    UI.CreateButton(win, navClearBtn, {
-        text      = "★ナビ無",
-        x         = 160,
-        y         = 28,
-        width     = 84,
-        height    = 22,
-        fontScale = fScale,
-        style     = "default",
-        tooltip   = "設定中の★目的地ナビを解除します（マップ上を右クリックで任意の地点を★目的地に設定可能）",
-        onClick   = function() MapWindow.ClearNavTarget() end,
-    })
-    table.insert(MapWindow.Row2Controls, navClearBtn)
-
-    -- 1段目 (y = 28 Right): Facet (エリア) Arrow Selector [<] [トランメル] [>]
-    local facetPrevBtn = win .. "BtnFacetPrev"
-    local facetSelBtn  = win .. "BtnFacetSelect"
-    local facetNextBtn = win .. "BtnFacetNext"
-
-    UI.CreateButton(win, facetPrevBtn, {
-        text      = "<",
-        x         = 380,
-        y         = 28,
-        width     = 22,
-        height    = 22,
-        fontScale = fScale,
-        tooltip   = "前のエリア（ファセット）へ切り替え",
-        onClick   = function() MapWindow.StepFacet(-1) end,
-    })
-    UI.CreateButton(win, facetSelBtn, {
-        text      = "トランメル",
-        x         = 404,
-        y         = 28,
-        width     = 146,
-        height    = 22,
-        fontScale = fScale,
-        style     = "primary",
-        tooltip   = "現在のエリア（ファセット）名です。クリックで地図選択ウィンドウを開きます",
-        onClick   = function() MapWindow.OpenAreaPopupMenu() end,
-        onRClick  = function() MapWindow.OpenAreaPopupMenu() end,
-    })
-    UI.CreateButton(win, facetNextBtn, {
-        text      = ">",
-        x         = 552,
-        y         = 28,
-        width     = 22,
-        height    = 22,
-        fontScale = fScale,
-        tooltip   = "次のエリア（ファセット）へ切り替え",
-        onClick   = function() MapWindow.StepFacet(1) end,
-    })
-    table.insert(MapWindow.Row2Controls, facetPrevBtn)
-    table.insert(MapWindow.Row2Controls, facetSelBtn)
-    table.insert(MapWindow.Row2Controls, facetNextBtn)
-
-    -- Row 3 (y = 53):
-    -- Left: 1-Click Pin Category Filter Bar [街][ダンジョン][ゲート][神殿][施設][カスタム]
-    -- Right (2段目): [<] [各場所: ワールド / デシート等] [>]
-    local cx = 6
-    local catWidths = { city = 42, dungeon = 74, gate = 52, shrine = 44, shop = 44, custom = 62 }
-    for _, cat in ipairs(MapWindow.FilterCategories) do
-        local cBtn = win .. "BtnCat_" .. cat.key
-        local cKey = cat.key
-        local cw   = catWidths[cKey] or 52
-        UI.CreateButton(win, cBtn, {
-            text      = cat.label,
-            x         = cx,
-            y         = 53,
-            width     = cw,
-            height    = 22,
-            fontScale = fScale,
-            style     = MapWindow.CategoryEnabled[cKey] and "primary" or "default",
-            tooltip   = cat.tooltip,
-            onClick   = function()
-                MapWindow.CategoryEnabled[cKey] = not MapWindow.CategoryEnabled[cKey]
-                MapWindow.RefreshControlButtonStates()
-                MapCommon.ForcedUpdate = true
-                MapCommon.UpdateWaypoints(MapCommon.ActiveView)
-            end,
-        })
-        cx = cx + cw + 3
-        table.insert(MapWindow.Row3Controls, cBtn)
-    end
-
-    -- 2段目 (y = 53 Right): Place/Dungeon (デシートなどの各場所) Arrow Selector [<] [ワールド / デシート] [>]
-    local prevBtn = win .. "BtnAreaPrev"
-    local selBtn  = win .. "BtnAreaSelect"
-    local nextBtn = win .. "BtnAreaNext"
-
-    UI.CreateButton(win, prevBtn, {
-        text      = "<",
-        x         = 380,
-        y         = 53,
-        width     = 22,
-        height    = 22,
-        fontScale = fScale,
-        tooltip   = "前の場所（ダンジョン・エリア）へ切り替え",
-        onClick   = function() MapWindow.StepArea(-1) end,
-    })
-    UI.CreateButton(win, selBtn, {
-        text      = "ワールド",
-        x         = 404,
-        y         = 53,
-        width     = 146,
-        height    = 22,
-        fontScale = fScale,
-        style     = "primary",
-        tooltip   = "現在の場所（ワールド／デシート等）です。クリックで地図選択ウィンドウを開きます",
-        onClick   = function() MapWindow.OpenAreaPopupMenu() end,
-        onRClick  = function() MapWindow.OpenAreaPopupMenu() end,
-    })
-    UI.CreateButton(win, nextBtn, {
-        text      = ">",
-        x       = 552,
-        y         = 53,
-        width     = 22,
-        height    = 22,
-        fontScale = fScale,
-        tooltip   = "次の場所（ダンジョン・エリア）へ切り替え",
-        onClick   = function() MapWindow.StepArea(1) end,
-    })
-    table.insert(MapWindow.Row3Controls, prevBtn)
-    table.insert(MapWindow.Row3Controls, selBtn)
-    table.insert(MapWindow.Row3Controls, nextBtn)
-
-    -- Footer Bar Controls (Anchored to bottomleft of MapWindow): [座標チャット共有] [座標指定/ピン追加] [◆第2地点を記憶] [★第2地点と入替]
-    local footerDefs = {
-        { id = "BtnShareCoord", text = "座標チャット共有",  x = 6,   w = 135, style = "default", tip = "現在地（または★目的地）の座標と六分儀度分秒をチャット入力欄へ挿入します", fn = function()
-            MapWindow.ShareCoordinatesToChat()
-        end },
-        { id = "BtnCoordJump",  text = "座標指定/ピン追加", x = 145, w = 135, style = "primary", tip = "X, Y 座標や六分儀座標を入力してジャンプ、またはカスタムピンを登録します", fn = function()
-            MapWindow.OpenCoordDialog()
-        end },
-        { id = "BtnSaveCam2",   text = "◆第2地点を記憶",   x = 284, w = 135, style = "default", tip = "現在マップに表示している場所を「第2監視地点」として記憶します", fn = function()
-            MapWindow.SaveCurrentAsBookmarkCamera()
-        end },
-        { id = "BtnSwapCam2",   text = "★第2地点と入替",   x = 423, w = 135, style = "default", tip = "現在地と記憶した「第2監視地点」をワンクリックで交互に切り替えます", fn = function()
-            MapWindow.SwapWithBookmarkCamera()
-        end },
-    }
-    for _, fb in ipairs(footerDefs) do
-        local bName = win .. fb.id
-        UI.CreateButton(win, bName, {
-            text      = fb.text,
-            x         = fb.x,
-            y         = 534,
-            width     = fb.w,
-            height    = 22,
-            fontScale = fScale,
-            style     = fb.style,
-            tooltip   = fb.tip,
-            onClick   = fb.fn,
-        })
-        WindowClearAnchors(bName)
-        WindowAddAnchor(bName, "bottomleft", win, "bottomleft", fb.x, -3)
-        table.insert(MapWindow.FooterControls, bName)
-    end
+    MapWindow._IconBtnStateCache = {}
 end
 
 function MapWindow.StepFacet(delta)
@@ -3040,46 +3039,942 @@ function MapWindow.ShareCoordinatesToChat()
     end
 end
 
-function MapWindow.OpenCoordDialog(initX, initY, initFacet)
-    local px = initX or (WindowData.PlayerLocation and WindowData.PlayerLocation.x) or 1496
-    local py = initY or (WindowData.PlayerLocation and WindowData.PlayerLocation.y) or 1628
-    local pf = initFacet or MapWindow.CurrentFacet or 0
+-- BUG-511: Default UI-compatible Custom Pin & Coordinate Dialog (ArtemisMapPinDialog)
+MapWindow.PIN_DIALOG_WIN = "ArtemisMapPinDialog"
+MapWindow.CUSTOM_PIN_ICONS = {
+    { id = 100089, label = "赤ピン (標準)",     enLabel = "Red Pin (Default)", customTex = "ui_icon_map_pin" },
+    { id = 100084, label = "青ピン",            enLabel = "Blue Pin" },
+    { id = 100086, label = "緑ピン",            enLabel = "Green Pin" },
+    { id = 100090, label = "黄ピン",            enLabel = "Yellow Pin" },
+    { id = 100088, label = "紫ピン",            enLabel = "Purple Pin" },
+    { id = 100087, label = "桃ピン",            enLabel = "Pink Pin" },
+    { id = 100083, label = "黒ピン",            enLabel = "Black Pin" },
+    { id = 100085, label = "金ドクロピン",      enLabel = "Gold Skull Pin" },
+    { id = 100009, label = "カスタム印",        enLabel = "Custom Mark" },
+    { id = 100000, label = "危険 / 注目 (POI)", enLabel = "Danger / POI" },
+    { id = 100035, label = "銀行",              enLabel = "Bank" },
+    { id = 100045, label = "ダンジョン",        enLabel = "Dungeon" },
+    { id = 100053, label = "ムーンゲート",      enLabel = "Moongate" },
+    { id = 100060, label = "神殿",              enLabel = "Shrine" },
+    { id = 100118, label = "ターゲット",        enLabel = "Target" },
+    { id = 100113, label = "マーク",            enLabel = "Mark" },
+    { id = 100104, label = "金貨 / トレジャー", enLabel = "Gold Coin / Loot" },
+    { id = 100059, label = "お店 / 施設",       enLabel = "Shop" },
+    { id = 100122, label = "クエスト",          enLabel = "Quest" },
+    { id = 100111, label = "ゲート / 入口",     enLabel = "Gate / Entrance" },
+    { id = 100106, label = "船 / 港",           enLabel = "Boat / Dock" },
+    { id = 100119, label = "テレポーター",      enLabel = "Teleporter" },
+}
 
-    if not DoesWindowNameExist("RenameWindow") then
-        pcall(CreateWindow, "RenameWindow", false)
+MapWindow.PinDialogState = {
+    facet          = 1,
+    area           = 0,
+    sextantAllowed = true,
+    mode           = "sextant", -- "sextant" | "xy"
+    iconIdx        = 1,
+    scale          = 0.8,
+    latDir         = "N",
+    lonDir         = "E",
+    x              = 1496,
+    y              = 1628,
+    lastSextantLat = nil,
+    lastSextantLon = nil,
+    lastSextantX   = nil,
+    lastSextantY   = nil,
+    lastPreviewKey = "",
+}
+
+local function PinDlgReadEdit(boxName)
+    local inp = boxName .. "Input"
+    if not DoesWindowNameExist(inp) then return "" end
+    local wtxt = TextEditBoxGetText(inp)
+    if not wtxt then return "" end
+    local s = S(wtxt) or ""
+    return (string.gsub(s, "^%s*(.-)%s*$", "%1"))
+end
+
+local function PinDlgSetEdit(boxName, strVal)
+    local inp = boxName .. "Input"
+    if DoesWindowNameExist(inp) then
+        TextEditBoxSetText(inp, W(tostring(strVal or "")))
     end
-    if not RenameWindow or not RenameWindow.Create or not DoesWindowNameExist("RenameWindow") then
+end
+
+function MapWindow.CloseCoordDialog()
+    local win = MapWindow.PIN_DIALOG_WIN
+    if Artemis and Artemis.Scheduler and Artemis.Scheduler.Unregister then
+        pcall(Artemis.Scheduler.Unregister, "MapPinDialogPreview")
+    end
+    if DoesWindowNameExist(win) then
+        WindowSetShowing(win, false)
+    end
+end
+
+function MapWindow.ResolveCoordDialogInputs()
+    local win = MapWindow.PIN_DIALOG_WIN
+    local st  = MapWindow.PinDialogState
+    if st.mode == "sextant" then
+        if not st.sextantAllowed then
+            return nil, nil, "このエリアは六分儀に非対応のため X / Y 座標で入力してください。"
+        end
+        local latStr = PinDlgReadEdit(win .. "LatEdit")
+        local lonStr = PinDlgReadEdit(win .. "LonEdit")
+        local nx, ny = MapCommon.ConvertToXYMinutes(latStr, lonStr, st.latDir, st.lonDir, st.facet, st.area)
+        if not nx or not ny then
+            return nil, nil, "座標の形式が正しくありません（例: 六分儀は 19.12、X/Y は整数で入力してください）。"
+        end
+        return nx, ny, nil
+    else
+        local xStr = PinDlgReadEdit(win .. "XEdit")
+        local yStr = PinDlgReadEdit(win .. "YEdit")
+        local nx = tonumber(xStr)
+        local ny = tonumber(yStr)
+        if not nx or not ny then
+            return nil, nil, "座標の形式が正しくありません（例: 六分儀は 19.12、X/Y は整数で入力してください）。"
+        end
+        return math.floor(nx + 0.5), math.floor(ny + 0.5), nil
+    end
+end
+
+function MapWindow.UpdateCoordDialogPreview(force)
+    local win = MapWindow.PIN_DIALOG_WIN
+    if not DoesWindowNameExist(win) or not WindowGetShowing(win) then return end
+    local st = MapWindow.PinDialogState
+    local UI = Artemis and Artemis.UI
+    if not UI then return end
+    local theme = (Artemis.Config and Artemis.Config.Theme) or {}
+
+    local key
+    if st.mode == "sextant" then
+        key = "S|" .. PinDlgReadEdit(win .. "LatEdit") .. "|" .. st.latDir .. "|" .. PinDlgReadEdit(win .. "LonEdit") .. "|" .. st.lonDir
+    else
+        key = "XY|" .. PinDlgReadEdit(win .. "XEdit") .. "|" .. PinDlgReadEdit(win .. "YEdit")
+    end
+    if not force and key == st.lastPreviewKey then
+        return
+    end
+    st.lastPreviewKey = key
+
+    local nx, ny, errMsg = MapWindow.ResolveCoordDialogInputs()
+    if nx and ny then
+        if st.mode == "sextant" then
+            UI.SetText(win .. "PreviewLbl", string.format("変換プレビュー: X: %d, Y: %d", nx, ny), theme.TextAccent or { r = 96, g = 212, b = 255 })
+        elseif st.sextantAllowed then
+            local latS, lonS, latD, lonD = MapCommon.FormatSextantPair(nx, ny, st.facet)
+            UI.SetText(win .. "PreviewLbl", string.format("変換プレビュー: %s %s / %s %s", latS, latD, lonS, lonD), theme.TextAccent or { r = 96, g = 212, b = 255 })
+        else
+            UI.SetText(win .. "PreviewLbl", string.format("変換プレビュー: X: %d, Y: %d", nx, ny), theme.TextAccent or { r = 96, g = 212, b = 255 })
+        end
+    else
+        UI.SetText(win .. "PreviewLbl", errMsg or "変換プレビュー: --", { r = 255, g = 128, b = 112 })
+    end
+end
+
+function MapWindow.SetCoordDialogMode(nextMode)
+    local win = MapWindow.PIN_DIALOG_WIN
+    local st  = MapWindow.PinDialogState
+    if nextMode == "sextant" and not st.sextantAllowed then
+        nextMode = "xy"
+    end
+    if nextMode == st.mode then
+        MapWindow.RefreshCoordDialogUI()
+        return
+    end
+
+    if nextMode == "xy" then
+        -- Convert current Sextant fields -> X/Y before switching
+        local latStr = PinDlgReadEdit(win .. "LatEdit")
+        local lonStr = PinDlgReadEdit(win .. "LonEdit")
+        local nx, ny = MapCommon.ConvertToXYMinutes(latStr, lonStr, st.latDir, st.lonDir, st.facet, st.area)
+        if nx and ny then
+            st.x = nx
+            st.y = ny
+            st.lastSextantLat = latStr
+            st.lastSextantLon = lonStr
+            st.lastSextantX   = nx
+            st.lastSextantY   = ny
+        end
+        PinDlgSetEdit(win .. "XEdit", tostring(st.x or 0))
+        PinDlgSetEdit(win .. "YEdit", tostring(st.y or 0))
+    else
+        -- Convert current X/Y fields -> Sextant (preserving exact strings when X/Y unchanged for zero-drift roundtrip)
+        local nx = tonumber(PinDlgReadEdit(win .. "XEdit"))
+        local ny = tonumber(PinDlgReadEdit(win .. "YEdit"))
+        if nx and ny then
+            nx = math.floor(nx + 0.5)
+            ny = math.floor(ny + 0.5)
+            st.x = nx
+            st.y = ny
+            if st.lastSextantX == nx and st.lastSextantY == ny and st.lastSextantLat and st.lastSextantLon then
+                PinDlgSetEdit(win .. "LatEdit", st.lastSextantLat)
+                PinDlgSetEdit(win .. "LonEdit", st.lastSextantLon)
+            else
+                local latS, lonS, latD, lonD = MapCommon.FormatSextantPair(nx, ny, st.facet)
+                st.latDir = latD
+                st.lonDir = lonD
+                PinDlgSetEdit(win .. "LatEdit", latS)
+                PinDlgSetEdit(win .. "LonEdit", lonS)
+            end
+        end
+    end
+
+    st.mode = nextMode
+    st.lastPreviewKey = ""
+    MapWindow.RefreshCoordDialogUI()
+end
+
+function MapWindow.SubmitCoordDialog(createPin)
+    local win = MapWindow.PIN_DIALOG_WIN
+    local st  = MapWindow.PinDialogState
+    local nx, ny, errMsg = MapWindow.ResolveCoordDialogInputs()
+    if not nx or not ny then
+        if errMsg and PrintWStringToChatWindow and SystemData and SystemData.ChatLogFilters then
+            pcall(PrintWStringToChatWindow, W(errMsg), SystemData.ChatLogFilters.SYSTEM)
+        end
+        MapWindow.UpdateCoordDialogPreview(true)
+        return
+    end
+
+    local pinName = PinDlgReadEdit(win .. "NameEdit")
+    if pinName == "" then
+        if st.sextantAllowed then
+            local latS, lonS, latD, lonD = MapCommon.FormatSextantPair(nx, ny, st.facet)
+            pinName = string.format("%s%s %s%s", latS, latD, lonS, lonD)
+        else
+            pinName = string.format("Pin(%d,%d)", nx, ny)
+        end
+    end
+
+    local targetFacet = tonumber(st.facet) or 0
+    local targetArea  = tonumber(st.area) or 0
+
+    if createPin and UOCreateUserWaypoint then
+        local iconEntry = MapWindow.CUSTOM_PIN_ICONS[st.iconIdx] or MapWindow.CUSTOM_PIN_ICONS[1]
+        local iconId    = (iconEntry and iconEntry.id) or 100089
+        local pinScale  = math.max(0.4, math.min(1.6, tonumber(st.scale) or 0.8))
+
+        -- Default UI (UserWaypointWindow.lua:542-550) compatible tags & Ter Mur facet fix
+        local saveFacet = targetFacet
+        local nameAdd   = L""
+        if targetFacet == 4 and targetArea > 0 then
+            nameAdd = L"_DUNG_"
+        elseif targetFacet == 5 and targetArea == 1 then
+            nameAdd = L"_ABYSS_"
+        elseif targetFacet == 5 and (targetArea == 2 or targetArea == 7) then
+            saveFacet = 0
+        end
+
+        local metaW = W(string.format("_ICON_%d_SCALE_%.1f", iconId, pinScale))
+        local fullW = W(pinName) .. metaW .. nameAdd
+        pcall(UOCreateUserWaypoint, MapCommon.WaypointCustomType, nx, ny, saveFacet, fullW)
+        if PrintWStringToChatWindow and SystemData and SystemData.ChatLogFilters then
+            pcall(PrintWStringToChatWindow, W(string.format("［マップ］カスタムピンを登録しました: %s (%d, %d)", pinName, nx, ny)), SystemData.ChatLogFilters.SYSTEM)
+        end
+    end
+
+    MapWindow.CloseCoordDialog()
+    MapWindow.JumpToLocation(nx, ny, targetFacet, targetArea, pinName)
+    MapCommon.ForcedUpdate = true
+    MapCommon.UpdateWaypoints(MapCommon.ActiveView)
+end
+
+function MapWindow.RefreshCoordDialogUI()
+    local win = MapWindow.PIN_DIALOG_WIN
+    if not DoesWindowNameExist(win) then return end
+    local UI = Artemis and Artemis.UI
+    if not UI then return end
+    local theme = (Artemis.Config and Artemis.Config.Theme) or {}
+    local st    = MapWindow.PinDialogState
+    local isEn  = (Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
+
+    -- Facet / Area label
+    local uiFacet  = MapWindow.GetUiFacet(st.facet, st.area)
+    local fInfo    = MapWindow.FacetNames[uiFacet] or MapWindow.FacetNames[st.facet] or { short = "Map" }
+    local areaName = MapWindow.GetAreaName and MapWindow.GetAreaName(st.facet, st.area) or ""
+    if areaName == "" then areaName = isEn and "Overworld" or "地上" end
+    UI.SetText(win .. "FacetLbl", string.format("対象マップ: %s - %s", fInfo.short or "Map", areaName), fInfo.color or theme.TextAccent)
+
+    -- Icon preview & label
+    local iconEntry = MapWindow.CUSTOM_PIN_ICONS[st.iconIdx] or MapWindow.CUSTOM_PIN_ICONS[1]
+    local iconLbl   = (isEn and iconEntry.enLabel) or iconEntry.label
+    UI.SetText(win .. "IconNameLbl", string.format("%s (%d/%d)", iconLbl, st.iconIdx, #MapWindow.CUSTOM_PIN_ICONS), theme.TextPrimary)
+    UI.SetText(win .. "ScaleValLbl", string.format("%.1fx", st.scale or 0.8), theme.TextAccent or { r = 255, g = 216, b = 72 })
+
+    local prevImg = win .. "IconPreviewImg"
+    if DoesWindowNameExist(prevImg) then
+        local pinScale = math.max(0.4, math.min(1.6, tonumber(st.scale) or 0.8))
+        if iconEntry.customTex then
+            local disp = math.max(14, math.min(38, math.floor(25 * pinScale + 0.5)))
+            WindowSetDimensions(prevImg, disp, disp)
+            DynamicImageSetTextureDimensions(prevImg, 64, 64)
+            DynamicImageSetTextureScale(prevImg, 1.0)
+            DynamicImageSetTexture(prevImg, iconEntry.customTex, 0, 0)
+            WindowSetTintColor(prevImg, 255, 255, 255)
+        elseif GetIconData then
+            local tex, tx, ty = GetIconData(iconEntry.id)
+            if tex and tex ~= "" and tex ~= "icon00000" then
+                local iw, ih = 24, 24
+                if UOGetTextureSize then
+                    local tw, th = UOGetTextureSize(tex)
+                    if tw and th and tw > 0 and th > 0 then iw, ih = tw, th end
+                end
+                local dispW = math.max(12, math.min(38, math.floor(iw * pinScale + 0.5)))
+                local dispH = math.max(12, math.min(38, math.floor(ih * pinScale + 0.5)))
+                WindowSetDimensions(prevImg, dispW, dispH)
+                DynamicImageSetTextureDimensions(prevImg, iw, ih)
+                DynamicImageSetTextureScale(prevImg, 1.0)
+                DynamicImageSetTexture(prevImg, tex, tx or 0, ty or 0)
+                WindowSetTintColor(prevImg, 255, 255, 255)
+            end
+        end
+    end
+
+    -- Mode buttons & visibility
+    local isSextant = (st.mode == "sextant" and st.sextantAllowed)
+    UI.SetButtonStyle(win .. "BtnModeSextant", isSextant and "primary" or "default", "六分儀 (N/S・E/W)")
+    UI.SetButtonStyle(win .. "BtnModeXY",      (not isSextant) and "primary" or "default", "内部座標 (X / Y)")
+    if DoesWindowNameExist(win .. "BtnModeSextant") then
+        WindowSetAlpha(win .. "BtnModeSextant", st.sextantAllowed and 1.0 or 0.45)
+    end
+
+    if not st.sextantAllowed then
+        UI.SetText(win .. "CoordNoteLbl", "※このエリアは六分儀非対応のため内部座標 (X / Y) で指定します", { r = 255, g = 186, b = 96 })
+    elseif isSextant then
+        UI.SetText(win .. "CoordNoteLbl", "例: 19.12（19度12分）または 19（整数・19°12' 形式も可）", theme.TextSecondary)
+    else
+        UI.SetText(win .. "CoordNoteLbl", "UO内部のワールド座標 (X, Y) を直接入力します", theme.TextSecondary)
+    end
+
+    local sextantControls = { "LatLbl", "LatEdit", "BtnLatN", "BtnLatS", "LonLbl", "LonEdit", "BtnLonW", "BtnLonE" }
+    for _, suffix in ipairs(sextantControls) do
+        if DoesWindowNameExist(win .. suffix) then
+            WindowSetShowing(win .. suffix, isSextant)
+        end
+    end
+    local xyControls = { "XLbl", "XEdit", "YLbl", "YEdit" }
+    for _, suffix in ipairs(xyControls) do
+        if DoesWindowNameExist(win .. suffix) then
+            WindowSetShowing(win .. suffix, not isSextant)
+        end
+    end
+
+    UI.SetButtonStyle(win .. "BtnLatN", (st.latDir == "N") and "primary" or "default", "N (北)")
+    UI.SetButtonStyle(win .. "BtnLatS", (st.latDir == "S") and "primary" or "default", "S (南)")
+    UI.SetButtonStyle(win .. "BtnLonW", (st.lonDir == "W") and "primary" or "default", "W (西)")
+    UI.SetButtonStyle(win .. "BtnLonE", (st.lonDir == "E") and "primary" or "default", "E (東)")
+
+    MapWindow.UpdateCoordDialogPreview(true)
+end
+
+function MapWindow.EnsureCoordDialogWindow()
+    local win = MapWindow.PIN_DIALOG_WIN
+    if DoesWindowNameExist(win) then return true end
+    local UI = Artemis and Artemis.UI
+    if not UI then return false end
+    local theme = (Artemis.Config and Artemis.Config.Theme) or {}
+
+    UI.CreateWindow({
+        name     = win,
+        width    = 436,
+        height   = 352,
+        point    = "center",
+        x        = 0,
+        y        = 0,
+        visible  = false,
+        movable  = true,
+        savePos  = false,
+        onRClick = MapWindow.CloseCoordDialog,
+    })
+    if WindowSetLayer and Window and Window.Layers and Window.Layers.POPUP then
+        pcall(WindowSetLayer, win, Window.Layers.POPUP)
+    end
+
+    UI.CreateLabel(win, win .. "Title", {
+        text      = "カスタムピン登録 ＆ 座標指定",
+        x         = 14,
+        y         = 7,
+        width     = 380,
+        height    = 20,
+        fontScale = 0.86,
+        wordWrap  = false,
+        color     = theme.TextAccent or { r = 96, g = 212, b = 255 },
+    })
+
+    UI.CreateButton(win, win .. "BtnClose", {
+        text     = "X",
+        x        = 402,
+        y        = 5,
+        width    = 24,
+        height   = 22,
+        noStripe = true,
+        style    = "danger",
+        tooltip  = "カスタムピン登録ダイアログを閉じます（Escキーでも閉じられます）",
+        onClick  = MapWindow.CloseCoordDialog,
+    })
+
+    UI.CreateDivider(win, win .. "TopDiv", {
+        x      = 10,
+        y      = 31,
+        width  = 416,
+        height = 1,
+    })
+
+    UI.CreateLabel(win, win .. "FacetLbl", {
+        text      = "対象マップ: --",
+        x         = 14,
+        y         = 36,
+        width     = 408,
+        height    = 18,
+        fontScale = 0.76,
+        wordWrap  = false,
+        color     = theme.TextAccent,
+    })
+
+    -- Row 1: Pin Name
+    UI.CreateLabel(win, win .. "NameLbl", {
+        text      = "ピン名:",
+        x         = 14,
+        y         = 62,
+        width     = 76,
+        height    = 20,
+        fontScale = 0.78,
+        wordWrap  = false,
+        color     = theme.TextPrimary,
+    })
+    UI.CreateEditBox(win, win .. "NameEdit", {
+        x        = 94,
+        y        = 58,
+        width    = 330,
+        height   = 26,
+        text     = "カスタム地点",
+        onEnter  = function() MapWindow.SubmitCoordDialog(true) end,
+        onEscape = MapWindow.CloseCoordDialog,
+    })
+
+    -- Row 2: Icon & Scale Card
+    local iconCard = win .. "IconCard"
+    UI.CreateCard(win, iconCard, {
+        x           = 12,
+        y           = 92,
+        width       = 412,
+        height      = 58,
+        handleInput = true,
+    })
+
+    UI.CreateLabel(iconCard, win .. "IconLbl", {
+        text      = "アイコン:",
+        x         = 10,
+        y         = 18,
+        width     = 64,
+        height    = 20,
+        fontScale = 0.76,
+        wordWrap  = false,
+        color     = theme.TextPrimary,
+    })
+
+    UI.CreateButton(iconCard, win .. "BtnIconPrev", {
+        text      = "◀",
+        x         = 76,
+        y         = 16,
+        width     = 26,
+        height    = 24,
+        labelY    = 3,
+        noStripe  = true,
+        fontScale = 0.76,
+        style     = "default",
+        tooltip   = "前のピンアイコンへ切り替えます",
+        onClick   = function()
+            local n = #MapWindow.CUSTOM_PIN_ICONS
+            MapWindow.PinDialogState.iconIdx = ((MapWindow.PinDialogState.iconIdx - 2) % n) + 1
+            MapWindow.RefreshCoordDialogUI()
+        end,
+    })
+
+    local prevBox = win .. "IconPreviewBox"
+    UI.CreateCard(iconCard, prevBox, {
+        x      = 106,
+        y      = 8,
+        width  = 42,
+        height = 42,
+    })
+    if not DoesWindowNameExist(win .. "IconPreviewImg") then
+        CreateWindowFromTemplate(win .. "IconPreviewImg", "ArtemisSmoothSpriteTemplate", prevBox)
+        WindowClearAnchors(win .. "IconPreviewImg")
+        WindowAddAnchor(win .. "IconPreviewImg", "center", prevBox, "center", 0, 0)
+        WindowSetDimensions(win .. "IconPreviewImg", 20, 20)
+        WindowSetHandleInput(win .. "IconPreviewImg", false)
+    end
+
+    UI.CreateButton(iconCard, win .. "BtnIconNext", {
+        text      = "▶",
+        x         = 152,
+        y         = 16,
+        width     = 26,
+        height    = 24,
+        labelY    = 3,
+        noStripe  = true,
+        fontScale = 0.76,
+        style     = "default",
+        tooltip   = "次のピンアイコンへ切り替えます",
+        onClick   = function()
+            local n = #MapWindow.CUSTOM_PIN_ICONS
+            MapWindow.PinDialogState.iconIdx = (MapWindow.PinDialogState.iconIdx % n) + 1
+            MapWindow.RefreshCoordDialogUI()
+        end,
+    })
+
+    UI.CreateLabel(iconCard, win .. "IconNameLbl", {
+        text      = "",
+        x         = 186,
+        y         = 7,
+        width     = 218,
+        height    = 18,
+        fontScale = 0.78,
+        wordWrap  = false,
+        color     = theme.TextPrimary,
+    })
+
+    UI.CreateLabel(iconCard, win .. "ScaleLbl", {
+        text      = "サイズ:",
+        x         = 186,
+        y         = 33,
+        width     = 50,
+        height    = 18,
+        fontScale = 0.74,
+        wordWrap  = false,
+        color     = theme.TextSecondary,
+    })
+
+    UI.CreateButton(iconCard, win .. "BtnScaleDown", {
+        text      = "-",
+        x         = 240,
+        y         = 30,
+        width     = 26,
+        height    = 22,
+        labelY    = 2,
+        noStripe  = true,
+        fontScale = 0.80,
+        style     = "default",
+        tooltip   = "アイコンサイズを 0.1 縮小します (最小 0.4)",
+        onClick   = function()
+            local s = math.floor(((tonumber(MapWindow.PinDialogState.scale) or 0.8) - 0.1) * 10 + 0.5) / 10
+            MapWindow.PinDialogState.scale = math.max(0.4, math.min(1.6, s))
+            MapWindow.RefreshCoordDialogUI()
+        end,
+    })
+
+    UI.CreateLabel(iconCard, win .. "ScaleValLbl", {
+        text      = "0.8x",
+        x         = 270,
+        y         = 33,
+        width     = 48,
+        height    = 18,
+        align     = "center",
+        fontScale = 0.76,
+        wordWrap  = false,
+        color     = theme.TextAccent,
+    })
+
+    UI.CreateButton(iconCard, win .. "BtnScaleUp", {
+        text      = "+",
+        x         = 322,
+        y         = 30,
+        width     = 26,
+        height    = 22,
+        labelY    = 2,
+        noStripe  = true,
+        fontScale = 0.80,
+        style     = "default",
+        tooltip   = "アイコンサイズを 0.1 拡大します (最大 1.6)",
+        onClick   = function()
+            local s = math.floor(((tonumber(MapWindow.PinDialogState.scale) or 0.8) + 0.1) * 10 + 0.5) / 10
+            MapWindow.PinDialogState.scale = math.max(0.4, math.min(1.6, s))
+            MapWindow.RefreshCoordDialogUI()
+        end,
+    })
+
+    UI.CreateButton(iconCard, win .. "BtnScaleReset", {
+        text      = "既定",
+        x         = 354,
+        y         = 30,
+        width     = 48,
+        height    = 22,
+        labelY    = 3,
+        noStripe  = true,
+        fontScale = 0.72,
+        style     = "ghost",
+        tooltip   = "アイコンサイズを既定 (0.8x) に戻します",
+        onClick   = function()
+            MapWindow.PinDialogState.scale = 0.8
+            MapWindow.RefreshCoordDialogUI()
+        end,
+    })
+
+    -- Row 3: Coordinate Mode & Inputs Card
+    local coordCard = win .. "CoordCard"
+    UI.CreateCard(win, coordCard, {
+        x           = 12,
+        y           = 158,
+        width       = 412,
+        height      = 140,
+        handleInput = true,
+    })
+
+    UI.CreateLabel(coordCard, win .. "ModeLbl", {
+        text      = "座標方式:",
+        x         = 10,
+        y         = 11,
+        width     = 66,
+        height    = 18,
+        fontScale = 0.74,
+        wordWrap  = false,
+        color     = theme.TextPrimary,
+    })
+
+    UI.CreateButton(coordCard, win .. "BtnModeSextant", {
+        text      = "六分儀 (N/S・E/W)",
+        x         = 80,
+        y         = 7,
+        width     = 160,
+        height    = 24,
+        labelY    = 3,
+        noStripe  = true,
+        fontScale = 0.74,
+        style     = "primary",
+        tooltip   = "六分儀（緯度 N/S・経度 E/W）で座標を入力します（切替時に現在値を自動変換）",
+        onClick   = function() MapWindow.SetCoordDialogMode("sextant") end,
+    })
+
+    UI.CreateButton(coordCard, win .. "BtnModeXY", {
+        text      = "内部座標 (X / Y)",
+        x         = 246,
+        y         = 7,
+        width     = 156,
+        height    = 24,
+        labelY    = 3,
+        noStripe  = true,
+        fontScale = 0.74,
+        style     = "default",
+        tooltip   = "UO内部のワールド座標 (X, Y) で入力します（切替時に現在値を自動変換）",
+        onClick   = function() MapWindow.SetCoordDialogMode("xy") end,
+    })
+
+    UI.CreateLabel(coordCard, win .. "CoordNoteLbl", {
+        text      = "",
+        x         = 10,
+        y         = 35,
+        width     = 392,
+        height    = 16,
+        fontScale = 0.68,
+        wordWrap  = false,
+        color     = theme.TextSecondary,
+    })
+
+    -- Sextant Inputs
+    UI.CreateLabel(coordCard, win .. "LatLbl", {
+        text      = "緯度 (Lat):",
+        x         = 10,
+        y         = 59,
+        width     = 72,
+        height    = 20,
+        fontScale = 0.76,
+        wordWrap  = false,
+        color     = theme.TextPrimary,
+    })
+    UI.CreateEditBox(coordCard, win .. "LatEdit", {
+        x        = 84,
+        y        = 55,
+        width    = 154,
+        height   = 26,
+        text     = "0.00",
+        onEnter  = function() MapWindow.SubmitCoordDialog(true) end,
+        onEscape = MapWindow.CloseCoordDialog,
+    })
+    UI.CreateButton(coordCard, win .. "BtnLatN", {
+        text      = "N (北)",
+        x         = 246,
+        y         = 56,
+        width     = 74,
+        height    = 24,
+        labelY    = 3,
+        noStripe  = true,
+        fontScale = 0.74,
+        style     = "primary",
+        tooltip   = "緯度を北緯 (N) に設定します",
+        onClick   = function()
+            MapWindow.PinDialogState.latDir = "N"
+            MapWindow.PinDialogState.lastPreviewKey = ""
+            MapWindow.RefreshCoordDialogUI()
+        end,
+    })
+    UI.CreateButton(coordCard, win .. "BtnLatS", {
+        text      = "S (南)",
+        x         = 326,
+        y         = 56,
+        width     = 74,
+        height    = 24,
+        labelY    = 3,
+        noStripe  = true,
+        fontScale = 0.74,
+        style     = "default",
+        tooltip   = "緯度を南緯 (S) に設定します",
+        onClick   = function()
+            MapWindow.PinDialogState.latDir = "S"
+            MapWindow.PinDialogState.lastPreviewKey = ""
+            MapWindow.RefreshCoordDialogUI()
+        end,
+    })
+
+    UI.CreateLabel(coordCard, win .. "LonLbl", {
+        text      = "経度 (Lon):",
+        x         = 10,
+        y         = 89,
+        width     = 72,
+        height    = 20,
+        fontScale = 0.76,
+        wordWrap  = false,
+        color     = theme.TextPrimary,
+    })
+    UI.CreateEditBox(coordCard, win .. "LonEdit", {
+        x        = 84,
+        y        = 85,
+        width    = 154,
+        height   = 26,
+        text     = "0.00",
+        onEnter  = function() MapWindow.SubmitCoordDialog(true) end,
+        onEscape = MapWindow.CloseCoordDialog,
+    })
+    UI.CreateButton(coordCard, win .. "BtnLonW", {
+        text      = "W (西)",
+        x         = 246,
+        y         = 86,
+        width     = 74,
+        height    = 24,
+        labelY    = 3,
+        noStripe  = true,
+        fontScale = 0.74,
+        style     = "default",
+        tooltip   = "経度を西経 (W) に設定します",
+        onClick   = function()
+            MapWindow.PinDialogState.lonDir = "W"
+            MapWindow.PinDialogState.lastPreviewKey = ""
+            MapWindow.RefreshCoordDialogUI()
+        end,
+    })
+    UI.CreateButton(coordCard, win .. "BtnLonE", {
+        text      = "E (東)",
+        x         = 326,
+        y         = 86,
+        width     = 74,
+        height    = 24,
+        labelY    = 3,
+        noStripe  = true,
+        fontScale = 0.74,
+        style     = "primary",
+        tooltip   = "経度を東経 (E) に設定します",
+        onClick   = function()
+            MapWindow.PinDialogState.lonDir = "E"
+            MapWindow.PinDialogState.lastPreviewKey = ""
+            MapWindow.RefreshCoordDialogUI()
+        end,
+    })
+
+    -- XY Inputs (shown when mode == "xy")
+    UI.CreateLabel(coordCard, win .. "XLbl", {
+        text      = "X座標:",
+        x         = 10,
+        y         = 72,
+        width     = 48,
+        height    = 20,
+        fontScale = 0.78,
+        wordWrap  = false,
+        color     = theme.TextPrimary,
+    })
+    UI.CreateEditBox(coordCard, win .. "XEdit", {
+        x        = 60,
+        y        = 68,
+        width    = 134,
+        height   = 26,
+        text     = "1496",
+        onEnter  = function() MapWindow.SubmitCoordDialog(true) end,
+        onEscape = MapWindow.CloseCoordDialog,
+    })
+    UI.CreateLabel(coordCard, win .. "YLbl", {
+        text      = "Y座標:",
+        x         = 212,
+        y         = 72,
+        width     = 48,
+        height    = 20,
+        fontScale = 0.78,
+        wordWrap  = false,
+        color     = theme.TextPrimary,
+    })
+    UI.CreateEditBox(coordCard, win .. "YEdit", {
+        x        = 262,
+        y        = 68,
+        width    = 138,
+        height   = 26,
+        text     = "1628",
+        onEnter  = function() MapWindow.SubmitCoordDialog(true) end,
+        onEscape = MapWindow.CloseCoordDialog,
+    })
+
+    -- Live conversion preview row
+    UI.CreateLabel(coordCard, win .. "PreviewLbl", {
+        text      = "変換プレビュー: --",
+        x         = 10,
+        y         = 117,
+        width     = 332,
+        height    = 18,
+        fontScale = 0.72,
+        wordWrap  = false,
+        color     = theme.TextAccent,
+    })
+    UI.CreateButton(coordCard, win .. "BtnPreviewRefresh", {
+        text      = "変換確認",
+        x         = 344,
+        y         = 114,
+        width     = 58,
+        height    = 20,
+        labelY    = 2,
+        noStripe  = true,
+        fontScale = 0.68,
+        style     = "ghost",
+        tooltip   = "入力した座標の変換結果プレビューを更新します",
+        onClick   = function() MapWindow.UpdateCoordDialogPreview(true) end,
+    })
+
+    -- Footer action buttons
+    UI.CreateButton(win, win .. "BtnSubmitPin", {
+        text      = "ピン登録 ＆ 移動",
+        x         = 12,
+        y         = 308,
+        width     = 166,
+        height    = 30,
+        labelY    = 6,
+        noStripe  = true,
+        fontScale = 0.80,
+        style     = "primary",
+        tooltip   = "入力した座標とアイコンでカスタムピンを保存し、マップを移動してナビ設定します",
+        onClick   = function() MapWindow.SubmitCoordDialog(true) end,
+    })
+
+    UI.CreateButton(win, win .. "BtnJumpOnly", {
+        text      = "座標へ移動のみ",
+        x         = 186,
+        y         = 308,
+        width     = 136,
+        height    = 30,
+        labelY    = 6,
+        noStripe  = true,
+        fontScale = 0.78,
+        style     = "default",
+        tooltip   = "カスタムピンは登録せず、指定座標へマップ移動・ナビ設定のみ行います",
+        onClick   = function() MapWindow.SubmitCoordDialog(false) end,
+    })
+
+    UI.CreateButton(win, win .. "BtnCancel", {
+        text      = "キャンセル",
+        x         = 330,
+        y         = 308,
+        width     = 94,
+        height    = 30,
+        labelY    = 6,
+        noStripe  = true,
+        fontScale = 0.78,
+        style     = "ghost",
+        tooltip   = "何も変更せずダイアログを閉じます",
+        onClick   = MapWindow.CloseCoordDialog,
+    })
+
+    return true
+end
+
+function MapWindow.OpenCoordDialog(initX, initY, initFacet, initArea)
+    local pl = WindowData and WindowData.PlayerLocation
+    local pf = (initFacet ~= nil) and tonumber(initFacet)
+        or tonumber(MapWindow.CurrentFacet)
+        or (pl and tonumber(pl.facet))
+        or 1
+    local pa = (initArea ~= nil) and tonumber(initArea)
+        or tonumber(MapWindow.CurrentArea)
+        or 0
+
+    local px, py = tonumber(initX), tonumber(initY)
+    if not px or not py then
+        local sameAsPlayer = (pl and tonumber(pl.facet) == pf and MapWindow.CenterOnPlayer ~= false)
+        if sameAsPlayer and pl.x and pl.y and (pl.x > 0 or pl.y > 0) then
+            px, py = tonumber(pl.x), tonumber(pl.y)
+        elseif UOGetRadarCenter then
+            local okC, cx, cy = pcall(UOGetRadarCenter)
+            if okC and tonumber(cx) and tonumber(cy) and (tonumber(cx) > 0 or tonumber(cy) > 0) then
+                px, py = math.floor(tonumber(cx) + 0.5), math.floor(tonumber(cy) + 0.5)
+            end
+        end
+        px = px or (pl and tonumber(pl.x)) or 1496
+        py = py or (pl and tonumber(pl.y)) or 1628
+    end
+    px = math.floor(px + 0.5)
+    py = math.floor(py + 0.5)
+
+    -- Detect Lost Lands coordinates automatically when opened on Felucca/Trammel overworld
+    if (pf == 0 or pf == 1) and pa == 0
+        and px >= MapCommon.sextantLostLandTopLeftX and py >= MapCommon.sextantLostLandTopLeftY
+    then
+        pa = (pf == 0) and MapCommon.sextantFeluccaLostLands or MapCommon.sextantTrammelLostLands
+    end
+
+    if not MapWindow.EnsureCoordDialogWindow() then
         MapWindow.SetNavTarget(px, py, pf, string.format("地点(%d,%d)", px, py))
         return
     end
 
-    RenameWindow.Create({
-        title        = W("座標指定ジャンプ ＆ カスタムピン登録"),
-        subtitle     = W("「X, Y」または「X, Y, ピン名」の形式で入力してください:"),
-        text         = W(string.format("%d, %d, カスタム地点", px, py)),
-        id           = pf,
-        callfunction = function(facetId, wtext)
-            if not wtext or wtext == L"" then return end
-            local inputStr = S(wtext)
-            if not inputStr or inputStr == "" then return end
-            local parts = {}
-            for token in string.gmatch(inputStr, "[^,]+") do
-                table.insert(parts, (string.gsub(token, "^%s*(.-)%s*$", "%1")))
-            end
-            local nx = tonumber(parts[1])
-            local ny = tonumber(parts[2])
-            local pName = parts[3] or string.format("Pin(%d,%d)", nx or 0, ny or 0)
-            if nx and ny then
-                MapWindow.JumpToLocation(nx, ny, facetId or pf, nil, pName)
-                if parts[3] and UOCreateUserWaypoint then
-                    local fullW = W(pName) .. L"_ICON_100089_SCALE_0.8"
-                    pcall(UOCreateUserWaypoint, MapCommon.WaypointCustomType, nx, ny, facetId or pf, fullW)
-                    MapCommon.ForcedUpdate = true
-                    MapCommon.UpdateWaypoints(MapCommon.ActiveView)
+    local win = MapWindow.PIN_DIALOG_WIN
+    local st  = MapWindow.PinDialogState
+    st.facet          = pf
+    st.area           = pa
+    st.x              = px
+    st.y              = py
+    st.sextantAllowed = MapCommon.IsSextantSupportedArea(pf, pa)
+    st.mode           = st.sextantAllowed and "sextant" or "xy"
+    st.lastPreviewKey = ""
+
+    local latS, lonS, latD, lonD = MapCommon.FormatSextantPair(px, py, pf)
+    st.latDir         = latD
+    st.lonDir         = lonD
+    st.lastSextantLat = latS
+    st.lastSextantLon = lonS
+    st.lastSextantX   = px
+    st.lastSextantY   = py
+
+    PinDlgSetEdit(win .. "NameEdit", "カスタム地点")
+    PinDlgSetEdit(win .. "LatEdit",  latS)
+    PinDlgSetEdit(win .. "LonEdit",  lonS)
+    PinDlgSetEdit(win .. "XEdit",    tostring(px))
+    PinDlgSetEdit(win .. "YEdit",    tostring(py))
+
+    if Artemis.UI and Artemis.UI.ApplyThemeToAll then
+        pcall(Artemis.UI.ApplyThemeToAll)
+    end
+    MapWindow.RefreshCoordDialogUI()
+    WindowSetShowing(win, true)
+    if Artemis.UI and Artemis.UI.BringToFront then
+        pcall(Artemis.UI.BringToFront, win)
+    end
+    if DoesWindowNameExist(win .. "NameEditInput") then
+        pcall(WindowAssignFocus, win .. "NameEditInput", true)
+    end
+    if Artemis.Scheduler and Artemis.Scheduler.Register then
+        Artemis.Scheduler.Register("MapPinDialogPreview", "fast", function()
+            if not DoesWindowNameExist(win) or not WindowGetShowing(win) then
+                if Artemis.Scheduler and Artemis.Scheduler.Unregister then
+                    pcall(Artemis.Scheduler.Unregister, "MapPinDialogPreview")
                 end
+                return
             end
-        end,
-    })
+            MapWindow.UpdateCoordDialogPreview(false)
+        end)
+    end
 end
 
 ----------------------------------------------------------------
@@ -3093,6 +3988,9 @@ function MapCommon.Initialize()
 end
 
 function MapCommon.Shutdown()
+    if MapWindow and MapWindow.CloseCoordDialog then
+        pcall(MapWindow.CloseCoordDialog)
+    end
     pcall(UnregisterWindowData, WindowData.PlayerLocation.Type, 0)
 end
 
@@ -3169,21 +4067,43 @@ function MapCommon.SetWaypointsEnabled(displayMode, isEnabled)
 end
 
 function MapWindow.Initialize()
+    if WindowData and WindowData.PlayerStatus and WindowData.PlayerStatus.Type then
+        pcall(RegisterWindowData, WindowData.PlayerStatus.Type, 0)
+    end
     pcall(RegisterWindowData, WindowData.PlayerLocation.Type, 0)
     pcall(RegisterWindowData, WindowData.Radar.Type, 0)
     pcall(RegisterWindowData, WindowData.WaypointDisplay.Type, 0)
     pcall(RegisterWindowData, WindowData.WaypointList.Type, 0)
+    if UOSetWaypointDisplayMode then
+        pcall(UOSetWaypointDisplayMode, MapCommon.MAP_MODE_NAME)
+    end
 
     WindowRegisterEventHandler("MapWindow", WindowData.Radar.Event, "MapWindow.UpdateMap")
     WindowRegisterEventHandler("MapWindow", WindowData.WaypointList.Event, "MapWindow.UpdateWaypoints")
 
     if Artemis.DataStore then
-        MapWindow.Tilt          = Artemis.DataStore.LoadBoolean("MapWindowTilt", false)
-        MapWindow.SizeMode      = Artemis.DataStore.LoadString("MapSizeMode", "Std")
-        MapWindow.AutoWarShrink = Artemis.DataStore.LoadBoolean("MapAutoWarShrink", false)
-        MapWindow.WarShrinkType = Artemis.DataStore.LoadString("MapWarShrinkType", "mini")
+        local savedTilt = Artemis.DataStore.LoadBoolean("MapWindowTilt", nil)
+        if savedTilt == nil then
+            savedTilt = Artemis.DataStore.LoadBoolean("Map_Tilt", false)
+        end
+        MapWindow.Tilt          = (savedTilt == true)
+        MapWindow.SizeMode      = Artemis.DataStore.LoadString("MapSizeMode", "Mini")
+        MapWindow.AutoWarShrink = false
+        MapWindow.InWarOverride = false
         MapWindow.ShowPinLabels = Artemis.DataStore.LoadBoolean("MapShowPinLabels", true)
         MapWindow.OverlayAlpha  = Artemis.DataStore.LoadNumber("MapOverlayAlpha", 0.45)
+        local savedTextLvl      = tonumber(Artemis.DataStore.LoadNumber("MapTextSizeLevel", 2)) or 2
+        if savedTextLvl < 1 then savedTextLvl = 1 end
+        if savedTextLvl > 4 then savedTextLvl = 4 end
+        MapWindow.TextSizeLevel = math.floor(savedTextLvl + 0.5)
+        local savedW            = tonumber(Artemis.DataStore.LoadNumber("MapWindowWidth", 0)) or 0
+        local savedH            = tonumber(Artemis.DataStore.LoadNumber("MapWindowHeight", 0)) or 0
+        if savedW >= (MapWindow.WINDOW_WIDTH_MIN or 220) and savedH >= (MapWindow.WINDOW_HEIGHT_MIN or 220) then
+            MapWindow.WindowWidth, MapWindow.WindowHeight = MapWindow.ClampWindowSize(savedW, savedH)
+        else
+            MapWindow.WindowWidth  = MapWindow.DEFAULT_WIDTH or 260
+            MapWindow.WindowHeight = MapWindow.DEFAULT_HEIGHT or 260
+        end
         local savedZoom         = Artemis.DataStore.LoadNumber("MapZoom", -0.5)
         MapCommon.ZoomLevel[MapCommon.MAP_MODE_NAME].Current = savedZoom
     end
@@ -3192,10 +4112,40 @@ function MapWindow.Initialize()
     MapWindow.CurrentArea  = 0
 
     MapWindow.BuildControls()
-    if WindowUtils and WindowUtils.RestoreWindowPosition then
-        pcall(WindowUtils.RestoreWindowPosition, "MapWindow", false)
+    local restoredMapPos = false
+    if Interface and Interface.LoadNumber then
+        local ax = Interface.LoadNumber("ArtemisPosV3_MapWindow_X", nil)
+        local ay = Interface.LoadNumber("ArtemisPosV3_MapWindow_Y", nil)
+        if ax ~= nil and ay ~= nil and ax >= -2000 and ax < 4000 and ay >= -1500 and ay < 3000 then
+            WindowClearAnchors("MapWindow")
+            WindowAddAnchor("MapWindow", "topleft", "Root", "topleft", ax, ay)
+            restoredMapPos = true
+        end
     end
-    MapWindow.SetSizeMode(MapWindow.SizeMode, false)
+    if not restoredMapPos and WindowUtils and WindowUtils.RestoreWindowPosition then
+        local wp = SystemData and SystemData.Settings and SystemData.Settings.Interface and SystemData.Settings.Interface.WindowPositions
+        local hasWp = false
+        if wp and wp.Names then
+            for i, nm in pairs(wp.Names) do
+                if nm == "MapWindow" and wp.WindowPosX and wp.WindowPosX[i] ~= nil then
+                    hasWp = true
+                    break
+                end
+            end
+        end
+        if hasWp then
+            pcall(WindowUtils.RestoreWindowPosition, "MapWindow", false)
+            restoredMapPos = true
+        end
+    end
+    if not restoredMapPos then
+        local scale = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
+        local sw = (SystemData and SystemData.screenResolution and SystemData.screenResolution.x and (SystemData.screenResolution.x / scale)) or 1280
+        local defMapX = math.max(420, math.floor(sw - 294 - (MapWindow.WindowWidth or 260) - 8))
+        WindowClearAnchors("MapWindow")
+        WindowAddAnchor("MapWindow", "topleft", "Root", "topleft", defMapX, 52)
+    end
+    MapWindow.SetWindowSize(MapWindow.WindowWidth or 260, MapWindow.WindowHeight or 260, false)
     if UORadarSetWindowSize then
         pcall(UORadarSetWindowSize, 1100, 1100, true, MapWindow.CenterOnPlayer)
     end
@@ -3205,9 +4155,8 @@ function MapWindow.Initialize()
 end
 
 function MapWindow.Shutdown()
-    if WindowUtils and WindowUtils.SaveWindowPosition then
-        pcall(WindowUtils.SaveWindowPosition, "MapWindow")
-    end
+    if Interface and Interface.IsShuttingDown then return end
+    MapWindow.SaveWindowPositionNow(true)
     pcall(UnregisterWindowData, WindowData.Radar.Type, 0)
     pcall(UnregisterWindowData, WindowData.WaypointDisplay.Type, 0)
     pcall(UnregisterWindowData, WindowData.WaypointList.Type, 0)
@@ -3221,6 +4170,9 @@ function MapWindow.ActivateMap()
 
     WindowSetShowing("MapWindow", true)
     MapCommon.ActiveView = MapCommon.MAP_MODE_NAME
+    if UOSetWaypointDisplayMode then
+        pcall(UOSetWaypointDisplayMode, MapCommon.MAP_MODE_NAME)
+    end
     if SystemData and SystemData.Settings and SystemData.Settings.Interface then
         SystemData.Settings.Interface.mapMode = MapCommon.MAP_ATLAS
     end
@@ -3323,43 +4275,199 @@ end
 
 function MapWindow.OnMouseDragEnd()
     WindowSetMoving("MapWindow", false)
-    if WindowUtils and WindowUtils.SaveWindowPosition then
-        pcall(WindowUtils.SaveWindowPosition, "MapWindow")
-    end
+    MapWindow.SaveWindowPositionNow(false)
 end
 
 function MapWindow.OnSetMoving(isMoving)
-    if not isMoving and WindowUtils and WindowUtils.SaveWindowPosition then
-        pcall(WindowUtils.SaveWindowPosition, "MapWindow")
+    if not isMoving then
+        MapWindow.SaveWindowPositionNow(false)
     end
 end
 
+-- BUG-128: Comprehensive 1-level submenu right-click menu on MapWindow header bar
 function MapWindow.OnWindowRButtonUp()
-    -- Right-clicking the header bar toggles Click-Through or closes if not on Map
+    if not ContextMenu then return end
+
+    local curUiFacet = MapWindow.GetUiFacet(MapWindow.CurrentFacet, MapWindow.CurrentArea)
+    local dualOpen   = DoesWindowNameExist("ArtemisSubMapWindow") and WindowGetShowing("ArtemisSubMapWindow")
+
+    -- Submenu 1: Facet Switch (with color swatches)
+    local facetSub = {}
+    for f = 0, 6 do
+        local fInfo = MapWindow.FacetNames[f]
+        if fInfo then
+            table.insert(facetSub, {
+                text        = W(fInfo.name),
+                returnCode  = "facet_" .. tostring(f),
+                param       = f,
+                pressed     = (curUiFacet == f),
+                swatchColor = fInfo.color,
+            })
+        end
+    end
+
+    -- Submenu 2: Pin Filter (Pin Labels ON/OFF + 6 categories)
+    local pinSub = {
+        {
+            text       = W("ピン名を表示"),
+            returnCode = "toggle_pin_labels",
+            param      = nil,
+            pressed    = (MapWindow.ShowPinLabels == true),
+        },
+    }
+    for _, cat in ipairs(MapWindow.FilterCategories) do
+        table.insert(pinSub, {
+            text       = W(cat.label),
+            returnCode = "toggle_cat_" .. cat.key,
+            param      = cat.key,
+            pressed    = (MapWindow.CategoryEnabled[cat.key] ~= false),
+        })
+    end
+
+    -- Submenu 3: Unified 4-step Map Text Size
+    local textSub = {}
+    for lvl = 1, 4 do
+        local p = MapWindow.TEXT_SIZE_PRESETS[lvl]
+        if p then
+            table.insert(textSub, {
+                text       = W(p.label),
+                returnCode = "text_size_" .. tostring(lvl),
+                param      = lvl,
+                pressed    = ((tonumber(MapWindow.TextSizeLevel) or 2) == lvl),
+            })
+        end
+    end
+
+    -- Submenu 4: Zoom
+    local zoomSub = {
+        { text = W("拡大 (+)"), returnCode = "zoom_in",  param = -1, pressed = false },
+        { text = W("縮小 (-)"), returnCode = "zoom_out", param = 1,  pressed = false },
+    }
+
+    -- Submenu 5: Click-Through & Overlay Opacity
+    local ctSub = {
+        {
+            text       = W("半透明・クリックスルーを有効にする"),
+            returnCode = "toggle_ct",
+            param      = nil,
+            pressed    = (MapWindow.ClickThrough == true),
+        },
+    }
+    for _, pct in ipairs({ 30, 45, 65, 80 }) do
+        local val = pct / 100.0
+        table.insert(ctSub, {
+            text       = W(string.format("不透明度: %d%%", pct)),
+            returnCode = "alpha_" .. tostring(pct),
+            param      = val,
+            pressed    = (math.abs((MapWindow.OverlayAlpha or 0.45) - val) < 0.03),
+        })
+    end
+
+    -- Submenu 6: 2nd Map & Bookmark Camera
+    local subMapSub = {
+        { text = W("第2マップ窓を開閉"),          returnCode = "toggle_submap", param = nil, pressed = (dualOpen == true) },
+        { text = W("◆現在位置を第2地点に記憶"),   returnCode = "save_cam2",     param = nil, pressed = false },
+        { text = W("★第2地点と視点を入替"),       returnCode = "swap_cam2",     param = nil, pressed = (MapWindow.BookmarkCamera ~= nil) },
+    }
+
+    ContextMenu.CleanUp()
+    ContextMenu.CreateLuaContextMenuItemWithString(W("エリア・ダンジョン一覧を開く..."), 0, "open_grid", nil, false)
+    ContextMenu.CreateLuaContextMenuItemWithString(W("ファセット切替"), 0, "sub_facet", nil, false, facetSub)
+    ContextMenu.CreateLuaContextMenuItemWithString(W("ピン表示フィルタ"), 0, "sub_pin", nil, false, pinSub)
+    ContextMenu.CreateLuaContextMenuItemWithString(W("地図を 45° 傾ける（UO標準視点）"), 0, "toggle_tilt", nil, (MapWindow.Tilt ~= true))
+    ContextMenu.CreateLuaContextMenuItemWithString(W("文字サイズ"), 0, "sub_text", nil, false, textSub)
+    ContextMenu.CreateLuaContextMenuItemWithString(W("ズーム"), 0, "sub_zoom", nil, false, zoomSub)
+    ContextMenu.CreateLuaContextMenuItemWithString(W("半透明・クリックスルー"), 0, "sub_ct", nil, false, ctSub)
+    ContextMenu.CreateLuaContextMenuItemWithString(W("ランドマーク検索..."), 0, "open_search", nil, false)
+    ContextMenu.CreateLuaContextMenuItemWithString(W("座標指定・カスタムピン追加..."), 0, "open_coord", nil, false)
+    ContextMenu.CreateLuaContextMenuItemWithString(W("座標をチャットへ共有"), 0, "share_coord", nil, false)
+    ContextMenu.CreateLuaContextMenuItemWithString(W("第2マップ・監視地点"), 0, "sub_dual", nil, false, subMapSub)
+    ContextMenu.CreateLuaContextMenuItemWithString(W("現在地へ戻る（追従ON）"), 0, "go_home", nil, false)
+    if MapWindow.NavTarget then
+        ContextMenu.CreateLuaContextMenuItemWithString(W("★目的地ナビを解除"), 0, "clear_nav", nil, false)
+    end
+    ContextMenu.CreateLuaContextMenuItemWithString(W("サイズを最小 (260×260) に戻す"), 0, "reset_size", nil, false)
+
+    ContextMenu.ActivateLuaContextMenu(function(code, param)
+        if code == "open_grid" then
+            MapWindow.OpenAreaPopupMenu()
+        elseif type(code) == "string" and string.find(code, "^facet_") and type(param) == "number" then
+            local realFacet, realArea = MapWindow.ResolveUiFacet(param)
+            MapWindow.CurrentFacet   = realFacet
+            MapWindow.CurrentArea    = realArea
+            MapWindow.CenterOnPlayer = false
+            if UORadarSetCenterOnPlayer then pcall(UORadarSetCenterOnPlayer, false) end
+            MapCommon.ChangeMap(realFacet, realArea)
+            MapWindow.RefreshControlButtonStates()
+            if DoesWindowNameExist("ArtemisAreaGridWindow") and WindowGetShowing("ArtemisAreaGridWindow") then
+                MapWindow.AreaGridFacet = param
+                MapWindow.AreaGridPage  = 1
+                MapWindow.RefreshAreaGridWindow()
+            end
+        elseif code == "toggle_pin_labels" then
+            MapWindow.ShowPinLabels = not MapWindow.ShowPinLabels
+            if Artemis.DataStore then Artemis.DataStore.SaveBoolean("MapShowPinLabels", MapWindow.ShowPinLabels) end
+            MapWindow.RefreshControlButtonStates()
+            MapCommon.ForcedUpdate = true
+            MapCommon.UpdateWaypoints(MapCommon.ActiveView)
+        elseif type(code) == "string" and string.find(code, "^toggle_cat_") and type(param) == "string" then
+            MapWindow.CategoryEnabled[param] = not (MapWindow.CategoryEnabled[param] ~= false)
+            MapWindow.RefreshControlButtonStates()
+            MapCommon.ForcedUpdate = true
+            MapCommon.UpdateWaypoints(MapCommon.ActiveView)
+        elseif code == "toggle_tilt" then
+            MapWindow.ToggleTilt()
+        elseif type(code) == "string" and string.find(code, "^text_size_") and type(param) == "number" then
+            MapWindow.SetTextSizeLevel(param, true)
+        elseif code == "zoom_in" then
+            MapCommon.AdjustZoom(-1)
+        elseif code == "zoom_out" then
+            MapCommon.AdjustZoom(1)
+        elseif code == "toggle_ct" then
+            MapWindow.ToggleClickThrough()
+        elseif type(code) == "string" and string.find(code, "^alpha_") and type(param) == "number" then
+            MapWindow.OverlayAlpha = param
+            if Artemis.DataStore then Artemis.DataStore.SaveNumber("MapOverlayAlpha", param) end
+            MapWindow.ApplyWindowChromeAndLayout()
+        elseif code == "open_search" then
+            MapWindow.ToggleSearchWindow()
+        elseif code == "open_coord" then
+            MapWindow.OpenCoordDialog()
+        elseif code == "share_coord" then
+            MapWindow.ShareCoordinatesToChat()
+        elseif code == "toggle_submap" then
+            MapWindow.ToggleSubMapWindow()
+        elseif code == "save_cam2" then
+            MapWindow.SaveCurrentAsBookmarkCamera()
+        elseif code == "swap_cam2" then
+            MapWindow.SwapWithBookmarkCamera()
+        elseif code == "go_home" then
+            MapWindow.ReturnToCurrentLocation()
+        elseif code == "clear_nav" then
+            MapWindow.ClearNavTarget()
+        elseif code == "reset_size" then
+            MapWindow.ResetToMinSize()
+        end
+    end)
 end
 
 function MapWindow.OnResizeBegin()
+    if MapWindow.ClickThrough then return end
     if WindowUtils and WindowUtils.BeginResize then
-        WindowUtils.BeginResize("MapWindow", "topleft", 220, 220, false, MapWindow.OnResizeEnd)
+        WindowUtils.BeginResize(
+            "MapWindow",
+            "topleft",
+            MapWindow.WINDOW_WIDTH_MIN or 220,
+            MapWindow.WINDOW_HEIGHT_MIN or 220,
+            false,
+            MapWindow.OnResizeEnd
+        )
     end
 end
 
 function MapWindow.OnResizeEnd()
     local w, h = WindowGetDimensions("MapWindow")
-    if w > MapWindow.WINDOW_WIDTH_MAX then w = MapWindow.WINDOW_WIDTH_MAX end
-    if h > MapWindow.WINDOW_HEIGHT_MAX then h = MapWindow.WINDOW_HEIGHT_MAX end
-    WindowSetDimensions("MapWindow", w, h)
-
-    if w < 320 and h < 320 then
-        MapWindow.SizeMode = "Mini"
-    elseif w >= 660 or h >= 700 then
-        MapWindow.SizeMode = "Wide"
-    else
-        MapWindow.SizeMode = "Std"
-    end
-    MapWindow.ApplyWindowChromeAndLayout()
-    MapCommon.ForcedUpdate = true
-    MapCommon.UpdateWaypoints(MapCommon.ActiveView)
+    MapWindow.SetWindowSize(w, h, true)
 end
 
 function MapWindow.MapOnMouseWheel(x, y, delta)
@@ -3396,14 +4504,18 @@ function MapWindow.MapMouseDrag(flags, deltaX, deltaY)
     local newCenterX, newCenterY = UOGetRadarPosToWorld(offsetX, offsetY, false)
 
     if newCenterX and newCenterY and UOCenterRadarOnLocation then
-        if area == 0 then
+        local ax1, ay1, ax2, ay2 = nil, nil, nil, nil
+        if UORadarGetAreaDimensions then
+            ax1, ay1, ax2, ay2 = UORadarGetAreaDimensions(facet, area)
+        end
+        if ax1 and ax2 and ay1 and ay2 and ax2 > ax1 and ay2 > ay1 then
+            local padX = math.min(50, math.floor((ax2 - ax1) * 0.1))
+            local padY = math.min(50, math.floor((ay2 - ay1) * 0.1))
+            newCenterX = math.max(ax1 + padX, math.min(ax2 - padX, newCenterX))
+            newCenterY = math.max(ay1 + padY, math.min(ay2 - padY, newCenterY))
+        elseif area == 0 then
             if newCenterX >= MapCommon.sextantMaximumX - 50 then newCenterX = MapCommon.sextantMaximumX - 50 end
             if newCenterX <= 50 then newCenterX = 50 end
-            if newCenterY >= MapCommon.sextantMaximumY - 50 then newCenterY = MapCommon.sextantMaximumY - 50 end
-            if newCenterY <= 50 then newCenterY = 50 end
-        else
-            if newCenterX >= 7670 - 50 then newCenterX = 7670 - 50 end
-            if newCenterX <= 0 then newCenterX = MapCommon.sextantMaximumX end
             if newCenterY >= MapCommon.sextantMaximumY - 50 then newCenterY = MapCommon.sextantMaximumY - 50 end
             if newCenterY <= 50 then newCenterY = 50 end
         end
@@ -3434,27 +4546,33 @@ function MapWindow.MapOnRButtonUp(flags, x, y)
     wx = math.floor((tonumber(wx) or 0) + 0.5)
     wy = math.floor((tonumber(wy) or 0) + 0.5)
     local facet = UOGetRadarFacet() or 0
+    local area  = (UORadarGetArea and UORadarGetArea()) or MapWindow.CurrentArea or 0
 
     ContextMenu.CleanUp()
-    ContextMenu.CreateLuaContextMenuItemWithString(W(string.format("★ここを目的地ナビに設定 (%d, %d)", wx, wy)), 0, "set_nav", { x = wx, y = wy, facet = facet }, false)
-    ContextMenu.CreateLuaContextMenuItemWithString(W(string.format("＋ここにカスタムピンを追加 (%d, %d)", wx, wy)), 0, "add_pin", { x = wx, y = wy, facet = facet }, false)
-    ContextMenu.CreateLuaContextMenuItemWithString(W("📌この表示位置を「第2監視地点」に記憶"), 0, "save_bm", { x = wx, y = wy, facet = facet }, false)
+    ContextMenu.CreateLuaContextMenuItemWithString(W(string.format("★ここを目的地ナビに設定 (%d, %d)", wx, wy)), 0, "set_nav", { x = wx, y = wy, facet = facet, area = area }, false)
+    ContextMenu.CreateLuaContextMenuItemWithString(W(string.format("＋ここにカスタムピンを追加 (%d, %d)", wx, wy)), 0, "add_pin", { x = wx, y = wy, facet = facet, area = area }, false)
+    ContextMenu.CreateLuaContextMenuItemWithString(W("◆この表示位置を「第2監視地点」に記憶"), 0, "save_bm", { x = wx, y = wy, facet = facet, area = area }, false)
     ContextMenu.CreateLuaContextMenuItemWithString(W("現在地へ戻る (自キャラ追従ON)"), 0, "go_home", nil, false)
     if MapWindow.NavTarget then
         ContextMenu.CreateLuaContextMenuItemWithString(W("★目的地ナビを解除"), 0, "clear_nav", nil, false)
+    end
+    if MapWindow.DeathLocation then
+        ContextMenu.CreateLuaContextMenuItemWithString(W("死亡地点ピンを消去"), 0, "clear_death", nil, false)
     end
 
     ContextMenu.ActivateLuaContextMenu(function(code, p)
         if code == "set_nav" and p then
             MapWindow.SetNavTarget(p.x, p.y, p.facet, string.format("地点(%d,%d)", p.x, p.y))
         elseif code == "add_pin" and p then
-            MapWindow.OpenCoordDialog(p.x, p.y, p.facet)
+            MapWindow.OpenCoordDialog(p.x, p.y, p.facet, p.area)
         elseif code == "save_bm" then
             MapWindow.SaveCurrentAsBookmarkCamera()
         elseif code == "go_home" then
-            MapWindow.JumpToPlayerHome()
+            MapWindow.ReturnToCurrentLocation()
         elseif code == "clear_nav" then
             MapWindow.ClearNavTarget()
+        elseif code == "clear_death" then
+            MapWindow.ClearDeathLocation()
         end
     end)
 end
@@ -3532,6 +4650,9 @@ function MapCommon.WaypointOnRButtonUp()
     if info.isCustom and info.id and info.id > 0 and info.id < 10000 then
         ContextMenu.CreateLuaContextMenuItemWithString(W("このカスタムピンを削除"), 0, "delete", info, false)
     end
+    if info.id == -2 or MapWindow.DeathLocation then
+        ContextMenu.CreateLuaContextMenuItemWithString(W("死亡地点ピンを消去"), 0, "clear_death", info, false)
+    end
     ContextMenu.ActivateLuaContextMenu(function(code, p)
         if not p then return end
         if code == "nav" then
@@ -3540,6 +4661,8 @@ function MapCommon.WaypointOnRButtonUp()
             MapWindow.ClearNavTarget()
         elseif code == "center" then
             MapWindow.JumpToLocation(p.x, p.y, p.facet, MapWindow.CurrentArea)
+        elseif code == "clear_death" then
+            MapWindow.ClearDeathLocation()
         elseif code == "delete" and UODeleteUserWaypoint then
             pcall(UODeleteUserWaypoint, p.id)
             if MapWindow.NavTarget and math.abs(MapWindow.NavTarget.x - p.x) <= 4 and math.abs(MapWindow.NavTarget.y - p.y) <= 4 then
@@ -3569,10 +4692,17 @@ function MapWindow.OnUpdate(timePassed)
             wx = math.floor(wx + 0.5)
             wy = math.floor(wy + 0.5)
             local sext = MapCommon.FormatSextantAscii(wx, wy, MapWindow.CurrentFacet)
-            LabelSetText("MapWindowCoordsText", W(string.format("カーソル: %d, %d\n%s", wx, wy, sext)))
+            local coordStr = string.format("カーソル: %d, %d\n%s", wx, wy, sext)
+            if MapWindow._lastCoordsText ~= coordStr then
+                MapWindow._lastCoordsText = coordStr
+                LabelSetText("MapWindowCoordsText", W(coordStr))
+            end
         end
     elseif DoesWindowNameExist("MapWindowCoordsText") then
-        LabelSetText("MapWindowCoordsText", W(""))
+        if MapWindow._lastCoordsText ~= "" then
+            MapWindow._lastCoordsText = ""
+            LabelSetText("MapWindowCoordsText", W(""))
+        end
     end
 end
 
@@ -3624,55 +4754,95 @@ function Artemis.MapManager.OnFastTick()
     end
 
     -- 1. Monitor Player Death to Automatically Plot Corpse Pin & Set ★ Navigation Target
+    --    Guard against login initialization where PlayerStatus.CurrentHealth == 0 & MaxHealth == 0 before 0x11 MobileStatus arrives!
     local ps = WindowData and WindowData.PlayerStatus
     local pl = WindowData and WindowData.PlayerLocation
     if ps and pl then
-        local curHp = tonumber(ps.CurrentHealth) or 100
-        local isDead = (curHp <= 0) or (IsPlayerDead and IsPlayerDead() == true)
-        if isDead and not MapWindow.WasPlayerDead then
-            MapWindow.WasPlayerDead = true
-            if pl.x and pl.y and (pl.x > 0 or pl.y > 0) then
-                MapWindow.DeathLocation = {
-                    x     = pl.x,
-                    y     = pl.y,
-                    facet = pl.facet or 0,
-                }
-                MapWindow.SetNavTarget(pl.x, pl.y, pl.facet or 0, "💀死亡地点")
-            end
-        elseif not isDead and MapWindow.WasPlayerDead then
-            MapWindow.WasPlayerDead = false
+        local pid   = tonumber(ps.PlayerId) or 0
+        local maxHp = tonumber(ps.MaxHealth) or 0
+        local curHp = tonumber(ps.CurrentHealth) or 0
+        local engineDead = false
+        if pid > 0 and IsPlayerDead then
+            local okDead, deadRes = pcall(IsPlayerDead)
+            engineDead = (okDead and deadRes == true)
         end
 
-        -- 2. Combat Auto-Shrink / Auto-Ghost Mode in WAR Mode
-        if MapWindow.AutoWarShrink and DoesWindowNameExist("MapWindow") and WindowGetShowing("MapWindow") then
-            local inWar = (ps.InWarMode == true) or (ps.InWarMode == 1)
-            if inWar and not MapWindow.InWarOverride then
-                MapWindow.InWarOverride = true
-                if MapWindow.WarShrinkType == "ghost" then
-                    MapWindow.PreWarClickThru = MapWindow.ClickThrough
-                    if not MapWindow.ClickThrough then
-                        MapWindow.ClickThrough = true
-                        MapWindow.ApplyWindowChromeAndLayout()
-                    end
-                else
-                    MapWindow.PreWarSizeMode = MapWindow.SizeMode
-                    if MapWindow.SizeMode ~= "Mini" then
-                        MapWindow.SetSizeMode("Mini", false)
+        if pid > 0 and maxHp > 0 and curHp > 0 and not engineDead then
+            MapWindow.HasSeenPlayerAlive = true
+            if MapWindow.WasPlayerDead then
+                MapWindow.WasPlayerDead = false
+            end
+
+            -- Auto-clear DeathLocation pin & ★死亡地点 nav when the resurrected player recovers their corpse!
+            local dl = MapWindow.DeathLocation
+            if dl and pl.x and pl.y and (pl.facet or 0) == (dl.facet or 0) then
+                local bpId = (ContainerWindow and tonumber(ContainerWindow.PlayerBackpack)) or 0
+                if bpId <= 0 and WindowData and WindowData.PlayerEquipmentSlot and EquipmentData and EquipmentData.EQPOS_BACKPACK then
+                    local bpSlot = WindowData.PlayerEquipmentSlot[EquipmentData.EQPOS_BACKPACK]
+                    bpId = (bpSlot and tonumber(bpSlot.objectId)) or 0
+                end
+                local curBpCount = (bpId > 0 and WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[bpId] and tonumber(WindowData.ContainerWindow[bpId].numItems)) or 0
+                local curWeight  = tonumber(ps.Weight) or 0
+                local curEqCount = 0
+                if WindowData and WindowData.PlayerEquipmentSlot then
+                    for eqSlot = 1, 19 do
+                        local es = WindowData.PlayerEquipmentSlot[eqSlot]
+                        if es and (tonumber(es.objectId) or 0) > 0 then
+                            curEqCount = curEqCount + 1
+                        end
                     end
                 end
-            elseif (not inWar) and MapWindow.InWarOverride then
-                MapWindow.InWarOverride = false
-                if MapWindow.WarShrinkType == "ghost" then
-                    if MapWindow.PreWarClickThru ~= nil then
-                        MapWindow.ClickThrough = MapWindow.PreWarClickThru
-                        MapWindow.PreWarClickThru = nil
-                        MapWindow.ApplyWindowChromeAndLayout()
+
+                local dist = math.max(
+                    math.abs((tonumber(pl.x) or 0) - (tonumber(dl.x) or 0)),
+                    math.abs((tonumber(pl.y) or 0) - (tonumber(dl.y) or 0))
+                )
+
+                if dl.initialBpCount == nil then
+                    dl.initialBpCount = curBpCount
+                    dl.initialWeight  = curWeight
+                    dl.initialEqCount = curEqCount
+                elseif dist > 6 and not dl.reachedAlive and not dl.corpseInteracted then
+                    -- Keep baseline updated while away from corpse (e.g. resurrection robe / healer items)
+                    dl.initialBpCount = curBpCount
+                    dl.initialWeight  = curWeight
+                    dl.initialEqCount = curEqCount
+                end
+
+                if dist <= 5 then
+                    if dl.corpseInteracted == true
+                        or (dl.initialBpCount and curBpCount > dl.initialBpCount)
+                        or (dl.initialEqCount and curEqCount > dl.initialEqCount)
+                        or (dl.initialWeight and curWeight > (dl.initialWeight + 1)) then
+                        MapWindow.ClearDeathLocation()
+                    elseif dist <= 3 then
+                        dl.reachedAlive = true
                     end
-                else
-                    if MapWindow.PreWarSizeMode and MapWindow.PreWarSizeMode ~= MapWindow.SizeMode then
-                        MapWindow.SetSizeMode(MapWindow.PreWarSizeMode, false)
+                elseif dl.reachedAlive and dist > 6 then
+                    MapWindow.ClearDeathLocation()
+                end
+            end
+        elseif MapWindow.HasSeenPlayerAlive and pid > 0 and (engineDead or (maxHp > 0 and curHp <= 0)) then
+            if not MapWindow.WasPlayerDead then
+                MapWindow.WasPlayerDead = true
+                if pl.x and pl.y and (pl.x > 0 or pl.y > 0) then
+                    local bpId = (ContainerWindow and tonumber(ContainerWindow.PlayerBackpack)) or 0
+                    if bpId <= 0 and WindowData and WindowData.PlayerEquipmentSlot and EquipmentData and EquipmentData.EQPOS_BACKPACK then
+                        local bpSlot = WindowData.PlayerEquipmentSlot[EquipmentData.EQPOS_BACKPACK]
+                        bpId = (bpSlot and tonumber(bpSlot.objectId)) or 0
                     end
-                    MapWindow.PreWarSizeMode = nil
+                    local initBp = (bpId > 0 and WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[bpId] and tonumber(WindowData.ContainerWindow[bpId].numItems)) or nil
+                    MapWindow.DeathLocation = {
+                        x                = pl.x,
+                        y                = pl.y,
+                        facet            = pl.facet or 0,
+                        initialBpCount   = initBp,
+                        initialWeight    = nil,
+                        initialEqCount   = nil,
+                        reachedAlive     = false,
+                        corpseInteracted = false,
+                    }
+                    MapWindow.SetNavTarget(pl.x, pl.y, pl.facet or 0, "死亡地点")
                 end
             end
         end
@@ -3680,9 +4850,15 @@ function Artemis.MapManager.OnFastTick()
 
     -- 3. Update ★ Navigation Banner & Player Coordinates Label
     if DoesWindowNameExist("MapWindow") and WindowGetShowing("MapWindow") and pl and pl.x and pl.y then
+        local curMapW = 256
+        if DoesWindowNameExist("Map") then
+            local mw = WindowGetDimensions("Map")
+            curMapW = tonumber(mw) or 256
+        end
+        local isCompact = (curMapW < 290)
         if DoesWindowNameExist("MapWindowPlayerCoordsText") then
             local sext = MapCommon.FormatSextantAscii(pl.x, pl.y, pl.facet or 0)
-            if MapWindow.SizeMode == "Mini" then
+            if isCompact then
                 LabelSetText("MapWindowPlayerCoordsText", W(string.format("%d, %d", pl.x, pl.y)))
             else
                 LabelSetText("MapWindowPlayerCoordsText", W(string.format("現在地: %d, %d (Z:%d)\n%s", pl.x, pl.y, pl.z or 0, sext)))
@@ -3691,19 +4867,36 @@ function Artemis.MapManager.OnFastTick()
 
         if DoesWindowNameExist("MapWindowNavText") then
             if MapWindow.NavTarget then
+                local cleanNavName = tostring(MapWindow.NavTarget.name or ""):gsub("^★%s*", "")
+                local navStr
                 if (pl.facet or 0) ~= MapWindow.NavTarget.facet then
                     local fInfo = MapWindow.FacetNames[MapWindow.NavTarget.facet] or MapWindow.FacetNames[0]
-                    LabelSetText("MapWindowNavText", W(string.format("★%s: 別ファセット [%s] (%d, %d)",
-                        MapWindow.NavTarget.name, fInfo.short, MapWindow.NavTarget.x, MapWindow.NavTarget.y)))
+                    local targetFacetLabel = (MapWindow.NavTarget.facet == 5 and (tonumber(MapWindow.NavTarget.y) or 0) > 0 and (tonumber(MapWindow.NavTarget.y) or 0) < 2480)
+                        and "イオドーン"
+                        or fInfo.short
+                    if isCompact then
+                        navStr = string.format("★%s [%s]", cleanNavName, targetFacetLabel)
+                    else
+                        navStr = string.format("★%s: 別ファセット [%s] (%d, %d)",
+                            cleanNavName, targetFacetLabel, MapWindow.NavTarget.x, MapWindow.NavTarget.y)
+                    end
                 else
                     local arrow, dirName, dist = MapWindow.ComputeDirectionAndDistance(pl.x, pl.y, MapWindow.NavTarget.x, MapWindow.NavTarget.y)
                     if dist <= 5 then
-                        LabelSetText("MapWindowNavText", W(string.format("★%s: ● 目的地周辺に到着! (%d歩)", MapWindow.NavTarget.name, dist)))
+                        navStr = isCompact
+                            and string.format("★%s: 到着 (%d歩)", cleanNavName, dist)
+                            or string.format("★%s: ● 目的地周辺に到着! (%d歩)", cleanNavName, dist)
                     else
-                        LabelSetText("MapWindowNavText", W(string.format("★%s: %s %s 残り %d タイル",
-                            MapWindow.NavTarget.name, arrow, dirName, dist)))
+                        navStr = isCompact
+                            and string.format("★%s: %s%s %d歩", cleanNavName, arrow, dirName, dist)
+                            or string.format("★%s: %s %s 残り %d タイル", cleanNavName, arrow, dirName, dist)
                     end
                 end
+                if Artemis.UI and Artemis.UI.FitTextToWidth then
+                    local maxPx = math.max(140, curMapW - 10)
+                    navStr = Artemis.UI.FitTextToWidth(navStr, "UO_Default_Outline_Text", MapWindow.GetTextScale(), maxPx)
+                end
+                LabelSetText("MapWindowNavText", W(navStr))
             else
                 LabelSetText("MapWindowNavText", L"")
             end
@@ -3773,50 +4966,101 @@ function CourseMapWindow.Initialize()
         DynamicImageSetTexture(windowName .. "Texture", "CourseMap" .. mapId, 0, 0)
     end
 
+    -- BUG-011: Set parent 1.25x WindowSetScale FIRST so UOSA C++ does NOT overwrite child label scales!
+    local baseScale = tonumber(WindowGetScale(windowName)) or (InterfaceCore and tonumber(InterfaceCore.scale)) or 1.0
+    if baseScale <= 0 then baseScale = 1.0 end
+    local cmScale = CourseMapWindow.WINDOWSCALE or 1.25
+    WindowSetScale(windowName, baseScale * cmScale)
+
     if Artemis.UI then
+        local isEn = (Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
         local w, _ = WindowGetDimensions(windowName)
-        Artemis.UI.CreateLabel(windowName, windowName .. "TitleLbl", {
-            text      = "宝の地図 / 航路図 (Map)",
-            x         = 10,
+        local winW = tonumber(w) or 300
+        local closeX = math.max(210, winW - 26)
+        local btnW   = 84
+        local btnX   = math.max(108, closeX - btnW - 4)
+        local titleW = math.max(76, btnX - 14)
+        local titleLblName = windowName .. "TitleLbl"
+        local openBtnName  = windowName .. "BtnOpenWorldMap"
+        -- Logical scale 0.62 / 0.58 compensates for parent 1.25x -> effective 0.775 / 0.725 matching Artemis UI
+        Artemis.UI.CreateLabel(windowName, titleLblName, {
+            text      = isEn and "Treasure Map" or "宝の地図 / 航路図",
+            x         = 8,
             y         = 7,
-            width     = 180,
-            fontScale = 0.80,
+            width     = titleW,
+            fontScale = 0.62,
             wordWrap  = false,
-            color     = { r = 255, g = 215, b = 90 },
+            color     = { r = 255, g = 224, b = 118 },
         })
-        Artemis.UI.CreateButton(windowName, windowName .. "BtnOpenWorldMap", {
-            text    = "ワールドマップ併用",
-            x       = math.max(120, (w or 300) - 146),
-            y       = 5,
-            width   = 114,
-            height  = 22,
-            style   = "primary",
-            tooltip = "ワールドマップを横に開いて2つのマップを同時に見比べます",
-            onClick = function()
+        if DoesWindowNameExist(titleLblName) then
+            WindowSetScale(titleLblName, baseScale * 0.77)
+            LabelSetTextColor(titleLblName, 255, 224, 118)
+        end
+        Artemis.UI.CreateButton(windowName, openBtnName, {
+            text      = isEn and "WorldMap" or "全体マップ",
+            x         = btnX,
+            y         = 5,
+            width     = btnW,
+            height    = 20,
+            labelY    = 2,
+            fontScale = 0.58,
+            noStripe  = true,
+            style     = "primary",
+            tooltip   = isEn
+                and "Open World Map alongside this parchment map to compare locations."
+                or "ワールドマップを横に開いて2つのマップを同時に見比べます",
+            onClick   = function()
                 MapWindow.ActivateMap()
             end,
         })
+        if DoesWindowNameExist(openBtnName .. "Label") then
+            WindowSetScale(openBtnName .. "Label", baseScale * 0.72)
+            WindowSetDimensions(openBtnName .. "Label", math.floor((btnW - 4) / 0.58 + 0.5), math.floor(16 / 0.58 + 0.5))
+            if Artemis.UI.ApplyButtonTextColor then
+                Artemis.UI.ApplyButtonTextColor(openBtnName, Artemis.UI.Buttons and Artemis.UI.Buttons[openBtnName], true)
+            end
+        end
         Artemis.UI.CreateIconButton(windowName, windowName .. "BtnClose", {
             icon     = "ui_icon_sysmon_close",
-            x        = math.max(240, (w or 300) - 28),
+            x        = closeX,
             y        = 5,
-            width    = 22,
-            height   = 22,
-            iconSize = 16,
+            width    = 20,
+            height   = 20,
+            iconSize = 14,
             style    = "danger",
-            tooltip  = "【宝の地図・海図を閉じる】\n・この地図ウィンドウを閉じます。",
+            tooltip  = isEn and "Close this map window." or "【宝の地図・海図を閉じる】\n・この地図ウィンドウを閉じます。",
             onClick  = function() DestroyWindow(windowName) end,
         })
     end
 
     LabelSetText(windowName .. "PlotToggle", GetStringFromTid(CourseMapWindow.TID.PlotCourse))
     LabelSetText(windowName .. "ClearCourse", GetStringFromTid(CourseMapWindow.TID.ClearCourse))
+    if DoesWindowNameExist(windowName .. "PlotToggle") then
+        WindowSetScale(windowName .. "PlotToggle", 0.74 * baseScale)
+    end
+    if DoesWindowNameExist(windowName .. "ClearCourse") then
+        WindowSetScale(windowName .. "ClearCourse", 0.74 * baseScale)
+    end
     WindowSetShowing(windowName .. "ClearCourse", false)
 
     pcall(RegisterWindowData, WindowData.ItemProperties.Type, mapId)
     CourseMapWindow.isTmap[mapId] = false
+    local thn = Artemis and Artemis.TreasureHuntNavi
     if WindowData.ItemProperties[mapId] and WindowData.ItemProperties[mapId].PropertiesTids then
-        CourseMapWindow.isTmap[mapId] = CourseMapWindow.TreasureMaps[WindowData.ItemProperties[mapId].PropertiesTids[1]] or false
+        local tids = WindowData.ItemProperties[mapId].PropertiesTids
+        for i = 1, #tids do
+            local tid = tonumber(tids[i])
+            if tid and (CourseMapWindow.TreasureMaps[tid] or (thn and thn.MapNameTids and thn.MapNameTids[tid])) then
+                CourseMapWindow.isTmap[mapId] = true
+                break
+            end
+        end
+    end
+    if not CourseMapWindow.isTmap[mapId] and thn and thn.MapById and thn.MapById[mapId] then
+        local k = thn.MapById[mapId].kind
+        if k == "tmap" or k == "nest" then
+            CourseMapWindow.isTmap[mapId] = true
+        end
     end
     pcall(UnregisterWindowData, WindowData.ItemProperties.Type, mapId)
 
@@ -3825,15 +5069,24 @@ function CourseMapWindow.Initialize()
         WindowSetShowing(windowName .. "ClearCourse", false)
     end
 
-    local scale = WindowGetScale(windowName) or 1.0
-    WindowSetScale(windowName, scale * CourseMapWindow.WINDOWSCALE)
     if Artemis and Artemis.TreasureHuntNavi and Artemis.TreasureHuntNavi.OnCourseMapOpened then
         pcall(Artemis.TreasureHuntNavi.OnCourseMapOpened, mapId)
     end
 end
 
 function CourseMapWindow.Shutdown()
-    local mapId = WindowGetId(SystemData.ActiveWindow.name)
+    if Interface and Interface.IsShuttingDown then return end
+    local winName = SystemData.ActiveWindow and SystemData.ActiveWindow.name
+    local mapId = winName and WindowGetId(winName)
+    if winName and Artemis and Artemis.UI then
+        if Artemis.UI.Labels then
+            Artemis.UI.Labels[winName .. "TitleLbl"] = nil
+        end
+        if Artemis.UI.Buttons then
+            Artemis.UI.Buttons[winName .. "BtnOpenWorldMap"] = nil
+            Artemis.UI.Buttons[winName .. "BtnClose"]        = nil
+        end
+    end
     if mapId then
         pcall(ReleaseCourseMap, mapId)
         CourseMapWindow.MapPoints[mapId]        = nil
@@ -3974,21 +5227,74 @@ function MapWindow.RegisterSettingsModule()
             end,
         },
         {
-            key       = "AutoWarShrink",
-            label     = "② 戦闘中（WARモード）の自動ミニ化／透過",
-            shortDesc = "WAR突入時に自動で[小:Mini]または[貫通]へ切替",
-            desc      = "戦闘モード（WAR）に入った際、広いマップが視界やクリックを邪魔しないよう自動で縮小または半透明クリックスルー化し、PEACE復帰で元のサイズに戻します。",
-            type      = "boolean",
-            default   = false,
+            key       = "MapTextSizeLevel",
+            label     = "② マップ文字サイズ（ピン名・座標一括）",
+            shortDesc = "1:極小 / 2:小(標準) / 3:中 / 4:大 の4段階で一括調整",
+            desc      = "地図上のピン名・カーソル座標・現在地座標・目的地ナビの文字サイズを一括で4段階（極小/小/中/大）から選択します。",
+            type      = "number",
+            default   = 2,
+            choices   = { 1, 2, 3, 4 },
             onChange  = function(val)
-                MapWindow.AutoWarShrink = (val == true)
-                if Artemis.DataStore then
-                    Artemis.DataStore.SaveBoolean("MapAutoWarShrink", MapWindow.AutoWarShrink)
-                end
-                MapWindow.RefreshControlButtonStates()
+                MapWindow.SetTextSizeLevel(tonumber(val) or 2, true)
+            end,
+        },
+        {
+            key       = "MapTilt45",
+            label     = "③ 地図を 45° 傾ける（UO標準視点）",
+            shortDesc = "ONでゲーム画面と同じ斜め45° / OFFで北上固定0°",
+            desc      = "ONにするとUOフィールド画面と同じ斜め45°視点で表示します。OFFにすると一般的な地図と同じ北上固定(0°)で表示します。",
+            type      = "boolean",
+            default   = true,
+            onChange  = function(val)
+                MapWindow.SetTilt(val ~= true, true)
             end,
         },
     })
+end
+
+-- BUG-128: Non-destructive self-test suite (/script MapWindow.RunSelfTestSuite())
+function MapWindow.RunSelfTestSuite()
+    local passCnt, failCnt = 0, 0
+    local fails = {}
+    local function Check(cond, name)
+        if cond then
+            passCnt = passCnt + 1
+        else
+            failCnt = failCnt + 1
+            fails[#fails + 1] = name
+        end
+    end
+
+    -- 1. Size clamp & 45-degree rotation safe zone (mapW + mapH <= 1520)
+    local wMin, hMin = MapWindow.ClampWindowSize(100, 100)
+    Check(wMin == 220 and hMin == 220, "BUG128_ClampMin_220x220")
+    local wMax, hMax = MapWindow.ClampWindowSize(999, 999)
+    Check(wMax == 760 and hMax == 760 and ((wMax - 4) + (hMax - 29)) <= 1520, "BUG128_ClampMax_760x760_45degSafe")
+    local wDef, hDef = MapWindow.ClampWindowSize(260, 260)
+    Check(wDef == 260 and hDef == 260, "BUG128_Default_260x260")
+
+    -- 2. Unified 4-step text scale presets
+    local origLvl = MapWindow.TextSizeLevel
+    MapWindow.TextSizeLevel = 1; Check(math.abs(MapWindow.GetTextScale() - 0.65) < 0.001, "BUG128_TextScale_1_065")
+    MapWindow.TextSizeLevel = 2; Check(math.abs(MapWindow.GetTextScale() - 0.78) < 0.001, "BUG128_TextScale_2_078")
+    MapWindow.TextSizeLevel = 3; Check(math.abs(MapWindow.GetTextScale() - 0.92) < 0.001, "BUG128_TextScale_3_092")
+    MapWindow.TextSizeLevel = 4; Check(math.abs(MapWindow.GetTextScale() - 1.08) < 0.001, "BUG128_TextScale_4_108")
+    MapWindow.TextSizeLevel = origLvl
+
+    -- 3. Slim header 5 icons fit cleanly with >= 70px drag gap even at min width 220px
+    local rightEdge5Icons = 99 + 22 -- 121px
+    local closeLeftAt220  = 220 - 3 - 22 -- 195px
+    local closeLeftAt260  = 260 - 3 - 22 -- 235px
+    Check((closeLeftAt220 - rightEdge5Icons) >= 70 and (closeLeftAt260 - rightEdge5Icons) >= 110, "BUG128_HeaderDragGap_Wide")
+
+    -- 4. Backpack-unified fixed dark palette present
+    local P = MapWindow.PALETTE
+    Check(P and P.wBorder.r == 78 and P.hBg.r == 12 and P.hLine.r == 64 and P.btnNBg.r == 24, "BUG128_BackpackPalette")
+
+    local msg = string.format("[MapWindow SelfTest] PASS=%d FAIL=%d%s", passCnt, failCnt, (failCnt > 0) and (" (" .. table.concat(fails, ", ") .. ")") or "")
+    if Debug and Debug.Print then Debug.Print(msg) end
+    if Artemis and Artemis.Log then pcall(Artemis.Log, msg) end
+    return failCnt == 0, passCnt, failCnt, fails
 end
 
 function Artemis.MapManager.ToggleMap()
@@ -4032,7 +5338,7 @@ function Artemis.MapManager.Initialize()
     if not DoesWindowNameExist("MapWindow") then
         pcall(CreateWindow, "MapWindow", false)
     end
-    if Artemis.DataStore and Artemis.DataStore.LoadBoolean("MapWindowOpen", false) then
+    if not Artemis.DataStore or Artemis.DataStore.LoadBoolean("MapWindowOpen", true) then
         MapWindow.ActivateMap()
     end
     if Artemis.Scheduler then

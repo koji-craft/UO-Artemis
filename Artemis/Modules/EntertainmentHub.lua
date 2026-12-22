@@ -1,153 +1,61 @@
 ----------------------------------------------------------------
--- Artemis Entertainment & Adventure Hub Module
+-- Artemis Adventure Journal & Utility Tools Hub Module
 -- File: Modules/EntertainmentHub.lua
 --
 -- Built 100% in Lua via Artemis.UI (Zero XML!).
--- Complete 14-Feature Entertainment & Adventure Suite:
--- 1. ControlBar [★ 遊] Entry + Action ID 5705 (Hotbar Draggable)
---    + Right-Click Quick Context Menu + Real Item Use Trigger (Dice / Tarot / Instruments)
---    + TargetWindow Right-Click Bestiary Integration + Combat Auto-Mute Safety Guard.
--- 2. Tab 1 [◆ リザルト]: Live Combat Combo Counter Banner, Max Single Hit,
---    Near-Death Saves, Session Gold Delta & GP/h, and Overall Adventure Rank (S+..C).
--- 3. Tab 2 [◆ 図鑑/鑑定]:
---    - 24-Monster Britannia Bestiary (Auto-discovery & kill/study rank via Target/Damage/Corpse,
---      UO Miniature TileArt, 1-Click Habitat Map Navigation)
---    - Profile-Copy-Safe Hybrid Storage: 1-Click switch between [共有(引継)] and
---      [キャラID別(独立)] + 2-Step Safe Bestiary Reset button!
---    - Legendary Loot Spotlight FX (Auto-appraises Artifacts/Slayers/High-Prop Equipment
---      with Golden Spotlight Toast + 6-Row Legendary Find History).
--- 4. Tab 3 [★ タロット]: Britannia Gypsy 3-Card Tarot Spread with UO TileArt,
+-- Streamlined Adventure & Utility Suite:
+-- 1. ControlBar [ツール] Entry + Action ID 5705 (Hotbar Draggable)
+--    + Right-Click Quick Context Menu + Real Tarot Item Trigger
+--    + Combat Auto-Mute Safety Guard.
+-- 2. Tab 1 [◆ アイテム鑑定]:
+--    - UO Imbuing Weight (錬成強度) & Property Intensity (達成率% + 進捗バー) Appraiser
+--    - 2 Appraisal Actions: Target Single Item / Drag & Drop
+--    - Supports Japanese & English OPL, auto-detects Equipment Type & Caps.
+-- 3. Tab 2 [★ タロット]: Britannia Gypsy 3-Card Tarot Spread with UO TileArt,
 --    Daily Deterministic Reading & Free Shuffle, Lucky Dungeon (1-Click Map Nav) & UO Hue.
--- 5. Tab 4 [♦ カジノ盤]: Real UO Overhead/Chat Dice Roll Auto-Leaderboard +
---    3 Switchable Tavern Games: [♦ HIGH & LOW] / [★ 3リール・スロット] / [■ 秘宝絵合わせ].
--- 6. Tab 5 [■ 名所/実績]: 12 Real-Coordinate Britannia Landmarks & Shrines Stamp Rally
---    (with 1-Click Map Navigation) + 12 Play Achievement Trophies & Gold Toast Banner.
--- 7. Tab 6 [♪ 音楽/相棒]:
---    - Bard's Jukebox & Sound Mixer (Live BGM/SE Volume & 6 Real UO Instrument Jam Pads)
---    - Desktop Companion Familiar HUD ("ArtemisCompanionHUD": Wisp / Mini Dragon / Slime /
---      Unicorn with Bond Level/XP & reactive HP/Poison/Weight/Combo speech bubbles)
---    - Real Pet Personality Overhead Talk (4 selectable personalities for tamed pets).
--- 8. Tab 7 [♥ 撮影/RP]: Zero-Misfire Local/Public RP Emote Pad +
---    Cinematic Screenshot Studio (Letterbox, Location Watermark & Safe HUD Restore).
+-- 4. Tab 3 [⚙ 辞書・時計]: Live Monster Name Japanese Dictionary & Britannia
+--    Astronomical Clock / Dual Moon Phase quick-control hub.
+--
+-- Memory & Performance Design:
+-- - Zero background Bestiary/Loot polling hooks (0.00ms idle overhead).
+-- - Lazy UI construction + fixed pooled rows (0 CreateWindow on tab/page switch).
 ----------------------------------------------------------------
 
 Artemis = Artemis or {}
 Artemis.Entertainment = Artemis.Entertainment or {}
+Artemis.EntertainmentHub = Artemis.Entertainment -- Compatibility alias (BUG-311)
 
 local Ent = Artemis.Entertainment
+ArtemisEnt = Ent -- Global 1-dot alias required for UOSA C++ WindowRegisterEventHandler
 
-Ent.ACTION_ID           = 5705
-Ent.ICON_ID             = 890066
-Ent.WindowName          = "ArtemisEntertainmentHub"
-Ent.ComboBannerName     = "ArtemisComboBanner"
-Ent.ToastBannerName     = "ArtemisAchieveToast"
-Ent.PhotoOverlayName    = "ArtemisPhotoOverlay"
-Ent.CompanionWindowName = "ArtemisCompanionHUD"
+Ent.ACTION_ID        = 5705
+Ent.ICON_ID          = 890094 -- BUG-512: Dedicated 64x64 full-bleed ARTEMIS Tools icon (replaces white orb 890066)
+Ent.WindowName       = "ArtemisEntertainmentHub"
+Ent.ToastBannerName  = "ArtemisAchieveToast"
 
 -- Persistent Feature Switches
-Ent.ComboFXEnabled       = true
 Ent.ToastFXEnabled       = true
-Ent.CombatMuteEnabled    = true
+Ent.CombatMuteEnabled    = false
 Ent.ItemTriggerEnabled   = true
-Ent.DiceHookEnabled      = true
-Ent.BestiaryEnabled      = true
-Ent.LegendaryLootEnabled = true
-Ent.CompanionEnabled     = false
-Ent.PetTalkEnabled       = true
 
 -- UI & Sub-Mode State
-Ent.ActiveTab            = "summary"
-Ent.BestiarySubMode      = "monsters" -- "monsters" or "loot"
-Ent.BestiaryPage         = 1          -- 1..4 (6 rows per page = 24 monsters)
-Ent.BestiarySaveMode     = "shared"   -- "shared" (profile-copy carries over) or "char" (per PlayerId)
-Ent.BestiaryResetPending = false
-Ent.BestiaryResetExpire  = 0
-Ent.CasinoGameMode       = "highlow"  -- "highlow", "slots", "memory"
-Ent.StampSubMode         = "stamps"   -- "stamps" or "achievements"
-Ent.StampPage            = 1          -- 1 or 2 (6 rows per page = 12 items)
-Ent.EmotePublicMode      = false      -- false = Safe Local Overhead, true = Public Say
-Ent.PhotoLetterbox       = true
-Ent.PhotoWatermark       = true
-Ent.PhotoHideHUD         = true
-Ent.PhotoActive          = false
-Ent.SavedHUDStates       = {}
-Ent.AutoHiddenByWar      = false
+Ent.ActiveTab            = "appraise"
+Ent.AppraiseTargetMode   = nil -- nil | "single"
+Ent.AppraiseResult       = nil
+Ent.AppraiseStatusMsg    = "［単体鑑定］またはアイテムをドロップして鑑定してください。"
 
--- Live Combat & Session Statistics
-Ent.COMBO_WINDOW_SEC     = 5.0
-Ent.SessionStartSec      = 0
-Ent.InitialGold          = nil
-Ent.LastGold             = 0
-Ent.GoldGained           = 0
-Ent.CurrentCombo         = 0
-Ent.MaxCombo             = 0
-Ent.ComboDamage          = 0
-Ent.ComboTimer           = 0
-Ent.TotalDamageDealt     = 0
-Ent.TotalDamageTaken     = 0
-Ent.MaxSingleHit         = 0
-Ent.NearDeathArmed       = false
-Ent.NearDeathSaves       = 0
+Ent.AutoHiddenByWar      = false
+Ent.ManualOpenSafeUntil  = 0
 
 -- Toast Notification Queue (Pooled single banner)
 Ent.ToastQueue           = {}
 Ent.ToastRemain          = 0
 Ent.ToastTotal           = 4.2
 
--- Chat Log Incremental Cursor for Real UO Dice Roll Detection
-Ent.LastChatCount        = -1
-Ent.DiceEntries          = {}
-Ent.MAX_DICE_ENTRIES     = 12
-
--- Tavern Casino State (High & Low + 3-Reel Slots + Memory Match)
-Ent.TavernChips          = 1000
-Ent.TavernBet            = 100
-Ent.TavernBaseRoll       = 7
-Ent.TavernDie1           = 3
-Ent.TavernDie2           = 4
-Ent.TavernStreak         = 0
-Ent.TavernBestStreak     = 0
-Ent.TavernLastMsg        = "親の出目に対して [HIGH (8以上)] [SEVEN (7)] [LOW (6以下)] を予想！"
-
--- 3-Reel Slot Machine State
-Ent.SlotReelIdx          = { 1, 2, 3 }
-Ent.SlotSpinTimer        = 0
-Ent.SlotSpinStep         = 0
-Ent.SlotLastMsg          = "リールを回して同じ絵柄を揃えよう！ドラゴン3揃いで15倍JACKPOT！"
-
--- Relic Memory Match State (8 cards = 4 pairs)
-Ent.MemoryCards          = {}
-Ent.MemoryFirstPick      = nil
-Ent.MemorySecondPick     = nil
-Ent.MemoryHideTimer      = 0
-Ent.MemoryMoves          = 0
-Ent.MemoryMatches        = 0
-Ent.MemoryLastMsg        = "伏せられた8枚の秘宝カードをめくって4ペアを揃えよう！"
-
 -- Tarot State
 Ent.TarotDrawn           = false
 Ent.TarotCards           = {}
 Ent.TarotSummary         = nil
-
--- Stamps, Achievements, Bestiary & Legendary Loot Tables
-Ent.UnlockedStamps       = {}
-Ent.UnlockedAchieves     = {}
-Ent.BestiaryState        = {} -- [idx 1..24] = 0 (unseen), 1 (discovered), 2 (studied/damaged), 3 (mastered/slain)
-Ent.BestiaryDamageAcc    = {} -- [idx 1..24] = session damage dealt
-Ent.LastObservedTargetId = 0
-Ent.SeenLegendaryItems   = {}
-Ent.LegendaryHistory     = {}
-Ent.MAX_LEGEND_HISTORY   = 12
-
--- Companion Familiar & Real Pet Talk State
-Ent.CompanionSkinIdx     = 1  -- 1=Wisp, 2=Dragon, 3=Slime, 4=Unicorn
-Ent.CompanionBondXP      = 0
-Ent.CompanionLastLine    = "★ こんにちはご主人！今日も良き冒険を！"
-Ent.CompanionAlertCol    = nil
-Ent.CompanionLastWarnSec = 0
-Ent.PetPersonality       = 1  -- 1=忠犬系, 2=ツンデレ系, 3=歴戦の相棒系, 4=癒やし系
-Ent.PetLastTalkSec       = 0
-Ent.BardPlayCount        = 0
 
 local function W(str)
 	if type(str) == "wstring" then return str end
@@ -168,150 +76,48 @@ local function S(val)
 	return ""
 end
 
-local function FormatInt(n)
-	local num = math.floor((tonumber(n) or 0) + 0.5)
-	local neg = (num < 0)
-	if neg then num = -num end
-	local str = tostring(num)
-	local k
-	while true do
-		str, k = string.gsub(str, "^(%d+)(%d%d%d)", "%1,%2")
-		if k == 0 then break end
-	end
-	return neg and ("-" .. str) or str
-end
-
-local function FormatDuration(sec)
-	local total = math.max(0, math.floor(tonumber(sec) or 0))
-	local h = math.floor(total / 3600)
-	local m = math.floor((total % 3600) / 60)
-	local s = total % 60
-	return string.format("%02d:%02d:%02d", h, m, s)
-end
-
 ----------------------------------------------------------------
 -- 1. Static Master Catalogs
 ----------------------------------------------------------------
 Ent.Tabs = {
-	{ id = "summary",  label = "◆ リザルト" },
-	{ id = "bestiary", label = "◆ 図鑑/鑑定" },
-	{ id = "tarot",    label = "★ タロット" },
-	{ id = "dice",     label = "♦ カジノ盤" },
-	{ id = "stamps",   label = "■ 名所/実績" },
-	{ id = "bards",    label = "♪ 音楽/相棒" },
-	{ id = "emote",    label = "♥ 撮影/RP"   },
+	{ id = "appraise",  group = "play", label = "アイテム鑑定",       enLabel = "Item Appraisal",    tooltip = "装備のUO錬成強度・達成率の単体鑑定を行います" },
+	{ id = "rare_drop", group = "play", label = "レア発見辞書",       enLabel = "Rare Drop Dict",    tooltip = "レアアイテム発見時の10秒虹色ビネット・30秒枠強調・マスター＆ユーザー2層辞書を管理します" },
+	{ id = "dict",      group = "play", label = "日本語辞書",         enLabel = "JP Dictionary",     tooltip = "モンスター名・死体名の日本語辞書置換のON/OFF・再読込・適用範囲・管理画面を操作します" },
+	{ id = "clock",    group = "play", label = "天体時計",           enLabel = "Chrono Clock",      tooltip = "ブリタニア時刻・Trammel/Felucca月齢・天体時計ガジェットの表示設定を行います" },
+	{ id = "tarot",    group = "play", label = "タロット占い",       enLabel = "Tarot Reading",     tooltip = "ジプシーの3枚タロット占い・今日の運勢・ラッキー狩場ナビを開きます" },
+	{ id = "sysinfo",  group = "pc",   label = "PC情報・2GB監視",    enLabel = "PC Info & 2GB Mem", tooltip = "Vulkan稼働状態・GPU/VRAM・32bit仮想空間(上限2048MB)・GC掃除・常駐窓表示を行います" },
+	{ id = "sysmeter", group = "pc",   label = "3Dシステムメーター", enLabel = "3D System Meter",   tooltip = "3Dタコメーター（FPS/WD/応答時間/Luaヒープ等）の表示・レイアウト・各計器ON/OFFを設定します" },
+	{ id = "bench",    group = "pc",   label = "描画ベンチマーク",   enLabel = "Render Benchmark",  tooltip = "10秒3ステージの描画ベンチマークを実行してDX9/Vulkanのフレーム性能を測定します" },
 }
 
--- 24 Iconic Britannia Monsters (Specific names placed before generic names for accurate matching)
-Ent.BestiaryCatalog = {
-	{ id = "ancient_wyrm", name = "古代竜 (Ancient Wyrm)",         tile = 8406, hue = 1154, spot = { name = "ダスタード最深部", x = 1176, y = 2637, facet = 1 }, lore = "最強クラスのブレスと魔法を操る古の巨竜。最高峰の戦利品を秘める", keys = { "ancient wyrm", "古代竜", "エンシェントワーム", "shadow wyrm", "white wyrm" } },
-	{ id = "dragon",       name = "ドラゴン (Dragon / Drake)",     tile = 8406, hue = 0,    spot = { name = "ダスタード入口",   x = 1176, y = 2637, facet = 1 }, lore = "ブリタニアを象徴する竜族。火炎ブレスと高い物理攻撃力を持つ",   keys = { "dragon", "drake", "ドラゴン", "ドレイク", "wyvern" } },
-	{ id = "balron",       name = "バルロン (Balron)",             tile = 8403, hue = 1175, spot = { name = "ヒスロス最深部",   x = 4721, y = 3824, facet = 1 }, lore = "深淵を統べる上位悪魔。大剣の一撃と高位の黒魔法は脅威そのもの",   keys = { "balron", "バルロン" } },
-	{ id = "daemon",       name = "デーモン (Daemon)",             tile = 8403, hue = 33,   spot = { name = "ヒスロス入口",     x = 4721, y = 3824, facet = 1 }, lore = "異界より召喚されし悪魔。悪魔特効の武器や呪文が有効",             keys = { "daemon", "demon", "デーモン", "悪魔", "succubus" } },
-	{ id = "lich_lord",    name = "リッチロード (Lich Lord)",       tile = 8429, hue = 1266, spot = { name = "ディシート深部",   x = 4111, y = 434,  facet = 1 }, lore = "死霊魔術の極致に達した上位不死王。銀・アンデッド特効が有効",     keys = { "lich lord", "リッチロード", "ancient lich", "古代リッチ" } },
-	{ id = "lich",         name = "リッチ (Lich)",                 tile = 8429, hue = 0,    spot = { name = "ディシート入口",   x = 4111, y = 434,  facet = 1 }, lore = "高位の魔道士がアンデッドと化した姿。多彩な攻撃呪文と秘薬を持つ", keys = { "lich", "リッチ", "skeletal mage" } },
-	{ id = "titan",        name = "タイタン (Titan / Cyclops)",     tile = 8435, hue = 0,    spot = { name = "デスパイス深部",   x = 1298, y = 1082, facet = 1 }, lore = "巨体と魔力を兼ね備えた巨人族。魔法と豪腕の双方に警戒せよ",       keys = { "titan", "cyclops", "タイタン", "サイクロプス" } },
-	{ id = "blood_elem",   name = "血エレメンタル (Blood Elem)",   tile = 8419, hue = 33,   spot = { name = "シェイム最深部",   x = 511,  y = 1565, facet = 1 }, lore = "濃密な魔力の血塊から生まれた上位精霊。シェイム深層の強敵",       keys = { "blood elemental", "血エレ", "ブラッドエレメンタル", "poison elemental", "毒エレ" } },
-	{ id = "earth_elem",   name = "エレメンタル (Elemental)",      tile = 8419, hue = 0,    spot = { name = "シェイム入口",     x = 511,  y = 1565, facet = 1 }, lore = "大地・火・水・風の四大精霊。鉱石や宝石・秘薬を宿す自然の化身",   keys = { "elemental", "エレメンタル", "土エレ", "火エレ", "水エレ", "風エレ", "dull copper", "valorite" } },
-	{ id = "elder_gazer",  name = "エルダーゲイザー (Elder Gazer)", tile = 8423, hue = 1152, spot = { name = "コブトス深部",     x = 2498, y = 921,  facet = 1 }, lore = "無数の魔眼から高位呪文を連射する古の凝視者",                     keys = { "elder gazer", "エルダーゲイザー" } },
-	{ id = "gazer",        name = "ゲイザー (Gazer)",              tile = 8423, hue = 0,    spot = { name = "コブトス中層",     x = 2498, y = 921,  facet = 1 }, lore = "空中に浮かぶ邪眼の魔物。麻痺や攻撃魔法を放つため接近戦が吉",     keys = { "gazer", "ゲイザー", "ガザー" } },
-	{ id = "ogre_lord",    name = "オーガロード (Ogre Lord)",       tile = 8415, hue = 1161, spot = { name = "デスパイス下層",   x = 1298, y = 1082, facet = 1 }, lore = "巨大な棍棒を振るうオーガ族の統率者。一撃の重さは侮れない",       keys = { "ogre lord", "オーガロード", "arctic ogre lord" } },
-	{ id = "ogre_ettin",   name = "オーガ / エティン (Ogre/Ettin)", tile = 8408, hue = 0,    spot = { name = "デスパイス上層",   x = 1298, y = 1082, facet = 1 }, lore = "駆け出しから熟練まで多くの冒険者が剣を交える亜人巨漢族",         keys = { "ogre", "ettin", "オーガ", "エティン" } },
-	{ id = "troll",        name = "トロール (Troll)",              tile = 8427, hue = 0,    spot = { name = "デスパイス中層",   x = 1298, y = 1082, facet = 1 }, lore = "森や洞窟に潜む再生力高き亜人。斧や棍棒を振るって襲いかかる",     keys = { "troll", "トロール", "frost troll" } },
-	{ id = "gargoyle",     name = "ガーゴイル (Gargoyle)",         tile = 8410, hue = 0,    spot = { name = "ヒスロス上層",     x = 4721, y = 3824, facet = 1 }, lore = "翼を持つ魔族の戦士。つるはし等の希少な道具を落とすこともある",   keys = { "gargoyle", "ガーゴイル", "stone gargoyle", "fire gargoyle" } },
-	{ id = "harpy",        name = "ハーピー (Harpy)",              tile = 8412, hue = 0,    spot = { name = "コブトス表層",     x = 2498, y = 921,  facet = 1 }, lore = "矢羽根の材料となる羽根を落とす怪鳥。群れでの急襲に注意",         keys = { "harpy", "ハーピー", "stone harpy" } },
-	{ id = "lizardman",    name = "リザードマン (Lizardman)",       tile = 8414, hue = 0,    spot = { name = "ロング入口",       x = 2043, y = 238,  facet = 1 }, lore = "槍と盾を操る爬虫類人。皮革集めや武芸の鍛錬相手として有名",       keys = { "lizardman", "リザードマン" } },
-	{ id = "orc",          name = "オーク族 (Orc / Orcish Mage)",  tile = 8416, hue = 0,    spot = { name = "コブトス周辺砦",   x = 2498, y = 921,  facet = 1 }, lore = "砦を築き集団で行動する蛮族。オークメイジやブルートに要注意",     keys = { "orc", "オーク", "orcish" } },
-	{ id = "skeleton",     name = "スケルトン (Skeleton / Knight)", tile = 8422, hue = 0,    spot = { name = "ディシート表層",   x = 4111, y = 434,  facet = 1 }, lore = "墓場や迷宮を彷徨う骸骨兵。ボーンアーマーや骨素材をドロップ",     keys = { "skeleton", "skeletal", "スケルトン", "ボーンナイト", "bone knight", "bone magi" } },
-	{ id = "zombie",       name = "ゾンビ / マミー (Zombie/Mummy)", tile = 8428, hue = 0,    spot = { name = "ディシート中層",   x = 4111, y = 434,  facet = 1 }, lore = "怨念によって蘇った死体と古代のミイラ。炎や銀武器に弱い",         keys = { "zombie", "mummy", "ゾンビ", "マミー", "ghoul", "グール", "rotting corpse", "spectre", "wraith", "shade" } },
-	{ id = "kraken",       name = "クラーケン / 海獣 (Kraken)",    tile = 9678, hue = 1154, spot = { name = "シェイム水脈",     x = 511,  y = 1565, facet = 1 }, lore = "大洋と深底湖を支配する巨大触手怪獣。釣り人や航海者の宿敵",       keys = { "kraken", "クラーケン", "sea serpent", "シーサーペント", "leviathan", "water elemental" } },
-	{ id = "terathan",     name = "テラサン / オフィディアン",     tile = 9620, hue = 0,    spot = { name = "イルシェナー武勇", x = 528,  y = 216,  facet = 2 }, lore = "終わりなき抗争を続ける蜘蛛人と蛇人の二大勢力",                   keys = { "terathan", "ophidian", "テラサン", "オフィディアン" } },
-	{ id = "tokuno_elite", name = "徳之諸島・妖魔 (Hiryu / Oni)",  tile = 9743, hue = 1161, spot = { name = "ファンダンサー道場", x = 977,  y = 342,  facet = 4 }, lore = "東方の島々に棲まう飛竜・鬼・ヨモツ戦士・クーシーなどの神秘生物", keys = { "hiryu", "oni", "yomotsu", "ronin", "cu sidhe", "ヒリュウ", "飛竜", "鬼", "クーシー", "浪人", "kitsune", "kappa" } },
-	{ id = "wisp_fey",     name = "ウィスプ / 妖精族 (Wisp / Fey)", tile = 8448, hue = 1153, spot = { name = "霊性の神殿周辺",   x = 1600, y = 2490, facet = 1 }, lore = "高次の知性を持つ光の球体と妖精族。カルマと霊性に深く関わる",     keys = { "wisp", "pixie", "unicorn", "kirin", "ki-rin", "ウィスプ", "ピクシー", "ユニコーン", "キリン" } },
+Ent.MoonPhaseNamesJp = {
+	[0] = "新月",
+	[1] = "三日月",
+	[2] = "上弦の月",
+	[3] = "十三夜",
+	[4] = "満月",
+	[5] = "十八夜",
+	[6] = "下弦の月",
+	[7] = "有明の月",
 }
 
--- 3-Reel Slot Machine Symbols
-Ent.SlotSymbols = {
-	{ id = "dragon", name = "★ 黄金竜",   tile = 8406, hue = 1266, mult3 = 15, mult2 = 3 },
-	{ id = "crown",  name = "★ 財宝山",   tile = 3823, hue = 0,    mult3 = 8,  mult2 = 2 },
-	{ id = "pearl",  name = "◆ 蒼黒真珠", tile = 3962, hue = 1154, mult3 = 6,  mult2 = 2 },
-	{ id = "rune",   name = "◆ 神秘ルーン", tile = 7956, hue = 1152, mult3 = 5,  mult2 = 2 },
-	{ id = "tarot",  name = "♦ 運命札",   tile = 4779, hue = 0,    mult3 = 4,  mult2 = 2 },
-	{ id = "dice",   name = "♦ 勝負賽",   tile = 4007, hue = 0,    mult3 = 3,  mult2 = 2 },
+Ent.MoonPhaseNamesEn = {
+	[0] = "New Moon",
+	[1] = "Waxing Crescent",
+	[2] = "First Quarter",
+	[3] = "Waxing Gibbous",
+	[4] = "Full Moon",
+	[5] = "Waning Gibbous",
+	[6] = "Last Quarter",
+	[7] = "Waning Crescent",
 }
 
--- Memory Match Relic Pairs (4 Pairs = 8 Cards)
-Ent.MemoryRelicPool = {
-	{ pairId = 1, name = "黄金コイン", tile = 3823, hue = 0    },
-	{ pairId = 2, name = "運命タロット", tile = 4779, hue = 1266 },
-	{ pairId = 3, name = "神秘ルーン", tile = 7956, hue = 1152 },
-	{ pairId = 4, name = "竜の秘宝像", tile = 8406, hue = 1154 },
-}
-
--- Bard Instruments Catalog
-Ent.BardInstruments = {
-	{ id = "lute",       name = "♪ リュート",     types = { 3763, 3764 }, tile = 3763, lyric = "♪ 軽やかで温かみのあるリュートの弦音が響き渡った ♪" },
-	{ id = "harp",       name = "♪ ハープ",       types = { 3762 },       tile = 3762, lyric = "♪ 清らかな竪琴のアルペジオが風に乗って流れた ♪" },
-	{ id = "lapharp",    name = "♪ ラップハープ", types = { 3761 },       tile = 3761, lyric = "♪ 優美な小型ハープの調べが周囲を包み込んだ ♪" },
-	{ id = "drum",       name = "♪ ドラム",       types = { 3740 },       tile = 3740, lyric = "♪ 勇壮な戦太鼓のリズムが冒険者の鼓動を高鳴らせた！ ♪" },
-	{ id = "tambourine", name = "♪ タンバリン",   types = { 3741, 3742 }, tile = 3741, lyric = "♪ 陽気なタンバリンの鈴音が酒場の空気を明るく彩った！ ♪" },
-	{ id = "flute",      name = "♪ 竹笛・フルート", types = { 10245 },    tile = 10245, lyric = "♪ 澄み切った笛の音がブリタニアの空へ吸い込まれていった ♪" },
-}
-
--- Desktop Companion Familiar Skins
-Ent.CompanionSkins = {
-	{ idx = 1, name = "ウィスプ",   fullName = "導きのウィスプ",   tile = 8448, hue = 1153, greet = "★ ピピッ…マナの波長が良好です、ご主人！" },
-	{ idx = 2, name = "チビ竜",     fullName = "紅蓮のチビ竜",     tile = 8406, hue = 33,   greet = "★ キュルル！お宝の匂いがする方向へ飛ぼう！" },
-	{ idx = 3, name = "スライム",   fullName = "癒やしスライム",   tile = 8424, hue = 68,   greet = "♪ ぷるぷるっ！今日も無理せず楽しく狩りしようね！" },
-	{ idx = 4, name = "ユニコーン", fullName = "聖なるユニコーン", tile = 8478, hue = 1154, greet = "◆ 聖なる加護があなたの旅路とともにありますように。" },
-}
-
--- Real Tamed Pet Personalities
-Ent.PetPersonalities = {
-	{
-		idx   = 1,
-		name  = "① 忠犬系",
-		hue   = 68,
-		lines = {
-			combat  = "*「ご主人様！背中はお任せください、一歩も引きません！」*",
-			victory = "*「やりましたねご主人様！次の獲物も追いかけましょう！」*",
-			lowhp   = "*「くっ…まだ戦えますが、少し包帯をいただけると嬉しいです…！」*",
-			idle    = "*「しっぽを振りながら、嬉しそうにご主人の顔を覗き込んでいる♪」*",
-		},
-	},
-	{
-		idx   = 2,
-		name  = "② ツンデレ系",
-		hue   = 1161,
-		lines = {
-			combat  = "*「べ、別にあんたを守るために前に出てるんじゃないからね！」*",
-			victory = "*「ふん、あたしにかかればこんな敵は朝飯前よ！」*",
-			lowhp   = "*「ちょ、ちょっと！回復が遅いんじゃないの！？痛いんだから！」*",
-			idle    = "*「そっぽを向きつつも、ご主人から離れないよう歩調を合わせている…」*",
-		},
-	},
-	{
-		idx   = 3,
-		name  = "③ 歴戦の相棒",
-		hue   = 1154,
-		lines = {
-			combat  = "*「いい太刀筋だ相棒！そのまま一気に押し切るぞ！」*",
-			victory = "*「ふっ、悪くない連携だったな。戦利品を確かめようぜ。」*",
-			lowhp   = "*「少し深手を負ったか…相棒、立て直しの合図を頼む。」*",
-			idle    = "*「静かに周囲の気配を警戒し、歴戦の貫禄を漂わせている。」*",
-		},
-	},
-	{
-		idx   = 4,
-		name  = "④ 癒やし系",
-		hue   = 1266,
-		lines = {
-			combat  = "*「きゅるるんっ！わるいモンスターはぽかぽかするよ〜！」*",
-			victory = "*「わーい勝ったよ♪ ご褒美のお肉かリンゴちょうだい♪」*",
-			lowhp   = "*「うぅ〜いたいよぉ…なでなで＆回復してほしいな…」*",
-			idle    = "*「ご主人の足元でうとうとと気持ちよさそうに居眠りしている♪」*",
-		},
-	},
+Ent.MnrScopeDefs = {
+	{ key = "dock",      label = "ドック" },
+	{ key = "overhead",  label = "頭上" },
+	{ key = "objhandle", label = "ハンドル" },
+	{ key = "targethud", label = "タゲHUD" },
+	{ key = "healthbar", label = "単体バー" },
 }
 
 Ent.TarotDeck = {
@@ -320,7 +126,7 @@ Ent.TarotDeck = {
 	{ id = 3,  name = "III. 慈悲 (Compassion)",   tile = 4774, up = "仲間や愛馬との絆が最大の武器になる吉兆",         rev = "回復タイミングは早めを意識すると安定します" },
 	{ id = 4,  name = "IV. 武勇 (Valor)",         tile = 4776, up = "強敵との真っ向勝負に勝機あり！大物狙いの好機",   rev = "深追いは禁物。退き際を見極めれば無傷で凱旋" },
 	{ id = 5,  name = "V. 正義 (Justice)",        tile = 4779, up = "努力が正統な戦利品として報われる黄金の導き",     rev = "偏った狩場より普段行かない場所にお宝の気配" },
-	{ id = 6,  name = "VI. 犠牲 (Sacrifice)",     tile = 4773, up = "先行投資や装備新調が大きなリターンを生む日",     rev = "無理な連戦は避け、こまめな銀行帰還が吉" },
+	{ id = 6,  name = "VI. 献身 (Sacrifice)",     tile = 4773, up = "先行投資や装備新調が大きなリターンを生む日",     rev = "無理な連戦は避け、こまめな銀行帰還が吉" },
 	{ id = 7,  name = "VII. 名誉 (Honor)",        tile = 4774, up = "一騎討ちで真価を発揮！徳と名声が高まる好日",     rev = "囲まれる前に各個撃破の立ち回りを心がけて" },
 	{ id = 8,  name = "VIII. 霊性 (Spirituality)", tile = 4776, up = "直感が的中する神秘の日。レア遭遇率が上昇中",     rev = "迷った時は最初の直感を信じて扉を開けよう" },
 	{ id = 9,  name = "IX. 運命の輪 (Fortune)",   tile = 4779, up = "思わぬ神引き・大逆転のチャンスが到来！",         rev = "波が激しい日。調子が良いうちに利益確定を" },
@@ -353,186 +159,44 @@ Ent.LuckyColors = {
 	{ name = "エメラルド翠",     hue = 68,   rgb = { r = 56,  g = 224, b = 104 } },
 }
 
-Ent.Landmarks = {
-	{ id = "brit_bank",   name = "ブリテイン第一銀行前",       x = 1434, y = 1699, facet = 1, anyMainFacet = true, radius = 24, desc = "冒険者たちが集うブリタニア経済の中心地" },
-	{ id = "bucs_tavern", name = "バッカニアーズ・デン酒場",   x = 2706, y = 2163, facet = 1, anyMainFacet = true, radius = 28, desc = "海賊と勝負師が集う無法島の酒場街" },
-	{ id = "sh_humility", name = "謙譲の神殿 (Humility)",      x = 4273, y = 3697, facet = 1, anyMainFacet = true, radius = 24, desc = "黒き岩島に佇む八徳・謙譲の聖地" },
-	{ id = "sh_honesty",  name = "誠実の神殿 (Honesty)",       x = 4209, y = 564,  facet = 1, anyMainFacet = true, radius = 24, desc = "氷島ダガーアイランドの誠実の聖地" },
-	{ id = "sh_compass",  name = "慈悲の神殿 (Compassion)",    x = 1858, y = 875,  facet = 1, anyMainFacet = true, radius = 24, desc = "ブリテイン北東砂漠に建つ慈悲の聖地" },
-	{ id = "sh_valor",    name = "武勇の神殿 (Valor)",         x = 2492, y = 3931, facet = 1, anyMainFacet = true, radius = 24, desc = "南海の孤島に聳える武勇の聖地" },
-	{ id = "sh_justice",  name = "正義の神殿 (Justice)",       x = 1301, y = 634,  facet = 1, anyMainFacet = true, radius = 24, desc = "ユーの深き森のほとりに眠る正義の聖地" },
-	{ id = "sh_sacrif",   name = "犠牲の神殿 (Sacrifice)",     x = 3355, y = 290,  facet = 1, anyMainFacet = true, radius = 24, desc = "ベスパー北方の湖畔に輝く犠牲の聖地" },
-	{ id = "sh_honor",    name = "名誉の神殿 (Honor)",         x = 1727, y = 3528, facet = 1, anyMainFacet = true, radius = 24, desc = "トリンシック西方の密林にある名誉の聖地" },
-	{ id = "sh_spirit",   name = "霊性の神殿 (Spirituality)",  x = 1600, y = 2490, facet = 1, anyMainFacet = true, radius = 24, desc = "ブリテイン南の湖に囲まれた霊性の聖地" },
-	{ id = "luna_city",   name = "聖騎士の都ルナ中央広場",     x = 989,  y = 519,  facet = 3, anyMainFacet = false, radius = 28, desc = "マラス大陸の交易と騎士道の城塞都市" },
-	{ id = "zento_bank",  name = "徳之諸島・禅都銀行前",       x = 735,  y = 1255, facet = 4, anyMainFacet = false, radius = 26, desc = "桜舞う東方諸島の中心都市・禅都" },
-}
-
-Ent.Achievements = {
-	{ id = "combo_5",     name = "初陣の連撃",     desc = "戦闘で 5 HIT コンボを達成する" },
-	{ id = "combo_15",    name = "怒涛の連撃王",   desc = "戦闘で 15 HIT コンボを達成する" },
-	{ id = "heavy_80",    name = "剛腕の一撃",     desc = "単発 80 ダメージ以上を叩き出す" },
-	{ id = "phoenix",     name = "不死鳥の生還",   desc = "HP 15% 以下の危機から HP 80% 以上へ生還" },
-	{ id = "gold_10k",    name = "黄金の探求者",   desc = "1セッションで +10,000 GP 以上を獲得" },
-	{ id = "gold_100k",   name = "大富豪の凱旋",   desc = "1セッションで +100,000 GP 以上を獲得" },
-	{ id = "tarot_1",     name = "運命の旅人",     desc = "ジプシーのタロット占いを実行する" },
-	{ id = "casino_3",    name = "酒場の勝負師",   desc = "カジノミニゲームで勝利・ペア達成する" },
-	{ id = "stamp_3",     name = "旅する巡礼者",   desc = "ブリタニア名所スタンプを 3箇所 集める" },
-	{ id = "bestiary_5",  name = "博物学者の眼",   desc = "モンスター図鑑に 5種 以上を登録する" },
-	{ id = "loot_legend", name = "伝説の鑑定士",   desc = "神引き戦利品または吟遊詩人演奏を達成する" },
-	{ id = "photo_1",     name = "記憶の記録者",   desc = "シネマティック・フォトまたはAFKを起動する" },
-}
-
-Ent.Emotes = {
-	{ label = "★ 乾杯！",       hue = 68,   msg = "*高々とジョッキを掲げて乾杯した！*" },
-	{ label = "★ 拍手喝采",     hue = 1152, msg = "*惜しみない拍手を送った！*" },
-	{ label = "◆ 優雅な一礼",   hue = 1153, msg = "*胸に手を当てて優雅に一礼した。*" },
-	{ label = "▲ 勝利の歓声",   hue = 1266, msg = "*武器を高く掲げて勝利の鬨を上げた！*" },
-	{ label = "♥ 心からの感謝", hue = 68,   msg = "*深々と頭を下げて感謝を伝えた！*" },
-	{ label = "♦ 1d100勝負",    hue = 1161, isRoll100 = true },
-	{ label = "○ 静かな瞑想",   hue = 1154, msg = "*静かに目を閉じ、マナの流れに意識を集中させた…*" },
-	{ label = "♪ 旅路の祝福",   hue = 1266, msg = "*良き戦利品と安全な旅路に祝福を祈った！*" },
-}
-
 ----------------------------------------------------------------
--- 2. Settings & Profile-Copy-Safe Bestiary Persistence
+-- 2. Settings Persistence
 ----------------------------------------------------------------
 function Ent.IsInCombatDanger()
 	local ps = WindowData and WindowData.PlayerStatus
-	if ps and ps.InWarMode == true then
-		return true
-	end
-	if Interface and Interface.IsFighting and (tonumber(Interface.TimeSinceLogin) or 0) < (tonumber(Interface.IsFightingLastTime) or 0) then
+	if not ps then return false end
+	if ps.InWarMode == true then return true end
+	local curHp = tonumber(ps.CurrentHealth) or 0
+	local maxHp = tonumber(ps.MaxHealth) or 0
+	if maxHp > 0 and curHp > 0 and (curHp / maxHp) < 0.72 then
 		return true
 	end
 	return false
 end
 
-function Ent.GetBestiaryStorageKey()
-	if Ent.BestiarySaveMode == "char" then
-		local pid = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
-		if pid > 0 then
-			return "Artemis_Bestiary_C_" .. tostring(pid)
-		end
-	end
-	return "Artemis_Bestiary_Shared"
-end
-
-function Ent.LoadBestiaryData()
-	Ent.BestiaryState = {}
-	local n = #Ent.BestiaryCatalog
-	local key = Ent.GetBestiaryStorageKey()
-	local packed = (Interface and Interface.LoadString and Interface.LoadString(key, "")) or ""
-	for i = 1, n do
-		local ch = string.sub(packed, i, i)
-		local v = tonumber(ch) or 0
-		if v < 0 or v > 3 then v = 0 end
-		Ent.BestiaryState[i] = v
-	end
-end
-
-function Ent.SaveBestiaryData()
-	if not Interface or not Interface.SaveString then return end
-	local chars = {}
-	for i = 1, #Ent.BestiaryCatalog do
-		local v = math.max(0, math.min(3, math.floor(tonumber(Ent.BestiaryState[i]) or 0)))
-		chars[i] = tostring(v)
-	end
-	local key = Ent.GetBestiaryStorageKey()
-	Interface.SaveString(key, table.concat(chars, ""))
-end
-
-function Ent.ResetActiveBestiaryData()
-	for i = 1, #Ent.BestiaryCatalog do
-		Ent.BestiaryState[i] = 0
-		Ent.BestiaryDamageAcc[i] = 0
-	end
-	Ent.SaveBestiaryData()
-	if WindowUtils and WindowUtils.ChatPrint and SystemData and SystemData.ChatLogFilters then
-		WindowUtils.ChatPrint(
-			W("[Artemis モンスター図鑑] 現在のモード（" .. (Ent.BestiarySaveMode == "char" and "キャラID別独立" or "全キャラ共有") .. "）の図鑑記録を初期化しました。"),
-			SystemData.ChatLogFilters.SYSTEM
-		)
-	end
-	Ent.RefreshBestiaryTab()
-end
-
-function Ent.CountBestiaryDiscovered()
-	local cnt = 0
-	local mastered = 0
-	for i = 1, #Ent.BestiaryCatalog do
-		local lv = tonumber(Ent.BestiaryState[i]) or 0
-		if lv >= 1 then cnt = cnt + 1 end
-		if lv >= 3 then mastered = mastered + 1 end
-	end
-	return cnt, mastered
-end
-
 function Ent.LoadSettings()
 	if not Interface then return end
 	if Interface.LoadBoolean then
-		Ent.ComboFXEnabled       = Interface.LoadBoolean("Artemis_Opt_Entertainment_ComboFX", true)
 		Ent.ToastFXEnabled       = Interface.LoadBoolean("Artemis_Opt_Entertainment_ToastFX", true)
-		Ent.CombatMuteEnabled    = Interface.LoadBoolean("Artemis_Opt_Entertainment_CombatMute", true)
+		Ent.CombatMuteEnabled    = Interface.LoadBoolean("Artemis_Opt_Entertainment_CombatMute", false)
+		if not Interface.LoadBoolean("Artemis_Ent_MigratedCombatMuteOff_v1", false) then
+			Ent.CombatMuteEnabled = false
+			if Interface.SaveBoolean then
+				Interface.SaveBoolean("Artemis_Opt_Entertainment_CombatMute", false)
+				Interface.SaveBoolean("Artemis_Ent_MigratedCombatMuteOff_v1", true)
+			end
+		end
 		Ent.ItemTriggerEnabled   = Interface.LoadBoolean("Artemis_Opt_Entertainment_ItemTrigger", true)
-		Ent.DiceHookEnabled      = Interface.LoadBoolean("Artemis_Opt_Entertainment_DiceHook", true)
-		Ent.BestiaryEnabled      = Interface.LoadBoolean("Artemis_Opt_Entertainment_Bestiary", true)
-		Ent.LegendaryLootEnabled = Interface.LoadBoolean("Artemis_Opt_Entertainment_LegendLoot", true)
-		Ent.CompanionEnabled     = Interface.LoadBoolean("Artemis_Opt_Entertainment_Companion", false)
-		Ent.PetTalkEnabled       = Interface.LoadBoolean("Artemis_Opt_Entertainment_PetTalk", true)
-		Ent.PhotoLetterbox       = Interface.LoadBoolean("Artemis_Ent_PhotoLetterbox", true)
-		Ent.PhotoWatermark       = Interface.LoadBoolean("Artemis_Ent_PhotoWatermark", true)
-		Ent.PhotoHideHUD         = Interface.LoadBoolean("Artemis_Ent_PhotoHideHUD", true)
 	end
-	if Interface.LoadString then
-		local bMode = Interface.LoadString("Artemis_Ent_BestiarySaveMode", "shared")
-		Ent.BestiarySaveMode = (bMode == "char") and "char" or "shared"
-	end
-	if Interface.LoadNumber then
-		Ent.TavernChips      = math.max(0, tonumber(Interface.LoadNumber("Artemis_Ent_TavernChips", 1000)) or 1000)
-		Ent.TavernBestStreak = math.max(0, tonumber(Interface.LoadNumber("Artemis_Ent_TavernBestStreak", 0)) or 0)
-		Ent.CompanionSkinIdx = math.max(1, math.min(4, math.floor(tonumber(Interface.LoadNumber("Artemis_Ent_CompanionSkin", 1)) or 1)))
-		Ent.CompanionBondXP  = math.max(0, math.floor(tonumber(Interface.LoadNumber("Artemis_Ent_CompanionXP", 0)) or 0))
-		Ent.PetPersonality   = math.max(1, math.min(4, math.floor(tonumber(Interface.LoadNumber("Artemis_Ent_PetPersonality", 1)) or 1)))
-	end
-
-	for _, lm in ipairs(Ent.Landmarks) do
-		Ent.UnlockedStamps[lm.id] = (Interface.LoadBoolean and Interface.LoadBoolean("Artemis_Stamp_" .. lm.id, false)) == true
-	end
-	for _, ac in ipairs(Ent.Achievements) do
-		Ent.UnlockedAchieves[ac.id] = (Interface.LoadBoolean and Interface.LoadBoolean("Artemis_Ach_" .. ac.id, false)) == true
-	end
-
-	Ent.LoadBestiaryData()
 end
 
 function Ent.SaveSettings()
 	if not Interface then return end
 	if Interface.SaveBoolean then
-		Interface.SaveBoolean("Artemis_Opt_Entertainment_ComboFX", Ent.ComboFXEnabled == true)
 		Interface.SaveBoolean("Artemis_Opt_Entertainment_ToastFX", Ent.ToastFXEnabled == true)
 		Interface.SaveBoolean("Artemis_Opt_Entertainment_CombatMute", Ent.CombatMuteEnabled == true)
 		Interface.SaveBoolean("Artemis_Opt_Entertainment_ItemTrigger", Ent.ItemTriggerEnabled == true)
-		Interface.SaveBoolean("Artemis_Opt_Entertainment_DiceHook", Ent.DiceHookEnabled == true)
-		Interface.SaveBoolean("Artemis_Opt_Entertainment_Bestiary", Ent.BestiaryEnabled == true)
-		Interface.SaveBoolean("Artemis_Opt_Entertainment_LegendLoot", Ent.LegendaryLootEnabled == true)
-		Interface.SaveBoolean("Artemis_Opt_Entertainment_Companion", Ent.CompanionEnabled == true)
-		Interface.SaveBoolean("Artemis_Opt_Entertainment_PetTalk", Ent.PetTalkEnabled == true)
-		Interface.SaveBoolean("Artemis_Ent_PhotoLetterbox", Ent.PhotoLetterbox == true)
-		Interface.SaveBoolean("Artemis_Ent_PhotoWatermark", Ent.PhotoWatermark == true)
-		Interface.SaveBoolean("Artemis_Ent_PhotoHideHUD", Ent.PhotoHideHUD == true)
 	end
-	if Interface.SaveString then
-		Interface.SaveString("Artemis_Ent_BestiarySaveMode", Ent.BestiarySaveMode or "shared")
-	end
-	if Interface.SaveNumber then
-		Interface.SaveNumber("Artemis_Ent_TavernChips", math.floor(Ent.TavernChips or 1000))
-		Interface.SaveNumber("Artemis_Ent_TavernBestStreak", math.floor(Ent.TavernBestStreak or 0))
-		Interface.SaveNumber("Artemis_Ent_CompanionSkin", math.floor(Ent.CompanionSkinIdx or 1))
-		Interface.SaveNumber("Artemis_Ent_CompanionXP", math.floor(Ent.CompanionBondXP or 0))
-		Interface.SaveNumber("Artemis_Ent_PetPersonality", math.floor(Ent.PetPersonality or 1))
-	end
-	Ent.UpdateCompanionVisibility()
 	Ent.UpdateControlBarVisual()
 end
 
@@ -541,66 +205,17 @@ function Ent.RegisterSettingsSchema()
 		return
 	end
 	Artemis.Settings.RegisterModule("Entertainment", {
-		title = "エンタメ / 遊び",
+		title = "冒険手帳・便利ツール",
 		order = 7,
 	}, {
 		{
-			key      = "ComboFX",
-			label    = "① 戦闘コンボ＆ダメージランク演出",
-			desc     = "連続ヒット時に画面脇へコンボ数・累計ダメージ・ランク評価バナーを表示します。",
-			type     = "boolean",
-			default  = true,
-			onChange = function(v)
-				Ent.ComboFXEnabled = (v == true)
-				if not Ent.ComboFXEnabled and DoesWindowNameExist(Ent.ComboBannerName) then
-					WindowSetShowing(Ent.ComboBannerName, false)
-				end
-				Ent.RefreshHubUI()
-			end,
-		},
-		{
-			key      = "ToastFX",
-			label    = "② 実績・スタンプ・図鑑発見ポップアップ",
-			desc     = "名所到達・実績解除・新モンスター発見・神引き戦利品鑑定時に黄金トーストを表示します。",
-			type     = "boolean",
-			default  = true,
-			onChange = function(v)
-				Ent.ToastFXEnabled = (v == true)
-				Ent.RefreshHubUI()
-			end,
-		},
-		{
 			key      = "CombatMute",
-			label    = "③ 戦時・戦闘中の自動退避＆通知保護",
+			label    = "① 戦時・戦闘中の自動退避＆通知保護",
 			desc     = "Warモード突入時や戦闘中はハブ画面を自動で一時退避し、非戦闘通知を戦闘後まで保留します。",
-			type     = "boolean",
-			default  = true,
-			onChange = function(v)
-				Ent.CombatMuteEnabled = (v == true)
-				Ent.RefreshHubUI()
-			end,
-		},
-		{
-			key      = "Bestiary",
-			label    = "④ モンスター図鑑＆神引き戦利品鑑定",
-			desc     = "ターゲットしたモンスターの図鑑自動登録と、高強度マジック品・AFの神引きスポットライト鑑定を有効化します。",
-			type     = "boolean",
-			default  = true,
-			onChange = function(v)
-				Ent.BestiaryEnabled = (v == true)
-				Ent.LegendaryLootEnabled = (v == true)
-				Ent.RefreshHubUI()
-			end,
-		},
-		{
-			key      = "Companion",
-			label    = "⑤ デスクトップ相棒マスコット常駐",
-			desc     = "画面上にウィスプやチビ竜などの相棒マスコットを表示し、HP低下・毒・重量超過を吹き出しで知らせます。",
 			type     = "boolean",
 			default  = false,
 			onChange = function(v)
-				Ent.CompanionEnabled = (v == true)
-				Ent.UpdateCompanionVisibility()
+				Ent.CombatMuteEnabled = (v == true)
 				Ent.RefreshHubUI()
 			end,
 		},
@@ -636,25 +251,10 @@ local function BindInnerCardDragToHub(cardName)
 	end
 end
 
-----------------------------------------------------------------
--- 4. Achievement & Landmark Stamp Unlock Engine + Toast Banner
-----------------------------------------------------------------
-function Ent.CountUnlockedStamps()
-	local cnt = 0
-	for _, lm in ipairs(Ent.Landmarks) do
-		if Ent.UnlockedStamps[lm.id] then cnt = cnt + 1 end
-	end
-	return cnt
-end
 
-function Ent.CountUnlockedAchievements()
-	local cnt = 0
-	for _, ac in ipairs(Ent.Achievements) do
-		if Ent.UnlockedAchieves[ac.id] then cnt = cnt + 1 end
-	end
-	return cnt
-end
-
+----------------------------------------------------------------
+-- 4. Shared Discovery & Spotlight Toast Banner
+----------------------------------------------------------------
 function Ent.EnsureToastBanner()
 	local bWin = Ent.ToastBannerName
 	if DoesWindowNameExist(bWin) then return end
@@ -732,7 +332,6 @@ function Ent.ShowNextToast()
 	if Ent.CombatMuteEnabled and Ent.IsInCombatDanger() then
 		return
 	end
-	if Ent.PhotoActive then return end
 
 	local item = table.remove(Ent.ToastQueue, 1)
 	if not item then return end
@@ -751,481 +350,1808 @@ function Ent.ShowNextToast()
 	Ent.ToastRemain = Ent.ToastTotal
 end
 
-function Ent.UnlockAchievement(achId)
-	if not achId or Ent.UnlockedAchieves[achId] then
-		return false
-	end
-	local found = nil
-	for _, ac in ipairs(Ent.Achievements) do
-		if ac.id == achId then
-			found = ac
-			break
-		end
-	end
-	if not found then return false end
+----------------------------------------------------------------
+-- 5. Item Appraisal Engine (UO Imbuing Weight & Property Intensity)
+----------------------------------------------------------------
+Ent.APPRAISE_RULES = {
+	-- Weapon & Combat Core (Exact UO Japanese Client OPL names + English patterns)
+	{ key = "hll",        label = "ライフリーチ",      weight = 110, maxDefault = 50,  patterns = { "hit life leech", "ライフリーチ", "ライフ吸収" } },
+	{ key = "hml",        label = "マナリーチ",        weight = 110, maxDefault = 50,  patterns = { "hit mana leech", "マナリーチ", "マナ吸収" } },
+	{ key = "hsl",        label = "スタミナリーチ",    weight = 110, maxDefault = 50,  patterns = { "hit stamina leech", "スタミナリーチ", "スタミナ吸収" } },
+	{ key = "hla",        label = "命中低下",          weight = 110, maxDefault = 50,  patterns = { "hit lower attack", "命中低下", "攻撃低下" } },
+	{ key = "hld",        label = "回避低下",          weight = 130, maxDefault = 50,  patterns = { "hit lower defense", "回避低下" } },
+	{ key = "h_light",    label = "ライトニング",      weight = 140, maxDefault = 50,  patterns = { "hit lightning", "ライトニング" } },
+	{ key = "h_fball",    label = "ファイアボール",    weight = 140, maxDefault = 50,  patterns = { "hit fireball", "ファイアボール" } },
+	{ key = "h_harm",     label = "ハーム",            weight = 110, maxDefault = 50,  patterns = { "hit harm", "ハーム" } },
+	{ key = "h_arrow",    label = "マジックアロー",    weight = 120, maxDefault = 50,  patterns = { "hit magic arrow", "マジックアロー" } },
+	{ key = "h_dispel",   label = "ディスペル",        weight = 100, maxDefault = 50,  patterns = { "hit dispel", "ディスペル" } },
+	{ key = "h_afire",    label = "炎エリア",          weight = 100, maxDefault = 50,  patterns = { "hit fire area", "炎エリア" } },
+	{ key = "h_acold",    label = "冷気エリア",        weight = 100, maxDefault = 50,  patterns = { "hit cold area", "冷気エリア" } },
+	{ key = "h_apoi",     label = "毒エリア",          weight = 100, maxDefault = 50,  patterns = { "hit poison area", "毒エリア" } },
+	{ key = "h_aene",     label = "エネルギーエリア",  weight = 100, maxDefault = 50,  patterns = { "hit energy area", "エネルギーエリア" } },
+	{ key = "h_aphys",    label = "物理エリア",        weight = 100, maxDefault = 50,  patterns = { "hit physical area", "物理エリア" } },
+	{ key = "ssi",        label = "速度",              weight = 110, maxDefault = 30,  maxWeapon = 30, maxJewelry = 10, maxArmor = 10, requirePct = true, patterns = { "swing speed increase", "速度" } },
+	{ key = "di",         label = "武器ダメージ",      weight = 100, maxDefault = 50,  maxWeapon = 50, maxJewelry = 25, maxArmor = 25, requirePct = true, patterns = { "damage increase", "武器ダメージ" } },
+	{ key = "hci",        label = "命中",              weight = 130, maxDefault = 15,  requirePct = true, patterns = { "hit chance increase", "命中" } },
+	{ key = "dci",        label = "回避",              weight = 110, maxDefault = 15,  requirePct = true, patterns = { "defense chance increase", "回避" } },
+	{ key = "sc",         label = "スペルチャネル",    weight = 100, maxDefault = 1,   isBool = true, patterns = { "spell channeling", "スペルチャネル", "魔法詠唱可" } },
+	{ key = "ubws",       label = "最良武器スキル",    weight = 150, maxDefault = 1,   isBool = true, patterns = { "use best weapon skill", "最良武器スキル" } },
+	{ key = "magewep",    label = "メイジ武器",        weight = 100, maxDefault = 1,   isBool = true, patterns = { "mage weapon", "メイジ武器", "魔道武器" } },
+	{ key = "velocity",   label = "ベロシティ",        weight = 140, maxDefault = 50,  patterns = { "velocity", "ベロシティ" } },
+	{ key = "balanced",   label = "バランス",          weight = 150, maxDefault = 1,   isBool = true, patterns = { "balanced", "バランス" } },
+	-- Casting & Magic
+	{ key = "fc",         label = "キャスト速度",      weight = 140, maxDefault = 1,   patterns = { "faster casting", "キャスト速度", "ファストキャスト" } },
+	{ key = "fcr",        label = "キャストリカバリ",  weight = 120, maxDefault = 3,   patterns = { "faster cast recovery", "キャストリカバリ" } },
+	{ key = "sdi",        label = "魔法ダメージ",      weight = 100, maxDefault = 12,  maxJewelry = 12, maxBook = 12, patterns = { "spell damage increase", "魔法ダメージ" } },
+	{ key = "lmc",        label = "マナコスト",        weight = 110, maxDefault = 8,   allowNegative = true, patterns = { "lower mana cost", "マナコスト" } },
+	{ key = "lrc",        label = "秘薬コスト",        weight = 100, maxDefault = 20,  allowNegative = true, patterns = { "lower reagent cost", "秘薬コスト" } },
+	{ key = "cf",         label = "詠唱集中",          weight = 100, maxDefault = 3,   patterns = { "casting focus", "詠唱集中" } },
+	-- BUG-453: Parenthesized elemental eaters MUST precede untyped "ヒットポイント変換" (eater_dmg)
+	{ key = "eater_kin",  label = "物理イーター",      weight = 100, maxDefault = 15,  patterns = { "kinetic eater", "物理イーター", "ヒットポイント変換(物理)", "ヒットポイント変換（物理）" } },
+	{ key = "eater_fire", label = "炎イーター",        weight = 100, maxDefault = 15,  patterns = { "fire eater", "炎イーター", "ヒットポイント変換(炎)", "ヒットポイント変換（炎）" } },
+	{ key = "eater_cold", label = "冷気イーター",      weight = 100, maxDefault = 15,  patterns = { "cold eater", "冷気イーター", "ヒットポイント変換(冷気)", "ヒットポイント変換（冷気）" } },
+	{ key = "eater_poi",  label = "毒イーター",        weight = 100, maxDefault = 15,  patterns = { "poison eater", "毒イーター", "ヒットポイント変換(毒)", "ヒットポイント変換（毒）" } },
+	{ key = "eater_ene",  label = "エネルギーイーター",weight = 100, maxDefault = 15,  patterns = { "energy eater", "エネルギーイーター", "ヒットポイント変換(エネルギー)", "ヒットポイント変換（エネルギー）" } },
+	{ key = "eater_dmg",  label = "ダメージイーター",  weight = 100, maxDefault = 15,  patterns = { "damage eater", "ダメージイーター", "ヒットポイント変換" } },
+	{ key = "soulchg",    label = "ソウルチャージ",    weight = 100, maxDefault = 20,  patterns = { "soul charge", "ソウルチャージ" } },
+	{ key = "resonate",   label = "共鳴",              weight = 100, maxDefault = 20,  patterns = { "resonance", "共鳴", "レゾナンス" } },
+	{ key = "splinter",   label = "破砕武器",          weight = 110, maxDefault = 30,  patterns = { "splintering weapon", "破砕武器", "スプリンター", "破片残留" } },
+	{ key = "h_fatigue",  label = "疲労",              weight = 110, maxDefault = 50,  patterns = { "hit fatigue", "疲労", "スタミナダウン" } },
+	{ key = "h_mdrain",   label = "マナドレイン",      weight = 110, maxDefault = 50,  patterns = { "hit mana drain", "マナドレイン", "マナダウン" } },
+	{ key = "h_curse",    label = "呪い",              weight = 110, maxDefault = 50,  patterns = { "hit curse", "呪い" } },
+	{ key = "r_para",     label = "反撃麻痺",          weight = 100, maxDefault = 1,   isBool = true, patterns = { "reactive paralyze", "反撃麻痺" } },
+	{ key = "blust",      label = "戦意高揚",          weight = 100, maxDefault = 1,   isBool = true, patterns = { "battle lust", "戦意高揚", "バトルラスト" } },
+	-- Vitals & Stats
+	{ key = "mr",         label = "マナ回復",          weight = 100, maxDefault = 3,   patterns = { "mana regeneration", "マナ回復" } },
+	{ key = "hpr",        label = "HP回復",            weight = 100, maxDefault = 2,   patterns = { "hit point regeneration", "hp回復", "ヒットポイント回復" } },
+	{ key = "sr",         label = "スタミナ回復",      weight = 100, maxDefault = 3,   patterns = { "stamina regeneration", "スタミナ回復" } },
+	{ key = "hpi",        label = "ヒットポイント",    weight = 110, maxDefault = 5,   patterns = { "hit point increase", "hp増加", "hp:", "ヒットポイント" } },
+	{ key = "si",         label = "スタミナ",          weight = 110, maxDefault = 8,   patterns = { "stamina increase", "スタミナ増加", "スタミナ:" } },
+	{ key = "mi",         label = "マナ",              weight = 110, maxDefault = 8,   patterns = { "mana increase", "マナ増加", "マナ:" } },
+	{ key = "str",        label = "STR",               weight = 110, maxDefault = 8,   patterns = { "strength bonus", "strボーナス", "str:" } },
+	{ key = "dex",        label = "DEX",               weight = 110, maxDefault = 8,   patterns = { "dexterity bonus", "dexボーナス", "dex:" } },
+	{ key = "int",        label = "INT",               weight = 110, maxDefault = 8,   patterns = { "intelligence bonus", "intボーナス", "int:" } },
+	-- Utility
+	{ key = "luck",       label = "幸運",              weight = 100, maxDefault = 100, patterns = { "luck", "幸運" } },
+	{ key = "rpd",        label = "ダメージ反射",      weight = 100, maxDefault = 15,  patterns = { "reflect physical damage", "ダメージ反射" } },
+	{ key = "ep",         label = "ポーション強化",    weight = 100, maxDefault = 25,  patterns = { "enhance potions", "ポーション強化", "ポーション効果" } },
+	{ key = "lreq",       label = "装備条件緩和",      weight = 100, maxDefault = 100, allowNegative = true, patterns = { "lower requirements", "装備条件緩和" } },
+	{ key = "selfrep",    label = "自己修復",          weight = 100, maxDefault = 5,   patterns = { "self repair", "自己修復", "耐久自動回復" } },
+	{ key = "ns",         label = "Night Sight",       weight = 50,  maxDefault = 1,   isBool = true, patterns = { "night sight", "ナイトサイト", "夜間視力" } },
+	-- Resistances
+	{ key = "res_phys",   label = "物理抵抗",          weight = 100, maxDefault = 15,  isResist = true, patterns = { "physical resist", "物理抵抗" } },
+	{ key = "res_fire",   label = "炎抵抗",            weight = 100, maxDefault = 15,  isResist = true, patterns = { "fire resist", "炎抵抗" } },
+	{ key = "res_cold",   label = "冷気抵抗",          weight = 100, maxDefault = 15,  isResist = true, patterns = { "cold resist", "冷気抵抗" } },
+	{ key = "res_poi",    label = "毒抵抗",            weight = 100, maxDefault = 15,  isResist = true, patterns = { "poison resist", "毒抵抗" } },
+	{ key = "res_ene",    label = "エネルギー抵抗",    weight = 100, maxDefault = 15,  isResist = true, patterns = { "energy resist", "エネルギー抵抗" } },
+}
 
-	Ent.UnlockedAchieves[achId] = true
-	if Interface and Interface.SaveBoolean then
-		Interface.SaveBoolean("Artemis_Ach_" .. achId, true)
-	end
+local SUPER_SLAYER_KEYS = {
+	"repond", "undead", "elemental", "demon", "daemon", "arachnid", "reptilian", "fey",
+	"亜人", "アンデッド", "エレメンタル", "悪魔", "蜘蛛", "爬虫類", "妖精",
+}
 
-	Ent.AddCompanionXP(15, "★ 実績解除おめでとうございます！ [" .. found.name .. "]")
-	Ent.PushToast("★ プレイ実績解除！ [" .. found.name .. "]", found.desc, 4644, 1266, "stamps")
-	if WindowUtils and WindowUtils.ChatPrint and SystemData and SystemData.ChatLogFilters then
-		WindowUtils.ChatPrint(
-			W("[Artemis 実績解除] ★ " .. found.name .. " — " .. found.desc),
-			SystemData.ChatLogFilters.SYSTEM
-		)
-	end
-	if DoesWindowNameExist(Ent.WindowName) and WindowGetShowing(Ent.WindowName) then
-		Ent.RefreshHubUI()
-	end
-	return true
+local function TrimStr(s)
+	return (string.gsub(tostring(s or ""), "^%s*(.-)%s*$", "%1"))
 end
 
-function Ent.UnlockLandmarkStamp(lm)
-	if not lm or Ent.UnlockedStamps[lm.id] then
-		return false
-	end
-	Ent.UnlockedStamps[lm.id] = true
-	if Interface and Interface.SaveBoolean then
-		Interface.SaveBoolean("Artemis_Stamp_" .. lm.id, true)
-	end
-
-	Ent.AddCompanionXP(20, "■ 名所 [" .. lm.name .. "] に到着しましたね♪")
-	Ent.PushToast("■ ブリタニア名所踏破！ [" .. lm.name .. "]", "御朱印スタンプ帳に刻まれました！", 7956, 1152, "stamps")
-	if WindowUtils and WindowUtils.ChatPrint and SystemData and SystemData.ChatLogFilters then
-		WindowUtils.ChatPrint(
-			W("[Artemis 名所スタンプ] ■ " .. lm.name .. " を踏破しました！"),
-			SystemData.ChatLogFilters.SYSTEM
-		)
-	end
-
-	local totalStamps = Ent.CountUnlockedStamps()
-	if totalStamps >= 3 then Ent.UnlockAchievement("stamp_3") end
-
-	if DoesWindowNameExist(Ent.WindowName) and WindowGetShowing(Ent.WindowName) then
-		Ent.RefreshHubUI()
-	end
-	return true
+-- Extract first numeric value; rejects negative penalties (e.g. FC -1) unless allowNegative (e.g. JP LMC -8%)
+local function ExtractFirstPositiveNumber(str, allowNegative)
+	local norm = string.gsub(string.gsub(tostring(str or ""), "－", "-"), "＋", "+")
+	local sign, digits = string.match(norm, "([%+%-]?)(%d+)")
+	if not digits then return 0 end
+	local n = tonumber(digits) or 0
+	if sign == "-" and not allowNegative then return 0 end
+	return n
 end
 
-----------------------------------------------------------------
--- 5. Monster Bestiary & Legendary Loot Spotlight Engine
-----------------------------------------------------------------
-function Ent.MatchBestiaryIndexByName(rawName)
-	if not rawName or rawName == "" then return nil end
-	local low = string.lower(tostring(rawName))
-	for idx, entry in ipairs(Ent.BestiaryCatalog) do
-		for _, kw in ipairs(entry.keys) do
-			if string.find(low, kw, 1, true) then
-				return idx
-			end
-		end
+local function IsNonMagicMetaLine(low, raw)
+	if string.find(low, "weapon speed", 1, true)
+		or string.find(low, "weapon damage", 1, true)
+		or string.find(low, "strength requirement", 1, true)
+		or string.find(low, "durability", 1, true)
+		or string.find(low, "weight:", 1, true)
+		or string.find(low, "one-handed weapon", 1, true)
+		or string.find(low, "two-handed weapon", 1, true)
+		or string.find(low, "skill required", 1, true)
+		or string.find(low, "insured", 1, true)
+		or string.find(low, "blessed", 1, true)
+		or string.find(raw, "武器速度", 1, true)
+		or string.find(raw, "基礎ダメージ", 1, true)
+		or string.find(raw, "必要STR", 1, true)
+		or string.find(raw, "装備STR", 1, true)
+		or string.find(low, "装備str", 1, true)
+		or string.find(raw, "回避上限", 1, true)
+		or string.find(low, "defense chance cap", 1, true)
+		or string.find(raw, "必要str", 1, true)
+		or string.find(raw, "耐久度", 1, true)
+		or string.find(raw, "耐久性", 1, true)
+		or string.find(raw, "重量:", 1, true)
+		or string.find(raw, "片手武器", 1, true)
+		or string.find(raw, "両手武器", 1, true)
+		or string.find(raw, "使用スキル", 1, true)
+		or string.find(raw, "アイテム保険", 1, true)
+		or raw == "保険"
+		or string.find(raw, "ブレス属性", 1, true)
+		or string.find(raw, "ダメージタイプ", 1, true)
+		or string.find(raw, "物理ダメージ", 1, true)
+		or string.find(raw, "炎ダメージ", 1, true)
+		or string.find(raw, "冷気ダメージ", 1, true)
+		or string.find(raw, "毒ダメージ", 1, true)
+		or string.find(raw, "エネルギーダメージ", 1, true)
+	then
+		return true
+	end
+	-- Weapon speed line like "速度 3s" / "speed 3.25s"
+	if string.match(low, "%d+%.?%d*s$") then
+		return true
+	end
+	return false
+end
+
+local function DetectEquipCategory(linesLower, linesRaw)
+	local joined = table.concat(linesLower, "\n")
+	local joinedRaw = table.concat(linesRaw, "\n")
+	if string.find(joined, "two-handed weapon", 1, true)
+		or string.find(joinedRaw, "両手武器", 1, true)
+	then
+		return "weapon_2h", "両手武器"
+	end
+	if string.find(joined, "one-handed weapon", 1, true)
+		or string.find(joinedRaw, "片手武器", 1, true)
+	then
+		return "weapon_1h", "片手武器"
+	end
+	if string.find(joined, "weapon damage", 1, true)
+		or string.find(joined, "weapon speed", 1, true)
+		or string.find(joinedRaw, "基礎ダメージ", 1, true)
+	then
+		return "weapon_1h", "武器"
+	end
+	if string.find(joined, "spellbook", 1, true)
+		or string.find(joined, "spells", 1, true)
+		or string.find(joined, "スペルブック", 1, true)
+		or string.find(joined, "秘術書", 1, true)
+		or (string.find(joined, "呪文", 1, true) and string.find(joined, "個", 1, true))
+	then
+		return "spellbook", "スペルブック"
+	end
+	if string.find(joined, "shield", 1, true)
+		or string.find(joined, "buckler", 1, true)
+		or string.find(joined, "盾", 1, true)
+	then
+		return "shield", "盾"
+	end
+	local nameLow = linesLower[1] or ""
+	-- BUG-348: Exclude Ringmail / armor piece names before checking jewelry so
+	-- "Ringmail Tunic" / "リング チュニック" etc. are properly classified as armor.
+	local isArmorPieceName = string.find(nameLow, "ringmail", 1, true)
+		or string.find(nameLow, "リングメイル", 1, true)
+		or string.find(nameLow, "チュニック", 1, true)
+		or string.find(nameLow, "グローブ", 1, true)
+		or string.find(nameLow, "スリーブ", 1, true)
+		or string.find(nameLow, "レギンス", 1, true)
+		or string.find(nameLow, "鎧", 1, true)
+		or string.find(nameLow, "%f[%a]tunic%f[%A]")
+		or string.find(nameLow, "%f[%a]gloves%f[%A]")
+		or string.find(nameLow, "%f[%a]sleeves%f[%A]")
+		or string.find(nameLow, "%f[%a]leggings%f[%A]")
+	if not isArmorPieceName and (
+		string.find(nameLow, "%f[%a]ring%f[%A]")
+		or string.find(nameLow, "bracelet", 1, true)
+		or string.find(nameLow, "earring", 1, true)
+		or string.find(nameLow, "指輪", 1, true)
+		or string.find(nameLow, "ブレスレット", 1, true)
+		or string.find(nameLow, "腕輪", 1, true)
+		or string.find(nameLow, "イヤリング", 1, true)
+	) then
+		return "jewelry", "アクセ"
+	end
+	if string.find(joined, "talisman", 1, true) or string.find(joined, "タリスマン", 1, true) then
+		return "talisman", "タリスマン"
+	end
+	if string.find(joined, "durability", 1, true)
+		or string.find(joined, "耐久度", 1, true)
+		or string.find(joined, "physical resist", 1, true)
+		or string.find(joined, "物理抵抗", 1, true)
+	then
+		return "armor", "防具"
+	end
+	return "item", "装備/その他"
+end
+
+-- BUG-451: Separate random loot intensity tiers (e.g. "アーティファクト (低級)", "Lesser Artifact")
+-- from true named artifacts (e.g. "Artifact Rarity 10", "アーティファクト強度 10").
+local EN_LOOT_TIERS = {
+	["minor magic item"]   = true,
+	["lesser magic item"]  = true,
+	["greater magic item"] = true,
+	["major magic item"]   = true,
+	["minor artifact"]     = true,
+	["lesser artifact"]    = true,
+	["greater artifact"]   = true,
+	["major artifact"]     = true,
+	["legendary artifact"] = true,
+	["mythic artifact"]    = true,
+}
+
+local function DetectLootTier(low, raw)
+	local trimmed = TrimStr(raw)
+	if trimmed == "" then return nil end
+	local normLow = string.lower(TrimStr(low))
+	if EN_LOOT_TIERS[normLow] then
+		return trimmed
+	end
+	local normParen = string.gsub(string.gsub(trimmed, "（", "("), "）", ")")
+	local afInner = string.match(normParen, "^アーティファクト%s*%(([^%)]+)%)$")
+	if afInner and TrimStr(afInner) ~= "" then
+		return trimmed
+	end
+	local mgInner = string.match(normParen, "^マジックアイテム%s*%(([^%)]+)%)$")
+	if mgInner and TrimStr(mgInner) ~= "" then
+		return trimmed
+	end
+	if trimmed == "低級アーティファクト" or trimmed == "中級アーティファクト"
+		or trimmed == "上級アーティファクト" or trimmed == "伝説級アーティファクト"
+		or trimmed == "神話級アーティファクト" or trimmed == "マイナーアーティファクト"
+		or trimmed == "メジャーアーティファクト"
+	then
+		return trimmed
 	end
 	return nil
 end
 
-function Ent.RecordMonsterProgress(mobIdx, newMinLevel, dmgDealt)
-	if not Ent.BestiaryEnabled or not mobIdx then return end
-	local entry = Ent.BestiaryCatalog[mobIdx]
-	if not entry then return end
-
-	local curLv = tonumber(Ent.BestiaryState[mobIdx]) or 0
-	if dmgDealt and dmgDealt > 0 then
-		Ent.BestiaryDamageAcc[mobIdx] = (Ent.BestiaryDamageAcc[mobIdx] or 0) + dmgDealt
-		if Ent.BestiaryDamageAcc[mobIdx] >= 80 and newMinLevel < 2 then
-			newMinLevel = 2
-		end
+local function IsTrueArtifactLine(low, raw)
+	local trimmed = TrimStr(raw)
+	local normLow = string.lower(TrimStr(low))
+	if normLow == "artifact" or trimmed == "アーティファクト" then
+		return true
 	end
-
-	if newMinLevel > curLv then
-		Ent.BestiaryState[mobIdx] = newMinLevel
-		Ent.SaveBestiaryData()
-		Ent.AddCompanionXP(12, "◆ 図鑑更新！ [" .. entry.name .. "] を記録しました！")
-
-		if curLv == 0 then
-			Ent.PushToast(
-				"◆ 新モンスター発見！ [" .. entry.name .. "]",
-				"モンスター図鑑に登録されました！",
-				entry.tile,
-				entry.hue,
-				"bestiary"
-			)
-			if WindowUtils and WindowUtils.ChatPrint and SystemData and SystemData.ChatLogFilters then
-				WindowUtils.ChatPrint(
-					W("[Artemis モンスター図鑑] ◆ 新規発見: " .. entry.name .. " を図鑑に登録しました！"),
-					SystemData.ChatLogFilters.SYSTEM
-				)
-			end
-		elseif newMinLevel >= 3 then
-			Ent.PushToast(
-				"★ モンスター討伐MASTER！ [" .. entry.name .. "]",
-				"図鑑の討伐研究ランクが ★MASTER になりました！",
-				entry.tile,
-				1266,
-				"bestiary"
-			)
-		end
-
-		local discCnt = Ent.CountBestiaryDiscovered()
-		if discCnt >= 5 then
-			Ent.UnlockAchievement("bestiary_5")
-		end
-
-		if DoesWindowNameExist(Ent.WindowName) and WindowGetShowing(Ent.WindowName) and Ent.ActiveTab == "bestiary" then
-			Ent.RefreshBestiaryTab()
-		end
+	if string.find(normLow, "artifact rarity", 1, true)
+		or string.find(normLow, "artifact level", 1, true)
+		or string.find(trimmed, "アーティファクト強度", 1, true)
+		or string.find(trimmed, "アーティファクトレベル", 1, true)
+		or string.find(trimmed, "アーティファクト レベル", 1, true)
+	then
+		return true
 	end
+	return false
 end
 
-function Ent.InspectMobileOrCorpseForBestiary(objectId, isCorpse, dmgDealt)
-	if not Ent.BestiaryEnabled or not objectId or objectId <= 0 then return end
-	local playerId = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
-	if objectId == playerId then return end
+-- BUG-453: Detect armor material for Luck 150+ special tier (leather / iron / stone only; wood/bone/dragon -> other)
+local function DetectArmorMaterial(nameLow, nameRaw)
+	if string.find(nameLow, "wood", 1, true) or string.find(nameLow, "bark", 1, true)
+		or string.find(nameLow, "bone", 1, true) or string.find(nameLow, "dragon", 1, true)
+		or string.find(nameLow, "umbrascale", 1, true)
+		or string.find(nameRaw, "ウッド", 1, true) or string.find(nameRaw, "ボーン", 1, true)
+		or string.find(nameRaw, "ドラゴン", 1, true) or string.find(nameRaw, "アンブラスケイル", 1, true)
+		or string.find(nameRaw, "木", 1, true) or string.find(nameRaw, "骨", 1, true)
+	then
+		return "other"
+	end
+	if string.find(nameLow, "stone", 1, true) or string.find(nameRaw, "ストーン", 1, true) or string.find(nameRaw, "石", 1, true) then
+		return "stone"
+	end
+	if string.find(nameLow, "leather", 1, true) or string.find(nameLow, "studded", 1, true)
+		or string.find(nameLow, "hide", 1, true)
+		or string.find(nameRaw, "レザー", 1, true) or string.find(nameRaw, "スタッド", 1, true)
+		or string.find(nameRaw, "ハイド", 1, true) or string.find(nameRaw, "皮", 1, true)
+		or string.find(nameRaw, "革", 1, true)
+	then
+		return "leather"
+	end
+	if string.find(nameLow, "plate", 1, true) or string.find(nameLow, "chain", 1, true)
+		or string.find(nameLow, "ringmail", 1, true) or string.find(nameLow, "iron", 1, true)
+		or string.find(nameLow, "cuirass", 1, true) or string.find(nameLow, "vambraces", 1, true)
+		or string.find(nameLow, "helm", 1, true) or string.find(nameLow, "bascinet", 1, true)
+		or string.find(nameLow, "gorget", 1, true) or string.find(nameLow, "gauntlets", 1, true)
+		or string.find(nameLow, "greaves", 1, true) or string.find(nameLow, "hauberk", 1, true)
+		or string.find(nameRaw, "プレート", 1, true) or string.find(nameRaw, "チェーン", 1, true)
+		or string.find(nameRaw, "リングメイル", 1, true) or string.find(nameRaw, "鉄", 1, true)
+		or string.find(nameRaw, "ガントレット", 1, true) or string.find(nameRaw, "ヘルム", 1, true)
+		or string.find(nameRaw, "ゴルゲット", 1, true) or string.find(nameRaw, "グリーブ", 1, true)
+		or string.find(nameRaw, "キュイラス", 1, true) or string.find(nameRaw, "バンブレイス", 1, true)
+		or string.find(nameRaw, "兜", 1, true) or string.find(nameRaw, "鎧", 1, true)
+	then
+		return "iron"
+	end
+	return "other"
+end
 
-	local nameStr = ""
-	local isDead = (isCorpse == true)
-	if isCorpse then
-		local obj = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[objectId]
-		if obj and obj.name then
-			nameStr = S(obj.name)
-		end
+local function IsMedableArmorName(nameLow, nameRaw)
+	if string.find(nameLow, "studded", 1, true) or string.find(nameLow, "bone", 1, true)
+		or string.find(nameLow, "wood", 1, true) or string.find(nameLow, "plate", 1, true)
+		or string.find(nameLow, "chain", 1, true) or string.find(nameLow, "ringmail", 1, true)
+		or string.find(nameLow, "stone", 1, true)
+		or string.find(nameRaw, "スタッド", 1, true) or string.find(nameRaw, "ボーン", 1, true)
+		or string.find(nameRaw, "ウッド", 1, true) or string.find(nameRaw, "プレート", 1, true)
+		or string.find(nameRaw, "チェーン", 1, true) or string.find(nameRaw, "リングメイル", 1, true)
+		or string.find(nameRaw, "ストーン", 1, true)
+	then
+		return false
+	end
+	if string.find(nameLow, "leather", 1, true) or string.find(nameLow, "cloth", 1, true)
+		or string.find(nameLow, "robe", 1, true)
+		or string.find(nameRaw, "レザー", 1, true) or string.find(nameRaw, "クロス", 1, true)
+		or string.find(nameRaw, "ローブ", 1, true) or string.find(nameRaw, "クローク", 1, true)
+		or string.find(nameRaw, "マント", 1, true)
+	then
+		return true
+	end
+	return false
+end
+
+local function BuildNegSet(negTags)
+	local negSet = {}
+	for _, t in ipairs(negTags or {}) do
+		if t == "補強不可" then negSet.brittle = true
+		elseif t == "短命" or t == "アンティーク" then negSet.antique = true
+		elseif t == "修理不可" then negSet.unrepairable = true end
+	end
+	return negSet
+end
+
+local function IsWeaponCategory(cat)
+	return cat == "weapon" or cat == "weapon_1h" or cat == "weapon_2h"
+end
+Ent.IsWeaponCategory = IsWeaponCategory
+
+-- BUG-454: Weapon speed-based leech imbuing cap & target weapon matchers
+local function GetWeaponLeechMax(weaponSpeed)
+	local sp = tonumber(weaponSpeed)
+	if not sp or sp <= 0 then return 50 end
+	return math.min(100, math.floor(sp * 25))
+end
+
+local function IsFullSpearName(nameLow, nameRaw)
+	if string.find(nameLow, "short spear", 1, true) or string.find(nameRaw, "ショートスピア", 1, true)
+		or string.find(nameLow, "pilum", 1, true) or string.find(nameRaw, "ピルム", 1, true)
+	then
+		return false
+	end
+	return (string.find(nameLow, "spear", 1, true) ~= nil) or (string.find(nameRaw, "スピア", 1, true) ~= nil)
+end
+
+local function IsWarriorTargetWeapon(nameLow, nameRaw)
+	if IsFullSpearName(nameLow, nameRaw) then return true end
+	return string.find(nameLow, "longsword", 1, true) ~= nil or string.find(nameRaw, "ロングソード", 1, true) ~= nil
+		or string.find(nameLow, "bladed staff", 1, true) ~= nil or string.find(nameRaw, "ブレードスタッフ", 1, true) ~= nil
+		or string.find(nameLow, "hammer pick", 1, true) ~= nil or string.find(nameLow, "hammer-pick", 1, true) ~= nil or string.find(nameRaw, "ハンマーピック", 1, true) ~= nil
+		or string.find(nameLow, "soul glaive", 1, true) ~= nil or string.find(nameRaw, "ソウルグレイブ", 1, true) ~= nil
+		or string.find(nameLow, "composite bow", 1, true) ~= nil or string.find(nameRaw, "コンポジットボウ", 1, true) ~= nil or string.find(nameRaw, "コンポジット・ボウ", 1, true) ~= nil
+end
+
+local function IsPvpSplinterTargetWeapon(nameLow, nameRaw)
+	if IsFullSpearName(nameLow, nameRaw) then return true end
+	return string.find(nameLow, "bokuto", 1, true) ~= nil or string.find(nameRaw, "木刀", 1, true) ~= nil
+		or string.find(nameLow, "butcher knife", 1, true) ~= nil or string.find(nameLow, "cleaver", 1, true) ~= nil or string.find(nameRaw, "肉切包丁", 1, true) ~= nil or string.find(nameRaw, "肉切り包丁", 1, true) ~= nil
+		or string.find(nameLow, "war fork", 1, true) ~= nil or string.find(nameLow, "warfork", 1, true) ~= nil or string.find(nameRaw, "ウォーフォーク", 1, true) ~= nil
+		or string.find(nameLow, "pickaxe", 1, true) ~= nil or string.find(nameLow, "pick axe", 1, true) ~= nil or string.find(nameRaw, "ツルハシ", 1, true) ~= nil or string.find(nameRaw, "つるはし", 1, true) ~= nil
+end
+
+local function ResolveRuleMax(rule, cat, weaponSpeed)
+	if (rule.key == "hml" or rule.key == "hll") and weaponSpeed and IsWeaponCategory(cat) then
+		return GetWeaponLeechMax(weaponSpeed)
+	end
+	if IsWeaponCategory(cat) and rule.maxWeapon then return rule.maxWeapon end
+	if cat == "armor" and rule.maxArmor then return rule.maxArmor end
+	if cat == "jewelry" and rule.maxJewelry then return rule.maxJewelry end
+	if cat == "shield" and rule.maxShield then return rule.maxShield end
+	if cat == "spellbook" and rule.maxBook then return rule.maxBook end
+	return rule.maxDefault or 1
+end
+
+-- Official UO Max Imbuing Weight by Equipment Type & Quality (HQ = Exceptional, NQ = Normal)
+local function ResolveMaxImbuingWeight(cat, isHQ)
+	if cat == "weapon_2h" then
+		return isHQ and 550 or 500
+	elseif cat == "weapon_1h" or cat == "weapon" then
+		return isHQ and 500 or 450
+	elseif cat == "armor" or cat == "shield" then
+		return isHQ and 450 or 400
 	else
-		if WindowData and WindowData.MobileName and WindowData.MobileName[objectId] and WindowData.MobileName[objectId].MobName then
-			nameStr = S(WindowData.MobileName[objectId].MobName)
-		elseif WindowData and WindowData.MobileStatus and WindowData.MobileStatus[objectId] and WindowData.MobileStatus[objectId].MobName then
-			nameStr = S(WindowData.MobileStatus[objectId].MobName)
-		end
-		local mStat = WindowData and WindowData.MobileStatus and WindowData.MobileStatus[objectId]
-		if mStat and (mStat.IsDead == true or (tonumber(mStat.MaxHealth) or 0) > 0 and (tonumber(mStat.CurrentHealth) or 100) <= 0) then
-			isDead = true
-		end
+		-- Jewelry / Spellbook / Talisman
+		return 500
 	end
+end
 
-	if nameStr == "" then return end
-	local mobIdx = Ent.MatchBestiaryIndexByName(nameStr)
-	if mobIdx then
-		local targetLevel = isDead and 3 or 1
-		Ent.RecordMonsterProgress(mobIdx, targetLevel, dmgDealt or 0)
-		return mobIdx
+local function ResolveAppraiseGrade(totalWeight, maxTotalWeight)
+	local cap = math.max(400, tonumber(maxTotalWeight) or 500)
+	local ratio = (tonumber(totalWeight) or 0) / cap
+	if ratio >= 1.10 then
+		return "SS", { r = 255, g = 216, b = 72  }
+	elseif ratio >= 0.95 then
+		return "S",  { r = 255, g = 164, b = 64  }
+	elseif ratio >= 0.75 then
+		return "A",  { r = 96,  g = 224, b = 255 }
+	elseif ratio >= 0.50 then
+		return "B",  { r = 112, g = 232, b = 136 }
+	else
+		return "C",  { r = 168, g = 180, b = 196 }
+	end
+end
+
+-- 5.2 Accessory 30-Skill Mastery & Endgame Appraisal Catalog (Imbuing Groups 1..5 / BUG-452)
+Ent.SKILL_APPRAISE_CATALOG = {
+	-- Group 1
+	{ id = "swords",   grp = 1, name = "剣術",       rank = "A", role = "main",     tag = "[A:2way副武器に◎/マスはリアル]", tip = "2way副武器・命中/SPM◎。オンスロート等マスタリーはリアル値", patterns = { "swordsmanship", "剣術" } },
+	{ id = "mace",     grp = 1, name = "棍術",       rank = "A", role = "main",     tag = "[A:2way副武器に◎/マスはリアル]", tip = "2way副武器・命中/SPM◎。Toughness/Stagger等マスタリーはリアル値", patterns = { "mace fighting", "棍術" } },
+	{ id = "fencing",  grp = 1, name = "槍術",       rank = "A", role = "main",     tag = "[A:2way副武器に◎/マスはリアル]", tip = "2way副武器・命中/SPM◎。Pierce/Thrust等マスタリーはリアル値", patterns = { "fencing", "槍術" } },
+	{ id = "magery",   grp = 1, name = "魔法",       rank = "S", role = "main",     tag = "[S:メイジ/対人中核◎]", tip = "メイジ・テイマー・対人全般で最優先枠。Death Ray等マスタリーはリアル値", patterns = { "magery", "魔法" } },
+	{ id = "music",    grp = 1, name = "音楽",       rank = "B", role = "sub",      tag = "[B:バード2種〜需要あり]", tip = "バード系2種以上の同時付きで需要あり。マスタリー前提90はリアル必須", patterns = { "musicianship", "音楽" } },
+	-- Group 2
+	{ id = "wrestle",  grp = 2, name = "格闘",       rank = "A", role = "main",     tag = "[A:メイジ回避◎/マスはリアル]", tip = "メイジ被弾回避の枠節約◎。格闘マスタリーはリアル値", patterns = { "wrestling", "格闘" } },
+	{ id = "tactics",  grp = 2, name = "戦術",       rank = "B", role = "sub",      tag = "[B:武器火力補助/リアル推奨]", tip = "通常物理火力補助。全武器マスタリー副次はリアル値（PvP2wayでは対象外）", patterns = { "tactics", "戦術" } },
+	{ id = "taming",   grp = 2, name = "調教",       rank = "A", role = "real_req", tag = "[A:テイマー需要◎/マスはリアル]", tip = "メイジ・テイマー需要◎（テイム条件・絆・マスタリーはリアル必須）", patterns = { "animal taming", "taming", "調教", "テイム" } },
+	{ id = "spirit",   grp = 2, name = "霊話",       rank = "A", role = "sub",      tag = "[A:メイジ/対人需要◎]", tip = "ネクロ火力/回復・対人魔法戦士向け◎。霊媒マスタリー副次はリアル値", patterns = { "spirit speak", "霊話" } },
+	{ id = "provo",    grp = 2, name = "扇動",       rank = "B", role = "main",     tag = "[B:バード2種〜需要あり]", tip = "バード系2種以上の同時付きで需要あり。マスタリー維持・効果はリアル値必須", patterns = { "provocation", "扇動" } },
+	-- Group 3
+	{ id = "focus",    grp = 3, name = "集中",       rank = "A", role = "none",     tag = "[A:神秘/対人需要◎]", tip = "神秘・対人構成で需要◎（マスタリー影響なし）", patterns = { "focus", "集中" } },
+	{ id = "parry",    grp = 3, name = "受け流し",   rank = "A", role = "main_opt", tag = "[A:戦士/魔法戦士◎(枠節約)]", tip = "ブロック率直結＆枠節約◎。盾マスタリー時のみリアル", patterns = { "parrying", "受け流し", "盾" } },
+	{ id = "stealth",  grp = 3, name = "ステルス",   rank = "A", role = "none",     tag = "[A:対人忍者向け◎]", tip = "DS忍者メイジで実用枠◎（マスタリー影響なし・前提Hiding80リアル）", patterns = { "stealth", "隠密", "ステルス" } },
+	{ id = "medit",    grp = 3, name = "瞑想",       rank = "B", role = "none",     tag = "[B:非依存/装備代用傾向]", tip = "完全マスタリー無関係。装備マナ回復で代替されやすい", patterns = { "meditation", "瞑想" } },
+	{ id = "lore",     grp = 3, name = "動物学",     rank = "A", role = "sub",      tag = "[A:テイマー需要◎/マスはリアル]", tip = "制御率/獣医回復・メイジ・テイマー需要◎。調教マスタリー副次はリアル値", patterns = { "animal lore", "動物学" } },
+	{ id = "disco",    grp = 3, name = "不調和",     rank = "B", role = "main",     tag = "[B:バード2種〜需要あり]", tip = "バード系2種以上の同時付きで需要あり。マスタリー維持・効果はリアル値必須", patterns = { "discordance", "不調和" } },
+	-- Group 4
+	{ id = "evalint",  grp = 4, name = "知性評価",   rank = "S", role = "sub",      tag = "[S:メイジ/対人中核◎]", tip = "魔法火力/回避の中核。魔法・格闘マスタリー副次はリアル値", patterns = { "evaluating intelligence", "evaluating int", "eval int", "知性評価", "評価" } },
+	{ id = "anatomy",  grp = 4, name = "解剖学",     rank = "A", role = "sub",      tag = "[A:戦士火力/包帯◎]", tip = "戦士火力/包帯回復直結◎。格闘/毒マスタリー以外影響なし", patterns = { "anatomy", "解剖学" } },
+	{ id = "mystic",   grp = 4, name = "神秘",       rank = "S", role = "main",     tag = "[S:メイジ・テイマー中核◎]", tip = "通常詠唱/コロッサスの中核◎。Nether Blast等マスタリーはリアル値", patterns = { "mysticism", "神秘" } },
+	{ id = "bushido",  grp = 4, name = "武士道",     rank = "C", role = "main_opt", tag = "[C:Nerve Strike/マスがリアル依存]", tip = "Nerve Strike・武士マスタリーがリアル値依存のためアクセ需要は限定的", patterns = { "bushido", "武士道" } },
+	{ id = "necro",    grp = 4, name = "霊媒",       rank = "S", role = "main_opt", tag = "[S:アクセ最適(変身枠節約)]", tip = "ヴァンプ化(99)/レイス化の枠節約に最強◎。マスタリー時のみリアル", patterns = { "necromancy", "霊媒", "ネクロマンシー" } },
+	{ id = "vet",      grp = 4, name = "獣医学",     rank = "B", role = "none",     tag = "[B:テイマー補助/非依存]", tip = "完全マスタリー無関係。ペット包帯回復・解毒・蘇生補助", patterns = { "veterinary", "獣医学" } },
+	{ id = "stealing", grp = 4, name = "窃盗",       rank = "C", role = "none",     tag = "[C:15以下は錬成可]", tip = "+19以下は錬成可/+20のみレア取得用の特別枠(A相当)", patterns = { "stealing", "窃盗" } },
+	-- Group 5
+	{ id = "resist",   grp = 5, name = "魔法抵抗",   rank = "S", role = "none",     tag = "[S:マスタリー無関係◎]", tip = "完全マスタリー無関係。最低抵抗値・呪文短縮に表示値フル有効", patterns = { "resisting spells", "magic resistance", "resistance", "魔法抵抗", "耐性" } },
+	{ id = "healing",  grp = 5, name = "治療",       rank = "A", role = "none",     tag = "[A:戦士包帯/非依存◎]", tip = "完全マスタリー無関係。包帯回復量・解毒・蘇生に表示値フル有効", patterns = { "healing", "治療" } },
+	{ id = "chivalry", grp = 5, name = "騎士道",     rank = "S", role = "main_opt", tag = "[S:アクセ最適(王道)]", tip = "リアル削り＋アクセ補完でEOO/DF/CW実用の王道◎", patterns = { "chivalry", "騎士道" } },
+	{ id = "peace",    grp = 5, name = "沈静化",     rank = "B", role = "main",     tag = "[B:バード2種〜需要あり]", tip = "バード系2種以上の同時付きで需要あり。マスタリー維持・効果はリアル値必須", patterns = { "peacemaking", "沈静化" } },
+	{ id = "archery",  grp = 5, name = "弓術",       rank = "A", role = "main",     tag = "[A:2way副武器に◎/マスはリアル]", tip = "2way副武器・命中/SPM◎。弓マスタリー・盾/武士副次はリアル値", patterns = { "archery", "弓術" } },
+	{ id = "throwing", grp = 5, name = "投擲",       rank = "A", role = "main",     tag = "[A:2way副武器に◎/マスはリアル]", tip = "2way副武器・命中/SPM◎。投擲マスタリー・盾/武士副次はリアル値", patterns = { "throwing", "投擲" } },
+	{ id = "ninjitsu", grp = 5, name = "忍術",       rank = "S", role = "main_opt", tag = "[S:DS忍者中核/枠節約◎]", tip = "DS忍者メイジ・アニマルフォーム・ミラーに最優先◎。マスタリーはリアル値", patterns = { "ninjitsu", "忍術" } },
+}
+
+local function MatchSkillCatalogEntry(rawName)
+	local low = string.lower(TrimStr(rawName or ""))
+	if low == "" then return nil end
+	for _, entry in ipairs(Ent.SKILL_APPRAISE_CATALOG) do
+		for _, pat in ipairs(entry.patterns) do
+			if string.find(low, pat, 1, true) or string.find(rawName, pat, 1, true) then
+				return entry
+			end
+		end
 	end
 	return nil
 end
 
-function Ent.EvaluateItemForLegendarySpotlight(itemId)
-	if not Ent.LegendaryLootEnabled or not itemId or itemId <= 0 then return end
-	if Ent.SeenLegendaryItems[itemId] then return end
+local function ScoreToCustomRank(score)
+	if score >= 90 then
+		return "SS", { r = 255, g = 216, b = 72  }
+	elseif score >= 78 then
+		return "S",  { r = 255, g = 164, b = 64  }
+	elseif score >= 62 then
+		return "A",  { r = 96,  g = 224, b = 255 }
+	elseif score >= 45 then
+		return "B",  { r = 112, g = 232, b = 136 }
+	else
+		return "C",  { r = 168, g = 180, b = 196 }
+	end
+end
 
-	local props = WindowData and WindowData.ItemProperties and WindowData.ItemProperties[itemId]
-	if not props or not props.PropertiesList or #props.PropertiesList < 2 then
-		return
+local function IsLowAppraisalRank(rk)
+	return rk == "B" or rk == "C"
+end
+
+-- BUG-452: Evaluates Accessories across 6 unified categories
+-- (Imbue Base / PvP[3 internal] / Warrior / Mage-Tamer / Bard / Stealing+20)
+local function ApplyNegativeSoftPenalty(score, mode, negSet)
+	local s = score
+	local cap = 100
+	if negSet.brittle then
+		s = s - 3
+	end
+	if negSet.antique and mode == "war" then
+		s = s - 30
+		if cap > 44 then cap = 44 end
+	end
+	if negSet.unrepairable then
+		s = s - ((mode == "base") and 40 or 35)
+		if cap > 44 then cap = 44 end
+	end
+	return math.max(0, math.min(cap, s))
+end
+
+local function GetEffectiveSkillRank(entry, val)
+	if not entry then return "C" end
+	if entry.id == "stealing" and (tonumber(val) or 0) >= 20 then
+		return "A"
+	end
+	return entry.rank or "C"
+end
+
+function Ent.EvaluateJewelryCustomAppraisal(res)
+	if not res or res.catKey ~= "jewelry" or res.isCursedEquip then return nil end
+	local props = res.props or {}
+	local hasResists = (res.resists and (tonumber(res.resists.count) or 0) > 0)
+	if #props == 0 and not hasResists then return nil end
+
+	-- Soft negative tag flags (Cursed is already hard-excluded above)
+	local negSet = BuildNegSet(res.negTags)
+
+	-- Index properties (including separated resists) and skills
+	local byKey = {}
+	local skills = {}
+	local unknownSkillCount = 0
+	local hasGrp1Wep, hasGrp5Ranged = false, false
+	local hasOverCapNatural = false
+	local goodBaseCoreCount = 0
+	local junkPropCount = 0
+	local nonJunkPropCount = 0
+	local hasLowStealing = false
+
+	local GOOD_BASE_KEYS = {
+		di = true, hci = true, dci = true, fc = true, fcr = true, ep = true,
+		lmc = true, lrc = true, mr = true, str = true, dex = true, int = true, sdi = true,
+	}
+	local JUNK_KEYS = { ns = true, lreq = true, selfrep = true }
+
+	if hasResists then
+		local rr = res.resists
+		if rr.phys > 0 then byKey["res_phys"] = { val = rr.phys, maxVal = 15, pct = math.min(100, math.floor(rr.phys * 100 / 15)), isResist = true }; nonJunkPropCount = nonJunkPropCount + 1 end
+		if rr.fire > 0 then byKey["res_fire"] = { val = rr.fire, maxVal = 15, pct = math.min(100, math.floor(rr.fire * 100 / 15)), isResist = true }; nonJunkPropCount = nonJunkPropCount + 1 end
+		if rr.cold > 0 then byKey["res_cold"] = { val = rr.cold, maxVal = 15, pct = math.min(100, math.floor(rr.cold * 100 / 15)), isResist = true }; nonJunkPropCount = nonJunkPropCount + 1 end
+		if rr.poi  > 0 then byKey["res_poi"]  = { val = rr.poi,  maxVal = 15, pct = math.min(100, math.floor(rr.poi  * 100 / 15)), isResist = true }; nonJunkPropCount = nonJunkPropCount + 1 end
+		if rr.ene  > 0 then byKey["res_ene"]  = { val = rr.ene,  maxVal = 15, pct = math.min(100, math.floor(rr.ene  * 100 / 15)), isResist = true }; nonJunkPropCount = nonJunkPropCount + 1 end
+	end
+	for _, p in ipairs(props) do
+		if p.skillEntry then
+			local sid = p.skillEntry.id
+			skills[sid] = p
+			if sid == "swords" or sid == "mace" or sid == "fencing" then
+				hasGrp1Wep = true
+			elseif sid == "archery" or sid == "throwing" then
+				hasGrp5Ranged = true
+			end
+			local effRank = GetEffectiveSkillRank(p.skillEntry, p.val)
+			if (effRank == "S" or effRank == "A") and p.val >= 12 then
+				goodBaseCoreCount = goodBaseCoreCount + 1
+			end
+			if sid == "stealing" and p.val <= 19 then
+				hasLowStealing = true
+			end
+		elseif p.isSkill then
+			-- Skill outside the 30-skill catalog (counted as unwanted in evalBuild)
+			unknownSkillCount = unknownSkillCount + 1
+		elseif p.ruleKey then
+			byKey[p.ruleKey] = p
+			if p.overCap and (p.ruleKey == "dci" or p.ruleKey == "hci" or p.ruleKey == "str" or p.ruleKey == "dex" or p.ruleKey == "int" or p.ruleKey == "sdi" or p.ruleKey == "mr") then
+				hasOverCapNatural = true
+			end
+			if p.ruleKey == "mr" and p.val >= 3 then
+				hasOverCapNatural = true
+			end
+			if JUNK_KEYS[p.ruleKey] then
+				junkPropCount = junkPropCount + 1
+			else
+				nonJunkPropCount = nonJunkPropCount + 1
+				if GOOD_BASE_KEYS[p.ruleKey] and p.pct >= 75 then
+					goodBaseCoreCount = goodBaseCoreCount + 1
+				end
+			end
+		else
+			-- Other non-skill property (e.g. slayer)
+			nonJunkPropCount = nonJunkPropCount + 1
+		end
 	end
 
-	local itemObj = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[itemId]
-	if ItemProperties and ItemProperties.IsKnownConsumableOrStackable and ItemProperties.IsKnownConsumableOrStackable(itemObj) then
-		Ent.SeenLegendaryItems[itemId] = false
-		return
+	-- 1. Imbuing Base (Unimbued, Non-Artifact, Non-Cursed) Special Evaluation
+	local baseJunkCount = junkPropCount + (hasLowStealing and 1 or 0)
+	local baseScore, baseNote = 0, ""
+	local ssiP = byKey["ssi"]
+	if not res.isImbued and not res.isArtifact and not res.isCursedEquip then
+		local n = res.propCount or #props
+		if ssiP and ssiP.val >= 10 then
+			if n == 1 then
+				baseScore = 98
+				baseNote  = "速度10単体・残り4枠フリー"
+			elseif n == 2 and goodBaseCoreCount >= 1 then
+				baseScore = 94
+				baseNote  = "速度10+良1枠・残り3枠フリー"
+			elseif n == 2 and baseJunkCount == 0 then
+				baseScore = 88
+				baseNote  = "速度10+1枠・残り3枠フリー"
+			elseif n == 3 and goodBaseCoreCount >= 2 then
+				baseScore = 86
+				baseNote  = "速度10+良2枠・残り2枠フリー"
+			end
+		elseif hasOverCapNatural and n <= 3 and baseJunkCount == 0 then
+			baseScore = (n == 1) and 86 or (82 + math.min(6, goodBaseCoreCount * 3))
+			baseNote  = string.format("天然上限超え素材・残り%d枠", math.max(0, 5 - n))
+		end
+		if baseScore > 0 then
+			baseScore = ApplyNegativeSoftPenalty(baseScore, "base", negSet)
+		end
 	end
 
-	local itemName = S(props.PropertiesList[1])
-	if itemName == "" and itemObj and itemObj.name then
-		itemName = S(itemObj.name)
-	end
-	if itemName == "" then return end
+	-- Helper to score a build profile (BUG-452: add -> deduct -> multiply -> SS cap -> round -> soft neg)
+	local function evalBuild(propWeights, skillWeights, synergyFn, opts)
+		opts = opts or {}
+		local isPvp  = (opts.isPvp == true)
+		local is2Way = (opts.is2Way == true)
+		local ssFn   = opts.ssFn
+		local mode   = opts.mode or "other"
 
-	local score = 0
-	local highlights = {}
-	local isArtifact = false
+		local total = 0
+		local matched = 0
+		local matchedNonJunkProps = 0
+		local matchedSkills = 0
+		local unwantedSkills = unknownSkillCount
+		local asSkillSum = 0
+		local reliedOnMasterySkill = false
 
-	-- Check TIDs if present
-	if props.PropertiesTids then
-		for i = 1, #props.PropertiesTids do
-			local tid = tonumber(props.PropertiesTids[i]) or 0
-			if tid == 1061078 or tid == 1151477 or tid == 1061280 then -- Artifact Rarity / Legendary Artifact
-				score = score + 120
-				isArtifact = true
-				table.insert(highlights, "アーティファクト")
-			elseif tid == 1060482 then -- Spell Channeling
-				score = score + 35
-				table.insert(highlights, "魔道武器")
-			elseif tid >= 1060400 and tid <= 1060486 then
-				score = score + 18
+		for k, p in pairs(byKey) do
+			if not JUNK_KEYS[k] then
+				if isPvp and k == "mr" then
+					if p.val >= 3 then
+						total = total + 12
+						matched = matched + 1
+					end
+					matchedNonJunkProps = matchedNonJunkProps + 1 -- mr <= 2 is 0, never mismatch
+				else
+					local w = propWeights[k]
+					if w then
+						local mult
+						if isPvp and k == "ep" and p.val >= 25 then
+							mult = 1.5
+						else
+							mult = math.min(1.15, (p.val / math.max(1, p.maxVal)))
+						end
+						total = total + (w * mult)
+						matched = matched + 1
+						matchedNonJunkProps = matchedNonJunkProps + 1
+					end
+				end
 			end
 		end
-	end
 
-	-- Scan property lines for legendary/artifact/slayer/high-end markers
-	for i = 2, #props.PropertiesList do
-		local lineStr = S(props.PropertiesList[i])
-		local low = string.lower(lineStr)
-		if string.find(lineStr, "アーティファクト", 1, true)
-			or string.find(lineStr, "伝説級", 1, true)
-			or string.find(low, "artifact", 1, true)
-			or string.find(low, "legendary", 1, true)
-		then
-			score = score + 110
-			isArtifact = true
-			if #highlights < 3 then table.insert(highlights, "伝説級/AF") end
-		elseif string.find(lineStr, "特効", 1, true) or string.find(low, "slayer", 1, true) then
-			score = score + 55
-			if #highlights < 3 then table.insert(highlights, "特効(Slayer)") end
-		elseif string.find(lineStr, "速度", 1, true) or string.find(low, "swing speed", 1, true) then
-			score = score + 30
-			if #highlights < 3 then table.insert(highlights, "速度+") end
-		elseif string.find(lineStr, "マナコスト", 1, true) or string.find(low, "lower mana", 1, true)
-			or string.find(lineStr, "秘薬コスト", 1, true) or string.find(low, "lower reagent", 1, true)
-		then
-			score = score + 28
-			if #highlights < 3 then table.insert(highlights, "コスト軽減") end
-		elseif string.find(lineStr, "命中", 1, true) or string.find(lineStr, "回避", 1, true)
-			or string.find(low, "hit chance", 1, true) or string.find(low, "defense chance", 1, true)
-		then
-			score = score + 25
+		for sid, sp in pairs(skills) do
+			local sw = skillWeights[sid]
+			if sw then
+				local mult = math.min(1.25, sp.val / 15.0)
+				total = total + (sw * mult)
+				matched = matched + 1
+				matchedSkills = matchedSkills + 1
+				local effRank = GetEffectiveSkillRank(sp.skillEntry, sp.val)
+				if effRank == "S" or effRank == "A" then
+					asSkillSum = asSkillSum + sp.val
+				end
+				if sp.skillEntry and (sp.skillEntry.role == "main" or sp.skillEntry.role == "sub") then
+					reliedOnMasterySkill = true
+				end
+			else
+				unwantedSkills = unwantedSkills + 1
+			end
 		end
+
+		if synergyFn then
+			total = total + (synergyFn(matched) or 0)
+		end
+
+		-- Deductions (non-skill junk -6, mismatched non-skill props incl. resists -4, unwanted skills -20 PvP / -18 PvM)
+		total = total - (junkPropCount * 6)
+		local mismatchProps = math.max(0, nonJunkPropCount - matchedNonJunkProps)
+		total = total - (mismatchProps * 4)
+		if isPvp then
+			total = total - (unwantedSkills * 20)
+			if matchedSkills == 0 and unwantedSkills > 0 then
+				total = total - 10
+			end
+			if not byKey["fc"] then total = total - 8 end
+			if not byKey["fcr"] then total = total - 8 end
+		else
+			total = total - (unwantedSkills * 18)
+		end
+
+		-- Multipliers (PvP missing EP / 2way missing DI)
+		if isPvp then
+			if not byKey["ep"] then
+				total = total * 0.8
+			end
+			if is2Way and not byKey["di"] then
+				total = total * 0.8
+			end
+		end
+
+		-- SS unlock cap (89 = S max if condition unmet)
+		local canSS = (ssFn ~= nil) and (ssFn(asSkillSum) == true)
+		if not canSS and total > 89 then
+			total = 89
+		end
+		if opts.maxCap and total > opts.maxCap then
+			total = opts.maxCap
+		end
+
+		local rounded = math.floor(total + 0.5)
+		return ApplyNegativeSoftPenalty(rounded, mode, negSet), reliedOnMasterySkill
 	end
 
-	if #props.PropertiesList >= 9 then
-		score = score + 45
-	elseif #props.PropertiesList >= 7 then
-		score = score + 20
-	end
-
-	Ent.SeenLegendaryItems[itemId] = true
-	if score < 100 then
-		return
-	end
-
-	local objType = (itemObj and tonumber(itemObj.objectType)) or 3823
-	local hueId   = (itemObj and tonumber(itemObj.hueId)) or 1266
-	local tierStr = (isArtifact or score >= 150) and "★ MYTHIC ARTIFACT" or "◆ LEGENDARY GEAR"
-	local noteStr = (#highlights > 0) and table.concat(highlights, " / ") or string.format("高強度マジック (%d行)", #props.PropertiesList)
-
-	table.insert(Ent.LegendaryHistory, 1, {
-		itemId  = itemId,
-		name    = itemName,
-		tier    = tierStr,
-		note    = noteStr,
-		score   = score,
-		tile    = objType,
-		hue     = hueId,
-	})
-	while #Ent.LegendaryHistory > Ent.MAX_LEGEND_HISTORY do
-		table.remove(Ent.LegendaryHistory)
-	end
-
-	Ent.UnlockAchievement("loot_legend")
-	Ent.AddCompanionXP(25, "★ うわぁっ！ご主人、すごいお宝 [" .. itemName .. "] です！！")
-	Ent.PushToast(
-		"★ 神引き戦利品スポットライト！ [" .. tierStr .. "]",
-		itemName .. " (" .. noteStr .. ")",
-		objType,
-		hueId,
-		"bestiary"
+	-- 2. PvM Warrior (no SS, max 89; Antique -> -30 & cap C=44)
+	local warScore, warTemp = evalBuild(
+		{ hci = 24, ssi = 24, di = 22, dci = 20, dex = 16, ep = 16, str = 14, lmc = 12, mr = 10, fc = 8, fcr = 8 },
+		{ chivalry = 22, necro = 22, resist = 20, parry = 18, anatomy = 16, healing = 16, swords = 12, mace = 12, fencing = 12, archery = 12, throwing = 12, tactics = 8, bushido = 6 },
+		function(m) return (m >= 4 and byKey["hci"] and byKey["di"]) and 8 or 0 end,
+		{ isPvp = false, mode = "war" }
 	)
 
-	if DoesWindowNameExist(Ent.WindowName) and WindowGetShowing(Ent.WindowName) and Ent.ActiveTab == "bestiary" then
-		Ent.RefreshBestiaryTab()
-	end
-end
-
-----------------------------------------------------------------
--- 6. Live Combat Combo Banner & Hooks
-----------------------------------------------------------------
-function Ent.EnsureComboBanner()
-	local cWin = Ent.ComboBannerName
-	if DoesWindowNameExist(cWin) then return end
-	local UI = Artemis.UI
-	if not UI then return end
-
-	UI.CreateWindow({
-		name     = cWin,
-		width    = 238,
-		height   = 60,
-		point    = "right",
-		x        = -24,
-		y        = -110,
-		visible  = false,
-		movable  = true,
-		savePos  = true,
-		bg       = { r = 16, g = 20, b = 30, a = 0.92 },
-		border   = { r = 251, g = 146, b = 60, a = 0.96 },
-		accent   = { r = 250, g = 204, b = 21, a = 1.0 },
-		onRClick = function()
-			WindowSetShowing(cWin, false)
+	-- 3. PvM Mage/Tamer (unified; BUG-488: LRC < 20 caps at 77 [A]; SS unlock: P1 taming+lore+magery+evalint>=45 OR P2 magery+evalint+mystic+focus>=45)
+	local function sval(sid) return (skills[sid] and skills[sid].val) or 0 end
+	local mtLrc = (byKey["lrc"] and tonumber(byKey["lrc"].val)) or 0
+	local mtScore, mtTemp = evalBuild(
+		{ fc = 24, fcr = 22, sdi = 20, lmc = 18, lrc = 18, dci = 16, mr = 16, int = 14, hpi = 12, cf = 14, res_phys = 6, res_fire = 6, res_cold = 6, res_poi = 6, res_ene = 6 },
+		{ magery = 22, evalint = 22, mystic = 22, resist = 22, necro = 22, taming = 20, lore = 20, vet = 20, chivalry = 16, spirit = 16, wrestle = 16, medit = 10, focus = 10 },
+		function()
+			local b = 0
+			if byKey["fc"] and byKey["fcr"] and byKey["fc"].val >= 1 and byKey["fcr"].val >= 3 then b = b + 10 end
+			if skills["taming"] and skills["lore"] then b = b + 8 end
+			return b
 		end,
-	})
+		{
+			isPvp = false,
+			mode = "other",
+			maxCap = (mtLrc < 20) and 77 or nil,
+			ssFn = function()
+				local p1 = sval("taming") + sval("lore") + sval("magery") + sval("evalint")
+				local p2 = sval("magery") + sval("evalint") + sval("mystic") + sval("focus")
+				return p1 >= 45 or p2 >= 45
+			end,
+		}
+	)
 
-	UI.CreateLabel(cWin, cWin .. "ComboMain", {
-		text      = "2 HIT COMBO!",
-		x         = 12,
-		y         = 6,
-		width     = 214,
-		height    = 22,
-		fontScale = 0.92,
-		wordWrap  = false,
-		color     = { r = 250, g = 204, b = 21 },
-	})
+	-- 4. PvP 3 Builds (Internally scored separately, unified into "対人"; SS unlock: valid A/S sum >= 30)
+	local pvpSSFn = function(asSum) return asSum >= 30 end
+	local pvpMagWarScore = evalBuild(
+		{ fc = 22, hci = 22, fcr = 20, dci = 20, sdi = 18, ep = 18, di = 16, lmc = 14, lrc = 8, dex = 12, int = 12 },
+		{ resist = 22, magery = 20, evalint = 20, necro = 20, chivalry = 18, parry = 18, focus = 16, spirit = 16, wrestle = 16, swords = 16, mace = 16, fencing = 16, bushido = 6 },
+		function()
+			if (byKey["fc"] or byKey["fcr"]) and (byKey["hci"] or byKey["dci"]) and skills["parry"] then
+				return 14
+			elseif byKey["fc"] and byKey["fcr"] and byKey["hci"] and byKey["dci"] then
+				return 10
+			end
+			return 0
+		end,
+		{ isPvp = true, mode = "other", ssFn = pvpSSFn }
+	)
 
-	UI.CreateLabel(cWin, cWin .. "ComboSub", {
-		text      = "TOTAL 0 DMG [GOOD]",
-		x         = 12,
-		y         = 26,
-		width     = 214,
-		height    = 18,
-		fontScale = 0.74,
-		wordWrap  = false,
-		color     = { r = 226, g = 232, b = 240 },
-	})
+	local pvpNinjaScore = evalBuild(
+		{ fc = 22, hci = 22, fcr = 20, dci = 18, sdi = 18, ep = 18, ssi = 14, lmc = 14, lrc = 8, dex = 12, int = 12 },
+		{ ninjitsu = 24, resist = 22, magery = 20, evalint = 20, stealth = 20, wrestle = 16, focus = 14, swords = 14, fencing = 14 },
+		function()
+			if (skills["ninjitsu"] or skills["stealth"]) and (byKey["fc"] or byKey["fcr"]) and byKey["hci"] then
+				return 14
+			end
+			return 0
+		end,
+		{ isPvp = true, mode = "other", ssFn = pvpSSFn }
+	)
 
-	UI.CreateGauge(cWin, cWin .. "TimerBar", {
-		x         = 12,
-		y         = 45,
-		width     = 214,
-		height    = 8,
-		fontScale = 0.65,
-		fillColor = { r = 251, g = 146, b = 60, a = 0.95 },
-	})
-end
+	local pvp2WayScore = evalBuild(
+		{ hci = 22, ssi = 22, dci = 20, di = 20, ep = 20, dex = 16, str = 14, lmc = 12, fc = 12, fcr = 10 },
+		{ resist = 20, chivalry = 20, swords = 20, mace = 20, fencing = 20, archery = 20, throwing = 20, parry = 18, anatomy = 16, healing = 16, bushido = 6 },
+		function()
+			if hasGrp1Wep and hasGrp5Ranged then
+				return 22
+			elseif byKey["hci"] and byKey["ssi"] and byKey["di"] and (byKey["ep"] or byKey["dci"]) then
+				return 10
+			end
+			return 0
+		end,
+		{ isPvp = true, is2Way = true, mode = "other", ssFn = pvpSSFn }
+	)
 
-local function GetComboTierInfo(combo)
-	if combo >= 20 then
-		return "LEGENDARY!!", { r = 255, g = 88, b = 96 }
-	elseif combo >= 12 then
-		return "AWESOME!", { r = 251, g = 146, b = 60 }
-	elseif combo >= 6 then
-		return "GREAT!", { r = 250, g = 204, b = 21 }
-	elseif combo >= 3 then
-		return "GOOD", { r = 56, g = 189, b = 248 }
+	local pvpScore = pvpMagWarScore
+	local pvpSub = "魔法戦士"
+	if pvpNinjaScore > pvpScore then
+		pvpScore = pvpNinjaScore
+		pvpSub   = "DS忍者"
 	end
-	return "HIT", { r = 203, g = 213, b = 225 }
-end
-
-function Ent.UpdateComboBannerVisual()
-	if not Ent.ComboFXEnabled or Ent.PhotoActive or Ent.CurrentCombo < 2 then
-		if DoesWindowNameExist(Ent.ComboBannerName) then
-			WindowSetShowing(Ent.ComboBannerName, false)
-		end
-		return
-	end
-
-	Ent.EnsureComboBanner()
-	local cWin = Ent.ComboBannerName
-	if not DoesWindowNameExist(cWin) then return end
-
-	local tierName, col = GetComboTierInfo(Ent.CurrentCombo)
-	Artemis.UI.SetText(cWin .. "ComboMain", string.format("★ %d HIT COMBO!", Ent.CurrentCombo), col)
-	Artemis.UI.SetText(cWin .. "ComboSub", string.format("累計 %s DMG [%s]", FormatInt(Ent.ComboDamage), tierName), { r = 226, g = 232, b = 240 })
-	Artemis.UI.UpdateGauge(cWin .. "TimerBar", Ent.ComboTimer, Ent.COMBO_WINDOW_SEC, "", col)
-	WindowSetAlpha(cWin, 1.0)
-	if not WindowGetShowing(cWin) then
-		WindowSetShowing(cWin, true)
-	end
-end
-
-function Ent.OnDamageObserved(mobileId, amount)
-	local dmg = tonumber(amount) or 0
-	if dmg <= 0 then return end
-
-	local playerId = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
-	local isPet = (MobilesOnScreen and MobilesOnScreen.IsPet and MobilesOnScreen.IsPet(mobileId)) == true
-
-	if mobileId == playerId then
-		Ent.TotalDamageTaken = Ent.TotalDamageTaken + dmg
-		if Ent.PhotoActive then
-			Ent.ExitPhotoMode()
-		end
-		return
-	elseif isPet then
-		-- Pet took heavy damage -> trigger pet lowhp line occasionally
-		if dmg >= 25 then
-			Ent.TriggerPetTalk("lowhp", false)
-		end
-		return
+	if pvp2WayScore > pvpScore then
+		pvpScore = pvp2WayScore
+		pvpSub   = "2way戦士"
 	end
 
-	-- Outgoing damage hit on monster/enemy!
-	Ent.TotalDamageDealt = Ent.TotalDamageDealt + dmg
-	if dmg > Ent.MaxSingleHit then
-		Ent.MaxSingleHit = dmg
-		if dmg >= 80 then
-			Ent.UnlockAchievement("heavy_80")
-		end
+	-- 5. Bard (new; 2+ of music/provo/disco/peace, no SS max 89)
+	local bardCount = 0
+	if skills["music"] then bardCount = bardCount + 1 end
+	if skills["provo"] then bardCount = bardCount + 1 end
+	if skills["disco"] then bardCount = bardCount + 1 end
+	if skills["peace"] then bardCount = bardCount + 1 end
+	local bardScore, bardNote = 0, ""
+	if bardCount >= 2 then
+		bardScore = evalBuild(
+			{ fc = 12, fcr = 12, lmc = 10, lrc = 10, dci = 10, mr = 10, res_phys = 5, res_fire = 5, res_cold = 5, res_poi = 5, res_ene = 5 },
+			{ music = 18, provo = 18, disco = 18, peace = 18 },
+			function() return (bardCount >= 3) and 26 or 10 end,
+			{ isPvp = false, mode = "other" }
+		)
+		bardNote = (bardCount >= 3) and "バード3種・需要あり" or "バード2種・少し需要あり"
 	end
 
-	if Ent.ComboTimer > 0 then
-		Ent.CurrentCombo = Ent.CurrentCombo + 1
-		Ent.ComboDamage  = Ent.ComboDamage + dmg
+	-- 6. Stealing +20 (special tier: 72 A before soft negative penalty)
+	local stealScore, stealNote = 0, ""
+	if skills["stealing"] and skills["stealing"].val >= 20 then
+		stealScore = ApplyNegativeSoftPenalty(72, "other", negSet)
+		stealNote  = "レア取得用"
+	end
+
+	-- Assemble 6 unified categories and find best headline
+	local cands = {
+		{ key = "base",  label = "錬成ベース",       score = baseScore,  note = baseNote },
+		{ key = "pvp",   label = "対人",             score = pvpScore,   note = pvpSub .. "向け" },
+		{ key = "war",   label = "戦士",             score = warScore,   note = warTemp and "つなぎ優秀/最終はリアル推奨" or "最終装備適性" },
+		{ key = "mt",    label = "メイジ・テイマー", score = mtScore,    note = mtTemp and "つなぎ優秀/最終はリアル推奨" or "最終装備適性" },
+		{ key = "bard",  label = "バード",           score = bardScore,  note = bardNote },
+		{ key = "steal", label = "窃盗(+20)",        score = stealScore, note = stealNote },
+	}
+	table.sort(cands, function(a, b) return a.score > b.score end)
+	local best = cands[1]
+	local rank, rankCol = ScoreToCustomRank(best.score)
+
+	local summaryText, shortTag
+	if IsLowAppraisalRank(rank) then
+		summaryText = string.format("★ 独自査定: 評価%s(%d点)", rank, best.score)
+		shortTag    = string.format("[評価%s]", rank)
 	else
-		Ent.CurrentCombo = 1
-		Ent.ComboDamage  = dmg
-	end
-	Ent.ComboTimer = Ent.COMBO_WINDOW_SEC
-
-	if Ent.CurrentCombo > Ent.MaxCombo then
-		Ent.MaxCombo = Ent.CurrentCombo
-	end
-	if Ent.CurrentCombo >= 5 then
-		Ent.UnlockAchievement("combo_5")
-	end
-	if Ent.CurrentCombo >= 15 then
-		Ent.UnlockAchievement("combo_15")
-	end
-	if Ent.CurrentCombo == 8 then
-		Ent.TriggerPetTalk("combat", false)
+		local summaryParts = {}
+		summaryParts[1] = string.format("%s: %s(%d点)", best.label, rank, best.score)
+		if best.note and best.note ~= "" then
+			summaryParts[1] = summaryParts[1] .. " [" .. best.note .. "]"
+		end
+		if cands[2] and cands[2].score >= 70 then
+			local r2 = ScoreToCustomRank(cands[2].score)
+			summaryParts[2] = string.format("%s: %s(%d)", cands[2].label, r2, cands[2].score)
+		end
+		summaryText = "★ 独自査定: " .. table.concat(summaryParts, " ｜ ")
+		shortTag    = string.format("[%s:%s]", best.label, rank)
 	end
 
-	Ent.InspectMobileOrCorpseForBestiary(mobileId, false, dmg)
-	Ent.UpdateComboBannerVisual()
+	return {
+		bestKey     = best.key,
+		bestLabel   = best.label,
+		bestScore   = best.score,
+		bestRank    = rank,
+		bestColor   = rankCol,
+		bestNote    = best.note,
+		isBase      = (best.key == "base" and baseScore >= 80),
+		pvpScore    = pvpScore,
+		pvpSub      = pvpSub,
+		summaryText = summaryText,
+		shortTag    = shortTag,
+	}
 end
 
+-- BUG-453: Evaluates Armor across 4 axes (Warrior / Mage-Tamer / PvP / Luck 150+ special)
+-- Event AF armor (75-90% total resist, cap+, LMC 8-10%, Shard Bound) serves as the SS benchmark.
+function Ent.EvaluateArmorCustomAppraisal(res)
+	if not res or res.catKey ~= "armor" or res.isCursedEquip or res.isArtifact then return nil end
+	local props = res.props or {}
+	local rr = res.resists or {}
+	local totalResist = tonumber(res.totalResist) or 0
+	if #props == 0 and totalResist <= 0 then return nil end
+
+	local negSet = BuildNegSet(res.negTags)
+	local v = {}
+	for _, p in ipairs(props) do
+		if p.ruleKey then
+			v[p.ruleKey] = (v[p.ruleKey] or 0) + (tonumber(p.val) or 0)
+		end
+	end
+	local si, dx, it, mi = v.si or 0, v.dex or 0, v.int or 0, v.mi or 0
+	local st, hp = v.str or 0, v.hpi or 0
+	local lmc, lrc = v.lmc or 0, v.lrc or 0
+	local mr, hpr, sr = v.mr or 0, v.hpr or 0, v.sr or 0
+	local ssi, di, hci, dci = v.ssi or 0, v.di or 0, v.hci or 0, v.dci or 0
+	local sdi, fcr, cf, luck = v.sdi or 0, v.fcr or 0, v.cf or 0, v.luck or 0
+	local eat = (v.eater_dmg or 0) + (v.eater_kin or 0) + (v.eater_fire or 0) + (v.eater_cold or 0) + (v.eater_poi or 0) + (v.eater_ene or 0)
+
+	local capSum = tonumber(rr.capSum) or 0
+	local rb = 0
+	if totalResist >= 85 then rb = 18
+	elseif totalResist >= 75 then rb = 14
+	elseif totalResist >= 68 then rb = 10
+	elseif totalResist >= 60 then rb = 5 end
+	rb = rb + (capSum * 2)
+
+	local lowCount = 0
+	if (tonumber(rr.phys) or 0) <= 5 then lowCount = lowCount + 1 end
+	if (tonumber(rr.fire) or 0) <= 5 then lowCount = lowCount + 1 end
+	if (tonumber(rr.cold) or 0) <= 5 then lowCount = lowCount + 1 end
+	if (tonumber(rr.poi)  or 0) <= 5 then lowCount = lowCount + 1 end
+	if (tonumber(rr.ene)  or 0) <= 5 then lowCount = lowCount + 1 end
+	local holePen = 0
+	if lowCount >= 3 then holePen = 14
+	elseif lowCount == 2 then holePen = 8 end
+
+	-- 1. PvM Warrior (MR = 0; Antique -> -30 & cap C=44)
+	local w = math.min(22, si * 2.0) + math.min(18, dx * 3.0) + math.min(20, (it + mi) * 1.5)
+		+ math.min(18, lmc * 2.0) + math.min(16, st * 2.2) + math.min(16, hp * 2.2)
+		+ math.min(12, hpr * 2.5) + math.min(12, sr * 2.5) + math.min(18, eat * 1.2)
+		+ math.min(14, ssi * 1.4) + math.min(10, di * 0.4) + math.min(12, hci * 0.8) + math.min(12, dci * 0.8)
+		+ rb - holePen
+	if si >= 10 and dx >= 4 and (it + mi) >= 8 and lmc >= 5 then
+		w = w + 14
+	elseif si >= 10 and dx >= 4 and lmc >= 5 then
+		w = w + 8
+	elseif lmc >= 8 and si >= 8 and (it + mi) >= 10 then
+		w = w + 10
+	end
+	if lmc == 0 then w = w * 0.75 end
+	if si < 5 and dx < 3 then w = w * 0.80 end
+	-- BUG-488: Warrior armor SS requires Stamina Increase >= 10 (si < 10 caps at 89 [S])
+	if si < 10 and w > 89 then
+		w = 89
+	end
+	local warScore = ApplyNegativeSoftPenalty(math.max(0, math.min(100, math.floor(w + 0.5))), "war", negSet)
+
+	-- 2. PvM Mage/Tamer (BUG-488: MR<3 & LMC<8 caps at 44 [C]; LRC<20 caps at 77 [A]; MR<3 caps at 89 [S])
+	local m = math.min(24, mr * 6.0) + math.min(24, lmc * 2.5) + ((mr >= 3 and lmc >= 8) and 8 or 0)
+		+ math.min(14, lrc * 0.6) + math.min(10, it * 1.0) + math.min(10, mi * 0.8)
+		+ math.min(8, hp * 1.0) + math.min(6, st * 0.8) + math.min(12, hpr * 3.0)
+		+ math.min(12, sdi * 1.5) + math.min(12, fcr * 8.0) + math.min(10, cf * 3.0)
+		+ math.min(18, eat * 1.2) + rb - holePen
+	if (not res.isMedable) and not (lmc >= 8 and mr >= 3) then
+		m = m - 8
+	end
+	if mr < 3 and lmc < 8 and m > 44 then
+		m = 44
+	elseif lrc < 20 and m > 77 then
+		m = 77
+	elseif mr < 3 and m > 89 then
+		m = 89
+	end
+	local mtScore = ApplyNegativeSoftPenalty(math.max(0, math.min(100, math.floor(m + 0.5))), "other", negSet)
+
+	-- 3. PvP (SS benchmark: MR>=3 required + LMC>=8 + stat4>=22; Antique = 0)
+	local stat4 = st + hp + it + mi
+	local pv = math.min(22, mr * 6.0) + ((mr >= 4) and 10 or 0) + math.min(24, lmc * 2.5)
+		+ math.min(36, stat4 * 1.4) + ((hp >= 6) and 6 or 0) + ((st >= 5) and 6 or 0)
+		+ math.min(20, eat * 1.2) + math.min(12, dci * 0.8) + math.min(10, hci * 0.7)
+		+ math.min(10, cf * 3.0) + math.min(10, fcr * 6.0) + math.min(8, dx * 1.0)
+		+ math.min(8, si * 0.8) + math.min(8, hpr * 2.0) + rb - holePen
+	if mr >= 3 and lmc >= 8 and stat4 >= 22 then
+		pv = pv + 12
+	end
+	if mr < 2 or lmc < 5 then
+		pv = pv * 0.80
+	end
+	if mr < 3 and pv > 89 then
+		pv = 89
+	end
+	local pvpScore = ApplyNegativeSoftPenalty(math.max(0, math.min(100, math.floor(pv + 0.5))), "other", negSet)
+
+	-- 4. Luck 150+ special (leather / iron / stone only)
+	local mat = res.armorMaterial or "other"
+	local luckScore, luckNote = 0, ""
+	if (mat == "leather" or mat == "iron" or mat == "stone") and luck >= 150 then
+		luckScore = ApplyNegativeSoftPenalty(82, "other", negSet)
+		luckNote  = "幸運150+素材/装備"
+	end
+
+	local cands = {
+		{ key = "war",  label = "戦士",             score = warScore,  note = "" },
+		{ key = "mt",   label = "メイジ・テイマー", score = mtScore,   note = "" },
+		{ key = "pvp",  label = "対人",             score = pvpScore,  note = "" },
+		{ key = "luck", label = "幸運",             score = luckScore, note = luckNote },
+	}
+	table.sort(cands, function(a, b) return a.score > b.score end)
+	local best = cands[1]
+	local rank, rankCol = ScoreToCustomRank(best.score)
+
+	local sumStr, shortTag
+	if IsLowAppraisalRank(rank) then
+		sumStr   = string.format("★ 独自査定: 評価%s(%d点)", rank, best.score)
+		shortTag = string.format("[評価%s]", rank)
+	else
+		local summaryParts = {}
+		summaryParts[1] = string.format("%s: %s(%d点)", best.label, rank, best.score)
+		if best.note and best.note ~= "" then
+			summaryParts[1] = summaryParts[1] .. " [" .. best.note .. "]"
+		end
+		if cands[2] and cands[2].score >= 70 then
+			local r2 = ScoreToCustomRank(cands[2].score)
+			summaryParts[2] = string.format("%s: %s(%d)", cands[2].label, r2, cands[2].score)
+		end
+		sumStr   = "★ 独自査定: " .. table.concat(summaryParts, " ｜ ")
+		shortTag = string.format("[%s:%s]", best.label, rank)
+	end
+	if res.hasSpecialArmorSkill then
+		sumStr = sumStr .. "  [★特別:スキル付]"
+	end
+
+	return {
+		bestKey     = best.key,
+		bestLabel   = best.label,
+		bestScore   = best.score,
+		bestRank    = rank,
+		bestColor   = rankCol,
+		bestNote    = best.note,
+		isBase      = false,
+		summaryText = sumStr,
+		shortTag    = shortTag,
+	}
+end
+
+-- BUG-454: Evaluates Weapons across 2 strict axes (Warrior 6 weapons / PvP Splinter 25+); others -> C (0)
+function Ent.EvaluateWeaponCustomAppraisal(res)
+	if not res or (not IsWeaponCategory(res.catKey)) or res.isCursedEquip or res.isArtifact then return nil end
+	local props = res.props or {}
+	local negSet = BuildNegSet(res.negTags)
+	local v = {}
+	for _, p in ipairs(props) do
+		if p.ruleKey then
+			v[p.ruleKey] = (v[p.ruleKey] or 0) + (tonumber(p.val) or 0)
+		end
+	end
+	local nameRaw = tostring(res.name or "")
+	local nameLow = string.lower(nameRaw)
+	local hmlMax = GetWeaponLeechMax(res.weaponSpeed)
+
+	-- Axis 1: PvM Warrior (6 weapons only, Short Spear excluded)
+	local warScore, warNote = 0, ""
+	if IsWarriorTargetWeapon(nameLow, nameRaw) and (v.hld or 0) >= 50 and (v.hml or 0) >= hmlMax then
+		if (v.h_fatigue or 0) > 0 or (v.h_mdrain or 0) > 0 then
+			warScore = ApplyNegativeSoftPenalty(95, "war", negSet)
+			warNote  = "回避低下+マナリーチMAX+ダウン"
+		else
+			warScore = ApplyNegativeSoftPenalty(84, "war", negSet)
+			warNote  = "回避低下+マナリーチMAX"
+		end
+	end
+
+	-- Axis 2: PvP Splintering 25%+
+	local pvpScore, pvpNote = 0, ""
+	if (v.splinter or 0) >= 25 then
+		local hasHitSpell50 = (v.h_light or 0) >= 50 or (v.h_harm or 0) >= 50 or (v.h_fball or 0) >= 50 or (v.h_arrow or 0) >= 50
+		local hasBrittle = (negSet.brittle == true)
+		local rawPvp
+		if (not hasBrittle) and hasHitSpell50 and IsPvpSplinterTargetWeapon(nameLow, nameRaw) then
+			rawPvp  = 95
+			pvpNote = "破片残留25+魔法50+指定武器"
+		elseif (not hasBrittle) and hasHitSpell50 then
+			rawPvp  = 84
+			pvpNote = "破片残留25+魔法50"
+		elseif hasHitSpell50 then
+			rawPvp  = 68
+			pvpNote = "破片残留25+魔法50(補強不可)"
+		else
+			rawPvp  = 52
+			pvpNote = "破片残留25+"
+		end
+		pvpScore = ApplyNegativeSoftPenalty(rawPvp, "other", negSet)
+	end
+
+	local bestKey, bestLabel, bestScore, bestNote = "none", nil, 0, "対象外"
+	if warScore >= pvpScore and warScore > 0 then
+		bestKey, bestLabel, bestScore, bestNote = "war", "戦士", warScore, warNote
+	elseif pvpScore > 0 then
+		bestKey, bestLabel, bestScore, bestNote = "pvp", "対人", pvpScore, pvpNote
+	end
+	local rank, rankCol = ScoreToCustomRank(bestScore)
+	if not bestLabel then
+		return {
+			bestKey     = "none",
+			bestLabel   = nil,
+			bestScore   = 0,
+			bestRank    = "C",
+			bestColor   = rankCol,
+			bestNote    = "対象外",
+			isBase      = false,
+			summaryText = "★ 独自査定: 評価C(0点)",
+			shortTag    = "[評価C]",
+		}
+	end
+	local summaryText, shortTag
+	if IsLowAppraisalRank(rank) then
+		summaryText = string.format("★ 独自査定: 評価%s(%d点)", rank, bestScore)
+		shortTag    = string.format("[評価%s]", rank)
+	else
+		summaryText = string.format("★ 独自査定: %s: %s(%d点) [%s]", bestLabel, rank, bestScore, bestNote)
+		shortTag    = string.format("[%s:%s]", bestLabel, rank)
+	end
+	return {
+		bestKey     = bestKey,
+		bestLabel   = bestLabel,
+		bestScore   = bestScore,
+		bestRank    = rank,
+		bestColor   = rankCol,
+		bestNote    = bestNote,
+		isBase      = false,
+		summaryText = summaryText,
+		shortTag    = shortTag,
+	}
+end
+
+-- BUG-454: Simple Shield Appraisal (default C/ignore; HCI >= 5% -> S "命中盾")
+function Ent.EvaluateShieldCustomAppraisal(res)
+	if not res or res.catKey ~= "shield" or res.isCursedEquip or res.isArtifact then return nil end
+	local hci = 0
+	for _, p in ipairs(res.props or {}) do
+		if p.ruleKey == "hci" then
+			hci = hci + (tonumber(p.val) or 0)
+		end
+	end
+	if hci >= 5 then
+		local negSet = BuildNegSet(res.negTags)
+		local score = ApplyNegativeSoftPenalty(84, "other", negSet)
+		local rank, rankCol = ScoreToCustomRank(score)
+		local summaryText, shortTag
+		if IsLowAppraisalRank(rank) then
+			summaryText = string.format("★ 独自査定: 評価%s(%d点)", rank, score)
+			shortTag    = string.format("[評価%s]", rank)
+		else
+			summaryText = string.format("★ 独自査定: 命中盾: %s(%d点) [命中5%%+]", rank, score)
+			shortTag    = string.format("[命中盾:%s]", rank)
+		end
+		return {
+			bestKey     = "hci_shield",
+			bestLabel   = "命中盾",
+			bestScore   = score,
+			bestRank    = rank,
+			bestColor   = rankCol,
+			bestNote    = "命中5%+",
+			isBase      = false,
+			summaryText = summaryText,
+			shortTag    = shortTag,
+		}
+	end
+	local _, cCol = ScoreToCustomRank(0)
+	return {
+		bestKey     = "none",
+		bestLabel   = nil,
+		bestScore   = 0,
+		bestRank    = "C",
+		bestColor   = cCol,
+		bestNote    = "対象外",
+		isBase      = false,
+		summaryText = "★ 独自査定: 評価C(0点)",
+		shortTag    = "[評価C]",
+	}
+end
+
+function Ent.FetchItemOPLLines(objectId)
+	objectId = tonumber(objectId) or 0
+	if objectId <= 0 then return {}, 0, 0, 0 end
+
+	local objType, hueId, parentCid = 0, 0, 0
+	local existedObj = WindowData and WindowData.ObjectInfo and (WindowData.ObjectInfo[objectId] ~= nil)
+	if not existedObj and RegisterWindowData and WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo.Type then
+		pcall(RegisterWindowData, WindowData.ObjectInfo.Type, objectId)
+	end
+	local objInfo = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[objectId]
+	if objInfo then
+		objType   = tonumber(objInfo.objectType) or 0
+		hueId     = tonumber(objInfo.hueId) or 0
+		parentCid = tonumber(objInfo.containerId) or 0
+	end
+	if not existedObj and UnregisterWindowData and WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo.Type then
+		pcall(UnregisterWindowData, WindowData.ObjectInfo.Type, objectId)
+	end
+
+	local rawList = nil
+	if ItemProperties and ItemProperties.GetObjectProperties then
+		local okP, list = pcall(ItemProperties.GetObjectProperties, objectId, nil, "EntertainmentHub.Appraise")
+		if okP and type(list) == "table" and #list > 0 then
+			rawList = list
+		end
+	end
+	if not rawList and WindowData and WindowData.ItemProperties then
+		local existedProp = (WindowData.ItemProperties[objectId] ~= nil)
+		if not existedProp and RegisterWindowData and WindowData.ItemProperties.Type then
+			pcall(RegisterWindowData, WindowData.ItemProperties.Type, objectId)
+		end
+		if WindowData.ItemProperties[objectId] and type(WindowData.ItemProperties[objectId].PropertiesList) == "table" then
+			rawList = WindowData.ItemProperties[objectId].PropertiesList
+		end
+		if not existedProp and UnregisterWindowData and WindowData.ItemProperties.Type then
+			pcall(UnregisterWindowData, WindowData.ItemProperties.Type, objectId)
+		end
+	end
+
+	local lines = {}
+	if type(rawList) == "table" then
+		for i = 1, #rawList do
+			local str = TrimStr(S(rawList[i]))
+			if str ~= "" then
+				lines[#lines + 1] = str
+			end
+		end
+	end
+	if #lines == 0 and objInfo and objInfo.name then
+		local nm = TrimStr(S(objInfo.name))
+		if nm ~= "" then lines[1] = nm end
+	end
+	return lines, objType, hueId, parentCid
+end
+
+-- [BUG-061] Shared Appraisal Core: evaluate directly from pre-fetched OPL UTF-8 string lines (zero duplicate OPL fetch)
+function Ent.AppraiseFromLines(lines, objectId, objType, hueId)
+	if type(lines) ~= "table" or #lines == 0 then
+		return nil
+	end
+	objectId = tonumber(objectId) or 0
+	objType  = tonumber(objType) or 0
+	hueId    = tonumber(hueId) or 0
+
+	local linesLower = {}
+	for i = 1, #lines do
+		linesLower[i] = string.lower(lines[i])
+	end
+
+	local itemName = lines[1] or ("Item #" .. tostring(objectId))
+	local catKey, catLabel = DetectEquipCategory(linesLower, lines)
+	local props = {}
+	local totalWeight = 0
+	local propCount = 0
+	local totalResist = 0
+	local resists = { phys = 0, fire = 0, cold = 0, poi = 0, ene = 0, count = 0, weightSum = 0, capSum = 0 }
+	local isArtifact = false
+	local isShardBound = false
+	local isMedable = (catKey == "armor") and IsMedableArmorName(linesLower[1] or "", itemName) or false
+	local armorMaterial = (catKey == "armor") and DetectArmorMaterial(linesLower[1] or "", itemName) or nil
+	local hasSpecialArmorSkill = false
+	local weaponSpeed = nil
+	if IsWeaponCategory(catKey) then
+		for i = 2, #lines do
+			local spStr = string.match(linesLower[i], "(%d+%.?%d*)%s*s%s*$")
+			if spStr and (string.find(linesLower[i], "speed", 1, true) or string.find(lines[i], "速度", 1, true)) then
+				local sp = tonumber(spStr)
+				if sp and sp >= 1.0 and sp <= 10.0 then
+					weaponSpeed = sp
+					break
+				end
+			end
+		end
+	end
+	local lootTier = nil
+	local isImbued = false
+	local isHQ = false
+	local hasCursed = false
+	local negTags = {}
+	local seenKeys = {}
+
+	for i = 2, #lines do
+		local raw = lines[i]
+		local low = linesLower[i]
+		local tierLabel = DetectLootTier(low, raw)
+
+		if string.find(low, "exceptional", 1, true) or string.find(raw, "高品質", 1, true) then
+			isHQ = true
+		elseif tierLabel then
+			lootTier = tierLabel
+		elseif IsTrueArtifactLine(low, raw) then
+			isArtifact = true
+		elseif low == "shard bound" or string.find(raw, "シャード帰属", 1, true) then
+			isShardBound = true
+		elseif low == "mage armor" or string.find(raw, "瞑想可", 1, true) then
+			isMedable = true
+		elseif string.find(low, "imbued", 1, true) or string.find(raw, "錬成済", 1, true) then
+			isImbued = true
+		elseif low == "prized" or string.find(raw, "プライズド", 1, true) then
+			negTags[#negTags + 1] = "Prized"
+		elseif low == "brittle" or string.find(raw, "補強不可", 1, true) then
+			negTags[#negTags + 1] = "補強不可"
+		elseif low == "antique" or string.find(raw, "短命", 1, true) or string.find(raw, "アンティーク", 1, true) then
+			negTags[#negTags + 1] = "短命"
+		elseif low == "cursed" or raw == "呪い" or string.find(raw, "呪われた", 1, true) then
+			hasCursed = true
+			negTags[#negTags + 1] = "呪い"
+		elseif string.find(low, "cannot be repaired", 1, true) or string.find(raw, "修理不可", 1, true) then
+			negTags[#negTags + 1] = "修理不可"
+		elseif IsNonMagicMetaLine(low, raw) then
+			-- Skip non-magic weapon speed / base damage / durability / weight / elemental damage split lines
+		elseif string.find(low, "slayer", 1, true) or string.find(raw, "特効", 1, true) then
+			local isSuper = false
+			for _, sk in ipairs(SUPER_SLAYER_KEYS) do
+				if string.find(low, sk, 1, true) or string.find(raw, sk, 1, true) then
+					isSuper = true
+					break
+				end
+			end
+			local w = isSuper and 130 or 110
+			props[#props + 1] = {
+				label      = raw,
+				val        = 1,
+				maxVal     = 1,
+				pct        = 100,
+				weight     = w,
+				baseWeight = w,
+				isBool     = true,
+			}
+			totalWeight = totalWeight + w
+			propCount = propCount + 1
+		else
+			local matchedRule = nil
+			for _, rule in ipairs(Ent.APPRAISE_RULES) do
+				if not seenKeys[rule.key] then
+					for _, pat in ipairs(rule.patterns) do
+						if string.find(low, pat, 1, true) or string.find(raw, pat, 1, true) then
+							if rule.requirePct and not string.find(raw, "%", 1, true) then
+								break
+							end
+							if rule.key == "hci" and (string.find(raw, "命中時", 1, true) or string.find(raw, "命中低下", 1, true) or string.find(raw, "追加効果", 1, true) or (string.find(low, "hit ", 1, true) and not string.find(low, "hit chance", 1, true))) then
+								break
+							end
+							if rule.key == "di" and (string.find(low, "spell damage", 1, true) or string.find(low, "weapon damage", 1, true) or string.find(raw, "魔法ダメージ", 1, true) or string.find(raw, "基礎ダメージ", 1, true)) then
+								break
+							end
+							if rule.key == "dci" and (string.find(low, "hit lower defense", 1, true) or string.find(raw, "回避低下", 1, true)) then
+								break
+							end
+							if rule.key == "hpi" or rule.key == "si" or rule.key == "mi" or rule.key == "hpr" or rule.key == "sr" or rule.key == "mr" then
+								if string.find(raw, "変換", 1, true) or string.find(low, "conversion", 1, true)
+									or string.find(raw, "リーチ", 1, true) or string.find(low, "leech", 1, true)
+									or string.find(raw, "ドレイン", 1, true) or string.find(low, "drain", 1, true)
+									or string.find(raw, "コスト", 1, true) or string.find(low, "cost", 1, true)
+									or string.find(raw, "吸収", 1, true)
+									or string.find(raw, "ダウン", 1, true) or string.find(low, "fatigue", 1, true)
+								then
+									break
+								end
+							end
+							if rule.key == "hpi" or rule.key == "si" or rule.key == "mi" then
+								if string.find(raw, "回復", 1, true) or string.find(low, "regeneration", 1, true) then
+									break
+								end
+							end
+							matchedRule = rule
+							break
+						end
+					end
+				end
+				if matchedRule then break end
+			end
+
+			if matchedRule then
+				seenKeys[matchedRule.key] = true
+				local maxV = ResolveRuleMax(matchedRule, catKey, weaponSpeed)
+				local val  = matchedRule.isBool and 1 or ExtractFirstPositiveNumber(raw, matchedRule.allowNegative == true)
+				if val > 0 then
+					local rawRatio = val / math.max(1, maxV)
+					local cappedRatio = math.min(1.0, rawRatio)
+					local pct = math.floor(cappedRatio * 100 + 0.5)
+					local w   = math.floor(cappedRatio * matchedRule.weight + 0.5)
+					if matchedRule.isResist then
+						totalResist = totalResist + val
+						resists.count     = resists.count + 1
+						resists.weightSum = resists.weightSum + w
+						local capNorm = string.gsub(string.gsub(raw, "＋", "+"), "：", ":")
+						local capLow = string.lower(capNorm)
+						local capStr = string.match(capNorm, "上限%s*:?%s*%+?(%d+)")
+							or string.match(capLow, "max%s*:?%s*%+?(%d+)")
+							or string.match(capLow, "cap%s*:?%s*%+?(%d+)")
+						if capStr then
+							resists.capSum = (resists.capSum or 0) + (tonumber(capStr) or 0)
+						end
+						if matchedRule.key == "res_phys" then resists.phys = val
+						elseif matchedRule.key == "res_fire" then resists.fire = val
+						elseif matchedRule.key == "res_cold" then resists.cold = val
+						elseif matchedRule.key == "res_poi"  then resists.poi  = val
+						elseif matchedRule.key == "res_ene"  then resists.ene  = val end
+						-- BUG-453: Separate armor resistances from totalWeight / propCount (jewelry & shield keep counting)
+						if catKey ~= "armor" then
+							totalWeight = totalWeight + w
+							propCount   = propCount + 1
+						end
+					else
+						local dispName = TrimStr(string.gsub(raw, "[:：]?%s*[%+%-]?%d+%%?%s*$", ""))
+						if dispName == "" then dispName = matchedRule.label end
+						local cTag = ""
+						if catKey == "jewelry" then
+							if matchedRule.key == "ssi" and val >= 10 then
+								cTag = "[錬成不可・神ベース]"
+							elseif matchedRule.key == "ns" or matchedRule.key == "lreq" or matchedRule.key == "selfrep" then
+								cTag = "[枠圧迫]"
+							end
+						end
+						props[#props + 1] = {
+							ruleKey    = matchedRule.key,
+							label      = dispName,
+							val        = val,
+							maxVal     = maxV,
+							pct        = pct,
+							overCap    = (val > maxV),
+							weight     = w,
+							baseWeight = matchedRule.weight,
+							isBool     = (matchedRule.isBool == true),
+							isResist   = false,
+							customTag  = cTag,
+						}
+						totalWeight = totalWeight + w
+						propCount   = propCount + 1
+					end
+				end
+			else
+				local normRaw = string.gsub(string.gsub(raw, "＋", "+"), "：", ":")
+				local skName, skValStr = string.match(normRaw, "^(.-)%s*:?%s*%+(%d+)%s*$")
+				local skVal = tonumber(skValStr) or 0
+				if skName and skName ~= "" and skVal >= 1 and skVal <= 20
+					and not string.find(low, "weight", 1, true)
+					and not string.find(low, "durability", 1, true)
+					and not string.find(low, "charges", 1, true)
+					and not string.find(raw, "重量", 1, true)
+					and not string.find(raw, "耐久", 1, true)
+					and not string.find(raw, "チャージ", 1, true)
+				then
+					local skLow = string.lower(skName)
+					local skEntry = MatchSkillCatalogEntry(skName)
+					local isNonSkillLine = (not skEntry) and (
+						string.find(skLow, "hit point", 1, true)
+						or string.find(skLow, "stamina", 1, true)
+						or string.find(skLow, "mana", 1, true)
+						or (string.find(skLow, "resist", 1, true) and not string.find(skLow, "resisting", 1, true))
+						or string.find(skLow, "conversion", 1, true)
+						or string.find(skLow, "regeneration", 1, true)
+						or string.find(skLow, "faster cast", 1, true)
+						or string.find(skName, "ヒットポイント", 1, true)
+						or string.find(skName, "スタミナ", 1, true)
+						or string.find(skName, "マナ", 1, true)
+						or (string.find(skName, "抵抗", 1, true) and not string.find(skName, "魔法抵抗", 1, true))
+						or string.find(skName, "変換", 1, true)
+						or string.find(skName, "回復", 1, true)
+						or string.find(skName, "キャスト", 1, true)
+					)
+					if not isNonSkillLine then
+						local maxV = 15
+						local ratio = math.min(1.0, skVal / maxV)
+						local pct   = math.floor(ratio * 100 + 0.5)
+						local w     = math.floor(ratio * 140 + 0.5)
+						local isJewelry = (catKey == "jewelry")
+						if catKey == "armor" and skVal >= 15 then
+							hasSpecialArmorSkill = true
+						end
+						local skTag = ""
+						if isJewelry and skEntry then
+							if skEntry.id == "stealing" and skVal >= 20 then
+								skTag = "[A:+20 レア取得用◎]"
+							else
+								skTag = skEntry.tag or ""
+							end
+						end
+						props[#props + 1] = {
+							label      = TrimStr(skName),
+							val        = skVal,
+							maxVal     = maxV,
+							pct        = pct,
+							overCap    = (skVal > maxV),
+							weight     = w,
+							baseWeight = 140,
+							isBool     = false,
+							isSkill    = true,
+							skillEntry = isJewelry and skEntry or nil,
+							customTag  = skTag,
+						}
+						totalWeight = totalWeight + w
+						propCount   = propCount + 1
+					end
+				end
+			end
+		end
+	end
+
+	table.sort(props, function(a, b)
+		if a.weight ~= b.weight then return a.weight > b.weight end
+		if a.pct ~= b.pct then return a.pct > b.pct end
+		return (a.label or "") < (b.label or "")
+	end)
+
+	local maxTotalWeight = ResolveMaxImbuingWeight(catKey, isHQ)
+	local isCursedEquip = hasCursed and (catKey ~= "item")
+	local grade, gradeColor = ResolveAppraiseGrade(totalWeight, maxTotalWeight)
+	if isCursedEquip then
+		grade = "CURSED"
+		gradeColor = { r = 224, g = 88, b = 88 }
+	end
+	local outObj = {
+		objectId       = objectId,
+		name           = itemName,
+		objType        = objType,
+		hueId          = hueId,
+		catKey         = catKey,
+		catLabel       = catLabel,
+		isHQ           = isHQ,
+		maxTotalWeight = maxTotalWeight,
+		totalWeight    = totalWeight,
+		propCount      = propCount,
+		remainWeight   = math.max(0, maxTotalWeight - totalWeight),
+		remainSlots    = math.max(0, 5 - propCount),
+		totalResist    = totalResist,
+		resists        = resists,
+		isArtifact           = isArtifact,
+		isShardBound         = isShardBound,
+		isMedable            = isMedable,
+		armorMaterial        = armorMaterial,
+		hasSpecialArmorSkill = hasSpecialArmorSkill,
+		weaponSpeed          = weaponSpeed,
+		isCursedEquip        = isCursedEquip,
+		lootTier             = lootTier,
+		isImbued             = isImbued,
+		negTags              = negTags,
+		grade                = grade,
+		gradeColor           = gradeColor,
+		props                = props,
+	}
+	if not isCursedEquip and not isArtifact then
+		if catKey == "jewelry" then
+			outObj.customEval = Ent.EvaluateJewelryCustomAppraisal(outObj)
+		elseif catKey == "armor" then
+			outObj.customEval = Ent.EvaluateArmorCustomAppraisal(outObj)
+		elseif IsWeaponCategory(catKey) then
+			outObj.customEval = Ent.EvaluateWeaponCustomAppraisal(outObj)
+		elseif catKey == "shield" then
+			outObj.customEval = Ent.EvaluateShieldCustomAppraisal(outObj)
+		end
+	end
+	return outObj
+end
+
+function Ent.AppraiseItemObject(objectId)
+	local lines, objType, hueId = Ent.FetchItemOPLLines(objectId)
+	if #lines == 0 then
+		return nil
+	end
+	return Ent.AppraiseFromLines(lines, objectId, objType, hueId)
+end
+
+-- [BUG-061] Format 1-line equipment appraisal summary for ItemProperties tooltip (JP / EN)
+local JEWELRY_LABEL_EN = {
+	["錬成ベース"]       = "Imbue Base",
+	["対人"]             = "PvP",
+	["戦士"]             = "Warrior",
+	["メイジ・テイマー"] = "Mage/Tamer",
+	["バード"]           = "Bard",
+	["窃盗(+20)"]        = "Stealing +20",
+	["幸運"]             = "Luck",
+	["命中盾"]           = "HCI Shield",
+	["メイジ"]           = "Mage",
+	["テイマー"]         = "Tamer",
+}
+local NEG_TAG_EN = {
+	["補強不可"]     = "Brittle",
+	["短命"]         = "Antique",
+	["アンティーク"] = "Antique",
+	["呪い"]         = "Cursed",
+	["修理不可"]     = "Unrepairable",
+	["Prized"]       = "Prized",
+}
+
+function Ent.FormatAppraisalTooltipLine(res, isEn)
+	if not res then return nil, nil end
+	local cat = res.catKey
+	if (not IsWeaponCategory(cat)) and cat ~= "armor" and cat ~= "shield" and cat ~= "jewelry" then
+		return nil, nil
+	end
+	if (res.propCount or 0) <= 0 and (res.totalWeight or 0) <= 0 and (res.totalResist or 0) <= 0 and not res.isArtifact and not res.isCursedEquip then
+		return nil, nil
+	end
+
+	if res.isCursedEquip then
+		local cTxt = isEn and "◆ Appraisal: [CURSED] Excluded" or "◆ 鑑定: [CURSED] 除外（呪い）"
+		return cTxt, { r = 224, g = 88, b = 88 }
+	end
+
+	local maxW = math.max(1, tonumber(res.maxTotalWeight) or 500)
+	local totW = tonumber(res.totalWeight) or 0
+	local pct  = math.floor((totW / maxW) * 100 + 0.5)
+	local remS = tonumber(res.remainSlots) or 0
+	local text, col
+
+	if res.isArtifact then
+		if cat == "armor" or cat == "shield" then
+			local tRes = tonumber(res.totalResist) or 0
+			text = isEn
+				and string.format("◆ Appraisal: [AF] Weight %d/%d (%d%%) · Res %d", totW, maxW, pct, tRes)
+				or  string.format("◆ 鑑定: [AF] 強度 %d/%d (%d%%) · 抵抗計 %d", totW, maxW, pct, tRes)
+		else
+			text = isEn
+				and string.format("◆ Appraisal: [AF] Weight %d/%d (%d%%) · Open %d", totW, maxW, pct, remS)
+				or  string.format("◆ 鑑定: [AF] 強度 %d/%d (%d%%) · 残枠 %d", totW, maxW, pct, remS)
+		end
+		col = { r = 255, g = 216, b = 72 }
+	elseif cat == "jewelry" and res.customEval then
+		local ce = res.customEval
+		local rk = tostring(ce.bestRank or "C")
+		if IsLowAppraisalRank(rk) then
+			text = isEn
+				and string.format("◆ Appraisal: [Rank %s] Weight %d/%d · Open %d", rk, totW, maxW, remS)
+				or  string.format("◆ 鑑定: [評価%s] 強度 %d/%d · 残枠 %d", rk, totW, maxW, remS)
+			col = ce.bestColor or { r = 175, g = 185, b = 200 }
+		elseif ce.isBase then
+			local lbl = isEn and (JEWELRY_LABEL_EN[ce.bestLabel] or ce.bestLabel or "Jewelry") or (ce.bestLabel or "アクセ")
+			local nat = tonumber(res.propCount) or 0
+			text = isEn
+				and string.format("◆ Appraisal: [%s:%s] Natural %d · Open %d", lbl, rk, nat, remS)
+				or  string.format("◆ 鑑定: [%s:%s] 天然%d枠 · 残枠 %d", lbl, rk, nat, remS)
+			col = { r = 255, g = 216, b = 72 }
+		else
+			local lbl = isEn and (JEWELRY_LABEL_EN[ce.bestLabel] or ce.bestLabel or "Jewelry") or (ce.bestLabel or "アクセ")
+			text = isEn
+				and string.format("◆ Appraisal: [%s:%s] Weight %d/%d · Open %d", lbl, rk, totW, maxW, remS)
+				or  string.format("◆ 鑑定: [%s:%s] 強度 %d/%d · 残枠 %d", lbl, rk, totW, maxW, remS)
+			col = ce.bestColor or { r = 72, g = 220, b = 255 }
+		end
+	elseif cat == "armor" and res.customEval then
+		local ce = res.customEval
+		local rk = tostring(ce.bestRank or "C")
+		local tRes = tonumber(res.totalResist) or 0
+		if IsLowAppraisalRank(rk) then
+			text = isEn
+				and string.format("◆ Appraisal: [Rank %s] Weight %d/%d · Res %d", rk, totW, maxW, tRes)
+				or  string.format("◆ 鑑定: [評価%s] 強度 %d/%d · 抵抗計 %d", rk, totW, maxW, tRes)
+		else
+			local lbl = isEn and (JEWELRY_LABEL_EN[ce.bestLabel] or ce.bestLabel or "Armor") or (ce.bestLabel or "防具")
+			text = isEn
+				and string.format("◆ Appraisal: [%s:%s] Weight %d/%d · Res %d", lbl, rk, totW, maxW, tRes)
+				or  string.format("◆ 鑑定: [%s:%s] 強度 %d/%d · 抵抗計 %d", lbl, rk, totW, maxW, tRes)
+		end
+		if res.hasSpecialArmorSkill then
+			text = text .. (isEn and " · [Special]" or " · [特別]")
+		end
+		col = ce.bestColor or { r = 175, g = 185, b = 200 }
+	elseif (IsWeaponCategory(cat) or cat == "shield") and res.customEval then
+		local ce = res.customEval
+		local rk = tostring(ce.bestRank or "C")
+		if IsLowAppraisalRank(rk) then
+			if cat == "shield" then
+				local tRes = tonumber(res.totalResist) or 0
+				text = isEn
+					and string.format("◆ Appraisal: [Rank %s] Weight %d/%d · Res %d", rk, totW, maxW, tRes)
+					or  string.format("◆ 鑑定: [評価%s] 強度 %d/%d · 抵抗計 %d", rk, totW, maxW, tRes)
+			else
+				text = isEn
+					and string.format("◆ Appraisal: [Rank %s] Weight %d/%d · Open %d", rk, totW, maxW, remS)
+					or  string.format("◆ 鑑定: [評価%s] 強度 %d/%d · 残枠 %d", rk, totW, maxW, remS)
+			end
+		elseif ce.bestLabel and ce.bestLabel ~= "" then
+			local lbl = isEn and (JEWELRY_LABEL_EN[ce.bestLabel] or ce.bestLabel) or ce.bestLabel
+			if cat == "shield" then
+				local tRes = tonumber(res.totalResist) or 0
+				text = isEn
+					and string.format("◆ Appraisal: [%s:%s] Weight %d/%d · Res %d", lbl, rk, totW, maxW, tRes)
+					or  string.format("◆ 鑑定: [%s:%s] 強度 %d/%d · 抵抗計 %d", lbl, rk, totW, maxW, tRes)
+			else
+				text = isEn
+					and string.format("◆ Appraisal: [%s:%s] Weight %d/%d · Open %d", lbl, rk, totW, maxW, remS)
+					or  string.format("◆ 鑑定: [%s:%s] 強度 %d/%d · 残枠 %d", lbl, rk, totW, maxW, remS)
+			end
+		else
+			if cat == "shield" then
+				local tRes = tonumber(res.totalResist) or 0
+				text = isEn
+					and string.format("◆ Appraisal: [%s] Weight %d/%d (%d%%) · Res %d", rk, totW, maxW, pct, tRes)
+					or  string.format("◆ 鑑定: [%s] 強度 %d/%d (%d%%) · 抵抗計 %d", rk, totW, maxW, pct, tRes)
+			else
+				text = isEn
+					and string.format("◆ Appraisal: [%s] Weight %d/%d (%d%%) · Open %d", rk, totW, maxW, pct, remS)
+					or  string.format("◆ 鑑定: [%s] 強度 %d/%d (%d%%) · 残枠 %d", rk, totW, maxW, pct, remS)
+			end
+		end
+		col = ce.bestColor or { r = 168, g = 180, b = 196 }
+	elseif cat == "armor" or cat == "shield" then
+		local grd = tostring(res.grade or "C")
+		local grdDisp = IsLowAppraisalRank(grd) and (isEn and ("Rank " .. grd) or ("評価" .. grd)) or grd
+		local tRes = tonumber(res.totalResist) or 0
+		text = isEn
+			and string.format("◆ Appraisal: [%s] Weight %d/%d (%d%%) · Res %d", grdDisp, totW, maxW, pct, tRes)
+			or  string.format("◆ 鑑定: [%s] 強度 %d/%d (%d%%) · 抵抗計 %d", grdDisp, totW, maxW, pct, tRes)
+		col = res.gradeColor or { r = 175, g = 185, b = 200 }
+	else
+		local grd = tostring(res.grade or "C")
+		local grdDisp = IsLowAppraisalRank(grd) and (isEn and ("Rank " .. grd) or ("評価" .. grd)) or grd
+		text = isEn
+			and string.format("◆ Appraisal: [%s] Weight %d/%d (%d%%) · Open %d", grdDisp, totW, maxW, pct, remS)
+			or  string.format("◆ 鑑定: [%s] 強度 %d/%d (%d%%) · 残枠 %d", grdDisp, totW, maxW, pct, remS)
+		col = res.gradeColor or { r = 175, g = 185, b = 200 }
+	end
+
+	if res.negTags and #res.negTags > 0 then
+		local tag = res.negTags[1]
+		local dispTag = isEn and (NEG_TAG_EN[tag] or tag) or tag
+		text = text .. " · " .. dispTag
+	end
+	return text, col
+end
+
+function Ent.AppraiseSingleItem(objectId)
+	local res = Ent.AppraiseItemObject(objectId)
+	if not res then
+		Ent.AppraiseStatusMsg = "アイテム情報を取得できませんでした（アイテムが見える状態で再試行してください）。"
+		Ent.RefreshAppraiseTab()
+		return false
+	end
+	Ent.AppraiseResult     = res
+	local capPct = math.floor(((tonumber(res.totalWeight) or 0) / math.max(1, tonumber(res.maxTotalWeight) or 500)) * 100 + 0.5)
+	Ent.AppraiseStatusMsg  = string.format("鑑定完了 (%s / 達成率 %d%%)", res.grade, capPct)
+	Ent.RefreshAppraiseTab()
+	return true
+end
+
+function Ent.StartAppraiseTarget()
+	if not RequestTargetInfo then
+		Ent.AppraiseStatusMsg = "ターゲットAPIを利用できません。"
+		Ent.RefreshAppraiseTab()
+		return
+	end
+	Ent.AppraiseTargetMode = "single"
+	local win = Ent.WindowName
+	if DoesWindowNameExist(win) then
+		pcall(WindowUnregisterEventHandler, win, SystemData.Events.TARGET_SEND_ID_CLIENT)
+		pcall(WindowRegisterEventHandler, win, SystemData.Events.TARGET_SEND_ID_CLIENT, "ArtemisEnt.OnAppraiseTargetReceived")
+	end
+	Ent.AppraiseStatusMsg = "ターゲットカーソルで鑑定したいアイテムをクリックしてください…"
+	Ent.RefreshAppraiseTab()
+	pcall(RequestTargetInfo)
+end
+
+function Ent.OnAppraiseTargetReceived()
+	Ent.AppraiseTargetMode = nil
+	local win = Ent.WindowName
+	if DoesWindowNameExist(win) then
+		pcall(WindowUnregisterEventHandler, win, SystemData.Events.TARGET_SEND_ID_CLIENT)
+	end
+	local objId = SystemData and SystemData.RequestInfo and tonumber(SystemData.RequestInfo.ObjectId) or 0
+	if objId <= 0 then
+		Ent.AppraiseStatusMsg = "鑑定ターゲットがキャンセルされました。"
+		Ent.RefreshAppraiseTab()
+		return
+	end
+	Ent.AppraiseSingleItem(objId)
+end
+
+function Ent.TryConsumeDraggedItemForAppraisal()
+	if not (SystemData and SystemData.DragItem and SystemData.DragItem.DragType == SystemData.DragItem.TYPE_ITEM) then
+		return false
+	end
+	local cur     = (DragWindow and DragWindow.CurrentItem) or (DragWindow and DragWindow.LastDraggedItem) or nil
+	local lastSrc = ContainerWindow and ContainerWindow.LastDraggedSource or nil
+	local objId   = tonumber(SystemData.DragItem.itemId)
+		or (cur and tonumber(cur.itemId))
+		or (lastSrc and tonumber(lastSrc.objectId))
+		or 0
+
+	local droppedOk = false
+	if DragSlotDropObjectToSource then
+		local ok, res = pcall(DragSlotDropObjectToSource)
+		droppedOk = (ok and res == true)
+	end
+	if not droppedOk and DragSlotDropObjectToObject and WindowData and WindowData.PlayerStatus and (tonumber(WindowData.PlayerStatus.PlayerId) or 0) > 0 then
+		pcall(DragSlotDropObjectToObject, WindowData.PlayerStatus.PlayerId)
+	end
+
+	if objId > 0 then
+		Ent.AppraiseSingleItem(objId)
+		return true
+	end
+	return false
+end
+
+----------------------------------------------------------------
+-- 6. Tarot Item Trigger Hooks (Zero Bestiary/Loot Polling)
+----------------------------------------------------------------
 function Ent.OnPlayerUsedItem(itemId)
 	local info = (WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[itemId])
 		or (Artemis.DataStore and Artemis.DataStore.GetObjectInfo and Artemis.DataStore.GetObjectInfo(itemId, false))
 	local objType = info and tonumber(info.objectType) or 0
 	if objType <= 0 then return end
 
-	-- 0x0FA7 (4007): UO Dice and Cup
-	if objType == 4007 then
-		Ent.CasinoGameMode = "highlow"
-		Ent.OpenTab("dice")
 	-- 0x12A5..0x12AC (4773..4780): UO Tarot Cards
-	elseif objType >= 4773 and objType <= 4780 then
+	if objType >= 4773 and objType <= 4780 then
 		Ent.OpenTab("tarot")
 		if not Ent.TarotDrawn then
 			Ent.DrawTarot(false)
-		end
-	else
-		-- Musical Instruments (Lute, Harp, Drum, Tambourine, Bamboo Flute)
-		for _, inst in ipairs(Ent.BardInstruments) do
-			for _, tId in ipairs(inst.types) do
-				if objType == tId then
-					Ent.BardPlayCount = Ent.BardPlayCount + 1
-					Ent.UnlockAchievement("loot_legend")
-					Ent.OpenTab("bards")
-					return
-				end
-			end
 		end
 	end
 end
 
 function Ent.InstallHooks()
-	-- 1. Wrap DamageWindow.Init cleanly
-	if DamageWindow and DamageWindow.Init and not Ent.DamageHooked then
-		local origDamageInit = DamageWindow.Init
-		DamageWindow.Init = function(...)
-			local mId = Damage and Damage.mobileId
-			local amt = Damage and Damage.damageNumber
-			origDamageInit(...)
-			if mId and amt then
-				pcall(Ent.OnDamageObserved, mId, amt)
-			end
-		end
-		Ent.DamageHooked = true
-	end
-
-	-- 2. Wrap Interface.ItemUseRequest for real in-game Dice, Tarot & Instrument item triggers
 	if Interface and Interface.ItemUseRequest and not Ent.ItemHooked then
 		local origItemUse = Interface.ItemUseRequest
 		Interface.ItemUseRequest = function(...)
@@ -1239,566 +2165,10 @@ function Ent.InstallHooks()
 		end
 		Ent.ItemHooked = true
 	end
-
-	-- 3. Wrap ItemProperties.UpdateItemPropertiesData for zero-overhead Legendary Loot Spotlight
-	if ItemProperties and ItemProperties.UpdateItemPropertiesData and not Ent.LootPropHooked then
-		local origUpdateProps = ItemProperties.UpdateItemPropertiesData
-		ItemProperties.UpdateItemPropertiesData = function(...)
-			origUpdateProps(...)
-			if Ent.LegendaryLootEnabled and ItemProperties.CurrentItemData and ItemProperties.CurrentItemData.itemType == (WindowData and WindowData.ItemProperties and WindowData.ItemProperties.TYPE_ITEM) then
-				local hId = tonumber(ItemProperties.CurrentItemData.itemId) or 0
-				if hId > 0 then
-					pcall(Ent.EvaluateItemForLegendarySpotlight, hId)
-				end
-			end
-		end
-		Ent.LootPropHooked = true
-	end
-
-	-- 4. Wrap TargetWindow context menu to add 1-click "★ モンスター図鑑で確認"
-	if TargetWindow and TargetWindow.BuildSettingsSubMenuItems and TargetWindow.OnContextMenuSelection and not Ent.TargetMenuHooked then
-		local origBuildSub = TargetWindow.BuildSettingsSubMenuItems
-		TargetWindow.BuildSettingsSubMenuItems = function(...)
-			local items = origBuildSub(...) or {}
-			if TargetWindow.TargetId and TargetWindow.TargetId ~= 0 then
-				table.insert(items, 1, {
-					str        = W("◆ モンスター図鑑・エンタメハブで開く"),
-					flags      = 0,
-					returnCode = 4399,
-					param      = TargetWindow.TargetId,
-				})
-			end
-			return items
-		end
-
-		local origTargetSel = TargetWindow.OnContextMenuSelection
-		TargetWindow.OnContextMenuSelection = function(returnCode, param, ...)
-			if tonumber(returnCode) == 4399 then
-				local tId = tonumber(param) or 0
-				if tId > 0 then
-					local mIdx = Ent.InspectMobileOrCorpseForBestiary(tId, false, 0)
-					if mIdx then
-						Ent.BestiarySubMode = "monsters"
-						Ent.BestiaryPage = math.floor((mIdx - 1) / 6) + 1
-					end
-				end
-				Ent.OpenTab("bestiary")
-				return
-			end
-			return origTargetSel(returnCode, param, ...)
-		end
-		Ent.TargetMenuHooked = true
-	end
 end
 
 ----------------------------------------------------------------
--- 7. Tavern Casino Logic (Dice Board + High/Low + 3-Reel Slots + Memory Match)
-----------------------------------------------------------------
-local function ClassifyDiceHand(d1, d2)
-	local total = d1 + d2
-	if d1 == 1 and d2 == 1 then
-		return "【ピンゾロ!】"
-	elseif d1 == 6 and d2 == 6 then
-		return "【MAX 12ゾロ!】"
-	elseif d1 == d2 then
-		return string.format("【%dゾロ】", d1)
-	elseif total == 7 then
-		return "【ラッキー7】"
-	end
-	return ""
-end
-
-function Ent.RecordDiceRoll(rollerName, d1, d2, tsStr)
-	d1 = tonumber(d1) or 0
-	d2 = tonumber(d2) or 0
-	if d1 < 1 or d1 > 100 or d2 < 1 or d2 > 100 then return end
-
-	local name = tostring(rollerName or "冒険者")
-	name = string.gsub(name, "^%*+", "")
-	name = string.gsub(name, "%*+$", "")
-	name = string.gsub(name, "^%s+", "")
-	name = string.gsub(name, "%s+$", "")
-	if name == "" then name = "冒険者" end
-
-	table.insert(Ent.DiceEntries, 1, {
-		name  = name,
-		d1    = d1,
-		d2    = d2,
-		total = d1 + d2,
-		hand  = ClassifyDiceHand(d1, d2),
-		time  = tsStr or "",
-	})
-	while #Ent.DiceEntries > Ent.MAX_DICE_ENTRIES do
-		table.remove(Ent.DiceEntries)
-	end
-
-	if DoesWindowNameExist(Ent.WindowName) and WindowGetShowing(Ent.WindowName) and Ent.ActiveTab == "dice" then
-		Ent.RefreshDiceTab()
-	end
-end
-
-local function TryParseDiceLine(lineStr, tsStr)
-	if not lineStr or lineStr == "" then return end
-	local enName, e1, e2 = string.match(lineStr, "%*?([^%*]-)%s+rolls%s+a%s+(%d+)%s*,%s*(%d+)")
-	if enName and e1 and e2 then
-		Ent.RecordDiceRoll(enName, tonumber(e1), tonumber(e2), tsStr)
-		return
-	end
-	if string.find(lineStr, "サイコロ", 1, true) or string.find(lineStr, "ダイス", 1, true) then
-		local jpName, j1, j2 = string.match(lineStr, "%*?([^%*は]+)%s*は?.*?(%d+)[^%d]+(%d+)")
-		if j1 and j2 then
-			Ent.RecordDiceRoll(jpName or "冒険者", tonumber(j1), tonumber(j2), tsStr)
-		end
-	end
-end
-
-function Ent.ScanChatLogForDice()
-	if not Ent.DiceHookEnabled or not TextLogGetNumEntries or not TextLogGetEntry then
-		return
-	end
-	local count = TextLogGetNumEntries("Chat") or 0
-	if Ent.LastChatCount < 0 then
-		Ent.LastChatCount = count
-		return
-	end
-	if count == Ent.LastChatCount then
-		return
-	end
-	local startIdx = Ent.LastChatCount
-	if count < startIdx then
-		startIdx = math.max(0, count - 5)
-	elseif (count - startIdx) > 15 then
-		startIdx = count - 15
-	end
-	Ent.LastChatCount = count
-
-	for idx = startIdx, count - 1 do
-		local tsW, _, txtW = TextLogGetEntry("Chat", idx)
-		if txtW then
-			TryParseDiceLine(S(txtW), S(tsW))
-		end
-	end
-end
-
-function Ent.RollBackpackOrVirtualDice()
-	local usedReal = false
-	if WindowData and WindowData.ObjectInfo and UserActionUseItem then
-		for itemId, info in pairs(WindowData.ObjectInfo) do
-			if type(info) == "table" and tonumber(info.objectType) == 4007 and tonumber(itemId) and tonumber(itemId) > 0 then
-				pcall(UserActionUseItem, tonumber(itemId), false)
-				usedReal = true
-				break
-			end
-		end
-	end
-
-	if not usedReal then
-		local d1 = math.random(1, 6)
-		local d2 = math.random(1, 6)
-		local pName = "あなた(試振)"
-		local pid = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
-		if pid > 0 and WindowData.MobileName and WindowData.MobileName[pid] and WindowData.MobileName[pid].MobName then
-			local nm = S(WindowData.MobileName[pid].MobName)
-			if nm ~= "" then pName = nm .. "(試振)" end
-		end
-		Ent.RecordDiceRoll(pName, d1, d2, "Local")
-		if WindowUtils and WindowUtils.SendOverheadText then
-			WindowUtils.SendOverheadText(
-				W(string.format("[ローカルダイス: %d + %d = %d %s]", d1, d2, d1 + d2, ClassifyDiceHand(d1, d2))),
-				1152,
-				true
-			)
-		end
-	end
-end
-
-function Ent.EnsureChipsForBet(betAmt)
-	if Ent.TavernChips < betAmt then
-		Ent.TavernChips = 500
-		Ent.TavernLastMsg = "チップが尽きたため、酒場主人から無料チップ +500枚 が補充されました！"
-		Ent.SlotLastMsg   = "チップが尽きたため、酒場主人から無料チップ +500枚 が補充されました！"
-		Ent.SaveSettings()
-		Ent.RefreshDiceTab()
-		return false
-	end
-	return true
-end
-
-function Ent.PlayHighLow(choice)
-	if not Ent.EnsureChipsForBet(Ent.TavernBet) then return end
-
-	local d1 = math.random(1, 6)
-	local d2 = math.random(1, 6)
-	local total = d1 + d2
-	Ent.TavernDie1 = d1
-	Ent.TavernDie2 = d2
-	Ent.TavernBaseRoll = total
-
-	local won = false
-	local mult = 2
-	if choice == "high" and total >= 8 then
-		won = true
-		mult = 2
-	elseif choice == "low" and total <= 6 then
-		won = true
-		mult = 2
-	elseif choice == "seven" and total == 7 then
-		won = true
-		mult = 4
-	end
-
-	if won then
-		Ent.TavernStreak = Ent.TavernStreak + 1
-		if Ent.TavernStreak > Ent.TavernBestStreak then
-			Ent.TavernBestStreak = Ent.TavernStreak
-		end
-		local bonus = math.min(Ent.TavernStreak - 1, 5) * 25
-		local payout = (Ent.TavernBet * (mult - 1)) + bonus
-		Ent.TavernChips = Ent.TavernChips + payout
-		Ent.TavernLastMsg = string.format(
-			"★ 的中！ 出目 [%d+%d=%d] ➔ +%s 枚獲得！ (%d連勝中!)",
-			d1, d2, total, FormatInt(payout), Ent.TavernStreak
-		)
-		if Ent.TavernStreak >= 3 then
-			Ent.UnlockAchievement("casino_3")
-		end
-	else
-		Ent.TavernChips = math.max(0, Ent.TavernChips - Ent.TavernBet)
-		Ent.TavernStreak = 0
-		Ent.TavernLastMsg = string.format(
-			"残念… 出目 [%d+%d=%d] でした（-%s 枚）。次の勝負に期待！",
-			d1, d2, total, FormatInt(Ent.TavernBet)
-		)
-	end
-
-	Ent.SaveSettings()
-	Ent.RefreshDiceTab()
-end
-
-function Ent.SpinSlotMachine()
-	if Ent.SlotSpinTimer > 0 then return end
-	if not Ent.EnsureChipsForBet(Ent.TavernBet) then return end
-
-	Ent.TavernChips = math.max(0, Ent.TavernChips - Ent.TavernBet)
-	Ent.SlotSpinStep = 0
-	Ent.SlotSpinTimer = 0.55
-	Ent.SlotLastMsg = "★ リール回転中…！！"
-	Ent.RefreshDiceTab()
-end
-
-function Ent.FinishSlotMachineSpin()
-	local n = #Ent.SlotSymbols
-	local r1 = math.random(1, n)
-	local r2 = math.random(1, n)
-	local r3 = math.random(1, n)
-	Ent.SlotReelIdx = { r1, r2, r3 }
-
-	local winMult = 0
-	local matchedSym = nil
-	if r1 == r2 and r2 == r3 then
-		matchedSym = Ent.SlotSymbols[r1]
-		winMult = matchedSym.mult3 or 5
-	elseif r1 == r2 then
-		matchedSym = Ent.SlotSymbols[r1]
-		winMult = matchedSym.mult2 or 2
-	elseif r2 == r3 then
-		matchedSym = Ent.SlotSymbols[r2]
-		winMult = matchedSym.mult2 or 2
-	elseif r1 == r3 then
-		matchedSym = Ent.SlotSymbols[r1]
-		winMult = matchedSym.mult2 or 2
-	end
-
-	if winMult > 0 and matchedSym then
-		local payout = Ent.TavernBet * winMult
-		Ent.TavernChips = Ent.TavernChips + payout
-		Ent.SlotLastMsg = string.format(
-			"★ 大当たり！ [%s] 揃い (%d倍) ➔ +%s 枚獲得！！",
-			matchedSym.name, winMult, FormatInt(payout)
-		)
-		Ent.UnlockAchievement("casino_3")
-		Ent.AddCompanionXP(10, "★ スロット大当たり！お見事ですご主人！")
-	else
-		Ent.SlotLastMsg = string.format(
-			"バラ目でした… [%s / %s / %s] もう1回スピン！",
-			Ent.SlotSymbols[r1].name, Ent.SlotSymbols[r2].name, Ent.SlotSymbols[r3].name
-		)
-	end
-
-	Ent.SaveSettings()
-	Ent.RefreshDiceTab()
-end
-
-function Ent.InitMemoryMatchBoard()
-	local deck = {}
-	for _, item in ipairs(Ent.MemoryRelicPool) do
-		table.insert(deck, { pairId = item.pairId, name = item.name, tile = item.tile, hue = item.hue, state = "hidden" })
-		table.insert(deck, { pairId = item.pairId, name = item.name, tile = item.tile, hue = item.hue, state = "hidden" })
-	end
-	for i = #deck, 2, -1 do
-		local j = math.random(1, i)
-		deck[i], deck[j] = deck[j], deck[i]
-	end
-	Ent.MemoryCards      = deck
-	Ent.MemoryFirstPick  = nil
-	Ent.MemorySecondPick = nil
-	Ent.MemoryHideTimer  = 0
-	Ent.MemoryMoves      = 0
-	Ent.MemoryMatches    = 0
-	Ent.MemoryLastMsg    = "伏せられた8枚の秘宝カードをめくって4ペアを揃えよう！"
-end
-
-function Ent.OnMemoryCardClick(cardIdx)
-	if #Ent.MemoryCards ~= 8 then
-		Ent.InitMemoryMatchBoard()
-	end
-	if Ent.MemoryHideTimer > 0 then
-		-- Instant resolve previous mismatch so click feels snappy
-		if Ent.MemoryFirstPick and Ent.MemoryCards[Ent.MemoryFirstPick] then
-			Ent.MemoryCards[Ent.MemoryFirstPick].state = "hidden"
-		end
-		if Ent.MemorySecondPick and Ent.MemoryCards[Ent.MemorySecondPick] then
-			Ent.MemoryCards[Ent.MemorySecondPick].state = "hidden"
-		end
-		Ent.MemoryFirstPick  = nil
-		Ent.MemorySecondPick = nil
-		Ent.MemoryHideTimer  = 0
-	end
-
-	local c = Ent.MemoryCards[cardIdx]
-	if not c or c.state ~= "hidden" then return end
-
-	c.state = "open"
-	if not Ent.MemoryFirstPick then
-		Ent.MemoryFirstPick = cardIdx
-		Ent.MemoryLastMsg = string.format("1枚目: [%s] — ペアになるもう1枚を選ぼう！", c.name)
-	else
-		Ent.MemorySecondPick = cardIdx
-		Ent.MemoryMoves = Ent.MemoryMoves + 1
-		local c1 = Ent.MemoryCards[Ent.MemoryFirstPick]
-		if c1 and c1.pairId == c.pairId then
-			c1.state = "matched"
-			c.state  = "matched"
-			Ent.MemoryFirstPick  = nil
-			Ent.MemorySecondPick = nil
-			Ent.MemoryMatches    = Ent.MemoryMatches + 1
-			if Ent.MemoryMatches >= 4 then
-				local bonus = math.max(150, 600 - (Ent.MemoryMoves - 4) * 50)
-				Ent.TavernChips = Ent.TavernChips + bonus
-				Ent.MemoryLastMsg = string.format("★ 全ペア制覇！ (%d手クリア) ➔ ボーナス +%s 枚獲得！", Ent.MemoryMoves, FormatInt(bonus))
-				Ent.UnlockAchievement("casino_3")
-				Ent.SaveSettings()
-			else
-				Ent.MemoryLastMsg = string.format("★ ペア成立！ [%s] （残り %d ペア）", c.name, 4 - Ent.MemoryMatches)
-			end
-		else
-			Ent.MemoryHideTimer = 0.75
-			Ent.MemoryLastMsg = string.format("不一致… [%s] と [%s] でした。場所を覚えよう！", c1 and c1.name or "", c.name)
-		end
-	end
-	Ent.RefreshDiceTab()
-end
-
-----------------------------------------------------------------
--- 8. Companion Familiar HUD & Bard Jukebox & Real Pet Talk
-----------------------------------------------------------------
-function Ent.GetCompanionLevelInfo()
-	local xp = math.max(0, tonumber(Ent.CompanionBondXP) or 0)
-	local lv = math.floor(xp / 100) + 1
-	local rem = xp % 100
-	return lv, rem, 100
-end
-
-function Ent.AddCompanionXP(amount, lineText, alertColor)
-	Ent.CompanionBondXP = (tonumber(Ent.CompanionBondXP) or 0) + (tonumber(amount) or 5)
-	if Interface and Interface.SaveNumber then
-		Interface.SaveNumber("Artemis_Ent_CompanionXP", Ent.CompanionBondXP)
-	end
-	if lineText and lineText ~= "" then
-		Ent.CompanionLastLine = lineText
-		Ent.CompanionAlertCol = alertColor
-	end
-	if Ent.CompanionEnabled then
-		Ent.RefreshCompanionHUD()
-	end
-end
-
-function Ent.EnsureCompanionHUD()
-	local cWin = Ent.CompanionWindowName
-	if DoesWindowNameExist(cWin) then return end
-	local UI = Artemis.UI
-	if not UI then return end
-
-	UI.CreateWindow({
-		name     = cWin,
-		width    = 254,
-		height   = 56,
-		point    = "bottomright",
-		x        = -20,
-		y        = -130,
-		visible  = false,
-		movable  = true,
-		savePos  = true,
-		bg       = { r = 15, g = 22, b = 34, a = 0.92 },
-		border   = { r = 56, g = 189, b = 248, a = 0.94 },
-		accent   = { r = 56, g = 189, b = 248, a = 1.0 },
-		onRClick = function()
-			Ent.OpenTab("bards")
-		end,
-	})
-
-	UI.CreateIconButton(cWin, cWin .. "Avatar", {
-		x       = 8,
-		y       = 8,
-		width   = 40,
-		height  = 40,
-		style   = "active",
-		tooltip = "【相棒マスコット】\n・左クリック: 相棒を撫でて会話する (+親密度XP)\n・右クリック: 音楽＆相棒設定タブを開く",
-		onClick = function()
-			Ent.InteractWithCompanion()
-		end,
-		onRClick = function()
-			Ent.OpenTab("bards")
-		end,
-	})
-
-	UI.CreateLabel(cWin, cWin .. "Header", {
-		text      = "★ 導きのウィスプ [Lv.1]",
-		x         = 54,
-		y         = 6,
-		width     = 190,
-		height    = 18,
-		fontScale = 0.76,
-		wordWrap  = false,
-		color     = { r = 56, g = 189, b = 248 },
-	})
-
-	UI.CreateLabel(cWin, cWin .. "Speech", {
-		text      = Ent.CompanionLastLine,
-		x         = 54,
-		y         = 25,
-		width     = 192,
-		height    = 24,
-		fontScale = 0.72,
-		wordWrap  = true,
-		color     = { r = 241, g = 245, b = 249 },
-	})
-end
-
-function Ent.RefreshCompanionHUD()
-	local cWin = Ent.CompanionWindowName
-	if not DoesWindowNameExist(cWin) then return end
-	local UI = Artemis.UI
-	local skin = Ent.CompanionSkins[Ent.CompanionSkinIdx] or Ent.CompanionSkins[1]
-	local lv, rem = Ent.GetCompanionLevelInfo()
-
-	ApplyTileArtToIconButton(cWin .. "Avatar", skin.tile, skin.hue)
-	UI.SetText(
-		cWin .. "Header",
-		string.format("★ %s [Lv.%d / 絆%d%%]", skin.fullName, lv, rem),
-		{ r = 56, g = 189, b = 248 }
-	)
-	UI.SetText(
-		cWin .. "Speech",
-		Ent.CompanionLastLine,
-		Ent.CompanionAlertCol or { r = 241, g = 245, b = 249 }
-	)
-end
-
-function Ent.UpdateCompanionVisibility()
-	if Ent.CompanionEnabled and not Ent.PhotoActive then
-		Ent.EnsureCompanionHUD()
-		if DoesWindowNameExist(Ent.CompanionWindowName) then
-			WindowSetShowing(Ent.CompanionWindowName, true)
-			Ent.RefreshCompanionHUD()
-		end
-	elseif DoesWindowNameExist(Ent.CompanionWindowName) then
-		WindowSetShowing(Ent.CompanionWindowName, false)
-	end
-end
-
-function Ent.SetCompanionEnabled(enabled)
-	Ent.CompanionEnabled = (enabled == true)
-	Ent.UpdateCompanionVisibility()
-	Ent.SaveSettings()
-	Ent.RefreshHubUI()
-end
-
-function Ent.InteractWithCompanion()
-	local skin = Ent.CompanionSkins[Ent.CompanionSkinIdx] or Ent.CompanionSkins[1]
-	local tips = {
-		skin.greet,
-		"★ ヒント: モンスターをターゲットすると図鑑に自動登録されます！",
-		"♪ ヒント: 上部 [★ 遊] 右クリックから全エンタメ機能を即起動できます！",
-		"◆ ヒント: 八徳の神殿を巡ると名所御朱印スタンプが集まりますよ♪",
-		"★ 今日もご主人と一緒にブリタニアを旅できて幸せです！",
-	}
-	local line = tips[math.random(1, #tips)]
-	Ent.AddCompanionXP(10, line, { r = 250, g = 204, b = 21 })
-	if WindowUtils and WindowUtils.SendOverheadText then
-		WindowUtils.SendOverheadText(W("[" .. skin.name .. ": " .. line .. "]"), 1153, true)
-	end
-	if DoesWindowNameExist(Ent.WindowName) and WindowGetShowing(Ent.WindowName) and Ent.ActiveTab == "bards" then
-		Ent.RefreshBardsTab()
-	end
-end
-
-function Ent.PlayBardInstrument(instIdx)
-	local inst = Ent.BardInstruments[instIdx]
-	if not inst then return end
-
-	local usedReal = false
-	if WindowData and WindowData.ObjectInfo and UserActionUseItem then
-		for itemId, info in pairs(WindowData.ObjectInfo) do
-			if type(info) == "table" and tonumber(itemId) and tonumber(itemId) > 0 then
-				local oType = tonumber(info.objectType) or 0
-				for _, validType in ipairs(inst.types) do
-					if oType == validType then
-						pcall(UserActionUseItem, tonumber(itemId), false)
-						usedReal = true
-						break
-					end
-				end
-				if usedReal then break end
-			end
-		end
-	end
-
-	Ent.BardPlayCount = Ent.BardPlayCount + 1
-	Ent.UnlockAchievement("loot_legend")
-	Ent.AddCompanionXP(8, inst.lyric, { r = 52, g = 211, b = 153 })
-
-	if WindowUtils and WindowUtils.SendOverheadText then
-		WindowUtils.SendOverheadText(W(inst.lyric), 1152, true)
-	end
-	if DoesWindowNameExist(Ent.WindowName) and WindowGetShowing(Ent.WindowName) and Ent.ActiveTab == "bards" then
-		Ent.RefreshBardsTab()
-	end
-end
-
-function Ent.TriggerPetTalk(situation, forceManual)
-	if not forceManual and not Ent.PetTalkEnabled then return end
-	local now = (Artemis.Scheduler and Artemis.Scheduler.TotalTime) or 0
-	if not forceManual and (now - (Ent.PetLastTalkSec or 0)) < 18 then
-		return
-	end
-
-	local ps = WindowData and WindowData.PlayerStatus
-	local followers = ps and tonumber(ps.Followers) or 0
-	if not forceManual and followers <= 0 then
-		return
-	end
-
-	Ent.PetLastTalkSec = now
-	local pStyle = Ent.PetPersonalities[Ent.PetPersonality] or Ent.PetPersonalities[1]
-	local line = (pStyle.lines and pStyle.lines[situation or "idle"]) or pStyle.lines.idle
-	if WindowUtils and WindowUtils.SendOverheadText then
-		WindowUtils.SendOverheadText(W(line), pStyle.hue or 68, true)
-	end
-end
-
-----------------------------------------------------------------
--- 9. Gypsy Tarot Fortune & Cinematic Photo Studio
+-- 7. Gypsy Tarot Fortune
 ----------------------------------------------------------------
 function Ent.DrawTarot(isDailyOfficial)
 	local n = #Ent.TarotDeck
@@ -1853,7 +2223,6 @@ function Ent.DrawTarot(isDailyOfficial)
 		isDaily   = (isDailyOfficial == true),
 	}
 	Ent.TarotDrawn = true
-	Ent.UnlockAchievement("tarot_1")
 	Ent.RefreshTarotTab()
 end
 
@@ -1872,252 +2241,24 @@ function Ent.SetMapNavigation(x, y, facet, labelStr)
 	end
 end
 
-function Ent.EnsurePhotoOverlay()
-	local pWin = Ent.PhotoOverlayName
-	if DoesWindowNameExist(pWin) then return end
-	local UI = Artemis.UI
-	if not UI then return end
-
-	local scale = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
-	local sw = (SystemData and SystemData.screenResolution and SystemData.screenResolution.x and SystemData.screenResolution.x > 100) and math.floor(SystemData.screenResolution.x / scale) or 1920
-	local sh = (SystemData and SystemData.screenResolution and SystemData.screenResolution.y and SystemData.screenResolution.y > 100) and math.floor(SystemData.screenResolution.y / scale) or 1080
-
-	UI.CreateWindow({
-		name       = pWin,
-		width      = sw,
-		height     = sh,
-		point      = "topleft",
-		x          = 0,
-		y          = 0,
-		visible    = false,
-		movable    = false,
-		savePos    = false,
-		showAccent = false,
-		bg         = { r = 0, g = 0, b = 0, a = 0.0 },
-		border     = { r = 0, g = 0, b = 0, a = 0.0 },
-		onRClick   = function()
-			Ent.ExitPhotoMode()
-		end,
-	})
-	if WindowSetHandleInput then
-		WindowSetHandleInput(pWin, false)
-	end
-
-	UI.CreateDivider(pWin, pWin .. "TopBar", {
-		x      = 0,
-		y      = 0,
-		width  = sw,
-		height = 64,
-		color  = { r = 4, g = 6, b = 10, a = 0.94 },
-	})
-
-	UI.CreateDivider(pWin, pWin .. "BottomBar", {
-		point         = "bottomleft",
-		relativeTo    = pWin,
-		relativePoint = "bottomleft",
-		x             = 0,
-		y             = 0,
-		width         = sw,
-		height        = 64,
-		color         = { r = 4, g = 6, b = 10, a = 0.94 },
-	})
-
-	UI.CreateLabel(pWin, pWin .. "WatermarkLeft", {
-		point         = "bottomleft",
-		relativeTo    = pWin,
-		relativePoint = "bottomleft",
-		x             = 24,
-		y             = -40,
-		width         = 420,
-		height        = 22,
-		fontScale     = 0.84,
-		wordWrap      = false,
-		text          = "ULTIMA ONLINE  |  ARTEMIS CHRONICLES",
-		color         = { r = 218, g = 182, b = 94 },
-	})
-
-	UI.CreateLabel(pWin, pWin .. "WatermarkRight", {
-		point         = "bottomright",
-		relativeTo    = pWin,
-		relativePoint = "bottomright",
-		x             = -24,
-		y             = -40,
-		width         = 520,
-		height        = 22,
-		align         = "right",
-		fontScale     = 0.80,
-		wordWrap      = false,
-		text          = "",
-		color         = { r = 203, g = 213, b = 225 },
-	})
-
-	if not DoesWindowNameExist(pWin .. "ExitHost") then
-		UI.CreateWindow({
-			name       = pWin .. "ExitHost",
-			width      = 156,
-			height     = 32,
-			point      = "topright",
-			x          = -16,
-			y          = 14,
-			visible    = false,
-			movable    = false,
-			savePos    = false,
-			showAccent = false,
-			bg         = { r = 14, g = 20, b = 30, a = 0.72 },
-			border     = { r = 218, g = 182, b = 94, a = 0.85 },
-		})
-		UI.CreateButton(pWin .. "ExitHost", pWin .. "BtnExit", {
-			text    = "★ 撮影終了 (復帰)",
-			x       = 4,
-			y       = 3,
-			width   = 148,
-			height  = 26,
-			style   = "warning",
-			tooltip = "シネマティック・フォトモードを終了し、元のUI表示に完全復帰します",
-			onClick = function()
-				Ent.ExitPhotoMode()
-			end,
-		})
-	end
-end
-
-function Ent.GetCurrentLocationText()
-	local pl = WindowData and WindowData.PlayerLocation
-	local px = pl and tonumber(pl.x) or 0
-	local py = pl and tonumber(pl.y) or 0
-	local pf = pl and tonumber(pl.facet) or 0
-	local facetNames = {
-		[0] = "Felucca",
-		[1] = "Trammel",
-		[2] = "Ilshenar",
-		[3] = "Malas",
-		[4] = "Tokuno",
-		[5] = "Ter Mur",
-	}
-	return string.format("%s (%d, %d)", facetNames[pf] or "Britannia", px, py)
-end
-
-function Ent.EnterPhotoMode()
-	if Ent.PhotoActive then
-		Ent.ExitPhotoMode()
-		return
-	end
-	if Ent.IsInCombatDanger() then
-		if WindowUtils and WindowUtils.SendOverheadText then
-			WindowUtils.SendOverheadText(W("[戦闘中はフォトモードを起動できません]"), 33, true)
-		end
-		return
-	end
-
-	Ent.EnsurePhotoOverlay()
-	local pWin = Ent.PhotoOverlayName
-	if not DoesWindowNameExist(pWin) then return end
-
-	local scale = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
-	local sw = (SystemData and SystemData.screenResolution and SystemData.screenResolution.x and SystemData.screenResolution.x > 100) and math.floor(SystemData.screenResolution.x / scale) or 1920
-	local sh = (SystemData and SystemData.screenResolution and SystemData.screenResolution.y and SystemData.screenResolution.y > 100) and math.floor(SystemData.screenResolution.y / scale) or 1080
-	WindowSetDimensions(pWin, sw, sh)
-	WindowSetDimensions(pWin .. "TopBar", sw, 64)
-	WindowSetDimensions(pWin .. "BottomBar", sw, 64)
-
-	WindowSetShowing(pWin .. "TopBar", Ent.PhotoLetterbox == true)
-	WindowSetShowing(pWin .. "BottomBar", Ent.PhotoLetterbox == true)
-	WindowSetShowing(pWin .. "WatermarkLeft", Ent.PhotoWatermark == true)
-	WindowSetShowing(pWin .. "WatermarkRight", Ent.PhotoWatermark == true)
-	Artemis.UI.SetText(pWin .. "WatermarkRight", Ent.GetCurrentLocationText(), { r = 203, g = 213, b = 225 })
-
-	Ent.SavedHUDStates = {}
-	local candidates = {
-		"ArtemisControlBar",
-		"ArtemisPlayerHUD",
-		"TargetWindow",
-		"ArtemisSystemMonitor",
-		"ArtemisAFKBanner",
-		"SkillsTrackerWindow",
-		"MapWindow",
-		Ent.WindowName,
-		Ent.ComboBannerName,
-		Ent.ToastBannerName,
-		Ent.CompanionWindowName,
-	}
-	if SystemData and SystemData.Hotbar and SystemData.Hotbar.HotbarIds then
-		for _, hid in pairs(SystemData.Hotbar.HotbarIds) do
-			table.insert(candidates, "Hotbar" .. tostring(hid))
-		end
-	end
-
-	if Ent.PhotoHideHUD then
-		for _, wName in ipairs(candidates) do
-			if DoesWindowNameExist(wName) and WindowGetShowing(wName) then
-				Ent.SavedHUDStates[wName] = true
-				WindowSetShowing(wName, false)
-			end
-		end
-	elseif DoesWindowNameExist(Ent.WindowName) and WindowGetShowing(Ent.WindowName) then
-		Ent.SavedHUDStates[Ent.WindowName] = true
-		WindowSetShowing(Ent.WindowName, false)
-	end
-
-	Ent.PhotoActive = true
-	WindowSetShowing(pWin, true)
-	if DoesWindowNameExist(pWin .. "ExitHost") then
-		WindowSetShowing(pWin .. "ExitHost", true)
-	end
-	Ent.UnlockAchievement("photo_1")
-end
-
-function Ent.ExitPhotoMode()
-	if not Ent.PhotoActive then return end
-	Ent.PhotoActive = false
-
-	local pWin = Ent.PhotoOverlayName
-	if DoesWindowNameExist(pWin) then
-		WindowSetShowing(pWin, false)
-	end
-	if DoesWindowNameExist(pWin .. "ExitHost") then
-		WindowSetShowing(pWin .. "ExitHost", false)
-	end
-
-	for wName, wasVisible in pairs(Ent.SavedHUDStates) do
-		if wasVisible and DoesWindowNameExist(wName) then
-			WindowSetShowing(wName, true)
-		end
-	end
-	Ent.SavedHUDStates = {}
-	Ent.UpdateCompanionVisibility()
-	Ent.UpdateControlBarVisual()
-end
-
 ----------------------------------------------------------------
--- 10. Adventure Rank Calculator & Lazy 7-Tab Hub Builder
+-- 8. Lazy 2-Pane Hub Window Builder (ARTEMIS Tools — BUG-080)
 ----------------------------------------------------------------
-function Ent.ComputeAdventureRank()
-	local bCnt = Ent.CountBestiaryDiscovered()
-	local score = 0
-	score = score + math.min(400, math.floor(Ent.TotalDamageDealt / 50))
-	score = score + (Ent.MaxCombo * 18)
-	score = score + math.min(400, math.floor(math.max(0, Ent.GoldGained) / 250))
-	score = score + (Ent.CountUnlockedStamps() * 40)
-	score = score + (Ent.CountUnlockedAchievements() * 35)
-	score = score + (bCnt * 25)
-	score = score + (Ent.NearDeathSaves * 60)
-
-	if score >= 900 then
-		return "S+", "神話級の英雄 (Mythic Hero)", { r = 255, g = 208, b = 48 }
-	elseif score >= 550 then
-		return "S", "ブリタニアの覇者 (Grand Champion)", { r = 251, g = 146, b = 60 }
-	elseif score >= 300 then
-		return "A", "熟練の冒険者 (Veteran Adventurer)", { r = 56, g = 189, b = 248 }
-	elseif score >= 120 then
-		return "B", "気鋭の旅人 (Rising Explorer)", { r = 52, g = 211, b = 153 }
-	end
-	return "C", "旅立ちの冒険者 (Novice Wayfarer)", { r = 203, g = 213, b = 225 }
-end
-
 function Ent.EnsureHubWindow()
 	local win = Ent.WindowName
 	if DoesWindowNameExist(win) then
-		if not DoesWindowNameExist(win .. "Page_bestiary") and DestroyWindow then
+		if (not DoesWindowNameExist(win .. "Page_appraisePropRow9")
+			or not DoesWindowNameExist(win .. "Page_appraiseResistBar")
+			or not DoesWindowNameExist(win .. "Page_dict")
+			or not DoesWindowNameExist(win .. "Page_clock")
+			or not DoesWindowNameExist(win .. "Page_sysinfo")
+			or not DoesWindowNameExist(win .. "Page_sysmeter")
+			or DoesWindowNameExist(win .. "Page_tools")
+			or DoesWindowNameExist(win .. "Page_emote")
+			or DoesWindowNameExist(win .. "Page_appraiseBtnTargetContainer")
+			or DoesWindowNameExist(win .. "BtnCombatGuard")
+			or DoesWindowNameExist(win .. "Page_bestiary")
+			or DoesWindowNameExist(win .. "Page_summary")) and DestroyWindow then
 			pcall(DestroyWindow, win)
 		else
 			return
@@ -2127,8 +2268,8 @@ function Ent.EnsureHubWindow()
 	if not UI then return end
 	local theme = (Artemis.Config and Artemis.Config.Theme) or {}
 
-	local winW = 640
-	local winH = 468
+	local winW = 808
+	local winH = 432
 
 	UI.CreateWindow({
 		name     = win,
@@ -2146,54 +2287,26 @@ function Ent.EnsureHubWindow()
 		end,
 	})
 
-	-- Header Bar
+	-- Clean Header Bar (Title + Close only; CombatGuard & Photo moved to Photo & RP page)
 	UI.CreateLabel(win, win .. "Title", {
-		text      = "★ ARTEMIS エンタメ＆冒険ハブ",
+		text      = "★ ARTEMIS ツール",
 		x         = 16,
 		y         = 9,
-		width     = 310,
+		width     = 480,
 		height    = 22,
 		fontScale = 0.88,
 		wordWrap  = false,
 		color     = theme.TextAccent or { r = 56, g = 189, b = 248 },
 	})
 
-	UI.CreateButton(win, win .. "BtnCombatGuard", {
-		text    = "戦時保護: ON",
-		x       = 338,
-		y       = 7,
-		width   = 132,
-		height  = 22,
-		style   = "success",
-		tooltip = "ONにすると、Warモード突入時や戦闘開始時にこのウィンドウを自動で一時退避し、PvPやボス戦の視界を保護します",
-		onClick = function()
-			Ent.CombatMuteEnabled = not Ent.CombatMuteEnabled
-			Ent.SaveSettings()
-			Ent.RefreshHubUI()
-		end,
-	})
-
-	UI.CreateButton(win, win .. "BtnQuickPhoto", {
-		text    = "★ フォト撮影",
-		x       = 476,
-		y       = 7,
-		width   = 114,
-		height  = 22,
-		style   = "primary",
-		tooltip = "ワンクリックでシネマティック・フォトモード（映画風黒帯＆座標スタンプ撮影）を開始します",
-		onClick = function()
-			Ent.EnterPhotoMode()
-		end,
-	})
-
 	UI.CreateButton(win, win .. "BtnClose", {
 		text    = "X",
-		x       = 596,
+		x       = winW - 42,
 		y       = 7,
 		width   = 28,
 		height  = 22,
 		style   = "danger",
-		tooltip = "エンタメ＆冒険ハブを閉じます（右クリックでも閉じられます）",
+		tooltip = "ARTEMIS ツールを閉じます（右クリックでも閉じられます）",
 		onClick = function()
 			WindowSetShowing(win, false)
 			Ent.UpdateControlBarVisual()
@@ -2207,16 +2320,71 @@ function Ent.EnsureHubWindow()
 		height = 1,
 	})
 
-	-- 7 Tab Buttons across 612px (7 * 84 + 6 * 4 = 612px)
-	for idx, t in ipairs(Ent.Tabs) do
+	-- Left Flat-List Sidebar (x=12, y=42, width=168, height=378)
+	local sideCard = win .. "SideNavCard"
+	UI.CreateCard(win, sideCard, {
+		x           = 12,
+		y           = 42,
+		width       = 168,
+		height      = 378,
+		handleInput = true,
+	})
+	BindInnerCardDragToHub(sideCard)
+
+	UI.CreateLabel(sideCard, win .. "SideGrpPlay", {
+		text      = "■ プレイ・便利ツール",
+		x         = 10,
+		y         = 10,
+		width     = 148,
+		height    = 18,
+		fontScale = 0.68,
+		wordWrap  = false,
+		color     = theme.TextAccent or { r = 56, g = 189, b = 248 },
+	})
+
+	UI.CreateDivider(sideCard, win .. "SideDiv", {
+		x      = 10,
+		y      = 226,
+		width  = 148,
+		height = 1,
+	})
+
+	UI.CreateLabel(sideCard, win .. "SideGrpPc", {
+		text      = "■ PC監視・計測",
+		x         = 10,
+		y         = 234,
+		width     = 148,
+		height    = 18,
+		fontScale = 0.68,
+		wordWrap  = false,
+		color     = theme.TextAccent or { r = 52, g = 211, b = 153 },
+	})
+
+	local playIdx = 0
+	local pcIdx   = 0
+	for _, t in ipairs(Ent.Tabs) do
 		local tabId = t.id
-		UI.CreateButton(win, win .. "Tab_" .. tabId, {
+		local btnY
+		if t.group == "pc" then
+			pcIdx = pcIdx + 1
+			btnY = 256 + (pcIdx - 1) * 32
+		else
+			playIdx = playIdx + 1
+			btnY = 32 + (playIdx - 1) * 32
+		end
+		UI.CreateButton(sideCard, win .. "Tab_" .. tabId, {
 			text      = t.label,
-			x         = 14 + (idx - 1) * 88,
-			y         = 42,
-			width     = 84,
+			x         = 6,
+			y         = btnY,
+			width     = 156,
 			height    = 28,
-			fontScale = 0.78,
+			fontScale = 0.76,
+			flatNav   = true,
+			noStripe  = true,
+			align     = "left",
+			labelX    = 10,
+			labelY    = 4,
+			tooltip   = t.tooltip,
 			style     = (tabId == Ent.ActiveTab) and "primary" or "default",
 			onClick   = function()
 				Ent.SelectTab(tabId)
@@ -2224,12 +2392,12 @@ function Ent.EnsureHubWindow()
 		})
 	end
 
-	-- Create 7 Pooled Sub-Pages (612 x 378 at x=14, y=76) with handleInput=true so child buttons receive clicks!
+	-- Create 8 Pooled Sub-Pages (612 x 378 at x=186, y=42) — 100% compatible with existing 612x378 builders!
 	for _, t in ipairs(Ent.Tabs) do
 		local pName = win .. "Page_" .. t.id
 		UI.CreateCard(win, pName, {
-			x           = 14,
-			y           = 76,
+			x           = 186,
+			y           = 42,
 			width       = 612,
 			height      = 378,
 			handleInput = true,
@@ -2238,505 +2406,426 @@ function Ent.EnsureHubWindow()
 		WindowSetShowing(pName, t.id == Ent.ActiveTab)
 	end
 
-	Ent.BuildSummaryPage(win .. "Page_summary")
-	Ent.BuildBestiaryPage(win .. "Page_bestiary")
+	Ent.BuildAppraisePage(win .. "Page_appraise")
+	if Artemis.RareDropAlert and Artemis.RareDropAlert.BuildHubPage then
+		Artemis.RareDropAlert.BuildHubPage(win .. "Page_rare_drop")
+	end
+	Ent.BuildDictPage(win .. "Page_dict")
+	Ent.BuildClockPage(win .. "Page_clock")
 	Ent.BuildTarotPage(win .. "Page_tarot")
-	Ent.BuildDicePage(win .. "Page_dice")
-	Ent.BuildStampsPage(win .. "Page_stamps")
-	Ent.BuildBardsPage(win .. "Page_bards")
-	Ent.BuildEmotePage(win .. "Page_emote")
+	Ent.BuildSysInfoPage(win .. "Page_sysinfo")
+	Ent.BuildSysMeterPage(win .. "Page_sysmeter")
+	if Artemis.RenderBench and Artemis.RenderBench.BuildBenchPage then
+		Artemis.RenderBench.BuildBenchPage(win .. "Page_bench")
+	end
+	if UI.SetWindowScale then
+		UI.SetWindowScale(win, 1.0, true)
+	end
 end
 
 ----------------------------------------------------------------
--- 10A. Tab 1: Adventure Summary & Combo FX Page
+-- 10B. Tab 1: Item Appraisal (UO Imbuing Weight & Property Intensity)
 ----------------------------------------------------------------
-function Ent.BuildSummaryPage(page)
+Ent.APPRAISE_DETAIL_ROWS = 9
+
+function Ent.BuildAppraisePage(page)
 	local UI = Artemis.UI
 	local theme = (Artemis.Config and Artemis.Config.Theme) or {}
 
-	local hero = page .. "HeroCard"
-	UI.CreateCard(page, hero, { x = 12, y = 12, width = 588, height = 74 })
-	BindInnerCardDragToHub(hero)
-
-	UI.CreateIconButton(hero, hero .. "Icon", {
-		x      = 12,
-		y      = 11,
-		width  = 52,
-		height = 52,
-		style  = "active",
-	})
-	ApplyTileArtToIconButton(hero .. "Icon", 3823, 0)
-
-	UI.CreateLabel(hero, hero .. "RankBadge", {
-		text      = "RANK C",
-		x         = 76,
-		y         = 10,
-		width     = 140,
+	-- Top Action Bar (y=8, h=28; BUG-509 simplified to [単体鑑定] + [ドロップ鑑定] + hint label)
+	UI.CreateButton(page, page .. "BtnTargetSingle", {
+		text      = "単体鑑定",
+		x         = 10,
+		y         = 8,
+		width     = 104,
 		height    = 28,
-		fontScale = 1.05,
-		wordWrap  = false,
-		color     = { r = 250, g = 204, b = 21 },
+		fontScale = 0.78,
+		style     = "primary",
+		tooltip   = "ターゲットカーソルで任意の装備をクリックして鑑定します。",
+		onDrop    = function() Ent.TryConsumeDraggedItemForAppraisal() end,
+		onClick   = function()
+			if not Ent.TryConsumeDraggedItemForAppraisal() then
+				Ent.StartAppraiseTarget()
+			end
+		end,
 	})
 
-	UI.CreateLabel(hero, hero .. "RankTitle", {
-		text      = "旅立ちの冒険者",
-		x         = 212,
+	UI.CreateButton(page, page .. "BtnDropZone", {
+		text      = "ドロップ鑑定",
+		x         = 120,
+		y         = 8,
+		width     = 120,
+		height    = 28,
+		fontScale = 0.78,
+		style     = "default",
+		tooltip   = "アイテムを掴んでこのボタンの上で離すと即座に鑑定します（品物は元の場所へ安全に戻ります）。",
+		onDrop    = function()
+			Ent.TryConsumeDraggedItemForAppraisal()
+		end,
+		onClick   = function()
+			if not Ent.TryConsumeDraggedItemForAppraisal() then
+				Ent.StartAppraiseTarget()
+			end
+		end,
+	})
+
+	UI.CreateLabel(page, page .. "TopHint", {
+		text      = "装備をクリック、またはドロップして強度・査定を確認",
+		x         = 250,
 		y         = 13,
-		width     = 360,
-		height    = 22,
-		fontScale = 0.84,
+		width     = 352,
+		height    = 18,
+		fontScale = 0.72,
+		wordWrap  = false,
+		color     = theme.TextSecondary,
+	})
+
+	-- Single Item Detail View (Compact Summary y=38..94 + Optional 5-Resist Strip y=96..118 + 9 Pooled Prop Rows y=120..372)
+	local sumCard = page .. "SummaryCard"
+	UI.CreateCard(page, sumCard, {
+		x      = 10,
+		y      = 38,
+		width  = 592,
+		height = 56,
+	})
+	BindInnerCardDragToHub(sumCard)
+
+	UI.CreateIconButton(sumCard, sumCard .. "Icon", {
+		x      = 8,
+		y      = 6,
+		width  = 44,
+		height = 44,
+		style  = "active",
+		onDrop = function() Ent.TryConsumeDraggedItemForAppraisal() end,
+	})
+
+	UI.CreateLabel(sumCard, sumCard .. "Name", {
+		text      = "鑑定アイテム未選択",
+		x         = 60,
+		y         = 3,
+		width     = 356,
+		height    = 19,
+		fontScale = 0.80,
 		wordWrap  = false,
 		color     = theme.TextPrimary,
 	})
 
-	UI.CreateGauge(hero, hero .. "CompGauge", {
-		x         = 76,
-		y         = 44,
-		width     = 498,
-		height    = 18,
-		leftText  = "コレクション総合達成率 (図鑑＋名所スタンプ＋実績)",
-		rightText = "0 / 48",
-		fillColor = { r = 56, g = 189, b = 248, a = 0.95 },
+	UI.CreateLabel(sumCard, sumCard .. "Meta", {
+		text      = Ent.AppraiseStatusMsg,
+		x         = 60,
+		y         = 22,
+		width     = 356,
+		height    = 16,
+		fontScale = 0.70,
+		wordWrap  = false,
+		color     = theme.TextSecondary,
 	})
 
-	local cardDefs = {
-		{ id = "Combo",  title = "最大コンボ / 現在連撃" },
-		{ id = "Dealt",  title = "累計与ダメージ / 最大単発" },
-		{ id = "Gold",   title = "セッション獲得ゴールド収支" },
-		{ id = "Pace",   title = "時給換算ペース / 稼働時間" },
-		{ id = "Taken",  title = "モンスター図鑑 / 神引き鑑定数" },
-		{ id = "Trophy", title = "名所スタンプ / 解除済み実績" },
-	}
-	for i, cd in ipairs(cardDefs) do
-		local col = (i - 1) % 2
-		local row = math.floor((i - 1) / 2)
-		local cName = page .. "Stat_" .. cd.id
-		UI.CreateCard(page, cName, {
-			x      = 12 + col * 298,
-			y      = 96 + row * 74,
-			width  = 290,
-			height = 66,
-		})
-		BindInnerCardDragToHub(cName)
+	UI.CreateLabel(sumCard, sumCard .. "SubInfo", {
+		text      = "武器・防具・盾・アクセ・スペルブックのUO錬成強度と上限達成率を表示",
+		x         = 60,
+		y         = 39,
+		width     = 356,
+		height    = 15,
+		fontScale = 0.68,
+		wordWrap  = false,
+		color     = theme.TextSecondary,
+	})
 
-		UI.CreateLabel(cName, cName .. "Lbl", {
-			text      = cd.title,
-			x         = 12,
-			y         = 8,
-			width     = 266,
+	UI.CreateLabel(sumCard, sumCard .. "Grade", {
+		text      = "--",
+		x         = 420,
+		y         = 3,
+		width     = 164,
+		height    = 19,
+		fontScale = 0.80,
+		align     = "right",
+		wordWrap  = false,
+		color     = { r = 255, g = 216, b = 72 },
+	})
+
+	UI.CreateLabel(sumCard, sumCard .. "TotalWeight", {
+		text      = "強度: 0 / 500",
+		x         = 420,
+		y         = 22,
+		width     = 164,
+		height    = 17,
+		fontScale = 0.74,
+		align     = "right",
+		wordWrap  = false,
+		color     = { r = 96, g = 224, b = 255 },
+	})
+
+	UI.CreateLabel(sumCard, sumCard .. "SlotsInfo", {
+		text      = "枠: 0/5 | 余地: +500",
+		x         = 420,
+		y         = 39,
+		width     = 164,
+		height    = 15,
+		fontScale = 0.68,
+		align     = "right",
+		wordWrap  = false,
+		color     = theme.TextSecondary,
+	})
+
+	-- Dedicated 1-Row Compact 5-Resistance Strip (saves 5 rows on Armor/Shields!)
+	local resBar = page .. "ResistBar"
+	UI.CreateCard(page, resBar, {
+		x      = 10,
+		y      = 96,
+		width  = 592,
+		height = 22,
+	})
+	BindInnerCardDragToHub(resBar)
+	UI.CreateLabel(resBar, resBar .. "Text", {
+		text      = "",
+		x         = 10,
+		y         = 3,
+		width     = 470,
+		height    = 16,
+		fontScale = 0.72,
+		wordWrap  = false,
+		color     = { r = 160, g = 224, b = 255 },
+	})
+	UI.CreateLabel(resBar, resBar .. "Weight", {
+		text      = "",
+		x         = 482,
+		y         = 3,
+		width     = 102,
+		height    = 16,
+		fontScale = 0.72,
+		align     = "right",
+		wordWrap  = false,
+		color     = { r = 255, g = 216, b = 72 },
+	})
+	WindowSetShowing(resBar, false)
+
+	-- 9 Pooled Compact Property Intensity Rows (9 x 28px = 252px -> fits cleanly within y=120..372!)
+	for r = 1, Ent.APPRAISE_DETAIL_ROWS do
+		local row = page .. "PropRow" .. r
+		UI.CreateCard(page, row, {
+			x      = 10,
+			y      = 120 + (r - 1) * 28,
+			width  = 592,
+			height = 26,
+		})
+		BindInnerCardDragToHub(row)
+
+		UI.CreateLabel(row, row .. "Name", {
+			text      = "--",
+			x         = 8,
+			y         = 4,
+			width     = 186,
 			height    = 18,
 			fontScale = 0.74,
-			wordWrap  = false,
-			color     = theme.TextSecondary,
-		})
-		UI.CreateLabel(cName, cName .. "Val", {
-			text      = "--",
-			x         = 12,
-			y         = 30,
-			width     = 266,
-			height    = 24,
-			fontScale = 0.86,
-			wordWrap  = false,
-			color     = theme.TextPrimary,
-		})
-	end
-
-	UI.CreateButton(page, page .. "BtnToggleCombo", {
-		text    = "コンボ演出: ON",
-		x       = 12,
-		y       = 330,
-		width   = 138,
-		height  = 34,
-		style   = "success",
-		tooltip = "連続攻撃ヒット時に画面脇へコンボカウンターを表示する機能を ON/OFF します",
-		onClick = function()
-			Ent.ComboFXEnabled = not Ent.ComboFXEnabled
-			if not Ent.ComboFXEnabled and DoesWindowNameExist(Ent.ComboBannerName) then
-				WindowSetShowing(Ent.ComboBannerName, false)
-			end
-			Ent.SaveSettings()
-			Ent.RefreshSummaryTab()
-		end,
-	})
-
-	UI.CreateButton(page, page .. "BtnOverheadSummary", {
-		text    = "頭上に戦果表示 (自分のみ)",
-		x       = 156,
-		y       = 330,
-		width   = 176,
-		height  = 34,
-		style   = "primary",
-		tooltip = "現在のランク・最大コンボ・獲得GPを自分の画面の頭上にのみプレビュー表示します（周囲には発言されません）",
-		onClick = function()
-			local rk = Ent.ComputeAdventureRank()
-			if WindowUtils and WindowUtils.SendOverheadText then
-				WindowUtils.SendOverheadText(
-					W(string.format("[本日の戦果: ランク%s | 最大%dHIT | +%sgp]", rk, Ent.MaxCombo, FormatInt(Ent.GoldGained))),
-					1266,
-					true
-				)
-			end
-		end,
-	})
-
-	UI.CreateButton(page, page .. "BtnLogSummary", {
-		text    = "システムログに出力",
-		x       = 338,
-		y       = 330,
-		width   = 140,
-		height  = 34,
-		style   = "default",
-		tooltip = "本日の詳細な冒険リザルトをチャットウィンドウのシステムログ欄に出力します",
-		onClick = function()
-			local rk, rTitle = Ent.ComputeAdventureRank()
-			local bCnt = Ent.CountBestiaryDiscovered()
-			if WindowUtils and WindowUtils.ChatPrint and SystemData and SystemData.ChatLogFilters then
-				WindowUtils.ChatPrint(
-					W(string.format(
-						"[冒険リザルト] ランク %s (%s) | 与ダメ:%s (最大%d / %dHIT) | 獲得GP:+%s | 図鑑:%d/24 | 生還:%d回",
-						rk, rTitle, FormatInt(Ent.TotalDamageDealt), Ent.MaxSingleHit, Ent.MaxCombo, FormatInt(Ent.GoldGained), bCnt, Ent.NearDeathSaves
-					)),
-					SystemData.ChatLogFilters.SYSTEM
-				)
-			end
-		end,
-	})
-
-	UI.CreateButton(page, page .. "BtnResetSession", {
-		text    = "記録リセット",
-		x       = 484,
-		y       = 330,
-		width   = 116,
-		height  = 34,
-		style   = "danger",
-		tooltip = "今回のセッションの戦闘数値・ゴールド収支・経過時間を0から計測し直します（図鑑・スタンプ・実績は消えません）",
-		onClick = function()
-			Ent.SessionStartSec  = (Artemis.Scheduler and Artemis.Scheduler.TotalTime) or 0
-			local ps = WindowData and WindowData.PlayerStatus
-			Ent.InitialGold      = ps and tonumber(ps.Gold) or nil
-			Ent.GoldGained       = 0
-			Ent.CurrentCombo     = 0
-			Ent.MaxCombo         = 0
-			Ent.ComboDamage      = 0
-			Ent.ComboTimer       = 0
-			Ent.TotalDamageDealt = 0
-			Ent.TotalDamageTaken = 0
-			Ent.MaxSingleHit     = 0
-			Ent.NearDeathSaves   = 0
-			Ent.RefreshSummaryTab()
-		end,
-	})
-end
-
-function Ent.RefreshSummaryTab()
-	local win = Ent.WindowName
-	local page = win .. "Page_summary"
-	if not DoesWindowNameExist(page) then return end
-	local UI = Artemis.UI
-	local theme = (Artemis.Config and Artemis.Config.Theme) or {}
-
-	local rk, rTitle, rCol = Ent.ComputeAdventureRank()
-	local hero = page .. "HeroCard"
-	UI.SetText(hero .. "RankBadge", "RANK " .. rk, rCol)
-	UI.SetText(hero .. "RankTitle", rTitle, theme.TextPrimary)
-
-	local bCnt, bMaster = Ent.CountBestiaryDiscovered()
-	local stampsCnt = Ent.CountUnlockedStamps()
-	local achCnt    = Ent.CountUnlockedAchievements()
-	local totalDone = bCnt + stampsCnt + achCnt
-	local totalMax  = #Ent.BestiaryCatalog + #Ent.Landmarks + #Ent.Achievements
-	UI.UpdateGauge(
-		hero .. "CompGauge",
-		totalDone,
-		totalMax,
-		string.format("%d / %d (%d%%)", totalDone, totalMax, math.floor((totalDone * 100) / math.max(1, totalMax) + 0.5)),
-		rCol
-	)
-
-	local now = (Artemis.Scheduler and Artemis.Scheduler.TotalTime) or 0
-	local elapsed = math.max(1, now - (Ent.SessionStartSec or 0))
-	local gph = math.floor((Ent.GoldGained * 3600) / elapsed + 0.5)
-	local curGold = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.Gold)) or 0
-
-	UI.SetText(page .. "Stat_ComboVal",  string.format("%d HIT  (現在: %d HIT)", Ent.MaxCombo, Ent.CurrentCombo), { r = 250, g = 204, b = 21 })
-	UI.SetText(page .. "Stat_DealtVal",  string.format("%s dmg  (最大単発: %d)", FormatInt(Ent.TotalDamageDealt), Ent.MaxSingleHit), theme.TextPrimary)
-	UI.SetText(page .. "Stat_GoldVal",   string.format("+%s gp  (所持: %s)", FormatInt(Ent.GoldGained), FormatInt(curGold)), { r = 52, g = 211, b = 153 })
-	UI.SetText(page .. "Stat_PaceVal",   string.format("%s gp/h  (%s)", FormatInt(gph), FormatDuration(elapsed)), theme.TextAccent)
-	UI.SetText(page .. "Stat_TakenVal",  string.format("図鑑 %d/24 (討伐%d) | 神引き %d件", bCnt, bMaster, #Ent.LegendaryHistory), { r = 56, g = 189, b = 248 })
-	UI.SetText(page .. "Stat_TrophyVal", string.format("名所 %d/%d  |  実績 %d/%d", stampsCnt, #Ent.Landmarks, achCnt, #Ent.Achievements), { r = 250, g = 204, b = 21 })
-
-	UI.SetButtonStyle(
-		page .. "BtnToggleCombo",
-		Ent.ComboFXEnabled and "success" or "default",
-		Ent.ComboFXEnabled and "コンボ演出: ON" or "コンボ演出: OFF"
-	)
-end
-
-----------------------------------------------------------------
--- 10B. Tab 2: Monster Bestiary & Legendary Loot Spotlight Page
-----------------------------------------------------------------
-function Ent.BuildBestiaryPage(page)
-	local UI = Artemis.UI
-	local theme = (Artemis.Config and Artemis.Config.Theme) or {}
-
-	-- Sub-Mode & Profile Storage Mode Header Controls
-	UI.CreateButton(page, page .. "BtnModeMonsters", {
-		text    = "◆ モンスター図鑑 (0/24)",
-		x       = 12,
-		y       = 10,
-		width   = 176,
-		height  = 28,
-		style   = "primary",
-		tooltip = "ブリタニアを代表する24種のモンスター図鑑を表示します（ターゲットや戦闘・死体確認で自動登録）",
-		onClick = function()
-			Ent.BestiarySubMode = "monsters"
-			Ent.RefreshBestiaryTab()
-		end,
-	})
-
-	UI.CreateButton(page, page .. "BtnModeLoot", {
-		text    = "★ 神引き戦利品 (0)",
-		x       = 192,
-		y       = 10,
-		width   = 146,
-		height  = 28,
-		style   = "default",
-		tooltip = "神引き鑑定スポットライトが検知したアーティファクト・高強度マジック装備の履歴を表示します",
-		onClick = function()
-			Ent.BestiarySubMode = "loot"
-			Ent.RefreshBestiaryTab()
-		end,
-	})
-
-	UI.CreateButton(page, page .. "BtnSaveMode", {
-		text    = "保存: 共有(引継)",
-		x       = 342,
-		y       = 10,
-		width   = 118,
-		height  = 28,
-		style   = "success",
-		tooltip = "【プロファイルコピー対応】\n・共有(引継): 別キャラへプロファイルフォルダをコピーした際、図鑑達成状況もそのまま引き継ぎます\n・キャラ別(独立): プロファイルをコピーしてもキャラIDごとに独立して0から図鑑埋めを楽しめます",
-		onClick = function()
-			Ent.BestiarySaveMode = (Ent.BestiarySaveMode == "shared") and "char" or "shared"
-			Ent.LoadBestiaryData()
-			Ent.SaveSettings()
-			Ent.RefreshBestiaryTab()
-		end,
-	})
-
-	UI.CreateButton(page, page .. "BtnPageSwitch", {
-		text    = "頁 1/4 ▸",
-		x       = 464,
-		y       = 10,
-		width   = 68,
-		height  = 28,
-		style   = "default",
-		tooltip = "図鑑ページを切り替えます（全4ページ・24種）",
-		onClick = function()
-			Ent.BestiaryPage = (Ent.BestiaryPage % 4) + 1
-			Ent.RefreshBestiaryTab()
-		end,
-	})
-
-	UI.CreateButton(page, page .. "BtnResetBestiary", {
-		text    = "初期化",
-		x       = 536,
-		y       = 10,
-		width   = 64,
-		height  = 28,
-		style   = "danger",
-		tooltip = "ホットバーやウィンドウ配置を一切壊さず、現在選択中のモンスター図鑑データだけを0にリセットします（2段階確認つき）",
-		onClick = function()
-			local now = (Artemis.Scheduler and Artemis.Scheduler.TotalTime) or 0
-			if Ent.BestiaryResetPending and now <= Ent.BestiaryResetExpire then
-				Ent.BestiaryResetPending = false
-				Ent.ResetActiveBestiaryData()
-			else
-				Ent.BestiaryResetPending = true
-				Ent.BestiaryResetExpire  = now + 4.0
-				Ent.RefreshBestiaryTab()
-			end
-		end,
-	})
-
-	-- 6 Pooled Rows for Monsters or Legendary Loot
-	for r = 1, 6 do
-		local rowCard = page .. "BestiaryRow" .. r
-		UI.CreateCard(page, rowCard, {
-			x      = 12,
-			y      = 46 + (r - 1) * 53,
-			width  = 588,
-			height = 48,
-		})
-		BindInnerCardDragToHub(rowCard)
-
-		UI.CreateIconButton(rowCard, rowCard .. "Icon", {
-			x      = 6,
-			y      = 4,
-			width  = 40,
-			height = 40,
-			style  = "active",
-		})
-
-		UI.CreateLabel(rowCard, rowCard .. "Badge", {
-			text      = "[未発見]",
-			x         = 52,
-			y         = 6,
-			width     = 96,
-			height    = 18,
-			fontScale = 0.74,
-			wordWrap  = false,
-			color     = theme.TextSecondary,
-		})
-
-		UI.CreateLabel(rowCard, rowCard .. "Title", {
-			text      = "--",
-			x         = 150,
-			y         = 5,
-			width     = 342,
-			height    = 20,
-			fontScale = 0.80,
 			wordWrap  = false,
 			color     = theme.TextPrimary,
 		})
 
-		UI.CreateLabel(rowCard, rowCard .. "Desc", {
-			text      = "--",
-			x         = 52,
-			y         = 26,
-			width     = 440,
-			height    = 18,
-			fontScale = 0.72,
+		UI.CreateLabel(row, row .. "ValPct", {
+			text      = "",
+			x         = 198,
+			y         = 1,
+			width     = 264,
+			height    = 14,
+			fontScale = 0.66,
 			wordWrap  = false,
 			color     = theme.TextSecondary,
 		})
 
-		UI.CreateButton(rowCard, rowCard .. "BtnAct", {
-			text    = "★ 生息地",
-			x       = 498,
-			y       = 10,
-			width   = 80,
-			height  = 28,
-			style   = "primary",
-			tooltip = "このモンスターの主な生息ダンジョンをワールドマップの目的地ナビに設定します",
-			onClick = function() end,
+		CreateWindowFromTemplate(row .. "BarBg", "ArtemisSolidRectTemplate", row)
+		WindowClearAnchors(row .. "BarBg")
+		WindowAddAnchor(row .. "BarBg", "topleft", row, "topleft", 198, 16)
+		WindowSetDimensions(row .. "BarBg", 264, 7)
+		WindowSetTintColor(row .. "BarBg", 22, 28, 38)
+		WindowSetAlpha(row .. "BarBg", 0.95)
+		WindowSetHandleInput(row .. "BarBg", false)
+
+		CreateWindowFromTemplate(row .. "BarFill", "ArtemisSolidRectTemplate", row)
+		WindowClearAnchors(row .. "BarFill")
+		WindowAddAnchor(row .. "BarFill", "topleft", row, "topleft", 198, 16)
+		WindowSetDimensions(row .. "BarFill", 2, 7)
+		WindowSetTintColor(row .. "BarFill", 96, 224, 255)
+		WindowSetAlpha(row .. "BarFill", 0.95)
+		WindowSetHandleInput(row .. "BarFill", false)
+
+		UI.CreateLabel(row, row .. "Weight", {
+			text      = "",
+			x         = 466,
+			y         = 4,
+			width     = 118,
+			height    = 18,
+			fontScale = 0.74,
+			align     = "right",
+			wordWrap  = false,
+			color     = { r = 255, g = 216, b = 72 },
 		})
 	end
 end
 
-function Ent.RefreshBestiaryTab()
-	local page = Ent.WindowName .. "Page_bestiary"
+function Ent.RefreshAppraiseTab()
+	local page = Ent.WindowName .. "Page_appraise"
 	if not DoesWindowNameExist(page) then return end
 	local UI = Artemis.UI
 	local theme = (Artemis.Config and Artemis.Config.Theme) or {}
 
-	local bCnt = Ent.CountBestiaryDiscovered()
-	UI.SetButtonStyle(
-		page .. "BtnModeMonsters",
-		(Ent.BestiarySubMode == "monsters") and "primary" or "default",
-		string.format("◆ モンスター図鑑 (%d/%d)", bCnt, #Ent.BestiaryCatalog)
-	)
-	UI.SetButtonStyle(
-		page .. "BtnModeLoot",
-		(Ent.BestiarySubMode == "loot") and "primary" or "default",
-		string.format("★ 神引き戦利品 (%d)", #Ent.LegendaryHistory)
-	)
-	UI.SetButtonStyle(
-		page .. "BtnSaveMode",
-		(Ent.BestiarySaveMode == "shared") and "success" or "warning",
-		(Ent.BestiarySaveMode == "shared") and "保存: 共有(引継)" or "保存: キャラ別"
-	)
-	UI.SetButtonStyle(
-		page .. "BtnPageSwitch",
-		"default",
-		string.format("頁 %d/4 ▸", Ent.BestiaryPage)
-	)
+	WindowSetShowing(page .. "SummaryCard", true)
+	for r = 1, Ent.APPRAISE_DETAIL_ROWS do
+		WindowSetShowing(page .. "PropRow" .. r, true)
+	end
 
-	local now = (Artemis.Scheduler and Artemis.Scheduler.TotalTime) or 0
-	local isConfirm = Ent.BestiaryResetPending and now <= Ent.BestiaryResetExpire
-	UI.SetButtonStyle(
-		page .. "BtnResetBestiary",
-		isConfirm and "warning" or "danger",
-		isConfirm and "本当に?" or "初期化"
-	)
-
-	if Ent.BestiarySubMode == "monsters" then
-		local offset = (Ent.BestiaryPage - 1) * 6
-		for r = 1, 6 do
-			local rowCard = page .. "BestiaryRow" .. r
-			local idx = offset + r
-			local m = Ent.BestiaryCatalog[idx]
-			if m then
-				WindowSetShowing(rowCard, true)
-				local lv = tonumber(Ent.BestiaryState[idx]) or 0
-				ApplyTileArtToIconButton(rowCard .. "Icon", m.tile, (lv > 0) and m.hue or 900)
-
-				local badgeTxt = "○ 未遭遇"
-				local badgeCol = theme.TextSecondary
-				if lv >= 3 then
-					badgeTxt = "★★★ MASTER"
-					badgeCol = { r = 250, g = 204, b = 21 }
-				elseif lv == 2 then
-					badgeTxt = "★★☆ 交戦済"
-					badgeCol = { r = 56, g = 189, b = 248 }
-				elseif lv == 1 then
-					badgeTxt = "★☆☆ 発見済"
-					badgeCol = { r = 52, g = 211, b = 153 }
-				end
-
-				UI.SetText(rowCard .. "Badge", badgeTxt, badgeCol)
-				UI.SetText(
-					rowCard .. "Title",
-					string.format("#%02d  %s", idx, m.name),
-					(lv > 0) and theme.TextPrimary or theme.TextSecondary
-				)
-				UI.SetText(
-					rowCard .. "Desc",
-					(lv > 0) and (m.lore .. " 【生息: " .. m.spot.name .. "】") or ("未発見モンスター（生息ヒント: " .. m.spot.name .. " 周辺でターゲットすると登録）"),
-					theme.TextSecondary
-				)
-				WindowSetShowing(rowCard .. "BtnAct", true)
-				UI.SetButtonStyle(rowCard .. "BtnAct", "primary", "★ 生息地")
-				if UI.Buttons[rowCard .. "BtnAct"] then
-					UI.Buttons[rowCard .. "BtnAct"].onClick = function()
-						Ent.SetMapNavigation(m.spot.x, m.spot.y, m.spot.facet, m.spot.name)
-					end
-				end
-			else
-				WindowSetShowing(rowCard, false)
-			end
+	local res = Ent.AppraiseResult
+	local sumCard = page .. "SummaryCard"
+	if not res then
+		ApplyTileArtToIconButton(sumCard .. "Icon", 3823, 0)
+		UI.SetText(sumCard .. "Name",        "アイテム鑑定（UO錬成強度 ＆ 独自アクセ査定）", theme.TextPrimary)
+		UI.SetText(sumCard .. "Meta",        Ent.AppraiseStatusMsg or "", { r = 136, g = 212, b = 255 })
+		UI.SetText(sumCard .. "SubInfo",     "単体鑑定・ドロップ鑑定＋6ビルド/錬成ベース自動査定対応", theme.TextSecondary)
+		UI.SetText(sumCard .. "Grade",       "--", theme.TextSecondary)
+		UI.SetText(sumCard .. "TotalWeight", "強度: -- / 500", theme.TextSecondary)
+		UI.SetText(sumCard .. "SlotsInfo",   "枠: -- / 5", theme.TextSecondary)
+		if DoesWindowNameExist(page .. "ResistBar") then WindowSetShowing(page .. "ResistBar", false) end
+		for r = 1, Ent.APPRAISE_DETAIL_ROWS do
+			local row = page .. "PropRow" .. r
+			UI.SetText(row .. "Name",   "", theme.TextSecondary)
+			UI.SetText(row .. "ValPct", "", theme.TextSecondary)
+			UI.SetText(row .. "Weight", "", theme.TextSecondary)
+			WindowSetShowing(row .. "BarBg",   false)
+			WindowSetShowing(row .. "BarFill", false)
 		end
+		return
+	end
+
+	ApplyTileArtToIconButton(sumCard .. "Icon", res.objType > 0 and res.objType or 3823, res.hueId or 0)
+	UI.SetText(sumCard .. "Name", res.name, theme.TextPrimary)
+
+	local hasQuality = (res.catKey == "weapon_2h" or res.catKey == "weapon_1h" or res.catKey == "armor" or res.catKey == "shield")
+	local catDisp = hasQuality and string.format("%s (%s)", res.catLabel, res.isHQ and "HQ" or "NQ") or res.catLabel
+	local tags = { catDisp }
+	if res.totalResist and res.totalResist > 0 then
+		tags[#tags + 1] = string.format("合計抵抗 %d%%", res.totalResist)
+	end
+	if res.isArtifact then
+		tags[#tags + 1] = "アーティファクト"
+	elseif res.lootTier and res.lootTier ~= "" then
+		tags[#tags + 1] = res.lootTier
+	end
+	if res.isShardBound then tags[#tags + 1] = "シャード帰属" end
+	if res.hasSpecialArmorSkill then tags[#tags + 1] = "[★特別:スキル付]" end
+	if res.isImbued then tags[#tags + 1] = "錬成済" end
+	local hasNeg = (type(res.negTags) == "table" and #res.negTags > 0)
+	if hasNeg then
+		tags[#tags + 1] = "[!] " .. table.concat(res.negTags, "・")
+	end
+	UI.SetText(sumCard .. "Meta", table.concat(tags, " ｜ "), hasNeg and { r = 255, g = 144, b = 104 } or { r = 160, g = 216, b = 255 })
+
+	if res.isCursedEquip then
+		UI.SetText(sumCard .. "SubInfo", "呪い装備のため評価対象外", { r = 224, g = 88, b = 88 })
+		UI.SetText(sumCard .. "Grade", "× CURSED (除外)", { r = 224, g = 88, b = 88 })
+	elseif res.isArtifact then
+		UI.SetText(sumCard .. "SubInfo", "固有アーティファクト（別枠表示）", { r = 255, g = 216, b = 72 })
+		UI.SetText(sumCard .. "Grade", "★ AF", { r = 255, g = 216, b = 72 })
+	elseif res.customEval then
+		UI.SetText(sumCard .. "SubInfo", res.customEval.summaryText, res.customEval.bestColor)
+		local rk = tostring(res.customEval.bestRank or "C")
+		local gTxt
+		if IsLowAppraisalRank(rk) then
+			gTxt = string.format("★ 評価%s", rk)
+		elseif res.customEval.bestLabel and res.customEval.bestLabel ~= "" then
+			gTxt = string.format("★ %s (%s)", res.customEval.bestLabel, rk)
+		else
+			gTxt = string.format("★ %s", rk)
+		end
+		UI.SetText(sumCard .. "Grade", gTxt, res.customEval.bestColor)
 	else
-		-- Legendary Loot Spotlight History
-		for r = 1, 6 do
-			local rowCard = page .. "BestiaryRow" .. r
-			local item = Ent.LegendaryHistory[r]
-			WindowSetShowing(rowCard, true)
-			if item then
-				ApplyTileArtToIconButton(rowCard .. "Icon", item.tile, item.hue)
-				UI.SetText(rowCard .. "Badge", "★ 神引き", { r = 250, g = 204, b = 21 })
-				UI.SetText(rowCard .. "Title", item.name .. "  [" .. item.tier .. "]", { r = 250, g = 204, b = 21 })
-				UI.SetText(rowCard .. "Desc", string.format("鑑定スコア: %d pts  |  特徴: %s", item.score, item.note), theme.TextPrimary)
-				WindowSetShowing(rowCard .. "BtnAct", true)
-				UI.SetButtonStyle(rowCard .. "BtnAct", "success", "頭上自慢")
-				if UI.Buttons[rowCard .. "BtnAct"] then
-					UI.Buttons[rowCard .. "BtnAct"].onClick = function()
-						if WindowUtils and WindowUtils.SendOverheadText then
-							WindowUtils.SendOverheadText(
-								W(string.format("[★神引き鑑定: %s (%s)]", item.name, item.note)),
-								1266,
-								true
-							)
-						end
-					end
-				end
-			else
-				ApplyTileArtToIconButton(rowCard .. "Icon", 3823, 0)
-				UI.SetText(rowCard .. "Badge", string.format("履歴 #%d", r), theme.TextSecondary)
-				UI.SetText(rowCard .. "Title", "-- 神引きアイテム待機中 --", theme.TextSecondary)
-				UI.SetText(rowCard .. "Desc", "アーティファクト・特効武器・高強度マジック装備にカーソルを合わせると自動鑑定されます", theme.TextSecondary)
-				WindowSetShowing(rowCard .. "BtnAct", false)
+		local maxW = math.max(1, tonumber(res.maxTotalWeight) or 500)
+		local pctW = math.floor(((tonumber(res.totalWeight) or 0) / maxW) * 100 + 0.5)
+		local magicCnt = (type(res.props) == "table") and #res.props or 0
+		UI.SetText(sumCard .. "SubInfo", string.format("上限達成率 %d%% ｜ 魔法 %d枠", pctW, magicCnt), theme.TextSecondary)
+		local grd = tostring(res.grade or "C")
+		local gTxt = IsLowAppraisalRank(grd) and string.format("★ 評価%s", grd) or string.format("★ %s", grd)
+		UI.SetText(sumCard .. "Grade", gTxt, res.gradeColor)
+	end
+
+	UI.SetText(sumCard .. "TotalWeight", string.format("合計強度: %d / %d", res.totalWeight, res.maxTotalWeight or 500), res.gradeColor)
+	UI.SetText(sumCard .. "SlotsInfo", string.format("枠: %d/5 ｜ 余地: +%d (%d枠)", res.propCount, res.remainWeight, res.remainSlots), theme.TextSecondary)
+
+	-- Show 1-row 5-Resistance strip when item has resistances, otherwise start magic rows higher!
+	local hasResBar = (res.resists and (tonumber(res.resists.count) or 0) > 0)
+	local resBar = page .. "ResistBar"
+	if DoesWindowNameExist(resBar) then
+		if hasResBar then
+			local rr = res.resists
+			local rParts = {}
+			if rr.phys > 0 then rParts[#rParts + 1] = string.format("物%d%%", rr.phys) end
+			if rr.fire > 0 then rParts[#rParts + 1] = string.format("炎%d%%", rr.fire) end
+			if rr.cold > 0 then rParts[#rParts + 1] = string.format("冷%d%%", rr.cold) end
+			if rr.poi  > 0 then rParts[#rParts + 1] = string.format("毒%d%%", rr.poi)  end
+			if rr.ene  > 0 then rParts[#rParts + 1] = string.format("エネ%d%%", rr.ene) end
+			UI.SetText(resBar .. "Text", string.format("抵抗(%d種・計%d%%): %s", rr.count, res.totalResist or 0, table.concat(rParts, "  ")), { r = 148, g = 220, b = 255 })
+			UI.SetText(resBar .. "Weight", string.format("抵抗強度 %d", rr.weightSum or 0), { r = 255, g = 216, b = 72 })
+			WindowSetShowing(resBar, true)
+		else
+			WindowSetShowing(resBar, false)
+		end
+	end
+
+	local rowStartY = hasResBar and 120 or 98
+	local rowStepY  = hasResBar and 28  or 30
+	local props = res.props or {}
+
+	for r = 1, Ent.APPRAISE_DETAIL_ROWS do
+		local row = page .. "PropRow" .. r
+		WindowClearAnchors(row)
+		WindowAddAnchor(row, "topleft", page, "topleft", 10, rowStartY + (r - 1) * rowStepY)
+		local p = props[r]
+		if p then
+			local barCol = { r = 156, g = 172, b = 190 }
+			if p.pct >= 100 then
+				barCol = { r = 255, g = 212, b = 64 }
+			elseif p.pct >= 80 then
+				barCol = { r = 88, g = 220, b = 255 }
+			elseif p.pct >= 50 then
+				barCol = { r = 96, g = 224, b = 128 }
 			end
+
+			UI.SetText(row .. "Name", string.format("%d. %s", r, p.label), (p.pct >= 100) and barCol or theme.TextPrimary)
+			local valText
+			if p.isBool then
+				valText = "固定特性 (100%)"
+			elseif p.overCap then
+				valText = string.format("%d / %d (MAX+)", p.val, p.maxVal)
+			else
+				valText = string.format("%d / %d (%d%%)", p.val, p.maxVal, p.pct)
+			end
+			if p.customTag and p.customTag ~= "" then
+				valText = valText .. "  " .. p.customTag
+			end
+			local valCol = theme.TextSecondary
+			local effSkRank = p.skillEntry and GetEffectiveSkillRank(p.skillEntry, p.val) or nil
+			if effSkRank == "C" then
+				valCol = { r = 255, g = 124, b = 104 }
+			elseif effSkRank == "S" then
+				valCol = { r = 255, g = 216, b = 72 }
+			elseif effSkRank == "A" and p.skillEntry and p.skillEntry.id == "stealing" then
+				valCol = { r = 96, g = 224, b = 255 }
+			elseif p.customTag == "[錬成不可・神ベース]" then
+				valCol = { r = 255, g = 216, b = 72 }
+			end
+			UI.SetText(row .. "ValPct", valText, valCol)
+			UI.SetText(row .. "Weight", string.format("強度 %d", p.weight), barCol)
+
+			local fillW = math.max(4, math.min(264, math.floor(264 * math.min(1.0, p.pct / 100.0) + 0.5)))
+			WindowSetShowing(row .. "BarBg", true)
+			WindowSetShowing(row .. "BarFill", true)
+			WindowSetDimensions(row .. "BarFill", fillW, 7)
+			WindowSetTintColor(row .. "BarFill", barCol.r, barCol.g, barCol.b)
+		else
+			UI.SetText(row .. "Name",   "", theme.TextSecondary)
+			UI.SetText(row .. "ValPct", "", theme.TextSecondary)
+			UI.SetText(row .. "Weight", "", theme.TextSecondary)
+			WindowSetShowing(row .. "BarBg",   false)
+			WindowSetShowing(row .. "BarFill", false)
 		end
 	end
 end
@@ -2813,11 +2902,32 @@ function Ent.BuildTarotPage(page)
 		text      = "★ ジプシーのタロット占い — 本日のブリタニア運勢とラッキー狩場を占います",
 		x         = 14,
 		y         = 10,
-		width     = 560,
+		width     = 404,
 		height    = 22,
-		fontScale = 0.84,
+		fontScale = 0.80,
 		wordWrap  = false,
 		color     = { r = 250, g = 204, b = 21 },
+	})
+
+	local realTarotOn = (not Artemis.Settings or not Artemis.Settings.Get) or (Artemis.Settings.Get("Entertainment", "TarotRealItemTrigger", true) ~= false)
+	UI.CreateButton(res, res .. "BtnRealTarotLink", {
+		text      = realTarotOn and "実物タロット連動: ON" or "実物タロット連動: OFF",
+		x         = 424,
+		y         = 7,
+		width     = 152,
+		height    = 22,
+		fontScale = 0.72,
+		noStripe  = true,
+		style     = realTarotOn and "success" or "default",
+		tooltip   = "ONにするとバックパック内の実物タロットカード（UOアイテム）をダブルクリックした際に自動でこの占い画面を開きます。",
+		onClick   = function()
+			local cur = (not Artemis.Settings or not Artemis.Settings.Get) or (Artemis.Settings.Get("Entertainment", "TarotRealItemTrigger", true) ~= false)
+			local nxt = not cur
+			if Artemis.Settings and Artemis.Settings.Set then
+				Artemis.Settings.Set("Entertainment", "TarotRealItemTrigger", nxt)
+			end
+			UI.SetButtonStyle(res .. "BtnRealTarotLink", nxt and "success" or "default", nxt and "実物タロット連動: ON" or "実物タロット連動: OFF")
+		end,
 	})
 
 	UI.CreateLabel(res, res .. "Advice", {
@@ -2967,1132 +3077,929 @@ function Ent.RefreshTarotTab()
 end
 
 ----------------------------------------------------------------
--- 10D. Tab 4: Tavern Casino (Dice Board + High/Low + 3-Reel Slots + Memory Match)
+-- 8D. Separated Dedicated Pages (BUG-080):
+--     - Page_dict     : Monster Name Japanese Dictionary
+--     - Page_clock    : Britannia Astronomical Clock
+--     - Page_sysinfo  : PC Info & 2GB Memory Monitor
+--     - Page_sysmeter : 3D System Meter Control & Per-Gauge Toggles
 ----------------------------------------------------------------
-function Ent.BuildDicePage(page)
+function Ent.BuildDictPage(page)
 	local UI = Artemis.UI
 	local theme = (Artemis.Config and Artemis.Config.Theme) or {}
 
-	-- Left Pane: Real UO Dice Roll Auto-Leaderboard
-	local left = page .. "BoardCard"
-	UI.CreateCard(page, left, { x = 12, y = 12, width = 292, height = 352 })
-	BindInnerCardDragToHub(left)
+	local mCard = page .. "MnrCard"
+	UI.CreateCard(page, mCard, { x = 12, y = 12, width = 588, height = 228, handleInput = true })
+	BindInnerCardDragToHub(mCard)
 
-	UI.CreateLabel(left, left .. "Title", {
-		text      = "♦ 酒場ダイス出目ボード (自動検出)",
-		x         = 10,
+	UI.CreateLabel(mCard, mCard .. "Title", {
+		text      = "◆ モンスター名 日本語辞書 (Monster Name Replacer)",
+		x         = 14,
+		y         = 12,
+		width     = 560,
+		height    = 22,
+		fontScale = 0.86,
+		wordWrap  = false,
+		color     = theme.TextAccent or { r = 56, g = 189, b = 248 },
+	})
+
+	UI.CreateLabel(mCard, mCard .. "Status", {
+		text      = "辞書状態を読み込み中...",
+		x         = 14,
+		y         = 40,
+		width     = 560,
+		height    = 22,
+		fontScale = 0.80,
+		wordWrap  = false,
+		color     = theme.TextPrimary or { r = 241, g = 245, b = 249 },
+	})
+
+	UI.CreateButton(mCard, mCard .. "BtnToggle", {
+		text      = "日本語置換: OFF",
+		x         = 14,
+		y         = 72,
+		width     = 146,
+		height    = 32,
+		fontScale = 0.78,
+		style     = "default",
+		tooltip   = "モンスター名・死体名の日本語辞書置換を全体ON/OFFします",
+		onClick   = function()
+			local MNR = Artemis and Artemis.MonsterNameReplacer
+			if MNR and MNR.SetEnabled and MNR.IsEnabled then
+				MNR.SetEnabled(not MNR.IsEnabled())
+				Ent.RefreshDictTab()
+			end
+		end,
+	})
+
+	UI.CreateButton(mCard, mCard .. "BtnReload", {
+		text      = "辞書を再読込",
+		x         = 168,
+		y         = 72,
+		width     = 128,
+		height    = 32,
+		fontScale = 0.78,
+		style     = "default",
+		tooltip   = "外部辞書 (monster_names.txt) とゲーム内辞書を再読込して即時反映します",
+		onClick   = function()
+			local MNR = Artemis and Artemis.MonsterNameReplacer
+			if MNR and MNR.ReloadDictionaries then
+				MNR.ReloadDictionaries()
+				Ent.RefreshDictTab()
+			end
+		end,
+	})
+
+	UI.CreateButton(mCard, mCard .. "BtnOpenMgr", {
+		text      = "◆ 辞書登録・管理画面を開く",
+		x         = 304,
+		y         = 72,
+		width     = 270,
+		height    = 32,
+		fontScale = 0.78,
+		style     = "primary",
+		tooltip   = "モンスター名日本語辞書の登録・編集・一覧管理ウィンドウを開閉します",
+		onClick   = function()
+			local MNR = Artemis and Artemis.MonsterNameReplacer
+			if MNR and MNR.ToggleWindow then
+				MNR.ToggleWindow()
+				Ent.RefreshDictTab()
+			end
+		end,
+	})
+
+	UI.CreateLabel(mCard, mCard .. "ScopeLbl", {
+		text      = "適用スコープ (1クリックで個別にON/OFF切替):",
+		x         = 14,
+		y         = 120,
+		width     = 560,
+		height    = 20,
+		fontScale = 0.76,
+		wordWrap  = false,
+		color     = theme.TextSecondary or { r = 148, g = 163, b = 184 },
+	})
+
+	for idx, sc in ipairs(Ent.MnrScopeDefs) do
+		local scKey = sc.key
+		UI.CreateButton(mCard, mCard .. "Scope_" .. scKey, {
+			text      = sc.label .. ": ON",
+			x         = 14 + (idx - 1) * 114,
+			y         = 148,
+			width     = 108,
+			height    = 32,
+			fontScale = 0.74,
+			style     = "success",
+			tooltip   = sc.label .. " 表示に対するモンスター名日本語置換をON/OFFします",
+			onClick   = function()
+				local MNR = Artemis and Artemis.MonsterNameReplacer
+				if MNR and MNR.ToggleScope then
+					MNR.ToggleScope(scKey)
+					Ent.RefreshDictTab()
+				end
+			end,
+		})
+	end
+
+	UI.CreateLabel(mCard, mCard .. "TipLine", {
+		text      = "※ monster_names.txt 編集後も［辞書を再読込］で即時反映できます。",
+		x         = 14,
+		y         = 190,
+		width     = 560,
+		height    = 30,
+		fontScale = 0.70,
+		wordWrap  = true,
+		color     = theme.TextSecondary or { r = 148, g = 163, b = 184 },
+	})
+
+	local infoCard = page .. "DictGuideCard"
+	UI.CreateCard(page, infoCard, { x = 12, y = 250, width = 588, height = 116, handleInput = true })
+	BindInnerCardDragToHub(infoCard)
+
+	UI.CreateLabel(infoCard, infoCard .. "Hdr", {
+		text      = "■ 日本語辞書の活用ヒント",
+		x         = 14,
 		y         = 10,
-		width     = 272,
+		width     = 560,
 		height    = 20,
 		fontScale = 0.78,
 		wordWrap  = false,
-		color     = { r = 250, g = 204, b = 21 },
+		color     = theme.TextAccent or { r = 56, g = 189, b = 248 },
 	})
-
-	UI.CreateLabel(left, left .. "Sub", {
-		text      = "周囲のUO公式サイコロ発言を自動集計します",
-		x         = 10,
-		y         = 30,
-		width     = 272,
-		height    = 18,
-		fontScale = 0.72,
-		wordWrap  = false,
-		color     = theme.TextSecondary,
-	})
-
-	for r = 1, 6 do
-		local rCard = left .. "Row" .. r
-		UI.CreateCard(left, rCard, {
-			x      = 10,
-			y      = 54 + (r - 1) * 38,
-			width  = 272,
-			height = 34,
-		})
-		BindInnerCardDragToHub(rCard)
-
-		UI.CreateLabel(rCard, rCard .. "Text", {
-			text      = string.format("#%d  -- 待機中 --", r),
-			x         = 8,
-			y         = 7,
-			width     = 256,
-			height    = 20,
-			fontScale = 0.74,
-			wordWrap  = false,
-			color     = theme.TextSecondary,
-		})
-	end
-
-	UI.CreateButton(left, left .. "BtnRoll", {
-		text    = "♦ サイコロを振る",
-		x       = 10,
-		y       = 292,
-		width   = 176,
-		height  = 48,
-		style   = "primary",
-		tooltip = "カバン内に実物の『サイコロとカップ』があれば使用し、無い場合はローカル2d6試振を行います",
-		onClick = function()
-			Ent.RollBackpackOrVirtualDice()
-		end,
-	})
-
-	UI.CreateButton(left, left .. "BtnClear", {
-		text    = "クリア",
-		x       = 192,
-		y       = 292,
-		width   = 90,
-		height  = 48,
-		style   = "default",
-		tooltip = "ダイス集計履歴をクリアします",
-		onClick = function()
-			Ent.DiceEntries = {}
-			Ent.RefreshDiceTab()
-		end,
-	})
-
-	-- Right Pane: 3-in-1 Tavern Mini-Game Board (High & Low / 3-Reel Slots / Relic Memory Match)
-	local right = page .. "CasinoCard"
-	UI.CreateCard(page, right, { x = 312, y = 12, width = 288, height = 352 })
-	BindInnerCardDragToHub(right)
-
-	-- 3 Mini-Game Mode Buttons
-	local gModes = {
-		{ id = "highlow", label = "♦ H&L勝負" },
-		{ id = "slots",   label = "★ スロット" },
-		{ id = "memory",  label = "■ 絵合わせ" },
-	}
-	for idx, gm in ipairs(gModes) do
-		local mId = gm.id
-		UI.CreateButton(right, right .. "Mode_" .. mId, {
-			text    = gm.label,
-			x       = 10 + (idx - 1) * 90,
-			y       = 8,
-			width   = 86,
-			height  = 24,
-			style   = (mId == Ent.CasinoGameMode) and "primary" or "default",
-			onClick = function()
-				Ent.CasinoGameMode = mId
-				if mId == "memory" and #Ent.MemoryCards ~= 8 then
-					Ent.InitMemoryMatchBoard()
-				end
-				Ent.RefreshDiceTab()
-			end,
-		})
-	end
-
-	UI.CreateLabel(right, right .. "Chips", {
-		text      = "所持チップ: 1,000 枚 (最高 0連勝)",
-		x         = 12,
-		y         = 36,
-		width     = 264,
-		height    = 18,
-		fontScale = 0.76,
-		wordWrap  = false,
-		color     = { r = 52, g = 211, b = 153 },
-	})
-
-	-- Sub-Panel 1: High & Low
-	local hlPane = right .. "PaneHL"
-	UI.CreateCard(right, hlPane, { x = 8, y = 58, width = 272, height = 284 })
-	BindInnerCardDragToHub(hlPane)
-
-	UI.CreateIconButton(hlPane, hlPane .. "DiceIcon", { x = 12, y = 12, width = 48, height = 48, style = "active" })
-	ApplyTileArtToIconButton(hlPane .. "DiceIcon", 4007, 0)
-
-	UI.CreateLabel(hlPane, hlPane .. "RollBig", {
-		text      = "出目合計: 7  [3 + 4]",
-		x         = 68,
-		y         = 10,
-		width     = 194,
-		height    = 24,
-		fontScale = 0.88,
-		wordWrap  = false,
-		color     = { r = 250, g = 204, b = 21 },
-	})
-
-	UI.CreateLabel(hlPane, hlPane .. "StreakLbl", {
-		text      = "現在 0 連勝中  (賭け: 100枚)",
-		x         = 68,
-		y         = 36,
-		width     = 194,
-		height    = 18,
-		fontScale = 0.74,
-		wordWrap  = false,
-		color     = theme.TextSecondary,
-	})
-
-	for idx, bVal in ipairs({ 50, 100, 250 }) do
-		UI.CreateButton(hlPane, hlPane .. "Bet_" .. bVal, {
-			text    = "賭 " .. tostring(bVal),
-			x       = 10 + (idx - 1) * 86,
-			y       = 68,
-			width   = 80,
-			height  = 24,
-			style   = (bVal == Ent.TavernBet) and "primary" or "default",
-			onClick = function()
-				Ent.TavernBet = bVal
-				Ent.RefreshDiceTab()
-			end,
-		})
-	end
-
-	UI.CreateButton(hlPane, hlPane .. "BtnHigh", {
-		text    = "▲ HIGH\n(8〜12・2倍)",
-		x       = 10,
-		y       = 100,
-		width   = 80,
-		height  = 52,
-		style   = "primary",
-		onClick = function() Ent.PlayHighLow("high") end,
-	})
-	UI.CreateButton(hlPane, hlPane .. "BtnSeven", {
-		text    = "★ SEVEN\n(7ピタ・4倍)",
-		x       = 96,
-		y       = 100,
-		width   = 80,
-		height  = 52,
-		style   = "warning",
-		onClick = function() Ent.PlayHighLow("seven") end,
-	})
-	UI.CreateButton(hlPane, hlPane .. "BtnLow", {
-		text    = "▼ LOW\n(2〜6・2倍)",
-		x       = 182,
-		y       = 100,
-		width   = 80,
-		height  = 52,
-		style   = "success",
-		onClick = function() Ent.PlayHighLow("low") end,
-	})
-
-	UI.CreateLabel(hlPane, hlPane .. "ResultMsg", {
-		text      = Ent.TavernLastMsg,
-		x         = 10,
-		y         = 162,
-		width     = 252,
-		height    = 110,
-		fontScale = 0.74,
-		wordWrap  = true,
-		color     = theme.TextPrimary,
-	})
-
-	-- Sub-Panel 2: 3-Reel Britannia Slot Machine
-	local slPane = right .. "PaneSlots"
-	UI.CreateCard(right, slPane, { x = 8, y = 58, width = 272, height = 284 })
-	BindInnerCardDragToHub(slPane)
-
-	for r = 1, 3 do
-		local rBox = slPane .. "Reel" .. r
-		UI.CreateCard(slPane, rBox, {
-			x      = 10 + (r - 1) * 86,
-			y      = 10,
-			width  = 80,
-			height = 92,
-		})
-		BindInnerCardDragToHub(rBox)
-
-		UI.CreateIconButton(rBox, rBox .. "Icon", {
-			x      = 16,
-			y      = 8,
-			width  = 48,
-			height = 48,
-			style  = "active",
-		})
-		ApplyTileArtToIconButton(rBox .. "Icon", 8406, 1266)
-
-		UI.CreateLabel(rBox, rBox .. "Lbl", {
-			text      = "★ 黄金竜",
-			x         = 4,
-			y         = 62,
-			width     = 72,
-			height    = 20,
-			align     = "center",
-			fontScale = 0.72,
-			wordWrap  = false,
-			color     = { r = 250, g = 204, b = 21 },
-		})
-	end
-
-	UI.CreateButton(slPane, slPane .. "BtnSpin", {
-		text    = "★ スロットを回す！ (賭けチップ消費)",
-		x       = 10,
-		y       = 112,
-		width   = 252,
-		height  = 42,
-		style   = "warning",
-		tooltip = "3つのリールをスピンします！3つ揃いで最大15倍、2つペアでも2〜3倍配当！",
-		onClick = function()
-			Ent.SpinSlotMachine()
-		end,
-	})
-
-	UI.CreateLabel(slPane, slPane .. "PayTable", {
-		text      = "【配当】竜3揃:15倍 / 財宝3揃:8倍 / 真珠3揃:6倍 / ペア:2〜3倍",
-		x         = 10,
-		y         = 162,
-		width     = 252,
-		height    = 20,
-		fontScale = 0.70,
-		wordWrap  = false,
-		color     = theme.TextSecondary,
-	})
-
-	UI.CreateLabel(slPane, slPane .. "SlotMsg", {
-		text      = Ent.SlotLastMsg,
-		x         = 10,
-		y         = 188,
-		width     = 252,
-		height    = 84,
-		fontScale = 0.74,
-		wordWrap  = true,
-		color     = theme.TextPrimary,
-	})
-
-	-- Sub-Panel 3: Britannia Relic Memory Match (4x2 Grid)
-	local mmPane = right .. "PaneMemory"
-	UI.CreateCard(right, mmPane, { x = 8, y = 58, width = 272, height = 284 })
-	BindInnerCardDragToHub(mmPane)
-
-	for i = 1, 8 do
-		local col = (i - 1) % 4
-		local row = math.floor((i - 1) / 4)
-		local mSlot = mmPane .. "Card" .. i
-		local idxCopy = i
-		UI.CreateIconButton(mmPane, mSlot, {
-			x       = 12 + col * 64,
-			y       = 12 + row * 68,
-			width   = 56,
-			height  = 58,
-			style   = "default",
-			tooltip = "クリックで秘宝カードをめくります",
-			onClick = function()
-				Ent.OnMemoryCardClick(idxCopy)
-			end,
-		})
-	end
-
-	UI.CreateButton(mmPane, mmPane .. "BtnResetMem", {
-		text    = "■ シャッフルして新しく始める",
-		x       = 12,
-		y       = 154,
-		width   = 248,
-		height  = 30,
-		style   = "primary",
-		onClick = function()
-			Ent.InitMemoryMatchBoard()
-			Ent.RefreshDiceTab()
-		end,
-	})
-
-	UI.CreateLabel(mmPane, mmPane .. "MemMsg", {
-		text      = Ent.MemoryLastMsg,
-		x         = 12,
-		y         = 192,
-		width     = 248,
-		height    = 80,
-		fontScale = 0.74,
-		wordWrap  = true,
-		color     = theme.TextPrimary,
-	})
-end
-
-function Ent.RefreshDiceTab()
-	local page = Ent.WindowName .. "Page_dice"
-	if not DoesWindowNameExist(page) then return end
-	local UI = Artemis.UI
-	local theme = (Artemis.Config and Artemis.Config.Theme) or {}
-
-	-- Left Dice Leaderboard
-	local left = page .. "BoardCard"
-	local maxTotal = 0
-	for i = 1, math.min(6, #Ent.DiceEntries) do
-		if Ent.DiceEntries[i].total > maxTotal then
-			maxTotal = Ent.DiceEntries[i].total
-		end
-	end
-
-	for r = 1, 6 do
-		local rCard = left .. "Row" .. r
-		local e = Ent.DiceEntries[r]
-		if e then
-			local isTop = (e.total == maxTotal and maxTotal > 0)
-			local crown = isTop and "★ " or ""
-			UI.SetText(
-				rCard .. "Text",
-				string.format("%s%s : [%d+%d=%d] %s", crown, e.name, e.d1, e.d2, e.total, e.hand),
-				isTop and { r = 250, g = 204, b = 21 } or theme.TextPrimary
-			)
-		else
-			UI.SetText(rCard .. "Text", string.format("#%d  -- ダイスロール待機中 --", r), theme.TextSecondary)
-		end
-	end
-
-	-- Right Mini-Game Switcher
-	local right = page .. "CasinoCard"
-	UI.SetButtonStyle(right .. "Mode_highlow", (Ent.CasinoGameMode == "highlow") and "primary" or "default", "♦ H&L勝負")
-	UI.SetButtonStyle(right .. "Mode_slots",   (Ent.CasinoGameMode == "slots") and "primary" or "default",   "★ スロット")
-	UI.SetButtonStyle(right .. "Mode_memory",  (Ent.CasinoGameMode == "memory") and "primary" or "default",  "■ 絵合わせ")
-
-	UI.SetText(
-		right .. "Chips",
-		string.format("所持チップ: %s 枚 (H&L最高 %d連勝)", FormatInt(Ent.TavernChips), Ent.TavernBestStreak),
-		{ r = 52, g = 211, b = 153 }
-	)
-
-	local hlPane = right .. "PaneHL"
-	local slPane = right .. "PaneSlots"
-	local mmPane = right .. "PaneMemory"
-	WindowSetShowing(hlPane, Ent.CasinoGameMode == "highlow")
-	WindowSetShowing(slPane, Ent.CasinoGameMode == "slots")
-	WindowSetShowing(mmPane, Ent.CasinoGameMode == "memory")
-
-	if Ent.CasinoGameMode == "highlow" then
-		UI.SetText(
-			hlPane .. "RollBig",
-			string.format("出目合計: %d  [%d + %d]", Ent.TavernBaseRoll, Ent.TavernDie1, Ent.TavernDie2),
-			{ r = 250, g = 204, b = 21 }
-		)
-		UI.SetText(
-			hlPane .. "StreakLbl",
-			string.format("現在 %d 連勝中  (賭け: %d枚)", Ent.TavernStreak, Ent.TavernBet),
-			theme.TextSecondary
-		)
-		for _, bVal in ipairs({ 50, 100, 250 }) do
-			UI.SetButtonStyle(hlPane .. "Bet_" .. bVal, (bVal == Ent.TavernBet) and "primary" or "default", "賭 " .. tostring(bVal))
-		end
-		UI.SetText(hlPane .. "ResultMsg", Ent.TavernLastMsg, theme.TextPrimary)
-	elseif Ent.CasinoGameMode == "slots" then
-		for r = 1, 3 do
-			local sym = Ent.SlotSymbols[Ent.SlotReelIdx[r] or 1] or Ent.SlotSymbols[1]
-			local rBox = slPane .. "Reel" .. r
-			ApplyTileArtToIconButton(rBox .. "Icon", sym.tile, sym.hue)
-			UI.SetText(rBox .. "Lbl", sym.name, { r = 250, g = 204, b = 21 })
-		end
-		UI.SetButtonStyle(
-			slPane .. "BtnSpin",
-			(Ent.SlotSpinTimer > 0) and "default" or "warning",
-			(Ent.SlotSpinTimer > 0) and "★ 回転中... ★" or string.format("★ スロットを回す！ (賭け: %d枚)", Ent.TavernBet)
-		)
-		UI.SetText(slPane .. "SlotMsg", Ent.SlotLastMsg, theme.TextPrimary)
-	elseif Ent.CasinoGameMode == "memory" then
-		if #Ent.MemoryCards ~= 8 then
-			Ent.InitMemoryMatchBoard()
-		end
-		for i = 1, 8 do
-			local c = Ent.MemoryCards[i]
-			local mSlot = mmPane .. "Card" .. i
-			if c and (c.state == "open" or c.state == "matched") then
-				ApplyTileArtToIconButton(mSlot, c.tile, c.hue)
-			else
-				ApplyTileArtToIconButton(mSlot, 4084, 1154) -- Face-down mystery book/card icon
-			end
-		end
-		UI.SetText(
-			mmPane .. "MemMsg",
-			string.format("手数: %d回  |  ペア達成: %d / 4\n%s", Ent.MemoryMoves, Ent.MemoryMatches, Ent.MemoryLastMsg),
-			theme.TextPrimary
-		)
-	end
-end
-
-----------------------------------------------------------------
--- 10E. Tab 5: Britannia Landmarks Stamp Book & Achievements
-----------------------------------------------------------------
-function Ent.BuildStampsPage(page)
-	local UI = Artemis.UI
-	local theme = (Artemis.Config and Artemis.Config.Theme) or {}
-
-	UI.CreateButton(page, page .. "BtnModeStamps", {
-		text    = "■ ブリタニア名所スタンプ帳",
-		x       = 12,
-		y       = 10,
-		width   = 236,
-		height  = 28,
-		style   = "primary",
-		onClick = function()
-			Ent.StampSubMode = "stamps"
-			Ent.StampPage = 1
-			Ent.RefreshStampsTab()
-		end,
-	})
-
-	UI.CreateButton(page, page .. "BtnModeAchieves", {
-		text    = "★ プレイ実績トロフィー",
-		x       = 254,
-		y       = 10,
-		width   = 216,
-		height  = 28,
-		style   = "default",
-		onClick = function()
-			Ent.StampSubMode = "achievements"
-			Ent.StampPage = 1
-			Ent.RefreshStampsTab()
-		end,
-	})
-
-	UI.CreateButton(page, page .. "BtnPageSwitch", {
-		text    = "ページ 1/2 ▸",
-		x       = 478,
-		y       = 10,
-		width   = 122,
-		height  = 28,
-		style   = "default",
-		onClick = function()
-			Ent.StampPage = (Ent.StampPage == 1) and 2 or 1
-			Ent.RefreshStampsTab()
-		end,
-	})
-
-	for r = 1, 6 do
-		local rowCard = page .. "ItemRow" .. r
-		UI.CreateCard(page, rowCard, {
-			x      = 12,
-			y      = 46 + (r - 1) * 53,
-			width  = 588,
-			height = 48,
-		})
-		BindInnerCardDragToHub(rowCard)
-
-		UI.CreateLabel(rowCard, rowCard .. "Badge", {
-			text      = "[未達成]",
-			x         = 10,
-			y         = 14,
-			width     = 84,
-			height    = 20,
-			fontScale = 0.78,
-			wordWrap  = false,
-			color     = theme.TextSecondary,
-		})
-
-		UI.CreateLabel(rowCard, rowCard .. "Title", {
-			text      = "--",
-			x         = 98,
-			y         = 6,
-			width     = 390,
-			height    = 20,
-			fontScale = 0.80,
-			wordWrap  = false,
-			color     = theme.TextPrimary,
-		})
-
-		UI.CreateLabel(rowCard, rowCard .. "Desc", {
-			text      = "--",
-			x         = 98,
-			y         = 26,
-			width     = 390,
-			height    = 18,
-			fontScale = 0.72,
-			wordWrap  = false,
-			color     = theme.TextSecondary,
-		})
-
-		UI.CreateButton(rowCard, rowCard .. "BtnNav", {
-			text    = "★ ナビ",
-			x       = 496,
-			y       = 10,
-			width   = 82,
-			height  = 28,
-			style   = "primary",
-			tooltip = "この名所の座標をワールドマップの目的地ナビに設定します",
-			onClick = function() end,
-		})
-	end
-end
-
-function Ent.RefreshStampsTab()
-	local page = Ent.WindowName .. "Page_stamps"
-	if not DoesWindowNameExist(page) then return end
-	local UI = Artemis.UI
-	local theme = (Artemis.Config and Artemis.Config.Theme) or {}
-
-	local sCnt = Ent.CountUnlockedStamps()
-	local aCnt = Ent.CountUnlockedAchievements()
-
-	UI.SetButtonStyle(
-		page .. "BtnModeStamps",
-		(Ent.StampSubMode == "stamps") and "primary" or "default",
-		string.format("■ 名所スタンプ帳 (%d/%d)", sCnt, #Ent.Landmarks)
-	)
-	UI.SetButtonStyle(
-		page .. "BtnModeAchieves",
-		(Ent.StampSubMode == "achievements") and "primary" or "default",
-		string.format("★ 実績トロフィー (%d/%d)", aCnt, #Ent.Achievements)
-	)
-	UI.SetButtonStyle(
-		page .. "BtnPageSwitch",
-		"default",
-		string.format("ページ %d/2 ▸", Ent.StampPage)
-	)
-
-	local offset = (Ent.StampPage - 1) * 6
-	for r = 1, 6 do
-		local rowCard = page .. "ItemRow" .. r
-		local idx = offset + r
-		if Ent.StampSubMode == "stamps" then
-			local lm = Ent.Landmarks[idx]
-			if lm then
-				WindowSetShowing(rowCard, true)
-				local done = Ent.UnlockedStamps[lm.id] == true
-				UI.SetText(
-					rowCard .. "Badge",
-					done and "★ 押印済" or "○ 未踏破",
-					done and { r = 52, g = 211, b = 153 } or theme.TextSecondary
-				)
-				UI.SetText(
-					rowCard .. "Title",
-					string.format("%s  (%d, %d)", lm.name, lm.x, lm.y),
-					done and { r = 250, g = 204, b = 21 } or theme.TextPrimary
-				)
-				UI.SetText(rowCard .. "Desc", lm.desc, theme.TextSecondary)
-				WindowSetShowing(rowCard .. "BtnNav", true)
-				if UI.Buttons[rowCard .. "BtnNav"] then
-					UI.Buttons[rowCard .. "BtnNav"].onClick = function()
-						Ent.SetMapNavigation(lm.x, lm.y, lm.facet, lm.name)
-					end
-				end
-			else
-				WindowSetShowing(rowCard, false)
-			end
-		else
-			local ac = Ent.Achievements[idx]
-			if ac then
-				WindowSetShowing(rowCard, true)
-				local done = Ent.UnlockedAchieves[ac.id] == true
-				UI.SetText(
-					rowCard .. "Badge",
-					done and "★ 解除済" or "○ 未解除",
-					done and { r = 250, g = 204, b = 21 } or theme.TextSecondary
-				)
-				UI.SetText(
-					rowCard .. "Title",
-					ac.name,
-					done and { r = 52, g = 211, b = 153 } or theme.TextPrimary
-				)
-				UI.SetText(rowCard .. "Desc", ac.desc, theme.TextSecondary)
-				WindowSetShowing(rowCard .. "BtnNav", false)
-			else
-				WindowSetShowing(rowCard, false)
-			end
-		end
-	end
-end
-
-----------------------------------------------------------------
--- 10F. Tab 6: Bard's Jukebox, Companion Familiar & Real Pet Talk
-----------------------------------------------------------------
-function Ent.BuildBardsPage(page)
-	local UI = Artemis.UI
-	local theme = (Artemis.Config and Artemis.Config.Theme) or {}
-
-	-- Upper Card: Bard's Jukebox & Real Instrument Jam Pad
-	local jCard = page .. "JukeboxCard"
-	UI.CreateCard(page, jCard, { x = 12, y = 10, width = 588, height = 166 })
-	BindInnerCardDragToHub(jCard)
-
-	UI.CreateLabel(jCard, jCard .. "Title", {
-		text      = "♪ 吟遊詩人ジュークボックス ＆ 実物楽器セッションパッド",
-		x         = 12,
-		y         = 8,
-		width     = 380,
-		height    = 20,
-		fontScale = 0.80,
-		wordWrap  = false,
-		color     = { r = 250, g = 204, b = 21 },
-	})
-
-	UI.CreateButton(jCard, jCard .. "BtnToggleBGM", {
-		text    = "BGM: ON",
-		x       = 402,
-		y       = 6,
-		width   = 86,
-		height  = 24,
-		style   = "success",
-		tooltip = "UOクライアントのBGM再生をワンクリックで ON / OFF します",
-		onClick = function()
-			local snd = SystemData and SystemData.Settings and SystemData.Settings.Sound
-			if snd and snd.music then
-				snd.music.enabled = not (snd.music.enabled ~= false)
-				if UserSettingsChanged then pcall(UserSettingsChanged) end
-				Ent.RefreshBardsTab()
-			end
-		end,
-	})
-
-	UI.CreateButton(jCard, jCard .. "BtnToggleSE", {
-		text    = "効果音: ON",
-		x       = 494,
-		y       = 6,
-		width   = 84,
-		height  = 24,
-		style   = "success",
-		tooltip = "UOクライアントの効果音（楽器音・戦闘音）をワンクリックで ON / OFF します",
-		onClick = function()
-			local snd = SystemData and SystemData.Settings and SystemData.Settings.Sound
-			if snd and snd.effects then
-				snd.effects.enabled = not (snd.effects.enabled ~= false)
-				if UserSettingsChanged then pcall(UserSettingsChanged) end
-				Ent.RefreshBardsTab()
-			end
-		end,
-	})
-
-	-- Volume Preset Buttons
-	UI.CreateLabel(jCard, jCard .. "VolLbl", {
-		text      = "BGM音量:",
-		x         = 12,
-		y         = 38,
-		width     = 76,
-		height    = 20,
-		fontScale = 0.74,
-		wordWrap  = false,
-		color     = theme.TextSecondary,
-	})
-	for idx, pct in ipairs({ 0, 25, 50, 75, 100 }) do
-		local pVal = pct
-		UI.CreateButton(jCard, jCard .. "VolBGM_" .. pct, {
-			text    = tostring(pct) .. "%",
-			x       = 88 + (idx - 1) * 54,
-			y       = 35,
-			width   = 50,
-			height  = 22,
-			style   = "default",
-			onClick = function()
-				local snd = SystemData and SystemData.Settings and SystemData.Settings.Sound
-				if snd and snd.music then
-					snd.music.enabled = (pVal > 0)
-					snd.music.volume  = pVal / 100.0
-					if UserSettingsChanged then pcall(UserSettingsChanged) end
-					Ent.RefreshBardsTab()
-				end
-			end,
-		})
-	end
-
-	UI.CreateLabel(jCard, jCard .. "PlayStat", {
-		text      = "セッション演奏回数: 0回",
-		x         = 372,
-		y         = 38,
-		width     = 206,
-		height    = 20,
-		align     = "right",
-		fontScale = 0.74,
-		wordWrap  = false,
-		color     = theme.TextAccent,
-	})
-
-	-- 6 Instrument Jam Buttons (with UO Instrument TileArt + Label)
-	for idx, inst in ipairs(Ent.BardInstruments) do
-		local iCopy = idx
-		local bx = 12 + (idx - 1) * 95
-		local bName = jCard .. "Inst_" .. idx
-		UI.CreateCard(jCard, bName, {
-			x      = bx,
-			y      = 66,
-			width  = 90,
-			height = 90,
-		})
-		BindInnerCardDragToHub(bName)
-
-		UI.CreateIconButton(bName, bName .. "Art", {
-			x       = 23,
-			y       = 6,
-			width   = 44,
-			height  = 44,
-			style   = "active",
-			tooltip = inst.name .. " を奏でます（カバン内に実物楽器があれば実際にUO楽器音を鳴らします！）",
-			onClick = function()
-				Ent.PlayBardInstrument(iCopy)
-			end,
-		})
-		ApplyTileArtToIconButton(bName .. "Art", inst.tile, 0)
-
-		UI.CreateButton(bName, bName .. "Btn", {
-			text      = inst.name,
-			x         = 4,
-			y         = 56,
-			width     = 82,
-			height    = 28,
-			fontScale = 0.70,
-			style     = "primary",
-			tooltip   = inst.lyric,
-			onClick   = function()
-				Ent.PlayBardInstrument(iCopy)
-			end,
-		})
-	end
-
-	-- Lower Left Card: Desktop Companion Familiar HUD
-	local cCard = page .. "CompCard"
-	UI.CreateCard(page, cCard, { x = 12, y = 184, width = 290, height = 182 })
-	BindInnerCardDragToHub(cCard)
-
-	UI.CreateLabel(cCard, cCard .. "Title", {
-		text      = "★ デスクトップ相棒マスコット",
-		x         = 12,
-		y         = 8,
-		width     = 266,
-		height    = 20,
-		fontScale = 0.80,
-		wordWrap  = false,
-		color     = theme.TextAccent,
-	})
-
-	UI.CreateButton(cCard, cCard .. "BtnToggleComp", {
-		text    = "相棒マスコット常駐: OFF",
-		x       = 12,
-		y       = 32,
-		width   = 266,
-		height  = 28,
-		style   = "default",
-		tooltip = "ONにすると画面上に小さな相棒マスコット（移動可能）が常駐し、HP低下・毒・重量超過・戦果に反応して喋ります",
-		onClick = function()
-			Ent.SetCompanionEnabled(not Ent.CompanionEnabled)
-		end,
-	})
-
-	for idx, sk in ipairs(Ent.CompanionSkins) do
-		local sIdx = idx
-		UI.CreateButton(cCard, cCard .. "Skin_" .. idx, {
-			text      = sk.name,
-			x         = 12 + (idx - 1) * 67,
-			y         = 66,
-			width     = 64,
-			height    = 26,
-			fontScale = 0.72,
-			style     = (idx == Ent.CompanionSkinIdx) and "primary" or "default",
-			onClick   = function()
-				Ent.CompanionSkinIdx = sIdx
-				Ent.CompanionLastLine = sk.greet
-				Ent.SaveSettings()
-				Ent.RefreshBardsTab()
-			end,
-		})
-	end
-
-	UI.CreateGauge(cCard, cCard .. "BondGauge", {
-		x         = 12,
-		y         = 100,
-		width     = 266,
-		height    = 18,
-		leftText  = "相棒Lv.1 親密度",
-		rightText = "0 / 100",
-		fillColor = { r = 56, g = 189, b = 248, a = 0.95 },
-	})
-
-	UI.CreateButton(cCard, cCard .. "BtnPetComp", {
-		text    = "★ 相棒を撫でて会話する (+10 XP)",
-		x       = 12,
-		y       = 128,
-		width   = 266,
-		height  = 40,
-		style   = "primary",
-		onClick = function()
-			Ent.InteractWithCompanion()
-		end,
-	})
-
-	-- Lower Right Card: Real Tamed Pet Personality Talk
-	local pCard = page .. "PetTalkCard"
-	UI.CreateCard(page, pCard, { x = 310, y = 184, width = 290, height = 182 })
-	BindInnerCardDragToHub(pCard)
-
-	UI.CreateLabel(pCard, pCard .. "Title", {
-		text      = "♥ 連れ歩きペットの頭上トーク",
-		x         = 12,
-		y         = 8,
-		width     = 266,
-		height    = 20,
-		fontScale = 0.80,
-		wordWrap  = false,
-		color     = { r = 52, g = 211, b = 153 },
-	})
-
-	UI.CreateButton(pCard, pCard .. "BtnTogglePetTalk", {
-		text    = "実ペット吹き出し会話: ON",
-		x       = 12,
-		y       = 32,
-		width   = 266,
-		height  = 28,
-		style   = "success",
-		tooltip = "連れている愛馬やペットが戦闘中・被弾時・休憩時に自分の画面にだけ見える頭上セリフを喋ります（他人のログは汚しません）",
-		onClick = function()
-			Ent.PetTalkEnabled = not Ent.PetTalkEnabled
-			Ent.SaveSettings()
-			Ent.RefreshBardsTab()
-		end,
-	})
-
-	for idx, pp in ipairs(Ent.PetPersonalities) do
-		local pIdx = idx
-		local col = (idx - 1) % 2
-		local row = math.floor((idx - 1) / 2)
-		UI.CreateButton(pCard, pCard .. "Style_" .. idx, {
-			text      = pp.name,
-			x         = 12 + col * 136,
-			y         = 66 + row * 28,
-			width     = 130,
-			height    = 24,
-			fontScale = 0.74,
-			style     = (idx == Ent.PetPersonality) and "primary" or "default",
-			onClick   = function()
-				Ent.PetPersonality = pIdx
-				Ent.SaveSettings()
-				Ent.RefreshBardsTab()
-			end,
-		})
-	end
-
-	UI.CreateButton(pCard, pCard .. "BtnTestPetTalk", {
-		text    = "♥ 今すぐ愛馬・ペットと会話する",
-		x       = 12,
-		y       = 128,
-		width   = 266,
-		height  = 40,
-		style   = "success",
-		tooltip = "選択中の性格（口調）でペットのローカル頭上セリフを今すぐプレビュー再生します",
-		onClick = function()
-			local modes = { "idle", "combat", "victory" }
-			Ent.TriggerPetTalk(modes[math.random(1, #modes)], true)
-		end,
-	})
-end
-
-function Ent.RefreshBardsTab()
-	local page = Ent.WindowName .. "Page_bards"
-	if not DoesWindowNameExist(page) then return end
-	local UI = Artemis.UI
-	local theme = (Artemis.Config and Artemis.Config.Theme) or {}
-
-	local jCard = page .. "JukeboxCard"
-	local snd = (SystemData and SystemData.Settings and SystemData.Settings.Sound) or {}
-	local bgmOn = (snd.music and snd.music.enabled) ~= false
-	local seOn  = (snd.effects and snd.effects.enabled) ~= false
-	local bgmVol = math.floor(((snd.music and tonumber(snd.music.volume)) or 0.5) * 100 + 0.5)
-
-	UI.SetButtonStyle(jCard .. "BtnToggleBGM", bgmOn and "success" or "default", bgmOn and "BGM: ON" or "BGM: OFF")
-	UI.SetButtonStyle(jCard .. "BtnToggleSE",  seOn and "success" or "default",  seOn and "効果音: ON" or "効果音: OFF")
-	UI.SetText(jCard .. "PlayStat", string.format("セッション演奏回数: %d回", Ent.BardPlayCount), theme.TextAccent)
-
-	for _, pct in ipairs({ 0, 25, 50, 75, 100 }) do
-		local isNear = (math.abs(bgmVol - pct) <= 12)
-		UI.SetButtonStyle(jCard .. "VolBGM_" .. pct, isNear and "primary" or "default", tostring(pct) .. "%")
-	end
-
-	local cCard = page .. "CompCard"
-	UI.SetButtonStyle(
-		cCard .. "BtnToggleComp",
-		Ent.CompanionEnabled and "success" or "default",
-		Ent.CompanionEnabled and "相棒マスコット常駐: ON" or "相棒マスコット常駐: OFF"
-	)
-	for idx, sk in ipairs(Ent.CompanionSkins) do
-		UI.SetButtonStyle(cCard .. "Skin_" .. idx, (idx == Ent.CompanionSkinIdx) and "primary" or "default", sk.name)
-	end
-	local lv, rem, maxRem = Ent.GetCompanionLevelInfo()
-	local curSkin = Ent.CompanionSkins[Ent.CompanionSkinIdx] or Ent.CompanionSkins[1]
-	UI.UpdateGauge(
-		cCard .. "BondGauge",
-		rem,
-		maxRem,
-		string.format("%s Lv.%d (%d/%d)", curSkin.fullName, lv, rem, maxRem),
-		{ r = 56, g = 189, b = 248 }
-	)
-
-	local pCard = page .. "PetTalkCard"
-	UI.SetButtonStyle(
-		pCard .. "BtnTogglePetTalk",
-		Ent.PetTalkEnabled and "success" or "default",
-		Ent.PetTalkEnabled and "実ペット吹き出し会話: ON" or "実ペット吹き出し会話: OFF"
-	)
-	for idx, pp in ipairs(Ent.PetPersonalities) do
-		UI.SetButtonStyle(pCard .. "Style_" .. idx, (idx == Ent.PetPersonality) and "primary" or "default", pp.name)
-	end
-end
-
-----------------------------------------------------------------
--- 10G. Tab 7: RP Emote Pad & Cinematic Screenshot Studio
-----------------------------------------------------------------
-function Ent.TriggerEmote(em)
-	if not em then return end
-	local outText = em.msg
-	if em.isRoll100 then
-		local r100 = math.random(1, 100)
-		outText = string.format("*運命のダイス (1d100) を振って [%d] を出した！*", r100)
-	end
-
-	if Ent.EmotePublicMode and SendChat and ChatSettings and ChatSettings.Channels and SystemData and SystemData.ChatLogFilters then
-		local sayCh = ChatSettings.Channels[SystemData.ChatLogFilters.SAY]
-		if sayCh and sayCh.serverCmd then
-			SendChat(sayCh.serverCmd, W("/s " .. outText))
-			return
-		end
-	end
-
-	if WindowUtils and WindowUtils.SendOverheadText then
-		WindowUtils.SendOverheadText(W(outText), em.hue or 1152, true)
-	end
-end
-
-function Ent.BuildEmotePage(page)
-	local UI = Artemis.UI
-	local theme = (Artemis.Config and Artemis.Config.Theme) or {}
-
-	local eCard = page .. "EmoteCard"
-	UI.CreateCard(page, eCard, { x = 12, y = 12, width = 588, height = 196 })
-	BindInnerCardDragToHub(eCard)
-
-	UI.CreateLabel(eCard, eCard .. "Title", {
-		text      = "♥ ロールプレイ＆酒場エモートパッド",
-		x         = 14,
-		y         = 10,
-		width     = 310,
-		height    = 20,
-		fontScale = 0.82,
-		wordWrap  = false,
-		color     = theme.TextAccent,
-	})
-
-	UI.CreateButton(eCard, eCard .. "BtnScope", {
-		text    = "出力先: 自分のみ頭上 (誤爆防止)",
-		x       = 334,
-		y       = 7,
-		width   = 242,
-		height  = 26,
-		style   = "success",
-		tooltip = "【安全設計】既定は自分の画面にだけ頭上表示されます。クリックで周囲への白チャ発言（RPイベント用）と切り替えられます",
-		onClick = function()
-			Ent.EmotePublicMode = not Ent.EmotePublicMode
-			Ent.RefreshEmoteTab()
-		end,
-	})
-
-	for idx, em in ipairs(Ent.Emotes) do
-		local col = (idx - 1) % 4
-		local row = math.floor((idx - 1) / 4)
-		local eItem = em
-		UI.CreateButton(eCard, eCard .. "Emote_" .. idx, {
-			text    = eItem.label,
-			x       = 14 + col * 142,
-			y       = 44 + row * 72,
-			width   = 134,
-			height  = 60,
-			style   = "default",
-			tooltip = eItem.isRoll100 and "1〜100の乱数ダイスを振って頭上に表示します" or eItem.msg,
-			onClick = function()
-				Ent.TriggerEmote(eItem)
-			end,
-		})
-	end
-
-	local pCard = page .. "PhotoCard"
-	UI.CreateCard(page, pCard, { x = 12, y = 218, width = 588, height = 146 })
-	BindInnerCardDragToHub(pCard)
-
-	UI.CreateLabel(pCard, pCard .. "Title", {
-		text      = "★ シネマティック・フォトスタジオ (記念スクリーンショット撮影)",
-		x         = 14,
-		y         = 10,
-		width     = 560,
-		height    = 20,
-		fontScale = 0.82,
-		wordWrap  = false,
-		color     = { r = 250, g = 204, b = 21 },
-	})
-
-	UI.CreateLabel(pCard, pCard .. "Desc", {
-		text      = "邪魔なUIを一時的に隠し、映画風の上下黒帯と現在地ウォーターマークを添えて記念撮影できます（被弾時は即時自動解除）。",
+	UI.CreateLabel(infoCard, infoCard .. "Body", {
+		text      = "・移動ターゲットドック・頭上名・オブジェクトハンドル・ターゲットHUD・単体HPバーの5か所へ個別に適用できます。\n・管理画面からゲーム内で新しいモンスター名・ボスの日本語訳をその場で登録／編集できます。\n・英語原文のまま見たい画面だけオフにすることで、視認性と英語検索性を両立できます。",
 		x         = 14,
 		y         = 34,
 		width     = 560,
-		height    = 20,
+		height    = 72,
 		fontScale = 0.74,
-		wordWrap  = false,
-		color     = theme.TextSecondary,
-	})
-
-	UI.CreateButton(pCard, pCard .. "BtnOptBars", {
-		text    = "上下黒帯: ON",
-		x       = 14,
-		y       = 64,
-		width   = 178,
-		height  = 28,
-		style   = "success",
-		onClick = function()
-			Ent.PhotoLetterbox = not Ent.PhotoLetterbox
-			Ent.SaveSettings()
-			Ent.RefreshEmoteTab()
-		end,
-	})
-
-	UI.CreateButton(pCard, pCard .. "BtnOptMark", {
-		text    = "現在地スタンプ: ON",
-		x       = 202,
-		y       = 64,
-		width   = 184,
-		height  = 28,
-		style   = "success",
-		onClick = function()
-			Ent.PhotoWatermark = not Ent.PhotoWatermark
-			Ent.SaveSettings()
-			Ent.RefreshEmoteTab()
-		end,
-	})
-
-	UI.CreateButton(pCard, pCard .. "BtnOptHideHUD", {
-		text    = "周囲HUD一時隠蔽: ON",
-		x       = 396,
-		y       = 64,
-		width   = 178,
-		height  = 28,
-		style   = "success",
-		onClick = function()
-			Ent.PhotoHideHUD = not Ent.PhotoHideHUD
-			Ent.SaveSettings()
-			Ent.RefreshEmoteTab()
-		end,
-	})
-
-	UI.CreateButton(pCard, pCard .. "BtnStartPhoto", {
-		text    = "★ シネマティック・フォトモードを開始する",
-		x       = 14,
-		y       = 102,
-		width   = 560,
-		height  = 34,
-		style   = "primary",
-		tooltip = "画面右上の『★ 撮影終了 (復帰)』ボタンまたは右クリックでいつでも元のUI状態に戻ります",
-		onClick = function()
-			Ent.EnterPhotoMode()
-		end,
+		wordWrap  = true,
+		color     = theme.TextSecondary or { r = 186, g = 200, b = 220 },
 	})
 end
 
-function Ent.RefreshEmoteTab()
-	local page = Ent.WindowName .. "Page_emote"
+function Ent.RefreshDictTab()
+	local page = Ent.WindowName .. "Page_dict"
 	if not DoesWindowNameExist(page) then return end
 	local UI = Artemis.UI
+	local mCard = page .. "MnrCard"
+	local MNR = Artemis and Artemis.MonsterNameReplacer
+	if MNR then
+		local enabled = (MNR.IsEnabled and MNR.IsEnabled()) == true
+		local actCnt  = tonumber(MNR.ActiveCount) or 0
+		local extCnt  = tonumber(MNR.ExternalCount) or 0
+		local inCnt   = tonumber(MNR.InGameCount) or 0
+		local stText = string.format(
+			"状態: %s  |  有効辞書: %d件 (外部: %d / ゲーム内: %d)",
+			enabled and "ON (日本語置換中)" or "OFF (英語原文)",
+			actCnt, extCnt, inCnt
+		)
+		UI.SetText(mCard .. "Status", stText, enabled and { r = 52, g = 211, b = 153 } or { r = 203, g = 213, b = 225 })
+		UI.SetButtonStyle(mCard .. "BtnToggle", enabled and "success" or "default", enabled and "日本語置換: ON" or "日本語置換: OFF")
 
-	local eCard = page .. "EmoteCard"
-	if Ent.EmotePublicMode then
-		UI.SetButtonStyle(eCard .. "BtnScope", "warning", "出力先: 周囲に白チャ発言 (RP用)")
+		for _, sc in ipairs(Ent.MnrScopeDefs) do
+			local on = (MNR.IsScopeEnabled and MNR.IsScopeEnabled(sc.key)) == true
+			UI.SetButtonStyle(mCard .. "Scope_" .. sc.key, on and "success" or "default", sc.label .. (on and ": ON" or ": OFF"))
+		end
+		local mgrOpen = MNR.WINDOW_NAME and DoesWindowNameExist(MNR.WINDOW_NAME) and WindowGetShowing(MNR.WINDOW_NAME)
+		UI.SetButtonStyle(mCard .. "BtnOpenMgr", mgrOpen and "success" or "primary", mgrOpen and "◆ 辞書管理画面を閉じる" or "◆ 辞書登録・管理画面を開く")
 	else
-		UI.SetButtonStyle(eCard .. "BtnScope", "success", "出力先: 自分のみ頭上 (誤爆防止)")
+		UI.SetText(mCard .. "Status", "モンスター名 日本語辞書モジュールは現在利用できません", { r = 248, g = 113, b = 113 })
+	end
+end
+
+function Ent.BuildClockPage(page)
+	local UI = Artemis.UI
+	local theme = (Artemis.Config and Artemis.Config.Theme) or {}
+
+	local cCard = page .. "ClockCard"
+	UI.CreateCard(page, cCard, { x = 12, y = 12, width = 588, height = 242, handleInput = true })
+	BindInnerCardDragToHub(cCard)
+
+	UI.CreateLabel(cCard, cCard .. "Title", {
+		text      = "★ ブリタニア天体時計・月齢 (Chrono Clock)",
+		x         = 14,
+		y         = 12,
+		width     = 560,
+		height    = 22,
+		fontScale = 0.86,
+		wordWrap  = false,
+		color     = { r = 242, g = 212, b = 128 },
+	})
+
+	UI.CreateLabel(cCard, cCard .. "BritLine", {
+		text      = "ブリタニア時刻を計算中...",
+		x         = 14,
+		y         = 44,
+		width     = 560,
+		height    = 24,
+		fontScale = 0.84,
+		wordWrap  = false,
+		color     = theme.TextPrimary or { r = 248, g = 250, b = 252 },
+	})
+
+	UI.CreateLabel(cCard, cCard .. "MoonLine", {
+		text      = "Trammel / Felucca 月齢 ＆ 現地時刻を計算中...",
+		x         = 14,
+		y         = 76,
+		width     = 560,
+		height    = 22,
+		fontScale = 0.78,
+		wordWrap  = false,
+		color     = theme.TextSecondary or { r = 186, g = 200, b = 220 },
+	})
+
+	UI.CreateButton(cCard, cCard .. "BtnCompact", {
+		text      = "表示形式: フル",
+		x         = 14,
+		y         = 118,
+		width     = 182,
+		height    = 32,
+		fontScale = 0.76,
+		style     = "default",
+		tooltip   = "天体時計のフル表示 / コンパクト表示を切り替えます",
+		onClick   = function()
+			local CC = Artemis and Artemis.ChronoClock
+			if CC and CC.ToggleCompactMode then
+				CC.ToggleCompactMode()
+				Ent.RefreshClockTab()
+			end
+		end,
+	})
+
+	UI.CreateButton(cCard, cCard .. "BtnFrameless", {
+		text      = "枠なし表示: OFF",
+		x         = 204,
+		y         = 118,
+		width     = 182,
+		height    = 32,
+		fontScale = 0.76,
+		style     = "default",
+		tooltip   = "天体時計のウィンドウ枠・ヘッダーを隠す枠なしフローティング表示を切り替えます",
+		onClick   = function()
+			local CC = Artemis and Artemis.ChronoClock
+			if CC and CC.ToggleFramelessMode then
+				CC.ToggleFramelessMode()
+				Ent.RefreshClockTab()
+			end
+		end,
+	})
+
+	UI.CreateButton(cCard, cCard .. "BtnLock", {
+		text      = "位置ロック: OFF",
+		x         = 394,
+		y         = 118,
+		width     = 180,
+		height    = 32,
+		fontScale = 0.76,
+		style     = "default",
+		tooltip   = "天体時計ウィンドウのドラッグ移動ロックを切り替えます",
+		onClick   = function()
+			local CC = Artemis and Artemis.ChronoClock
+			if CC and CC.TogglePosLock then
+				CC.TogglePosLock()
+				Ent.RefreshClockTab()
+			end
+		end,
+	})
+
+	UI.CreateButton(cCard, cCard .. "BtnToggleWin", {
+		text      = "★ 天体時計ウィンドウを表示 / 非表示",
+		x         = 14,
+		y         = 166,
+		width     = 560,
+		height    = 36,
+		fontScale = 0.82,
+		style     = "primary",
+		tooltip   = "ブリタニア天体時計・月齢ウィジェットを画面に表示／非表示します（ツール画面を閉じても常駐表示されます）",
+		onClick   = function()
+			local CC = Artemis and Artemis.ChronoClock
+			if CC and CC.ToggleWindow then
+				CC.ToggleWindow()
+				Ent.RefreshClockTab()
+			end
+		end,
+	})
+
+	UI.CreateLabel(cCard, cCard .. "FootNote", {
+		text      = "※ 画面を閉じても時計は常駐します（上部バーの時計ボタンからも開閉可）。",
+		x         = 14,
+		y         = 208,
+		width     = 560,
+		height    = 28,
+		fontScale = 0.70,
+		wordWrap  = true,
+		color     = theme.TextSecondary or { r = 148, g = 163, b = 184 },
+	})
+end
+
+function Ent.RefreshClockTab()
+	local page = Ent.WindowName .. "Page_clock"
+	if not DoesWindowNameExist(page) then return end
+	local UI = Artemis.UI
+	local isEn = (Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
+	local cCard = page .. "ClockCard"
+	local CC = Artemis and Artemis.ChronoClock
+	if CC and CC.ComputeBritanniaSnapshot then
+		local okSnap, snap = pcall(CC.ComputeBritanniaSnapshot)
+		if okSnap and snap then
+			local remM = math.floor((tonumber(snap.remRealSec) or 0) / 60)
+			local remS = math.floor((tonumber(snap.remRealSec) or 0) % 60)
+			local perStr = isEn and (snap.periodEn or "") or (snap.periodJp or "")
+			local skyStr = isEn and (snap.skyTagEn or "") or (snap.skyTagJp or "")
+			local nxtStr = isEn and (snap.nextLabelEn or "") or (snap.nextLabelJp or "")
+			local britStr = string.format(
+				"ブリタニア: %02d:%02d (%d:%02d%s) · %s (%s)  |  %s %dm%02ds",
+				snap.uoHour or 0, snap.uoMin or 0, snap.h12 or 12, snap.uoMin or 0, snap.ampm or "AM",
+				perStr, skyStr, nxtStr, remM, remS
+			)
+			UI.SetText(cCard .. "BritLine", britStr, snap.skyCol or { r = 248, g = 250, b = 252 })
+
+			local phaseTbl = isEn and Ent.MoonPhaseNamesEn or Ent.MoonPhaseNamesJp
+			local tramName = phaseTbl[snap.tramPhase or 0] or "?"
+			local felName  = phaseTbl[snap.felPhase or 0] or "?"
+			local shardTag = ""
+			if CC.GetCurrentShardName then
+				local okS, sName = pcall(CC.GetCurrentShardName)
+				if okS and type(sName) == "string" and sName ~= "" then
+					shardTag = "  |  " .. sName
+				end
+			end
+			local realTimeStr = ""
+			if CC.ComputeZoneTime and CC.TZ_PROFILES and CC.TZ_PROFILES.JP then
+				local jh, jm, js = CC.ComputeZoneTime(snap.utcDays, CC.TZ_PROFILES.JP, snap.utcSecOfDay)
+				realTimeStr = string.format("  |  JST %02d:%02d:%02d", jh or 0, jm or 0, js or 0)
+			end
+			UI.SetText(cCard .. "MoonLine", string.format("Trammel: %s  /  Felucca: %s%s%s", tramName, felName, shardTag, realTimeStr))
+		end
+
+		local isCompact   = CC.LoadBool and CC.LoadBool(CC.COMPACT_KEY, false) == true
+		local isFrameless = CC.LoadBool and CC.LoadBool(CC.FRAMELESS_KEY, false) == true
+		local isLocked    = CC.LoadBool and CC.LoadBool(CC.POS_LOCK_KEY, false) == true
+		local isOpen      = CC.WindowName and DoesWindowNameExist(CC.WindowName) and WindowGetShowing(CC.WindowName)
+
+		UI.SetButtonStyle(cCard .. "BtnCompact",   isCompact and "primary" or "default",   isCompact and "表示形式: コンパクト" or "表示形式: フル")
+		UI.SetButtonStyle(cCard .. "BtnFrameless", isFrameless and "success" or "default", isFrameless and "枠なし表示: ON" or "枠なし表示: OFF")
+		UI.SetButtonStyle(cCard .. "BtnLock",      isLocked and "warning" or "default",    isLocked and "位置ロック: ON" or "位置ロック: OFF")
+		UI.SetButtonStyle(cCard .. "BtnToggleWin", isOpen and "success" or "primary",      isOpen and "★ 天体時計ウィンドウを非表示にする" or "★ 天体時計ウィンドウを表示する")
+	else
+		UI.SetText(cCard .. "BritLine", "ブリタニア天体時計モジュールは現在利用できません", { r = 248, g = 113, b = 113 })
+	end
+end
+
+function Ent.BuildSysInfoPage(page)
+	local UI = Artemis.UI
+	local theme = (Artemis.Config and Artemis.Config.Theme) or {}
+
+	local sCard = page .. "SysCard"
+	UI.CreateCard(page, sCard, { x = 12, y = 12, width = 588, height = 210, handleInput = true })
+	BindInnerCardDragToHub(sCard)
+
+	UI.CreateLabel(sCard, sCard .. "Title", {
+		text      = "■ PC情報・2GBメモリ監視 (UOSA 32bit 上限 2,048 MB)",
+		x         = 14,
+		y         = 10,
+		width     = 430,
+		height    = 20,
+		fontScale = 0.84,
+		wordWrap  = false,
+		color     = theme.TextAccent or { r = 56, g = 189, b = 248 },
+	})
+
+	UI.CreateLabel(sCard, sCard .. "HealthBadge", {
+		text      = "計測中...",
+		x         = 448,
+		y         = 10,
+		width     = 126,
+		height    = 20,
+		align     = "right",
+		fontScale = 0.80,
+		wordWrap  = false,
+		color     = { r = 72, g = 248, b = 188 },
+	})
+
+	UI.CreateGauge(sCard, sCard .. "MemGauge", {
+		x         = 14,
+		y         = 38,
+		width     = 560,
+		height    = 24,
+		fontScale = 0.78,
+		leftText  = "仮想空間メモリ",
+		rightText = "-- / 2048 MB",
+	})
+
+	UI.CreateLabel(sCard, sCard .. "ApiLine", {
+		text      = "描画API: 確認中...",
+		x         = 14,
+		y         = 72,
+		width     = 560,
+		height    = 20,
+		fontScale = 0.78,
+		wordWrap  = false,
+		color     = { r = 92, g = 232, b = 255 },
+	})
+
+	UI.CreateLabel(sCard, sCard .. "GpuLine", {
+		text      = "GPU: 確認中...",
+		x         = 14,
+		y         = 96,
+		width     = 560,
+		height    = 20,
+		fontScale = 0.76,
+		wordWrap  = false,
+		color     = theme.TextPrimary or { r = 226, g = 236, b = 248 },
+	})
+
+	UI.CreateLabel(sCard, sCard .. "VramLine", {
+		text      = "VRAM / 解像度: 確認中...",
+		x         = 14,
+		y         = 120,
+		width     = 560,
+		height    = 20,
+		fontScale = 0.75,
+		wordWrap  = false,
+		color     = theme.TextSecondary or { r = 186, g = 200, b = 220 },
+	})
+
+	UI.CreateLabel(sCard, sCard .. "MemLine", {
+		text      = "RAM / Luaヒープ / WD: 確認中...",
+		x         = 14,
+		y         = 144,
+		width     = 560,
+		height    = 20,
+		fontScale = 0.76,
+		wordWrap  = false,
+		color     = theme.TextPrimary or { r = 215, g = 228, b = 242 },
+	})
+
+	UI.CreateLabel(sCard, sCard .. "HintLine", {
+		text      = "※ 2GB上限の常時監視は UOUILauncher.exe 起動時に自動連携されます。",
+		x         = 14,
+		y         = 170,
+		width     = 560,
+		height    = 30,
+		fontScale = 0.70,
+		wordWrap  = true,
+		color     = theme.TextSecondary or { r = 148, g = 163, b = 184 },
+	})
+
+	local aCard = page .. "SysActCard"
+	UI.CreateCard(page, aCard, { x = 12, y = 232, width = 588, height = 134, handleInput = true })
+	BindInnerCardDragToHub(aCard)
+
+	UI.CreateLabel(aCard, aCard .. "Hdr", {
+		text      = "■ 診断アクション ＆ 常駐監視ウィンドウ",
+		x         = 14,
+		y         = 10,
+		width     = 560,
+		height    = 20,
+		fontScale = 0.78,
+		wordWrap  = false,
+		color     = theme.TextAccent or { r = 56, g = 189, b = 248 },
+	})
+
+	UI.CreateButton(aCard, aCard .. "BtnProbe", {
+		text      = "Vulkan 実動テスト",
+		x         = 14,
+		y         = 38,
+		width     = 274,
+		height    = 32,
+		fontScale = 0.78,
+		style     = "primary",
+		tooltip   = "DXVK SwapChain へのライブ応答をテストし、Vulkan 稼働状態を実証確認します",
+		onClick   = function()
+			local SI = Artemis and Artemis.SystemInfo
+			if SI and SI.StartLiveVulkanProbe then
+				SI.StartLiveVulkanProbe()
+				Ent.RefreshSysInfoTab()
+			end
+		end,
+	})
+
+	UI.CreateButton(aCard, aCard .. "BtnGC", {
+		text      = "メモリ一括掃除 (GC実行)",
+		x         = 300,
+		y         = 38,
+		width     = 274,
+		height    = 32,
+		fontScale = 0.78,
+		style     = "default",
+		tooltip   = "Lua ガベージコレクションを即時実行し、不要キャッシュを解放してヒープ使用量を削減します",
+		onClick   = function()
+			local SI = Artemis and Artemis.SystemInfo
+			if SI and SI.RunManualGC then
+				SI.RunManualGC()
+				Ent.RefreshSysInfoTab()
+			end
+		end,
+	})
+
+	UI.CreateButton(aCard, aCard .. "BtnToggleWin", {
+		text      = "★ 常駐監視ウィンドウを表示 / 非表示",
+		x         = 14,
+		y         = 82,
+		width     = 560,
+		height    = 36,
+		fontScale = 0.80,
+		style     = "success",
+		tooltip   = "PC情報・2GBメモリ監視の独立フローティング窓を表示／非表示します（ツール画面を閉じても常駐表示できます）",
+		onClick   = function()
+			local SI = Artemis and Artemis.SystemInfo
+			if SI and SI.ToggleWindow then
+				SI.ToggleWindow()
+				Ent.RefreshSysInfoTab()
+			end
+		end,
+	})
+end
+
+function Ent.RefreshSysInfoTab()
+	local page = Ent.WindowName .. "Page_sysinfo"
+	if not DoesWindowNameExist(page) then return end
+	local UI = Artemis.UI
+	local isEn = (Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
+	local sCard = page .. "SysCard"
+	local aCard = page .. "SysActCard"
+	local SI = Artemis and Artemis.SystemInfo
+	if not SI then
+		UI.SetText(sCard .. "ApiLine", "PC情報・2GBメモリ監視モジュールは現在利用できません", { r = 248, g = 113, b = 113 })
+		return
 	end
 
-	local pCard = page .. "PhotoCard"
-	UI.SetButtonStyle(pCard .. "BtnOptBars",    Ent.PhotoLetterbox and "success" or "default", Ent.PhotoLetterbox and "上下黒帯: ON" or "上下黒帯: OFF")
-	UI.SetButtonStyle(pCard .. "BtnOptMark",    Ent.PhotoWatermark and "success" or "default", Ent.PhotoWatermark and "現在地スタンプ: ON" or "現在地スタンプ: OFF")
-	UI.SetButtonStyle(pCard .. "BtnOptHideHUD", Ent.PhotoHideHUD and "success" or "default",   Ent.PhotoHideHUD and "周囲HUD一時隠蔽: ON" or "周囲HUD一時隠蔽: OFF")
+	local vk = SI.DxvkState or {}
+	if not vk.checked and SI.InspectClientSideVulkan then
+		pcall(SI.InspectClientSideVulkan, true)
+		vk = SI.DxvkState or {}
+	end
+	if SI.ReadTelemetryStore then
+		pcall(SI.ReadTelemetryStore)
+	end
+
+	local tele = SI.Telemetry or {}
+	local own  = tele.fresh and tele.ownProc or nil
+	local luaKB = (SI.GetLuaHeapKB and SI.GetLuaHeapKB()) or 0
+	local luaMB = luaKB / 1024.0
+	local diag = (Artemis.DataStore and Artemis.DataStore.GetDiagnostics and Artemis.DataStore.GetDiagnostics()) or {}
+	local wdCount = (tonumber(diag.mobileStatus) or 0) + (tonumber(diag.mobileNames) or 0) + (tonumber(diag.transientObjectInfo) or tonumber(diag.objectInfo) or 0)
+
+	local maxVirt = tonumber(SI.MAX_VIRTUAL_MB) or 2048
+	if own and (tonumber(own.virtMB) or 0) > 0 then
+		local _, statusLabel, txtCol, barCol = SI.EvaluateProcessHealth(own.virtMB)
+		UI.SetText(sCard .. "HealthBadge", statusLabel or "OK", txtCol or { r = 72, g = 248, b = 188 })
+		local ratio = math.max(0.02, math.min(1.0, own.virtMB / maxVirt))
+		local pctInt = math.floor(ratio * 100.0 + 0.5)
+		UI.SetGauge(
+			sCard .. "MemGauge",
+			ratio,
+			isEn and string.format("Virtual %d%%", pctInt) or string.format("仮想空間 %d%%", pctInt),
+			string.format("%d / %d MB", own.virtMB, maxVirt),
+			barCol
+		)
+		local gcNote = SI.LastGcFreedKB and string.format(" (-%dKB)", math.floor(SI.LastGcFreedKB + 0.5)) or ""
+		UI.SetText(sCard .. "MemLine", string.format("RAM: %d MB  |  Lua: %.1f MB%s  |  WD: %d", own.wsMB or 0, luaMB, gcNote, wdCount))
+	else
+		local luaWarn = (luaMB >= 64.0)
+		UI.SetText(sCard .. "HealthBadge",
+			luaWarn and (isEn and "LUA HIGH" or "Lua高負荷") or (isEn and "STANDALONE OK" or "単体稼働 OK"),
+			luaWarn and { r = 255, g = 202, b = 72 } or { r = 120, g = 232, b = 192 })
+		local ratio = math.max(0.03, math.min(1.0, luaMB / 96.0))
+		UI.SetGauge(
+			sCard .. "MemGauge",
+			ratio,
+			isEn and "Lua VM Heap" or "Luaヒープメモリ",
+			string.format("%.2f MB (%d KB)", luaMB, math.floor(luaKB + 0.5)),
+			luaWarn and { r = 218, g = 152, b = 36 } or { r = 48, g = 172, b = 218 }
+		)
+		UI.SetText(sCard .. "MemLine", isEn
+			and string.format("Lua: %.2f MB | WD: %d | Launch via UOUILauncher for 2GB VA", luaMB, wdCount)
+			or  string.format("Luaヒープ: %.2f MB  |  WD: %d件  |  ※2GB監視はランチャー起動時連携", luaMB, wdCount))
+	end
+
+	local isVulkanActive = (vk.dllPresent and vk.vulkanBound and vk.swapchainReady) or (own and own.vkLoaded)
+	local probeTag = ""
+	if vk.liveProbeStatus == "probing" then
+		probeTag = isEn and " [Probing...]" or " [実動テスト中...]"
+	elseif vk.liveProbeStatus == "verified" then
+		probeTag = isEn and " [LIVE VERIFIED]" or " [LIVE実証OK]"
+	elseif vk.liveProbeStatus == "no_response" then
+		probeTag = isEn and " [No Response]" or " [応答なし]"
+	end
+	local apiStr = isVulkanActive
+		and string.format("%s: Vulkan (DXVK %s)%s", isEn and "API" or "描画API", tostring(vk.dxvkVersion or "-"), probeTag)
+		or  string.format("%s: Direct3D 9 (Native)", isEn and "API" or "描画API")
+	UI.SetText(sCard .. "ApiLine", apiStr, isVulkanActive and { r = 92, g = 242, b = 204 } or { r = 225, g = 205, b = 150 })
+
+	local gpuStr = string.format("GPU: %s (%s)", (vk.gpuName and vk.gpuName ~= "-") and vk.gpuName or "Direct3D9 Adapter", tostring(vk.gpuDriver or "-"))
+	UI.SetText(sCard .. "GpuLine", gpuStr)
+
+	local resCfg = (SystemData and SystemData.Settings and SystemData.Settings.Resolution) or {}
+	local fpsCap = tonumber(resCfg.framerateMax) or 60
+	local vsyncOn = (resCfg.enableVSync == true) and "ON" or "OFF"
+	local vramPart = (tonumber(vk.vramGiB) or 0) > 0
+		and string.format("VRAM: %.2f GiB", tonumber(vk.vramGiB) or 0)
+		or  (isEn and "VRAM: Native D3D9" or "VRAM: 標準D3D9")
+	UI.SetText(sCard .. "VramLine", string.format("%s  |  %s: %d  |  VSync: %s", vramPart, isEn and "FPS Cap" or "FPS上限", fpsCap, vsyncOn))
+
+	local isOpen = SI.WindowName and DoesWindowNameExist(SI.WindowName) and WindowGetShowing(SI.WindowName)
+	UI.SetButtonStyle(aCard .. "BtnToggleWin", isOpen and "success" or "primary",
+		isOpen and "★ 常駐監視ウィンドウを非表示にする" or "★ 常駐監視ウィンドウを表示する")
+end
+
+Ent.SYSMETER_GAUGE_SLOTS = 8
+
+-- BUG-100 / BUG-221: Concise button labels (<= 31 half-width incl. ": OFF") + detailed tooltips per gauge ID
+Ent.SYSMETER_GAUGE_META = {
+	fps = {
+		label   = "FPS (フレームレート)",
+		tooltip = "FPS（描画フレームレート: 0〜120 FPS）の3Dメーター表示をON/OFFします。\n50 FPS以上=快適（緑）、30〜49=やや低下（黄）、29以下=高負荷（赤）。",
+	},
+	wd = {
+		label   = "WD (データ保持数)",
+		tooltip = "WD（WindowData 一時メモリ保持数: 0〜200件）の3Dメーター表示をON/OFFします。\nモブ・アイテム一時キャッシュ件数を監視（メーターWクリックで手動GC）。",
+	},
+	luamem = {
+		label   = "LUA MB (Luaメモリ)",
+		tooltip = "LUA MB（Lua VM 実メモリ使用量: 0〜80 MB）の3Dメーター表示をON/OFFします。\n35 MB未満=快適、55 MB以上=高負荷（メーターWクリックでLua GC手動実行）。",
+	},
+	ft = {
+		label   = "FRAME ms (フレーム応答)",
+		tooltip = "FRAME ms（1フレーム応答時間: 0〜50 ms）の3Dメーター表示をON/OFFします。\n60 FPS基準=16.7 ms、20 ms以下=快適、33.3 ms超=カクつき（赤）。",
+	},
+	gate = {
+		label   = "ACT GATE (行動キュー)",
+		tooltip = "ACT GATE（行動キュー・自動回収待機数: 0〜15件）の3Dメーター表示をON/OFFします。\n一括回収・補充・整理の送信待ち件数とクールダウンを監視します。",
+	},
+	err = {
+		label   = "CONSOLE (診断・エラー)",
+		tooltip = "CONSOLE（Luaエラー・システム診断監視: 0〜10件）の3Dメーター表示をON/OFFします。\nUI内部スクリプトエラー件数を監視（メーターWクリックでコンソール開閉）。",
+	},
+	va_mem = {
+		label   = "VA MB (仮想メモリ 2GB)",
+		tooltip = "VA MB（32bit 仮想空間使用量: 針目盛り 1500〜2048 MB）の3Dメーター表示をON/OFFします。\n1500 MB以下=針0%（緑）、1800 MB以上=注意（黄）、1850 MB以上=危険（赤・再起動推奨）。\n※UOUILauncher起動中にリアルタイム計測（メーターWクリックでPC情報・2GB監視を開く）。",
+	},
+}
+Ent.SYSMETER_GAUGE_META.lua_mem     = Ent.SYSMETER_GAUGE_META.luamem
+Ent.SYSMETER_GAUGE_META.luaheap     = Ent.SYSMETER_GAUGE_META.luamem
+Ent.SYSMETER_GAUGE_META.frame_ms    = Ent.SYSMETER_GAUGE_META.ft
+Ent.SYSMETER_GAUGE_META.frametime   = Ent.SYSMETER_GAUGE_META.ft
+Ent.SYSMETER_GAUGE_META.action_gate = Ent.SYSMETER_GAUGE_META.gate
+Ent.SYSMETER_GAUGE_META.console     = Ent.SYSMETER_GAUGE_META.err
+Ent.SYSMETER_GAUGE_META.virtual_mem = Ent.SYSMETER_GAUGE_META.va_mem
+
+function Ent.BuildSysMeterPage(page)
+	local UI = Artemis.UI
+	local theme = (Artemis.Config and Artemis.Config.Theme) or {}
+
+	local topCard = page .. "MeterTopCard"
+	UI.CreateCard(page, topCard, { x = 12, y = 8, width = 588, height = 132, handleInput = true })
+	BindInnerCardDragToHub(topCard)
+
+	UI.CreateLabel(topCard, topCard .. "Title", {
+		text      = "■ 3Dシステムメーター (FPS / WD / VA仮想空間 / Luaヒープ)",
+		x         = 14,
+		y         = 8,
+		width     = 560,
+		height    = 18,
+		fontScale = 0.82,
+		wordWrap  = false,
+		color     = theme.TextAccent or { r = 56, g = 189, b = 248 },
+	})
+
+	UI.CreateLabel(topCard, topCard .. "Status", {
+		text      = "3Dシステムメーター状態を読み込み中...",
+		x         = 14,
+		y         = 30,
+		width     = 560,
+		height    = 18,
+		fontScale = 0.76,
+		wordWrap  = false,
+		color     = theme.TextPrimary or { r = 241, g = 245, b = 249 },
+	})
+
+	UI.CreateButton(topCard, topCard .. "BtnVisible", {
+		text      = "3Dメーター表示: OFF",
+		x         = 14,
+		y         = 54,
+		width     = 274,
+		height    = 30,
+		fontScale = 0.76,
+		style     = "primary",
+		tooltip   = "デスクトップ上に常駐する3Dタコメーター（FPS・WD数・応答時間等）の表示をON/OFFします",
+		onClick   = function()
+			local Mon = Artemis and Artemis.SystemMonitor
+			if Mon and Mon.SetVisible then
+				local isVis = (Mon.WindowName and DoesWindowNameExist(Mon.WindowName) and WindowGetShowing(Mon.WindowName)) == true
+				Mon.SetVisible(not isVis)
+				Ent.RefreshSysMeterTab()
+			end
+		end,
+	})
+
+	UI.CreateButton(topCard, topCard .. "BtnLayout", {
+		text      = "配列: 横並び",
+		x         = 300,
+		y         = 54,
+		width     = 274,
+		height    = 30,
+		fontScale = 0.76,
+		style     = "default",
+		tooltip   = "3Dメーターの並び方向（横並び / 縦並び）を切り替えます",
+		onClick   = function()
+			local Mon = Artemis and Artemis.SystemMonitor
+			if Mon and Mon.ToggleLayoutMode then
+				Mon.ToggleLayoutMode()
+				Ent.RefreshSysMeterTab()
+			end
+		end,
+	})
+
+	UI.CreateButton(topCard, topCard .. "BtnFrameless", {
+		text      = "枠なしモード: OFF",
+		x         = 14,
+		y         = 92,
+		width     = 274,
+		height    = 30,
+		fontScale = 0.76,
+		style     = "default",
+		tooltip   = "外枠パネルを隠して3Dゲージ本体だけを透過表示する枠なしモードを切り替えます",
+		onClick   = function()
+			local Mon = Artemis and Artemis.SystemMonitor
+			if Mon and Mon.ToggleFramelessMode then
+				Mon.ToggleFramelessMode()
+				Ent.RefreshSysMeterTab()
+			end
+		end,
+	})
+
+	UI.CreateButton(topCard, topCard .. "BtnLock", {
+		text      = "位置ロック: OFF",
+		x         = 300,
+		y         = 92,
+		width     = 274,
+		height    = 30,
+		fontScale = 0.76,
+		style     = "default",
+		tooltip   = "3Dシステムメーターのドラッグ移動ロックをON/OFFします",
+		onClick   = function()
+			local Mon = Artemis and Artemis.SystemMonitor
+			if Mon and Mon.TogglePosLock then
+				Mon.TogglePosLock()
+				Ent.RefreshSysMeterTab()
+			end
+		end,
+	})
+
+	local gCard = page .. "MeterGaugeCard"
+	UI.CreateCard(page, gCard, { x = 12, y = 148, width = 588, height = 222, handleInput = true })
+	BindInnerCardDragToHub(gCard)
+
+	UI.CreateLabel(gCard, gCard .. "Hdr", {
+		text      = "■ 表示する個別計器 (クリックでON/OFF切替):",
+		x         = 14,
+		y         = 8,
+		width     = 560,
+		height    = 18,
+		fontScale = 0.76,
+		wordWrap  = false,
+		color     = theme.TextAccent or { r = 52, g = 211, b = 153 },
+	})
+
+	for idx = 1, Ent.SYSMETER_GAUGE_SLOTS do
+		local slotIdx = idx
+		local col = (idx - 1) % 2
+		local row = math.floor((idx - 1) / 2)
+		UI.CreateButton(gCard, gCard .. "Gauge_" .. slotIdx, {
+			text      = "計器",
+			x         = 14 + col * 284,
+			y         = 32 + row * 38,
+			width     = 276,
+			height    = 32,
+			fontScale = 0.74,
+			style     = "default",
+			tooltip   = "この3Dメーター計器の表示をON/OFFします",
+			onClick   = function()
+				local Mon = Artemis and Artemis.SystemMonitor
+				if Mon and type(Mon.Gauges) == "table" and Mon.Gauges[slotIdx] and Mon.SetGaugeEnabled and Mon.IsGaugeEnabled then
+					local gid = Mon.Gauges[slotIdx].id
+					Mon.SetGaugeEnabled(gid, not Mon.IsGaugeEnabled(gid))
+					Ent.RefreshSysMeterTab()
+				end
+			end,
+		})
+	end
+
+	UI.CreateLabel(gCard, gCard .. "FootNote", {
+		text      = "※ 画面を閉じても3Dメーターは常駐します（右クリックでサイズ・透過度を変更可）。",
+		x         = 14,
+		y         = 186,
+		width     = 560,
+		height    = 28,
+		fontScale = 0.70,
+		wordWrap  = true,
+		color     = theme.TextSecondary or { r = 148, g = 163, b = 184 },
+	})
+end
+
+function Ent.RefreshSysMeterTab()
+	local page = Ent.WindowName .. "Page_sysmeter"
+	if not DoesWindowNameExist(page) then return end
+	local UI = Artemis.UI
+	local topCard = page .. "MeterTopCard"
+	local gCard   = page .. "MeterGaugeCard"
+	local Mon = Artemis and Artemis.SystemMonitor
+	if not Mon then
+		UI.SetText(topCard .. "Status", "3Dシステムメーターモジュールは現在利用できません", { r = 248, g = 113, b = 113 })
+		return
+	end
+
+	local isVis = false
+	if Mon.WindowName and DoesWindowNameExist(Mon.WindowName) then
+		isVis = (WindowGetShowing(Mon.WindowName) == true)
+	elseif Mon.LoadBool then
+		isVis = (Mon.LoadBool(Mon.VISIBLE_KEY, false) == true)
+	end
+	local layout    = (Mon.LoadStr and Mon.LoadStr(Mon.LAYOUT_KEY, "horiz")) or "horiz"
+	local frameless = (Mon.LoadBool and Mon.LoadBool(Mon.FRAMELESS_KEY, false)) == true
+	local isLocked  = (Mon.LoadBool and Mon.LoadBool(Mon.POS_LOCK_KEY, false)) == true
+	local gauges    = (type(Mon.Gauges) == "table") and Mon.Gauges or {}
+
+	local activeCount = 0
+	for i = 1, #gauges do
+		if Mon.IsGaugeEnabled and Mon.IsGaugeEnabled(gauges[i].id) then
+			activeCount = activeCount + 1
+		end
+	end
+
+	local stLine = string.format(
+		"状態: %s  |  配列: %s  |  有効計器: %d / %d",
+		isVis and "表示中" or "非表示",
+		(layout == "vert") and "縦並び" or "横並び",
+		activeCount, #gauges
+	)
+	UI.SetText(topCard .. "Status", stLine, isVis and { r = 52, g = 211, b = 153 } or { r = 203, g = 213, b = 225 })
+	UI.SetButtonStyle(topCard .. "BtnVisible",   isVis and "success" or "primary",     isVis and "3Dメーター表示: ON (表示中)" or "3Dメーター表示: OFF (非表示)")
+	UI.SetButtonStyle(topCard .. "BtnLayout",    (layout == "vert") and "primary" or "default", (layout == "vert") and "配列: 縦並び" or "配列: 横並び")
+	UI.SetButtonStyle(topCard .. "BtnFrameless", frameless and "success" or "default", frameless and "枠なしモード: ON" or "枠なしモード: OFF")
+	UI.SetButtonStyle(topCard .. "BtnLock",      isLocked and "warning" or "default",  isLocked and "位置ロック: ON" or "位置ロック: OFF")
+
+	for idx = 1, Ent.SYSMETER_GAUGE_SLOTS do
+		local btnName = gCard .. "Gauge_" .. idx
+		local g = gauges[idx]
+		if g then
+			WindowSetShowing(btnName, true)
+			local on = (Mon.IsGaugeEnabled and Mon.IsGaugeEnabled(g.id)) == true
+			local meta = Ent.SYSMETER_GAUGE_META and Ent.SYSMETER_GAUGE_META[g.id]
+			local gTitle, tipText
+			if meta then
+				gTitle  = meta.label
+				tipText = meta.tooltip
+			else
+				gTitle  = g.shortTitle or g.unitLabel or tostring(g.id)
+				tipText = (type(g.menuTitle) == "string" and g.menuTitle ~= "")
+					and (g.menuTitle .. " の3Dメーター表示をON/OFFします")
+					or "この3Dメーター計器の表示をON/OFFします"
+			end
+			if UI.Buttons and UI.Buttons[btnName] then
+				UI.Buttons[btnName].tooltip = tipText
+			end
+			UI.SetButtonStyle(btnName, on and "success" or "default", gTitle .. (on and ": ON" or ": OFF"))
+		else
+			WindowSetShowing(btnName, false)
+		end
+	end
+end
+
+-- Legacy alias kept safe for external callers
+function Ent.RefreshToolsTab()
+	Ent.RefreshDictTab()
+	Ent.RefreshClockTab()
 end
 
 ----------------------------------------------------------------
--- 11. Hub Navigation, Refresh & ControlBar Sync
+-- 9. Hub Navigation, Refresh & ControlBar Sync
 ----------------------------------------------------------------
+function Ent.IsValidTabId(tabId)
+	for _, t in ipairs(Ent.Tabs) do
+		if t.id == tabId then return true end
+	end
+	return false
+end
+
 function Ent.SelectTab(tabId)
-	Ent.ActiveTab = tabId or "summary"
+	if tabId == "tools" then
+		tabId = "dict"
+	end
+	if not Ent.IsValidTabId(tabId) then
+		tabId = "appraise"
+	end
+	Ent.ActiveTab = tabId
 	Ent.EnsureHubWindow()
 	local win = Ent.WindowName
 	if not DoesWindowNameExist(win) then return end
 
+	local isEn = (Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
 	for _, t in ipairs(Ent.Tabs) do
 		local isSel = (t.id == Ent.ActiveTab)
-		Artemis.UI.SetButtonStyle(win .. "Tab_" .. t.id, isSel and "primary" or "default", t.label)
+		local tabLbl = (isEn and t.enLabel) or t.label
+		Artemis.UI.SetButtonStyle(win .. "Tab_" .. t.id, isSel and "primary" or "default", tabLbl)
 		if DoesWindowNameExist(win .. "Page_" .. t.id) then
 			WindowSetShowing(win .. "Page_" .. t.id, isSel)
 		end
@@ -4101,28 +4008,37 @@ function Ent.SelectTab(tabId)
 end
 
 function Ent.OpenTab(tabId)
+	if tabId == "tools" then
+		tabId = "dict"
+	end
 	Ent.EnsureHubWindow()
 	local win = Ent.WindowName
 	if not DoesWindowNameExist(win) then return end
 	Ent.AutoHiddenByWar = false
+	Ent.ManualOpenSafeUntil = ((Artemis.Scheduler and Artemis.Scheduler.TotalTime) or 0) + 60.0
 	WindowSetShowing(win, true)
+	if Artemis.UI and Artemis.UI.BringToFront then
+		Artemis.UI.BringToFront(win)
+	end
 	Ent.SelectTab(tabId or Ent.ActiveTab)
 	Ent.UpdateControlBarVisual()
 end
 
 function Ent.ToggleHub()
-	if Ent.PhotoActive then
-		Ent.ExitPhotoMode()
-		return
-	end
 	Ent.EnsureHubWindow()
 	local win = Ent.WindowName
 	if not DoesWindowNameExist(win) then return end
 
 	local nextShow = not WindowGetShowing(win)
 	Ent.AutoHiddenByWar = false
+	if nextShow then
+		Ent.ManualOpenSafeUntil = ((Artemis.Scheduler and Artemis.Scheduler.TotalTime) or 0) + 60.0
+	end
 	WindowSetShowing(win, nextShow)
 	if nextShow then
+		if Artemis.UI and Artemis.UI.BringToFront then
+			Artemis.UI.BringToFront(win)
+		end
 		Ent.SelectTab(Ent.ActiveTab)
 	end
 	Ent.UpdateControlBarVisual()
@@ -4133,26 +4049,26 @@ function Ent.RefreshHubUI()
 	if not DoesWindowNameExist(win) or not WindowGetShowing(win) then
 		return
 	end
-	Artemis.UI.SetButtonStyle(
-		win .. "BtnCombatGuard",
-		Ent.CombatMuteEnabled and "success" or "default",
-		Ent.CombatMuteEnabled and "戦時保護: ON" or "戦時保護: OFF"
-	)
-
-	if Ent.ActiveTab == "summary" then
-		Ent.RefreshSummaryTab()
-	elseif Ent.ActiveTab == "bestiary" then
-		Ent.RefreshBestiaryTab()
+	if Ent.ActiveTab == "appraise" then
+		Ent.RefreshAppraiseTab()
+	elseif Ent.ActiveTab == "rare_drop" then
+		if Artemis.RareDropAlert and Artemis.RareDropAlert.RefreshHubPage then
+			Artemis.RareDropAlert.RefreshHubPage()
+		end
+	elseif Ent.ActiveTab == "dict" then
+		Ent.RefreshDictTab()
+	elseif Ent.ActiveTab == "clock" then
+		Ent.RefreshClockTab()
 	elseif Ent.ActiveTab == "tarot" then
 		Ent.RefreshTarotTab()
-	elseif Ent.ActiveTab == "dice" then
-		Ent.RefreshDiceTab()
-	elseif Ent.ActiveTab == "stamps" then
-		Ent.RefreshStampsTab()
-	elseif Ent.ActiveTab == "bards" then
-		Ent.RefreshBardsTab()
-	elseif Ent.ActiveTab == "emote" then
-		Ent.RefreshEmoteTab()
+	elseif Ent.ActiveTab == "sysinfo" then
+		Ent.RefreshSysInfoTab()
+	elseif Ent.ActiveTab == "sysmeter" then
+		Ent.RefreshSysMeterTab()
+	elseif Ent.ActiveTab == "bench" then
+		if Artemis.RenderBench and Artemis.RenderBench.RefreshBenchPage then
+			Artemis.RenderBench.RefreshBenchPage()
+		end
 	end
 end
 
@@ -4162,24 +4078,17 @@ function Ent.UpdateControlBarVisual()
 	if DoesWindowNameExist(cbBtn) and Artemis.UI then
 		local isOpen = DoesWindowNameExist(Ent.WindowName) and WindowGetShowing(Ent.WindowName)
 		local isEn = (Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
-		local txt = isEn and (isOpen and "★Fun●" or "★Fun") or (isOpen and "★遊●" or "★ 遊")
+		local txt = isEn and (isOpen and "Tools●" or "Tools") or (isOpen and "ツール●" or "ツール")
 		Artemis.UI.SetButtonStyle(cbBtn, isOpen and "active" or "primary", txt)
 	end
 end
 
 ----------------------------------------------------------------
--- 12. ActionsWindow Drag & Right-Click Quick Context Menu
+-- 10. ActionsWindow Drag & Right-Click Quick Context Menu
 ----------------------------------------------------------------
 function Ent.BuildTooltipStrings()
-	local bCnt = Ent.CountBestiaryDiscovered()
-	local titleW = W("エンタメ＆冒険ハブ (Artemis Fun Hub)")
-	local bodyStr = string.format(
-		"【全14種のエンタメ機能収録】\n・冒険リザルト＆連撃コンボ演出 (%s)\n・モンスター図鑑 (%d/24) ＆神引き戦利品鑑定\n・ジプシーの3枚タロット運勢＆ラッキー狩場ナビ\n・酒場ダイス自動集計＆H&L・3リールスロット・絵合わせ\n・名所御朱印スタンプ (%d/%d) ＆実績トロフィー (%d/%d)\n・吟遊詩人ジュークボックス＆相棒マスコット＆ペット会話\n・誤爆ゼロ頭上エモート＆シネマティック撮影\n\n[左クリック]: エンタメ＆冒険ハブを開閉\n[右クリック]: クイック起動＆演出ON/OFFメニュー\n[ドラッグ]: ホットバーの空き枠へ登録",
-		Ent.ComboFXEnabled and "ON" or "OFF",
-		bCnt,
-		Ent.CountUnlockedStamps(), #Ent.Landmarks,
-		Ent.CountUnlockedAchievements(), #Ent.Achievements
-	)
+	local titleW = W("ARTEMIS ツール (Artemis Tools)")
+	local bodyStr = "【ARTEMIS ツール】\n・アイテム鑑定（UO錬成強度＆各プロパティ達成率）\n・モンスター名 日本語辞書 ＆ ブリタニア天体時計・月齢\n・タロット占い\n・PC情報・2GBメモリ監視 ／ 3Dシステムメーター ／ 描画ベンチマーク\n\n[左クリック]: ARTEMIS ツールを開閉\n[右クリック]: クイック起動メニュー\n[ドラッグ]: ホットバーの空き枠へ登録"
 	return titleW, W(bodyStr)
 end
 
@@ -4224,56 +4133,48 @@ end
 
 function Ent.AppendSlotContextMenu(param)
 	if not ContextMenu then return end
-	ContextMenu.CreateLuaContextMenuItemWithString(W("◆ 冒険リザルト＆コンボ記録を開く"), 0, "artemis_ent_tab_summary", param, false)
-	ContextMenu.CreateLuaContextMenuItemWithString(W("◆ モンスター図鑑＆神引き鑑定を開く"), 0, "artemis_ent_tab_bestiary", param, false)
-	ContextMenu.CreateLuaContextMenuItemWithString(W("★ ジプシーのタロット運勢を占う"), 0, "artemis_ent_tab_tarot", param, false)
-	ContextMenu.CreateLuaContextMenuItemWithString(W("♦ 酒場カジノ (ダイス/スロット/絵合わせ)"), 0, "artemis_ent_tab_dice", param, false)
-	ContextMenu.CreateLuaContextMenuItemWithString(W("■ ブリタニア名所スタンプ＆実績を開く"), 0, "artemis_ent_tab_stamps", param, false)
-	ContextMenu.CreateLuaContextMenuItemWithString(W("♪ 音楽ジュークボックス＆相棒・ペット会話"), 0, "artemis_ent_tab_bards", param, false)
-	ContextMenu.CreateLuaContextMenuItemWithString(W("♥ エモート＆フォトスタジオを開く"), 0, "artemis_ent_tab_emote", param, false)
-	ContextMenu.CreateLuaContextMenuItemWithString(W("★ シネマティック・フォト撮影を即時開始"), 0, "artemis_ent_photo_now", param, false)
+	ContextMenu.CreateLuaContextMenuItemWithString(W("◆ アイテム鑑定を開く"), 0, "artemis_ent_tab_appraise", param, false)
+	ContextMenu.CreateLuaContextMenuItemWithString(W("◆ 日本語辞書を開く"), 0, "artemis_ent_tab_dict", param, false)
+	ContextMenu.CreateLuaContextMenuItemWithString(W("★ 天体時計を開く"), 0, "artemis_ent_tab_clock", param, false)
+	ContextMenu.CreateLuaContextMenuItemWithString(W("★ タロット占いを開く"), 0, "artemis_ent_tab_tarot", param, false)
+	ContextMenu.CreateLuaContextMenuItemWithString(W("■ PC情報・2GB監視を開く"), 0, "artemis_ent_tab_sysinfo", param, false)
+	ContextMenu.CreateLuaContextMenuItemWithString(W("■ 3Dシステムメーターを開く"), 0, "artemis_ent_tab_sysmeter", param, false)
+	ContextMenu.CreateLuaContextMenuItemWithString(W("⚡ 描画ベンチマークを開く"), 0, "artemis_ent_tab_bench", param, false)
 
 	local fxSub = {
-		{ str = W("戦闘コンボ演出バナー"),           flags = 0, returnCode = "artemis_ent_opt_combo",     param = param, pressed = Ent.ComboFXEnabled },
-		{ str = W("名所・実績・図鑑ポップアップ"),   flags = 0, returnCode = "artemis_ent_opt_toast",     param = param, pressed = Ent.ToastFXEnabled },
-		{ str = W("モンスター図鑑＆神引き戦利品鑑定"), flags = 0, returnCode = "artemis_ent_opt_bestiary",  param = param, pressed = Ent.BestiaryEnabled },
-		{ str = W("デスクトップ相棒マスコット常駐"), flags = 0, returnCode = "artemis_ent_opt_companion", param = param, pressed = Ent.CompanionEnabled },
-		{ str = W("連れ歩きペットの頭上トーク"),     flags = 0, returnCode = "artemis_ent_opt_pettalk",   param = param, pressed = Ent.PetTalkEnabled },
-		{ str = W("戦時・戦闘中の自動退避保護"),     flags = 0, returnCode = "artemis_ent_opt_guard",     param = param, pressed = Ent.CombatMuteEnabled },
-		{ str = W("実物小道具(賽/札/楽器)連動起動"), flags = 0, returnCode = "artemis_ent_opt_item",      param = param, pressed = Ent.ItemTriggerEnabled },
-		{ str = W("酒場ダイス出目の自動集計"),       flags = 0, returnCode = "artemis_ent_opt_dice",      param = param, pressed = Ent.DiceHookEnabled },
+		{ str = W("戦時・戦闘中の自動退避保護"),     flags = 0, returnCode = "artemis_ent_opt_guard",    param = param, pressed = Ent.CombatMuteEnabled },
+		{ str = W("実物タロットカード連動起動"),     flags = 0, returnCode = "artemis_ent_opt_item",     param = param, pressed = Ent.ItemTriggerEnabled },
 	}
-	ContextMenu.CreateLuaContextMenuItemWithString(W("⚙ エンタメ演出・常駐 ON/OFF ▸"), 0, 0, param, false, fxSub)
+	ContextMenu.CreateLuaContextMenuItemWithString(W("⚙ ツール保護・連動 ON/OFF ▸"), 0, 0, param, false, fxSub)
 end
 
 function Ent.HandleContextMenuReturnCode(returnCode, param)
 	if type(returnCode) ~= "string" or not string.find(returnCode, "^artemis_ent_") then
 		return false
 	end
-	if returnCode == "artemis_ent_tab_summary" then
-		Ent.OpenTab("summary")
-	elseif returnCode == "artemis_ent_tab_bestiary" then
-		Ent.OpenTab("bestiary")
+	if returnCode == "artemis_ent_tab_appraise" or returnCode == "artemis_ent_tab_bestiary" then
+		Ent.OpenTab("appraise")
+	elseif returnCode == "artemis_ent_tab_dict" or returnCode == "artemis_ent_tab_tools" then
+		Ent.OpenTab("dict")
+	elseif returnCode == "artemis_ent_tab_clock" then
+		Ent.OpenTab("clock")
 	elseif returnCode == "artemis_ent_tab_tarot" then
 		Ent.OpenTab("tarot")
 		if not Ent.TarotDrawn then Ent.DrawTarot(true) end
-	elseif returnCode == "artemis_ent_tab_dice" then
-		Ent.OpenTab("dice")
-	elseif returnCode == "artemis_ent_tab_stamps" then
-		Ent.OpenTab("stamps")
-	elseif returnCode == "artemis_ent_tab_bards" then
-		Ent.OpenTab("bards")
-	elseif returnCode == "artemis_ent_tab_emote" then
-		Ent.OpenTab("emote")
-	elseif returnCode == "artemis_ent_photo_now" then
-		Ent.EnterPhotoMode()
-	elseif returnCode == "artemis_ent_opt_combo" then
-		Ent.ComboFXEnabled = not Ent.ComboFXEnabled
-		if not Ent.ComboFXEnabled and DoesWindowNameExist(Ent.ComboBannerName) then
-			WindowSetShowing(Ent.ComboBannerName, false)
+	elseif returnCode == "artemis_ent_tab_sysinfo" then
+		Ent.OpenTab("sysinfo")
+	elseif returnCode == "artemis_ent_tab_sysmeter" then
+		Ent.OpenTab("sysmeter")
+	elseif returnCode == "artemis_ent_tab_bench" then
+		Ent.OpenTab("bench")
+	elseif returnCode == "artemis_ent_open_mnr" then
+		if Artemis and Artemis.MonsterNameReplacer and Artemis.MonsterNameReplacer.ToggleWindow then
+			Artemis.MonsterNameReplacer.ToggleWindow()
 		end
-		Ent.SaveSettings()
-		Ent.RefreshHubUI()
+	elseif returnCode == "artemis_ent_open_clock" then
+		if Artemis and Artemis.ChronoClock and Artemis.ChronoClock.ToggleWindow then
+			Artemis.ChronoClock.ToggleWindow()
+		end
 	elseif returnCode == "artemis_ent_opt_toast" then
 		Ent.ToastFXEnabled = not Ent.ToastFXEnabled
 		Ent.SaveSettings()
@@ -4283,22 +4184,12 @@ function Ent.HandleContextMenuReturnCode(returnCode, param)
 		Ent.LegendaryLootEnabled = Ent.BestiaryEnabled
 		Ent.SaveSettings()
 		Ent.RefreshHubUI()
-	elseif returnCode == "artemis_ent_opt_companion" then
-		Ent.SetCompanionEnabled(not Ent.CompanionEnabled)
-	elseif returnCode == "artemis_ent_opt_pettalk" then
-		Ent.PetTalkEnabled = not Ent.PetTalkEnabled
-		Ent.SaveSettings()
-		Ent.RefreshHubUI()
 	elseif returnCode == "artemis_ent_opt_guard" then
 		Ent.CombatMuteEnabled = not Ent.CombatMuteEnabled
 		Ent.SaveSettings()
 		Ent.RefreshHubUI()
 	elseif returnCode == "artemis_ent_opt_item" then
 		Ent.ItemTriggerEnabled = not Ent.ItemTriggerEnabled
-		Ent.SaveSettings()
-		Ent.RefreshHubUI()
-	elseif returnCode == "artemis_ent_opt_dice" then
-		Ent.DiceHookEnabled = not Ent.DiceHookEnabled
 		Ent.SaveSettings()
 		Ent.RefreshHubUI()
 	end
@@ -4314,90 +4205,31 @@ function Ent.OpenContextMenu()
 end
 
 ----------------------------------------------------------------
--- 13. Scheduler Ticks (Active-Set FastTick + Lightweight 1s Tick)
+-- 11. Scheduler Ticks (Active-Set FastTick + Lightweight 1s Tick)
 ----------------------------------------------------------------
 function Ent.OnFastTick(dt)
-	-- Fast early-exit (0.00ms when no animation/timer is active!)
-	if Ent.ComboTimer <= 0 and Ent.ToastRemain <= 0 and Ent.SlotSpinTimer <= 0 and Ent.MemoryHideTimer <= 0 then
+	-- Fast early-exit (0.00ms when no toast animation is active!)
+	if Ent.ToastRemain <= 0 then
 		return
 	end
 
 	local elapsed = tonumber(dt) or 0.05
-
-	-- 1. Combo Banner Timer
-	if Ent.ComboTimer > 0 then
-		Ent.ComboTimer = Ent.ComboTimer - elapsed
-		if Ent.ComboTimer <= 0 then
-			Ent.ComboTimer   = 0
-			if Ent.CurrentCombo >= 4 then
-				Ent.TriggerPetTalk("victory", false)
-			end
-			Ent.CurrentCombo = 0
-			Ent.ComboDamage  = 0
-			if DoesWindowNameExist(Ent.ComboBannerName) then
-				WindowSetShowing(Ent.ComboBannerName, false)
-			end
-		elseif Ent.ComboFXEnabled and DoesWindowNameExist(Ent.ComboBannerName) and WindowGetShowing(Ent.ComboBannerName) then
-			local _, col = GetComboTierInfo(Ent.CurrentCombo)
-			Artemis.UI.UpdateGauge(Ent.ComboBannerName .. "TimerBar", Ent.ComboTimer, Ent.COMBO_WINDOW_SEC, "", col)
-			if Ent.ComboTimer < 1.0 then
-				WindowSetAlpha(Ent.ComboBannerName, math.max(0.15, Ent.ComboTimer))
-			end
+	Ent.ToastRemain = Ent.ToastRemain - elapsed
+	if Ent.ToastRemain <= 0 then
+		Ent.ToastRemain = 0
+		if DoesWindowNameExist(Ent.ToastBannerName) then
+			WindowSetShowing(Ent.ToastBannerName, false)
 		end
-	end
-
-	-- 2. Toast Banner Fade Timer
-	if Ent.ToastRemain > 0 then
-		Ent.ToastRemain = Ent.ToastRemain - elapsed
-		if Ent.ToastRemain <= 0 then
-			Ent.ToastRemain = 0
-			if DoesWindowNameExist(Ent.ToastBannerName) then
-				WindowSetShowing(Ent.ToastBannerName, false)
-			end
-		elseif Ent.ToastRemain < 0.8 and DoesWindowNameExist(Ent.ToastBannerName) then
-			WindowSetAlpha(Ent.ToastBannerName, math.max(0.1, Ent.ToastRemain / 0.8))
-		end
-	end
-
-	-- 3. Slot Machine Reel Spin Animation
-	if Ent.SlotSpinTimer > 0 then
-		Ent.SlotSpinTimer = Ent.SlotSpinTimer - elapsed
-		Ent.SlotSpinStep = (Ent.SlotSpinStep or 0) + 1
-		if Ent.SlotSpinTimer <= 0 then
-			Ent.SlotSpinTimer = 0
-			Ent.FinishSlotMachineSpin()
-		elseif (Ent.SlotSpinStep % 2) == 0 then
-			local n = #Ent.SlotSymbols
-			Ent.SlotReelIdx = { math.random(1, n), math.random(1, n), math.random(1, n) }
-			Ent.RefreshDiceTab()
-		end
-	end
-
-	-- 4. Memory Match Mismatch Flip-Back Timer
-	if Ent.MemoryHideTimer > 0 then
-		Ent.MemoryHideTimer = Ent.MemoryHideTimer - elapsed
-		if Ent.MemoryHideTimer <= 0 then
-			Ent.MemoryHideTimer = 0
-			if Ent.MemoryFirstPick and Ent.MemoryCards[Ent.MemoryFirstPick] then
-				Ent.MemoryCards[Ent.MemoryFirstPick].state = "hidden"
-			end
-			if Ent.MemorySecondPick and Ent.MemoryCards[Ent.MemorySecondPick] then
-				Ent.MemoryCards[Ent.MemorySecondPick].state = "hidden"
-			end
-			Ent.MemoryFirstPick  = nil
-			Ent.MemorySecondPick = nil
-			Ent.RefreshDiceTab()
-		end
+	elseif Ent.ToastRemain < 0.8 and DoesWindowNameExist(Ent.ToastBannerName) then
+		WindowSetAlpha(Ent.ToastBannerName, math.max(0.1, Ent.ToastRemain / 0.8))
 	end
 end
 
 function Ent.OnOneSecondTick()
 	-- 1. Combat Safety Auto-Hide / Restore
+	local now = (Artemis.Scheduler and Artemis.Scheduler.TotalTime) or 0
 	local inCombat = Ent.IsInCombatDanger()
-	if Ent.PhotoActive and inCombat then
-		Ent.ExitPhotoMode()
-	end
-	if Ent.CombatMuteEnabled and DoesWindowNameExist(Ent.WindowName) then
+	if Ent.CombatMuteEnabled and DoesWindowNameExist(Ent.WindowName) and now >= (Ent.ManualOpenSafeUntil or 0) then
 		if inCombat and WindowGetShowing(Ent.WindowName) then
 			Ent.AutoHiddenByWar = true
 			WindowSetShowing(Ent.WindowName, false)
@@ -4415,144 +4247,40 @@ function Ent.OnOneSecondTick()
 		Ent.ShowNextToast()
 	end
 
-	-- 3. Observe CurrentTarget for Bestiary auto-discovery & corpse mastery
-	if Ent.BestiaryEnabled and WindowData and WindowData.CurrentTarget and WindowData.CurrentTarget.HasTarget then
-		local tId   = tonumber(WindowData.CurrentTarget.TargetId) or 0
-		local tType = tonumber(WindowData.CurrentTarget.TargetType) or 0
-		if tId > 0 then
-			if tType == 2 then -- MOBILE_TYPE
-				Ent.InspectMobileOrCorpseForBestiary(tId, false, 0)
-			elseif tType == 4 then -- CORPSE_TYPE
-				Ent.InspectMobileOrCorpseForBestiary(tId, true, 0)
-			end
-		end
-	end
-
-	-- 4. Player Gold Delta, Near-Death Survival & Companion Reactive Warnings
-	local now = (Artemis.Scheduler and Artemis.Scheduler.TotalTime) or 0
-	local ps = WindowData and WindowData.PlayerStatus
-	if ps then
-		local g = tonumber(ps.Gold)
-		if g and g >= 0 then
-			if Ent.InitialGold == nil then
-				Ent.InitialGold = g
-				Ent.LastGold    = g
-			else
-				if g > Ent.LastGold then
-					local diff = g - Ent.LastGold
-					Ent.GoldGained = Ent.GoldGained + diff
-					if Ent.GoldGained >= 10000 then Ent.UnlockAchievement("gold_10k") end
-					if Ent.GoldGained >= 100000 then Ent.UnlockAchievement("gold_100k") end
-					if diff >= 500 and Ent.CompanionEnabled then
-						Ent.AddCompanionXP(3, string.format("★ +%s GP 獲得！順調ですねご主人♪", FormatInt(diff)), { r = 52, g = 211, b = 153 })
-					end
-				end
-				Ent.LastGold = g
-			end
-		end
-
-		local curHP = tonumber(ps.CurrentHealth) or 0
-		local maxHP = tonumber(ps.MaxHealth) or 0
-		if maxHP > 20 and curHP > 0 then
-			local ratio = curHP / maxHP
-			if ratio <= 0.15 then
-				Ent.NearDeathArmed = true
-			elseif Ent.NearDeathArmed and ratio >= 0.80 then
-				Ent.NearDeathArmed = false
-				Ent.NearDeathSaves = Ent.NearDeathSaves + 1
-				Ent.UnlockAchievement("phoenix")
-			end
-
-			-- Companion Familiar Reactive Status Check (at most once every 10s)
-			if Ent.CompanionEnabled and (now - (Ent.CompanionLastWarnSec or 0)) >= 10 then
-				local pId = tonumber(ps.PlayerId) or 0
-				local visState = (pId > 0 and WindowData.HealthBarColor and WindowData.HealthBarColor[pId] and tonumber(WindowData.HealthBarColor[pId].VisualStateId)) or 0
-				local curW = tonumber(ps.Weight) or 0
-				local maxW = tonumber(ps.MaxWeight) or 0
-				if ratio <= 0.35 then
-					Ent.CompanionLastWarnSec = now
-					Ent.CompanionLastLine = string.format("★ ご主人！HPが %d%% です！早めの回復を！", math.floor(ratio * 100 + 0.5))
-					Ent.CompanionAlertCol = { r = 248, g = 113, b = 113 }
-					Ent.RefreshCompanionHUD()
-				elseif visState == 1 then
-					Ent.CompanionLastWarnSec = now
-					Ent.CompanionLastLine = "★ 毒を受けています！解毒呪文かオレンジPOTを！"
-					Ent.CompanionAlertCol = { r = 52, g = 211, b = 153 }
-					Ent.RefreshCompanionHUD()
-				elseif maxW > 50 and curW >= (maxW * 0.92) then
-					Ent.CompanionLastWarnSec = now
-					Ent.CompanionLastLine = string.format("◆ 荷物が重そうです (%d/%d)…銀行へ送りますか？", curW, maxW)
-					Ent.CompanionAlertCol = { r = 251, g = 191, b = 36 }
-					Ent.RefreshCompanionHUD()
-				end
-			end
-		elseif curHP <= 0 then
-			Ent.NearDeathArmed = false
-		end
-	end
-
-	-- 5. AFK Achievement Check
-	if Artemis.AFK and Artemis.AFK.Enabled and not Ent.UnlockedAchieves["photo_1"] then
-		Ent.UnlockAchievement("photo_1")
-	end
-
-	-- 6. Britannia Landmark Proximity Check
-	local pl = WindowData and WindowData.PlayerLocation
-	if pl then
-		local px = tonumber(pl.x) or 0
-		local py = tonumber(pl.y) or 0
-		local pf = tonumber(pl.facet) or -1
-		if px > 0 and py > 0 and pf >= 0 then
-			for _, lm in ipairs(Ent.Landmarks) do
-				if not Ent.UnlockedStamps[lm.id] then
-					local facetOk = (pf == lm.facet) or (lm.anyMainFacet and (pf == 0 or pf == 1))
-					if facetOk then
-						local dx = px - lm.x
-						local dy = py - lm.y
-						local r  = lm.radius or 24
-						if (dx * dx + dy * dy) <= (r * r) then
-							Ent.UnlockLandmarkStamp(lm)
-						end
-					end
-				end
-			end
-		end
-	end
-
-	-- 7. Incremental Dice Roll Chat Scanner
-	Ent.ScanChatLogForDice()
-
-	-- 8. Live update Summary or Bestiary reset button expiry if open
+	-- 3. Live update open Hub tabs (Clock / SysInfo / SysMeter only when visible; 0.00ms when closed)
 	if DoesWindowNameExist(Ent.WindowName) and WindowGetShowing(Ent.WindowName) then
-		if Ent.ActiveTab == "summary" then
-			Ent.RefreshSummaryTab()
-		elseif Ent.ActiveTab == "bestiary" and Ent.BestiaryResetPending and now > Ent.BestiaryResetExpire then
-			Ent.BestiaryResetPending = false
-			Ent.RefreshBestiaryTab()
+		if Ent.ActiveTab == "clock" then
+			Ent.RefreshClockTab()
+		elseif Ent.ActiveTab == "sysinfo" then
+			Ent.RefreshSysInfoTab()
+		elseif Ent.ActiveTab == "sysmeter" then
+			Ent.RefreshSysMeterTab()
 		end
 	end
 end
 
 function Ent.ApplyTheme()
 	if DoesWindowNameExist(Ent.WindowName) and WindowGetShowing(Ent.WindowName) then
+		local win = Ent.WindowName
+		local isEn = (Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
+		for _, t in ipairs(Ent.Tabs) do
+			local isSel = (t.id == Ent.ActiveTab)
+			local tabLbl = (isEn and t.enLabel) or t.label
+			Artemis.UI.SetButtonStyle(win .. "Tab_" .. t.id, isSel and "primary" or "default", tabLbl)
+		end
 		Ent.RefreshHubUI()
-	end
-	if DoesWindowNameExist(Ent.CompanionWindowName) and WindowGetShowing(Ent.CompanionWindowName) then
-		Ent.RefreshCompanionHUD()
 	end
 	Ent.UpdateControlBarVisual()
 end
 
 ----------------------------------------------------------------
--- 14. Module Lifecycle Entry Points
+-- 12. Module Lifecycle Entry Points
 ----------------------------------------------------------------
 function Ent.Initialize()
-	Ent.SessionStartSec = (Artemis.Scheduler and Artemis.Scheduler.TotalTime) or 0
 	Ent.LoadSettings()
 	Ent.RegisterSettingsSchema()
 	Ent.RegisterActionData()
 	Ent.InstallHooks()
-	Ent.UpdateCompanionVisibility()
 
 	if Artemis.Scheduler then
 		Artemis.Scheduler.Register("EntertainmentFast", "fast", Ent.OnFastTick)
@@ -4563,9 +4291,6 @@ function Ent.Initialize()
 end
 
 function Ent.Shutdown()
-	if Ent.PhotoActive then
-		Ent.ExitPhotoMode()
-	end
 	if Artemis.Scheduler then
 		Artemis.Scheduler.Unregister("EntertainmentFast")
 		Artemis.Scheduler.Unregister("Entertainment1s")

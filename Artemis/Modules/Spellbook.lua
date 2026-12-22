@@ -286,6 +286,20 @@ Interface.ForceAnimal       = Interface.ForceAnimal       or LoadSavedForceNum("
 Interface.ForceSpellTrigger = Interface.ForceSpellTrigger or LoadSavedForceNum("Artemis_ForceSpellTrigger", 0)
 Interface.ForcePolymorph    = Interface.ForcePolymorph    or LoadSavedForceNum("Artemis_ForcePolymorph", 0)
 
+Spellbook.LastMasteryBookId = Spellbook.LastMasteryBookId or LoadSavedForceNum("Artemis_LastMasteryBookId", 0)
+
+local function RecordLastMasteryBookId(id)
+	local numId = tonumber(id) or 0
+	if numId <= 0 then return end
+	Spellbook.LastMasteryBookId = numId
+	if Interface and Interface.SaveNumber then
+		pcall(Interface.SaveNumber, "Artemis_LastMasteryBookId", numId)
+	end
+	if Artemis and Artemis.DataStore and Artemis.DataStore.SaveNumber then
+		pcall(Artemis.DataStore.SaveNumber, "Artemis_LastMasteryBookId", numId)
+	end
+end
+
 Spellbook.Init = false
 Spellbook.AnimWin = ""
 Spellbook.startStart = false
@@ -328,7 +342,7 @@ local function SetupHeaderIconButton(btnWin, w, h, iconTex, iconSz, labelStr, fo
 			WindowSetDimensions(iconWin, iconSz, iconSz)
 			DynamicImageSetTexture(iconWin, iconTex, 0, 0)
 			DynamicImageSetTextureDimensions(iconWin, 64, 64)
-			DynamicImageSetTextureScale(iconWin, iconSz / 64.0)
+			DynamicImageSetTextureScale(iconWin, 1.0)
 			WindowSetTintColor(iconWin, 255, 255, 255)
 			WindowSetAlpha(iconWin, 1.0)
 			WindowSetShowing(iconWin, true)
@@ -477,6 +491,10 @@ function Spellbook.CloseBook(dialogWin)
 		Spellbook[id].closedAt = (Interface and Interface.TimeSinceLogin) or 0
 	end
 	EvictOldClosedSpellbooks(dialogWin)
+	if PaperdollWindow and PaperdollWindow.UpdateHeaderControls and WindowData and WindowData.PlayerStatus then
+		local pid = tonumber(WindowData.PlayerStatus.PlayerId) or 0
+		if pid > 0 then pcall(PaperdollWindow.UpdateHeaderControls, pid) end
+	end
 end
 
 local function SetSpellRowHoverState(rowWin, isHovered)
@@ -556,13 +574,18 @@ function Spellbook.Initialize()
 		local id = WindowGetId(this)
 		if id and id > 0 and Spellbook[id] then
 			Spellbook[id].closedAt = nil
-			if Spellbook.IsMasteryBook(id) then
+			if Spellbook.IsMasteryBook(id) or (WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[id] and tonumber(WindowData.ObjectInfo[id].objectType) == 8794) then
+				RecordLastMasteryBookId(id)
 				Spellbook.UpdateMasteryBook = 1
 			end
 			if WindowData.Spellbook[id] and WindowData.Spellbook[id].firstSpellNum and WindowData.Spellbook[id].firstSpellNum > 0 then
 				WindowData.UpdateInstanceId = id
 				Spellbook.UpdateSpells()
 			end
+		end
+		if PaperdollWindow and PaperdollWindow.UpdateHeaderControls and WindowData and WindowData.PlayerStatus then
+			local pid = tonumber(WindowData.PlayerStatus.PlayerId) or 0
+			if pid > 0 then pcall(PaperdollWindow.UpdateHeaderControls, pid) end
 		end
 		return
 	end
@@ -602,7 +625,13 @@ function Spellbook.Initialize()
 	end
 	Spellbook.OpenSpellbooks[this] = true
 	Spellbook.EnsureSchedulerTasks()
-	WindowUtils.LoadScale(this)
+	-- BUG-351: Restore persisted Spellbook scale (0.70..1.30) from Artemis.DataStore
+	local savedSc = (Artemis and Artemis.DataStore and Artemis.DataStore.LoadNumber and Artemis.DataStore.LoadNumber("Artemis_Spellbook_Scale", nil)) or nil
+	if savedSc and tonumber(savedSc) and tonumber(savedSc) >= 0.70 and tonumber(savedSc) <= 1.30 then
+		WindowSetScale(this, tonumber(savedSc))
+	else
+		WindowUtils.LoadScale(this)
+	end
 
 	-- Initialize static header chrome buttons immediately
 	SetupHeaderIconButton(this .. "BtnClose", 21, 21, "ui_icon_sysmon_close", 15, nil, nil)
@@ -622,6 +651,10 @@ end
 
 function Spellbook.OnShown()
 	local this = SystemData.ActiveWindow.name
+	local id = WindowGetId(this)
+	if id and id > 0 and Spellbook[id] then
+		Spellbook[id].closedAt = nil
+	end
 	WindowAssignFocus(this, true)
 	if Spellbook.SyncPosLockButton then
 		Spellbook.SyncPosLockButton(this, false)
@@ -668,6 +701,7 @@ function Spellbook.OnUpdate()
 end
 
 function Spellbook.Shutdown()
+	if Interface and Interface.IsShuttingDown then return end
 	if ItemProperties and ItemProperties.ClearMouseOverItem then
 		ItemProperties.ClearMouseOverItem()
 	end
@@ -699,12 +733,60 @@ end
 -- MouseWheel: Page Turn (Normal) / Scale (Ctrl+Wheel)
 ----------------------------------------------------------------
 
+function Spellbook.SetBookScale(dialogWin, newScale)
+	if not dialogWin or not DoesWindowNameExist(dialogWin) then return end
+	local s = math.floor(((tonumber(newScale) or 1.0) * 20) + 0.5) / 20
+	s = math.max(0.70, math.min(1.30, s))
+	if Artemis and Artemis.DataStore and Artemis.DataStore.SaveNumber then
+		Artemis.DataStore.SaveNumber("Artemis_Spellbook_Scale", s)
+	end
+	for openWin, _ in pairs(Spellbook.OpenSpellbooks) do
+		if DoesWindowNameExist(openWin) then
+			WindowSetScale(openWin, s)
+			SetupHeaderIconButton(openWin .. "BtnPrevPage", 58, 22, nil, 0, "◀ 前頁", 0.82)
+			SetupHeaderIconButton(openWin .. "BtnNextPage", 58, 22, nil, 0, "次頁 ▶", 0.82)
+			SetupHeaderIconButton(openWin .. "BtnSwitchMastery", 88, 21, nil, 0, "マスタリー切替", 0.78)
+			local oid = WindowGetId(openWin)
+			if oid and oid > 0 and Spellbook[oid] then
+				local fNum = Spellbook[oid].firstSpellNum or (WindowData and WindowData.Spellbook and WindowData.Spellbook[oid] and WindowData.Spellbook[oid].firstSpellNum) or 1
+				if Spellbook.ApplySchoolGeometry then
+					pcall(Spellbook.ApplySchoolGeometry, openWin, oid, fNum)
+				end
+				if Spellbook.IsMasteryBook(oid) and Spellbook.UpdateMasteryBook then
+					pcall(Spellbook.UpdateMasteryBook, oid, openWin)
+				elseif Spellbook.ShowTab and Spellbook[oid].activeTab then
+					pcall(Spellbook.ShowTab, Spellbook[oid].activeTab, openWin)
+				end
+			end
+		end
+	end
+end
+
 function Spellbook.OnMouseWheel(x, y, delta, flags)
 	local this = GetDialogFromActive()
 	if not this or not DoesWindowNameExist(this) then return end
 
-	if flags == SystemData.ButtonFlags.CONTROL then
-		WindowUtils.Scale(x, y, delta, flags)
+	local UI = Artemis and Artemis.UI
+	local isCtrl = (UI and UI.IsCtrlWheel and UI.IsCtrlWheel(flags)) or (flags == SystemData.ButtonFlags.CONTROL)
+	if isCtrl then
+		if UI and UI.IsGlobalFrameLocked and UI.IsGlobalFrameLocked() then
+			return
+		end
+		local id = WindowGetId(this)
+		local firstNum = (id and Spellbook[id] and Spellbook[id].firstSpellNum)
+			or (id and WindowData and WindowData.Spellbook and WindowData.Spellbook[id] and WindowData.Spellbook[id].firstSpellNum)
+			or 0
+		if firstNum > 0 and IsSchoolPosLocked(firstNum) then
+			return
+		end
+		local d = tonumber(delta) or 0
+		if d == 0 then return end
+		local cur = tonumber(WindowGetScale(this)) or 1.0
+		local step = (d > 0) and 0.05 or -0.05
+		local nextSc = math.max(0.70, math.min(1.30, math.floor(((cur + step) * 20) + 0.5) / 20))
+		if math.abs(nextSc - cur) >= 0.005 then
+			Spellbook.SetBookScale(this, nextSc)
+		end
 		return
 	end
 
@@ -929,6 +1011,28 @@ function Spellbook.OnHeaderRButtonUp()
 	Spellbook.CloseBook(GetDialogFromActive())
 end
 
+function Spellbook.OnTabWindowLButtonDown()
+	local this = GetDialogFromActive()
+	if not this or not DoesWindowNameExist(this) then return end
+	if SystemData and SystemData.DragItem and SystemData.DragItem.DragType ~= SystemData.DragItem.TYPE_NONE then
+		return
+	end
+	local id = WindowGetId(this)
+	local firstNum = (id and Spellbook[id] and Spellbook[id].firstSpellNum)
+		or (id and WindowData.Spellbook and WindowData.Spellbook[id] and WindowData.Spellbook[id].firstSpellNum)
+		or 1
+	if not IsSchoolPosLocked(firstNum) then
+		WindowSetMoving(this, true)
+	end
+end
+
+function Spellbook.OnTabWindowLButtonUp()
+	local this = GetDialogFromActive()
+	if not this or not DoesWindowNameExist(this) then return end
+	WindowSetMoving(this, false)
+	SaveBookPositionForSchool(this)
+end
+
 ----------------------------------------------------------------
 -- Header Controls: Position Lock, Close, Prev/Next Page, Switch Mastery
 ----------------------------------------------------------------
@@ -1146,7 +1250,7 @@ function Spellbook.SetMiniIconStats(iconWindow, iconId)
 	WindowSetDimensions(sq, 20, 20)
 	DynamicImageSetTexture(sq, "ui_stat_tithing", 0, 0)
 	DynamicImageSetTextureDimensions(sq, 64, 64)
-	DynamicImageSetTextureScale(sq, 20.0 / 64.0)
+	DynamicImageSetTextureScale(sq, 1.0)
 	WindowSetTintColor(sq, 255, 255, 255)
 	WindowSetAlpha(sq, 1.0)
 end
@@ -1154,6 +1258,7 @@ end
 function Spellbook.TithLButtonDown(flags)
 	local this = GetDialogFromActive()
 	if not this then return end
+	WindowSetMoving(this, false)
 	local windowId = WindowGetId(this)
 	if WindowData.Spellbook[windowId] and WindowData.Spellbook[windowId].firstSpellNum == 201 then
 		local id = Spellbook.tithId
@@ -1360,10 +1465,14 @@ function Spellbook.ApplySchoolGeometry(this, id, firstSpellNum)
 	WindowSetShowing(this .. "SubInfoLabel", (not meta.hasTithing) and (not meta.isMastery))
 
 	WindowClearAnchors(this .. "Tithing")
-	WindowAddAnchor(this .. "Tithing", "topleft", this, "topleft", meta.lx + 110, meta.hdrY + 3)
-	WindowSetDimensions(this .. "Tithing", meta.lw - 134, 20)
+	WindowAddAnchor(this .. "Tithing", "topleft", this, "topleft", meta.lx + 114, meta.hdrY + 3)
+	WindowSetDimensions(this .. "Tithing", meta.lw - 138, 20)
 	WindowSetScale(this .. "Tithing", uiScale * 0.82)
 	WindowSetShowing(this .. "Tithing", meta.hasTithing == true)
+
+	WindowClearAnchors(this .. "SquareIcon")
+	WindowAddAnchor(this .. "SquareIcon", "topleft", this, "topleft", meta.lx + meta.lw - 20, meta.hdrY + 1)
+	WindowSetDimensions(this .. "SquareIcon", 20, 20)
 	WindowSetShowing(this .. "SquareIcon", meta.hasTithing == true)
 
 	WindowClearAnchors(this .. "LeftHeaderLine")
@@ -1496,6 +1605,19 @@ function Spellbook.UpdateSpells()
 	local firstNum = data.firstSpellNum
 	local meta = GetSchoolMeta(firstNum)
 	Spellbook[id].firstSpellNum = firstNum
+	if firstNum == 701 or Spellbook.IsMasteryBook(id) or (WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[id] and tonumber(WindowData.ObjectInfo[id].objectType) == 8794) then
+		RecordLastMasteryBookId(id)
+	end
+	if PaperdollWindow and PaperdollWindow.UpdateHeaderControls and WindowData and WindowData.PlayerStatus then
+		local pid = tonumber(WindowData.PlayerStatus.PlayerId) or 0
+		if pid > 0 then pcall(PaperdollWindow.UpdateHeaderControls, pid) end
+	end
+
+	-- Do not pop a cached closed spellbook back open on background WindowData.Spellbook.Event
+	-- (e.g., Sacred Journey / facet transfer server spellbook refresh).
+	if Spellbook[id].closedAt ~= nil and not WindowGetShowing(this) then
+		return
+	end
 
 	if not Spellbook[id].positionRestored then
 		Spellbook[id].positionRestored = true
@@ -1851,6 +1973,7 @@ function Spellbook.SpellLButtonDown(flags)
 	end
 
 	local icon, serverId = GetAbilityData(curSpell)
+	WindowSetMoving(this, false)
 	if flags == SystemData.ButtonFlags.CONTROL then
 		local blockBar = HotbarSystem.GetNextHotbarId()
 		Interface.SaveBoolean("Hotbar" .. blockBar .. "_IsBlockbar", true)
@@ -1874,6 +1997,9 @@ function Spellbook.SpellLButtonDown(flags)
 end
 
 function Spellbook.SpellLButtonUp()
+	if SystemData and SystemData.DragItem and SystemData.DragItem.DragType ~= SystemData.DragItem.TYPE_NONE then
+		return
+	end
 	local this = GetDialogFromActive()
 	if not this then return end
 	local id = WindowGetId(this)
@@ -2045,6 +2171,7 @@ function Spellbook.RegisterSpellIcon(spellbookId, buttonId, serverId)
 end
 
 function Spellbook.ShutdownSpellIcon()
+	if Interface and Interface.IsShuttingDown then return end
 	HotbarSystem.UnregisterSpellIcon(SystemData.ActiveWindow.name)
 end
 

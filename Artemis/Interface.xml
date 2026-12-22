@@ -26,11 +26,12 @@
 	<!-- 2b. Native Hotbar, Spellbook, Skills, Actions & Macro Windows    -->
 	<!-- ================================================================ -->
 	<Include file="Source/UO_StandardDialog.xml" />
-	<Include file="Source/GenericGump.xml" />
+	<!-- Source/GenericGump.xml is preserved untouched as Default UI original (BUG-350) -->
+	<Include file="Bridge/GenericGump.xml" />
 	<Include file="Source/LegacyRunebook.xml" />
 	<Include file="Source/Generic/NewPlayerInstruction.xml" />
 	<Include file="Source/Generic/TwoButtonDialog.xml" />
-	<Include file="Source/BookTemplate.xml" />
+	<Include file="Modules/BookTemplate.xml" />
 	<Include file="Source/ResizeWindow.xml" />
 	<Include file="Source/PropertiesInfo.xml" />
 	<!-- Source/WindowFrameTemplates.xml, Source/Generic/SingleLineTextEntry.xml, Source/RenameWindow.xml, Source/TradeWindow.xml, Source/Hotbar.xml, Source/CharacterAbilities.xml, Source/ActionsWindow.xml, Source/OverheadText.xml, Source/DamageWindow.xml, Source/ObjectHandle.xml, Source/Spellbook.xml, Source/SkillsInfo.xml, Source/SkillsTracker.xml, Source/SkillsWindow.xml, Source/ActionEditWindow.xml, Source/MacroWindow.xml, Source/MacroEditWindow.xml & Source/MacroPickerWindow.xml are preserved untouched as Default UI originals -->
@@ -50,6 +51,9 @@
 	<Include file="Modules/PartyWindow.xml" />
 	<Include file="Modules/TreasureHuntNavi.xml" />
 	<Include file="Modules/OneOnReferee.xml" />
+	<Include file="Modules/HuePickerWindow.xml" />
+	<!-- === ARTEMIS_ADDON_INCLUDES_START === -->
+	<!-- === ARTEMIS_ADDON_INCLUDES_END === -->
 
 	<!-- ================================================================ -->
 	<!-- 3. Artemis Micro-Kernel, C++ Bridges & Combat HUD Modules        -->
@@ -58,8 +62,10 @@
 		<!-- Kernel Layer -->
 		<Script file="Core/UTF8.lua" />
 		<Script file="Core/Locale.lua" />
+		<Script file="Core/HuesInfo.lua" />
 		<Script file="Config/CombatTuning.lua" />
 		<Script file="Config/PetLoreCAHData.lua" />
+		<Script file="Config/RareDropMasterData.lua" />
 		<Script file="Core/ThemeManager.lua" />
 		<Script file="Core/UIBuilder.lua" />
 		<Script file="Core/SafeCall.lua" />
@@ -115,10 +121,13 @@
 		<Script file="Source/ObjectHandle.lua" />
 
 		<!-- Priority Overrides of Default UI Modules (Source/* kept untouched) -->
+		<!-- Unified with Bridge/GenericGumpBridge.lua (VendorSearch / VeteranReward / AnimalLore / RunicAtlas hooks) -->
+		<Script file="Modules/GumpsParsing.lua" />
 		<Script file="Modules/WindowUtils.lua" />
 		<Script file="Modules/UO_DefaultWindow.lua" />
 		<Script file="Modules/ContainersInfo.lua" />
 		<Script file="Modules/LegacyRunebook.lua" />
+		<Script file="Modules/BookTemplate.lua" />
 		<Script file="Modules/SingleLineTextEntry.lua" />
 		<Script file="Modules/RenameWindow.lua" />
 		<Script file="Modules/TradeWindow.lua" />
@@ -138,20 +147,30 @@
 
 		<!-- Combat HUD Modules (1 Feature = 1 Self-Contained Lua File) -->
 		<Script file="Modules/ContainerFilter.lua" />
+		<Script file="Modules/ContainerSearch.lua" />
+		<Script file="Modules/RareDropAlert.lua" />
+		<Script file="Modules/JewelryBoxFilter.lua" />
 		<Script file="Modules/ContainerManager.lua" />
 		<Script file="Modules/PaperdollManager.lua" />
+		<Script file="Modules/MessageConsole.lua" />
 		<Script file="Modules/ControlBar.lua" />
 		<Script file="Modules/SystemMonitor.lua" />
+		<Script file="Modules/SystemInfoWindow.lua" />
+		<Script file="Modules/ChronoClock.lua" />
+		<Script file="Modules/LapTimer.lua" />
 		<Script file="Modules/PlayerHUD.lua" />
 		<Script file="Modules/TargetFilter.lua" />
 		<Script file="Modules/CombatHUD.lua" />
 		<Script file="Modules/MobileHealthBar.lua" />
 		<Script file="Modules/PetWindow.lua" />
+		<Script file="Modules/MonsterNameReplacer.lua" />
 		<Script file="Modules/MobilesOnScreen.lua" />
 		<Script file="Modules/SmartTarget.lua" />
+		<Script file="Modules/AutoTarget.lua" />
 		<Script file="Modules/PartyWindow.lua" />
 		<Script file="Modules/AFKManager.lua" />
 		<Script file="Modules/EntertainmentHub.lua" />
+		<Script file="Modules/RenderBenchmark.lua" />
 		<Script file="Modules/Shopkeeper.lua" />
 		<Script file="Modules/AgentManager.lua" />
 		<Script file="Modules/MacroStudio.lua" />
@@ -159,14 +178,27 @@
 		<Script file="Modules/RunebookManager.lua" />
 		<Script file="Modules/MapManager.lua" />
 		<Script file="Modules/TreasureHuntNavi.lua" />
+		<Script file="Modules/NinjaBeltCrafter.lua" />
+		<Script file="Modules/ChatCopyOverlay.lua" />
 		<Script file="Modules/OneOnReferee.lua" />
 		<Script file="Modules/VeteranRewardManager.lua" />
 		<Script file="Modules/AnimalLoreManager.lua" />
+		<Script file="Modules/VendorSearchManager.lua" />
+		<Script file="Modules/EquipPropCopy.lua" />
+		<Script file="Modules/ArcaneEquip.lua" />
+		<Script file="Modules/HuePickerWindow.lua" />
+		<Script file="Modules/CenterScreenText.lua" />
+		<Script file="Modules/FieldEffectManager.lua" />
+		<Script file="Modules/SelfHeadTracker.lua" />
+		<Script file="Modules/CombatVignetteAndCompass.lua" />
+		<Script file="Modules/WorldAtmosphere.lua" />
 		<Script file="Modules/LayoutTemplates.lua" />
 		<Script file="Modules/SettingsMenu.lua" />
 		<Script file="Modules/SmartLogout.lua" />
 		<Script file="Modules/MainMenu.lua" />
 		<Script file="Modules/TestStudio.lua" />
+		<!-- === ARTEMIS_ADDON_SCRIPTS_START === -->
+		<!-- === ARTEMIS_ADDON_SCRIPTS_END === -->
 
 		<!-- Bootstrap Entry Point -->
 		<Script file="Core/Boot.lua" />

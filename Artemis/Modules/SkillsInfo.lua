@@ -161,6 +161,7 @@ function SkillsInfo.Close()
 end
 
 function SkillsInfo.Shutdown()
+	if Interface and Interface.IsShuttingDown then return end
 	WindowUtils.SaveWindowPosition("SkillsInfo")
 end
 

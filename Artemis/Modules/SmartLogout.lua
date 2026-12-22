@@ -559,18 +559,170 @@ function SL.CheckSafeExitAcked()
 	return false
 end
 
+function SL.FlushAllSettingsToDiskNow()
+	local prevAllow = Artemis and Artemis._AllowPositionSaveDuringLock
+	if Artemis then
+		Artemis._AllowPositionSaveDuringLock = true
+	end
+	if Artemis and Artemis.ControlBar and Artemis.ControlBar.SnapshotAllWindowPositions then
+		pcall(Artemis.ControlBar.SnapshotAllWindowPositions)
+	end
+	if Hotbar and Hotbar.SaveAllHotbarPositions then
+		pcall(Hotbar.SaveAllHotbarPositions)
+	end
+	if ChatWindow and ChatWindow.SaveSettings then
+		pcall(ChatWindow.SaveSettings)
+	end
+	if PetWindow and PetWindow.SaveConfig then
+		pcall(PetWindow.SaveConfig)
+	end
+	if PartyWindow and PartyWindow.SaveAllPositionsIfVisible then
+		pcall(PartyWindow.SaveAllPositionsIfVisible)
+	end
+	if PartyWindow and PartyWindow.SaveSettings then
+		pcall(PartyWindow.SaveSettings)
+	end
+	if MobilesOnScreen and MobilesOnScreen.SaveDocksConfig then
+		pcall(MobilesOnScreen.SaveDocksConfig)
+	end
+	if WindowUtils and WindowUtils.SendWindowSettings then
+		pcall(WindowUtils.SendWindowSettings)
+	end
+	if Interface and Interface.UpdateWindowsSettings then
+		pcall(Interface.UpdateWindowsSettings)
+	end
+	if Artemis and Artemis.PreSaveSanitize then
+		pcall(Artemis.PreSaveSanitize)
+	end
+	if Interface and Interface.SanitizeUIVariablesInMemory then
+		pcall(Interface.SanitizeUIVariablesInMemory)
+	end
+	if Artemis then
+		Artemis._AllowPositionSaveDuringLock = prevAllow
+	end
+	-- R-01-86: Sanitize all macro/hotbar C++ targetType values (0..4) before UserSettingsChanged() -> UserAction::SaveXml
+	if Artemis and Artemis.SanitizeAllMacroAndHotbarTargetTypes then
+		pcall(Artemis.SanitizeAllMacroAndHotbarTargetTypes)
+	end
+	-- Directly invoke C++ UserSettingsChanged() (0x0052f70b -> 0x00497440 -> 0x00494270 SaveCharacterSettings)
+	-- BEFORE BroadcastEvent(LOG_OUT) sets the C++ skip flag [0x00e3d52c + 0x1b4] = 1 on disconnected sockets.
+	local okUsc, errUsc = false, "no_fn"
+	if Login and type(Login.org_UserSettingsChanged) == "function" then
+		okUsc, errUsc = pcall(Login.org_UserSettingsChanged)
+	elseif type(UserSettingsChanged) == "function" then
+		okUsc, errUsc = pcall(UserSettingsChanged)
+	end
+	if Artemis and Artemis.WriteLogoutTrace then
+		local tplApplied = (Artemis.LayoutTemplates and Artemis.LayoutTemplates._LastAppliedSlot) or 0
+		local hbCnt = (SystemData and SystemData.Hotbar and SystemData.Hotbar.HotbarIds and #SystemData.Hotbar.HotbarIds) or 0
+		local wpCnt = (SystemData and SystemData.Settings and SystemData.Settings.Interface and SystemData.Settings.Interface.WindowPositions and SystemData.Settings.Interface.WindowPositions.Names and #SystemData.Settings.Interface.WindowPositions.Names) or 0
+		Artemis.WriteLogoutTrace(string.format("LOGOUT_USC|ok=%s|err=%s|tplApplied=%s|hbCnt=%d|wpCnt=%d", tostring(okUsc), tostring(errUsc or ""), tostring(tplApplied), hbCnt, wpCnt))
+	end
+end
+Artemis.FlushAllSettingsToDiskNow = SL.FlushAllSettingsToDiskNow
+
 function SL.PreparePreExitState()
+	SL._PendingLogoutCommitted = true
 	pcall(SL.ClearCurrentSessionOnExit)
 	if BuffDebuff and BuffDebuff.ClearSavedState then
 		BuffDebuff.IsShuttingDown = true
 		pcall(BuffDebuff.ClearSavedState)
 	end
-	if WindowUtils and WindowUtils.SendWindowSettings then
-		pcall(WindowUtils.SendWindowSettings)
+	if Artemis and Artemis.WriteLogoutTrace then
+		Artemis.WriteLogoutTrace("PREPARE_PRE_EXIT_BEGIN", true)
 	end
-	if Artemis and Artemis.PreSaveSanitize then
-		pcall(Artemis.PreSaveSanitize)
+	SL.FlushAllSettingsToDiskNow()
+end
+
+function SL.IsDxvkActive()
+	if Artemis and Artemis.SystemInfo and Artemis.SystemInfo.DxvkState and Artemis.SystemInfo.DxvkState.dllPresent == true then
+		return true
 	end
+	if type(LoadTextFile) == "function" then
+		local ok, raw = pcall(LoadTextFile, "./d3d9.dll")
+		if ok and type(raw) == "string" and #raw >= 2 then
+			return true
+		end
+	end
+	return false
+end
+
+function SL.CloseSafeExitNoticeDialog()
+	if DoesWindowNameExist("ArtemisSafeExitNotice") then
+		WindowSetShowing("ArtemisSafeExitNotice", false)
+	end
+end
+
+function SL.OnSafeExitForceNative()
+	SL.CloseSafeExitNoticeDialog()
+	SL._SafeExitPending = false
+	SL._SafeExitRemaining = nil
+	if Artemis and Artemis.WriteLogoutTrace then
+		Artemis.WriteLogoutTrace("SAFE_EXIT_USER_FORCE_NATIVE")
+	end
+	if SL._OrigBroadcastEvent and SystemData and SystemData.Events and SystemData.Events.EXIT_GAME then
+		SL._OrigBroadcastEvent(SystemData.Events.EXIT_GAME)
+	end
+end
+
+function SL.OnSafeExitCancel()
+	SL.CloseSafeExitNoticeDialog()
+	SL._SafeExitPending = false
+	SL._SafeExitRemaining = nil
+	SL._PendingExitGame = false
+	SL._PendingLogoutCommitted = false
+	if BuffDebuff then
+		BuffDebuff.IsShuttingDown = false
+	end
+	if Artemis and Artemis.WriteLogoutTrace then
+		Artemis.WriteLogoutTrace("SAFE_EXIT_USER_CANCELLED")
+	end
+end
+
+function SL.ShowSafeExitFallbackDialog()
+	local win = "ArtemisSafeExitNotice"
+	local UI = Artemis and Artemis.UI
+	if not UI or not UI.CreateWindow then
+		SL.OnSafeExitForceNative()
+		return
+	end
+	if not DoesWindowNameExist(win) then
+		local w, h = 440, 184
+		UI.CreateWindow(win, {
+			w = w,
+			h = h,
+			title = Artemis.W("安全終了ガイド (DXVK環境)"),
+			closeCallback = "Artemis.SmartLogout.OnSafeExitCancel",
+			layer = "overlay",
+		})
+		UI.CreateLabel(win .. "Msg", win, {
+			x = 18, y = 46, w = w - 36, h = 76,
+			font = "font_clear_medium",
+			align = "left",
+			wordwrap = true,
+			text = Artemis.W("設定の保存は完了しました。\nランチャーが起動していないため、このままゲーム内終了するとDXVK環境で白画面フリーズする場合があります。\nウィンドウ右上の [×] ボタンで安全に終了してください。"),
+		})
+		UI.CreateButton(win .. "BtnForce", win, {
+			x = 18, y = h - 42, w = 196, h = 28,
+			text = Artemis.W("このまま標準終了"),
+			style = "danger",
+			noStripe = true,
+			onClick = "Artemis.SmartLogout.OnSafeExitForceNative",
+		})
+		UI.CreateButton(win .. "BtnCancel", win, {
+			x = w - 18 - 196, y = h - 42, w = 196, h = 28,
+			text = Artemis.W("キャンセルして戻る"),
+			style = "primary",
+			noStripe = true,
+			onClick = "Artemis.SmartLogout.OnSafeExitCancel",
+		})
+		if UI.ApplyThemeToAll then
+			pcall(UI.ApplyThemeToAll)
+		end
+	end
+	WindowClearAnchors(win)
+	WindowAddAnchor(win, "center", "Root", "center", 0, 0)
+	WindowSetShowing(win, true)
 end
 
 function SL.RequestSafeExitGame()
@@ -602,8 +754,10 @@ function SL.RequestSafeExitGame()
 		return false
 	end
 
-	local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
-	SL._SafeExitDeadline = now + 0.85
+	SL._SafeExitRemaining = 1.50
+	if Artemis and Artemis.WriteLogoutTrace then
+		Artemis.WriteLogoutTrace("SAFE_EXIT_REQ_WRITTEN")
+	end
 	return true
 end
 
@@ -624,12 +778,22 @@ function SL.TriggerLogout(targetMode)
 	SL.AutoLogoutTarget = nil
 	SL.CloseDialog(true)
 
+	if Artemis and Artemis.WriteLogoutTrace then
+		local tplApplied = (Artemis.LayoutTemplates and Artemis.LayoutTemplates._LastAppliedSlot) or 0
+		local resetLog = (tonumber(tplApplied) or 0) <= 0
+		pcall(Artemis.WriteLogoutTrace, "LOGOUT_BEGIN|target=" .. tostring(targetMode or "CHAR_SELECT") .. "|tplApplied=" .. tostring(tplApplied), resetLog)
+	end
+
 	SL.PersistOwnSessionTarget(targetMode or "CHAR_SELECT")
 	SL._PendingLogoutCommitted = true
 
 	if BuffDebuff and BuffDebuff.ClearSavedState then
 		BuffDebuff.IsShuttingDown = true
 		pcall(BuffDebuff.ClearSavedState)
+	end
+	SL.FlushAllSettingsToDiskNow()
+	if Artemis and Artemis.WriteLogoutTrace then
+		pcall(Artemis.WriteLogoutTrace, "LOGOUT_SETTINGS_FLUSHED|DISPATCHING_LOG_OUT", false)
 	end
 
 	if BroadcastEvent and SystemData and SystemData.Events and SystemData.Events.LOG_OUT then
@@ -686,7 +850,8 @@ function SL.UpdateControlBarButton()
 			meta.tooltip = string.format("戦闘後クールダウン中（あと %d 秒）— クリックでスマートログアウト選択を開きます", remSec)
 		end
 	else
-		UI.SetButtonStyle(btn, "danger", "LogOut")
+		local isEn = (Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
+		UI.SetButtonStyle(btn, "default", isEn and "LogOut" or "ログアウト")
 		if meta then
 			meta.tooltip = "スマートログアウト（キャラ変更 / シャード変更 / アカウント切替を選択）"
 		end
@@ -822,7 +987,7 @@ function SL.EnsureDialogCreated()
 	})
 
 	UI.CreateLabel(warnCard, warnCard .. "WarnText", {
-		text      = "⚠ 戦闘直後のため、あと 120 秒間は即時ログアウトできません（今すぐ抜けると5分間ワールドに残留します）",
+		text      = "[注意] 戦闘直後のため、あと 120 秒間は即時ログアウトできません（今すぐ抜けると5分間ワールドに残留します）",
 		x         = 10,
 		y         = 8,
 		width     = winW - 48,
@@ -846,29 +1011,18 @@ function SL.EnsureDialogCreated()
 		})
 	end
 
-	UI.CreateButton(win, win .. "BtnAutoChar", {
-		text            = "0秒になったら自動でキャラ変更（推奨）",
+	-- Top Full-Width Green Main Button (BUG-065): Instant Logout (On Death) -> Character Select
+	UI.CreateButton(win, win .. "BtnForceChar", {
+		text            = "即ログアウト",
 		x               = 16,
 		y               = 136,
 		width           = winW - 32,
 		height          = 38,
 		style           = "success",
 		acceptDragClick = true,
-		tooltip         = "クールダウンが0秒になった瞬間に自動で同シャードのキャラ選択画面へ移動します（いつでも解除可）",
+		tooltip         = "死亡時にペットを保護して同じキャラで再入場するため、今すぐキャラ選択画面へログアウトします（※生存時は5分間ワールドに残留します）",
 		onClick         = function()
-			if SL.AutoLogoutTarget == "CHAR_SELECT" then
-				SL.AutoLogoutTarget = nil
-			else
-				local rem = SL.GetRemainingCombatSeconds()
-				if rem <= 0 then
-					SL.TriggerLogout("CHAR_SELECT")
-					return
-				end
-				SL.AutoLogoutTarget = "CHAR_SELECT"
-			end
-			SL._LastPopupSec = nil
-			SL.UpdateControlBarButton()
-			SL.RefreshDialog()
+			SL.TriggerLogout("CHAR_SELECT")
 		end,
 	})
 
@@ -887,18 +1041,31 @@ function SL.EnsureDialogCreated()
 	})
 
 	local halfW = math.floor((winW - 32 - 8) / 2)
-	UI.CreateButton(win, win .. "BtnForceChar", {
-		text            = "今すぐ強制（キャラ変更）",
+	-- Bottom-Left Half-Width Button (BUG-065): Wait until 0s (Auto)
+	UI.CreateButton(win, win .. "BtnAutoChar", {
+		text            = "0秒まで待つ（自動）",
 		x               = 16,
 		y               = 224,
 		width           = halfW,
 		height          = 32,
 		fontScale       = 0.78,
-		style           = "danger",
+		style           = "default",
 		acceptDragClick = true,
-		tooltip         = "5分間のワールド残留を承知の上で、今すぐキャラ選択画面へログアウトします",
+		tooltip         = "戦闘クールダウンが0秒になった瞬間に自動でキャラ選択画面へログアウトします（クリックで待機予約／解除）",
 		onClick         = function()
-			SL.TriggerLogout("CHAR_SELECT")
+			if SL.AutoLogoutTarget == "CHAR_SELECT" then
+				SL.AutoLogoutTarget = nil
+			else
+				local rem = SL.GetRemainingCombatSeconds()
+				if rem <= 0 then
+					SL.TriggerLogout("CHAR_SELECT")
+					return
+				end
+				SL.AutoLogoutTarget = "CHAR_SELECT"
+			end
+			SL._LastPopupSec = nil
+			SL.UpdateControlBarButton()
+			SL.RefreshDialog()
 		end,
 	})
 
@@ -993,7 +1160,7 @@ function SL.RefreshDialog()
 			local warnCard = win .. "WarnCard"
 			UI.SetText(
 				warnCard .. "WarnText",
-				string.format("⚠ 戦闘直後のため、あと %d 秒間は即時ログアウトできません（今すぐ抜けると5分間ワールドに残留します）", remSec)
+				string.format("[注意] 戦闘直後のため、あと %d 秒間は即時ログアウトできません（今すぐ抜けると5分間ワールドに残留します）", remSec)
 			)
 			if UI.SetGauge and DoesWindowNameExist(warnCard .. "Gauge") then
 				local pct = math.max(0, math.min(1.0, (exactDiff or remSec) / 120.0))
@@ -1004,13 +1171,13 @@ function SL.RefreshDialog()
 				UI.SetButtonStyle(
 					win .. "BtnAutoChar",
 					"active",
-					string.format("● 自動キャラ変更を待機中（あと %d 秒 / クリックで解除）", remSec)
+					string.format("待機中（残 %ds・解除）", remSec)
 				)
 			else
 				UI.SetButtonStyle(
 					win .. "BtnAutoChar",
-					"success",
-					"0秒になったら自動でキャラ変更（推奨）"
+					"default",
+					"0秒まで待つ（自動）"
 				)
 			end
 		end
@@ -1608,6 +1775,7 @@ function SL.ExecuteDisconnectLogout(targetMode)
 		WindowSetShowing(win, false)
 	end
 	SL.CloseIdleWarning(false)
+	SL.FlushAllSettingsToDiskNow()
 	SL.TriggerLogout(targetMode or "CHAR_SELECT")
 end
 
@@ -1677,6 +1845,10 @@ function SL.RefreshDisconnectDialog()
 end
 
 function SL.OpenDisconnectModal(kind)
+	-- Immediately flush all current window positions & settings to disk on disconnect
+	-- before any LOG_OUT event can set the C++ skip flag [0x00e3d52c + 0x1b4] = 1.
+	SL.FlushAllSettingsToDiskNow()
+
 	-- 1. Always sweep stale Idle Warning / SmartLogout / legacy Root*Dialog popups so windows never stack!
 	local hadRecentIdleWarn = false
 	local now = tonumber(Interface and Interface.TimeSinceLogin) or 0
@@ -1733,6 +1905,7 @@ end
 function SL.OnInGameLoginRejected()
 	local code = SystemData and SystemData.Login and tonumber(SystemData.Login.statusCode)
 	if code == 7 then
+		SL.FlushAllSettingsToDiskNow()
 		SL.CleanupLegacyRootDialogs()
 		local now = tonumber(Interface and Interface.TimeSinceLogin) or 0
 		SL.LastIdleWarnTime  = now
@@ -1762,6 +1935,7 @@ function SL.OnInGameLoginRejected()
 		SL.OpenIdleWarning(false)
 		return
 	elseif code == 9 then
+		SL.FlushAllSettingsToDiskNow()
 		if InterfaceCore and InterfaceCore.IsInGame == true then
 			SL.OpenDisconnectModal("chartransfer")
 			return
@@ -1774,6 +1948,7 @@ function SL.OnInGameLoginRejected()
 end
 
 function SL.OnInGameConnectLost()
+	SL.FlushAllSettingsToDiskNow()
 	if InterfaceCore and InterfaceCore.IsInGame == true then
 		SL.OpenDisconnectModal("lost")
 		return
@@ -1868,15 +2043,47 @@ end
 ----------------------------------------------------------------
 -- 6. Periodic Tick (0.00ms Idle When Ready & Closed)
 ----------------------------------------------------------------
-function SL.OnTick()
-	-- Safe Exit fallback watcher: waits up to 0.85s for UOUILauncher.exe WM_CLOSE delivery;
-	-- falls back to native EXIT_GAME only if no launcher acknowledged the signal.
+function SL.OnTick(dt)
+	-- Safe Exit countdown watcher (clamped dt <= 0.10s per tick so post-save frame spikes cannot expire it early):
+	-- checks ASS_ACK every tick; if UOUILauncher.exe is not running, shows DXVK safe-exit guidance (A1)
+	-- or falls back to native EXIT_GAME on non-DXVK environments.
 	if SL._SafeExitPending then
-		local now = tonumber(Interface and Interface.TimeSinceLogin) or 0
-		if now >= (SL._SafeExitDeadline or 0) then
+		if SL.CheckSafeExitAcked() then
 			SL._SafeExitPending = false
-			if not SL.CheckSafeExitAcked() then
-				pcall(SL.ClearExitSignalFiles)
+			SL._SafeExitRemaining = nil
+			SL._SafeExitLastClock = nil
+			if Artemis and Artemis.WriteLogoutTrace then
+				Artemis.WriteLogoutTrace("SAFE_EXIT_ACKED_BY_LAUNCHER")
+			end
+			return
+		end
+		local now = tonumber(Interface and Interface.TimeSinceLogin) or 0
+		local rawDt = tonumber(dt)
+		if not rawDt then
+			if SL._SafeExitLastClock then
+				rawDt = now - SL._SafeExitLastClock
+			else
+				rawDt = 0.05
+			end
+		end
+		SL._SafeExitLastClock = now
+		if rawDt < 0.01 then rawDt = 0.01 end
+		if rawDt > 0.10 then rawDt = 0.10 end
+		SL._SafeExitRemaining = (tonumber(SL._SafeExitRemaining) or 1.50) - rawDt
+		if SL._SafeExitRemaining <= 0 then
+			SL._SafeExitPending = false
+			SL._SafeExitRemaining = nil
+			SL._SafeExitLastClock = nil
+			pcall(SL.ClearExitSignalFiles)
+			if SL.IsDxvkActive() then
+				if Artemis and Artemis.WriteLogoutTrace then
+					Artemis.WriteLogoutTrace("SAFE_EXIT_NO_LAUNCHER_DXVK_NOTICE")
+				end
+				SL.ShowSafeExitFallbackDialog()
+			else
+				if Artemis and Artemis.WriteLogoutTrace then
+					Artemis.WriteLogoutTrace("SAFE_EXIT_FALLBACK_NATIVE")
+				end
 				if SL._OrigBroadcastEvent and SystemData and SystemData.Events and SystemData.Events.EXIT_GAME then
 					SL._OrigBroadcastEvent(SystemData.Events.EXIT_GAME)
 				end
@@ -1942,33 +2149,14 @@ end
 -- InterfaceCore.CreatePlayInterface disconnect checks are intercepted cleanly.
 SL.BindRootNetworkEventHandlers()
 
-local SL_SLM_CIPHER_KEY = { 0x5A, 0x3C, 0xA7, 0x91, 0x6E, 0xB4, 0x2D, 0xE3 }
-
-function SL.DecodeSlmStringHex(hexStr, salt)
-	if type(hexStr) ~= "string" or hexStr == "" or hexStr == "-" then return "" end
-	local len = string.len(hexStr)
-	if len < 2 or (len % 2) ~= 0 then return "" end
-	local s = tonumber(salt) or 0
-	local chars = {}
-	local charIdx = 0
-	for pos = 1, len, 2 do
-		charIdx = charIdx + 1
-		local enc = tonumber(string.sub(hexStr, pos, pos + 1), 16)
-		if not enc then return "" end
-		local k = SL_SLM_CIPHER_KEY[((charIdx + s - 1) % #SL_SLM_CIPHER_KEY) + 1]
-		local mask = (k + (charIdx * 19) + (s * 37)) % 256
-		local code = SL.BitXor16(enc, mask)
-		if code <= 0 or code > 255 then return "" end
-		chars[charIdx] = string.char(code)
-	end
-	return table.concat(chars, "")
-end
+-- Paired 16-bit XOR cipher key & salt multipliers (MUST match Login/Source/Login.lua STREAMER_CIPHER_KEY!)
+local SL_SLM_CIPHER_KEY = { 0xA7, 0x5C, 0xE3, 0x91, 0x3D, 0x7A, 0xC4, 0x6E }
 
 function SL.DecodeSlmWStringHex(hexStr, salt)
 	if type(hexStr) ~= "string" or hexStr == "" or hexStr == "-" then return L"" end
 	local len = string.len(hexStr)
 	if len < 4 or (len % 4) ~= 0 then return L"" end
-	local s = tonumber(salt) or 0
+	local s = tonumber(salt) or 1
 	local out = L""
 	local charIdx = 0
 	for pos = 1, len, 4 do
@@ -1977,7 +2165,7 @@ function SL.DecodeSlmWStringHex(hexStr, salt)
 		if not enc then return L"" end
 		local k1 = SL_SLM_CIPHER_KEY[((charIdx + s - 1) % #SL_SLM_CIPHER_KEY) + 1]
 		local k2 = SL_SLM_CIPHER_KEY[((charIdx * 3 + s) % #SL_SLM_CIPHER_KEY) + 1]
-		local mask = ((k1 * 256) + k2 + (charIdx * 31) + (s * 73)) % 65536
+		local mask = ((k1 * 256) + k2 + (charIdx * 37) + (s * 97)) % 65536
 		local code = SL.BitXor16(enc, mask)
 		if code <= 0 then return L"" end
 		out = out .. wstring.char(code)
@@ -1985,11 +2173,19 @@ function SL.DecodeSlmWStringHex(hexStr, salt)
 	return out
 end
 
-SL.StreamerModeActive = false
-SL.StreamerActiveSlot = 1
-SL.StreamerEditShard  = 16
-SL.StreamerAccts      = {}
-SL.StreamerChars      = {}
+function SL.DecodeSlmStringHex(hexStr, salt)
+	local w = SL.DecodeSlmWStringHex(hexStr, salt)
+	if not w or w == L"" then return "" end
+	local ok, s = pcall(WStringToString, w)
+	return (ok and type(s) == "string") and s or ""
+end
+
+SL.StreamerModeActive     = false
+SL.StreamerActiveSlot     = 1
+SL.StreamerEditShard      = 16
+SL.StreamerActiveCharSlot = 0
+SL.StreamerAccts          = {}
+SL.StreamerChars          = {}
 SL._CachedPlayerAliasByRaw = {}
 
 function SL.SyncStreamerWaypointFromDisk(curKey)
@@ -1998,6 +2194,7 @@ function SL.SyncStreamerWaypointFromDisk(curKey)
 	local isStreamerOn = false
 	local activeSlot = 1
 	local editShard = 16
+	local activeCharSlot = 0
 	SL.StreamerAccts = {}
 	SL.StreamerChars = {}
 	SL._CachedPlayerAliasByRaw = {}
@@ -2018,6 +2215,8 @@ function SL.SyncStreamerWaypointFromDisk(curKey)
 				if sl >= 1 and sl <= 8 then activeSlot = sl end
 				local sh = tonumber(fields[4])
 				if sh and sh >= 0 then editShard = sh end
+				local csl = tonumber(fields[5])
+				if csl and csl >= 1 and csl <= 7 then activeCharSlot = csl end
 			elseif recType == "ACCT" then
 				local sl = tonumber(fields[2])
 				if sl and sl >= 1 and sl <= 8 then
@@ -2051,9 +2250,10 @@ function SL.SyncStreamerWaypointFromDisk(curKey)
 		end
 	end
 
-	SL.StreamerModeActive = (isStreamerOn == true)
-	SL.StreamerActiveSlot = activeSlot
-	SL.StreamerEditShard  = editShard
+	SL.StreamerModeActive     = (isStreamerOn == true)
+	SL.StreamerActiveSlot     = activeSlot
+	SL.StreamerEditShard      = editShard
+	SL.StreamerActiveCharSlot = activeCharSlot
 
 	if foundState and UOSetWaypointTypeDisplayInfo then
 		local val = 2000 + (activeSlot * 2) + (isStreamerOn and 1 or 0)
@@ -2070,6 +2270,78 @@ function SL.WStringKey(wstr)
 		parts[i] = string.format("%04X", wstring.byte(wstr, i) or 0)
 	end
 	return table.concat(parts, "")
+end
+
+-- BUG-207: Unicode-safe trim + ASCII-lowercase normalizer for exact & 2-pass matching
+local function NormalizeWForMatch(wstr)
+	if type(wstr) ~= "wstring" then return L"" end
+	local len = wstring.len(wstr) or 0
+	if len <= 0 then return L"" end
+	local sIdx, eIdx = 1, len
+	while sIdx <= eIdx do
+		local c = wstring.byte(wstr, sIdx) or 0
+		if c == 32 or c == 9 or c == 10 or c == 13 or c == 12288 then
+			sIdx = sIdx + 1
+		else
+			break
+		end
+	end
+	while eIdx >= sIdx do
+		local c = wstring.byte(wstr, eIdx) or 0
+		if c == 32 or c == 9 or c == 10 or c == 13 or c == 12288 then
+			eIdx = eIdx - 1
+		else
+			break
+		end
+	end
+	if sIdx > eIdx then return L"" end
+	local trimmed = (sIdx == 1 and eIdx == len) and wstr or wstring.sub(wstr, sIdx, eIdx)
+	if wstring.lower then
+		local ok, low = pcall(wstring.lower, trimmed)
+		if ok and type(low) == "wstring" then
+			return low
+		end
+	end
+	return trimmed
+end
+
+local function IsAlreadyKnownStreamerAlias(normRawW)
+	if not normRawW or normRawW == L"" then return false end
+	-- Preset names: "Character 1" .. "Character 7"
+	for cSlot = 1, 7 do
+		local pW = NormalizeWForMatch(StringToWString("Character " .. tostring(cSlot)))
+		if normRawW == pW then
+			return true
+		end
+	end
+	-- Configured account aliases
+	for s = 1, 8 do
+		local acct = SL.StreamerAccts[s]
+		if acct and acct.alias and acct.alias ~= L"" then
+			if normRawW == NormalizeWForMatch(acct.alias) then
+				return true
+			end
+		end
+	end
+	-- Configured character aliases across all slots & shards
+	for s = 1, 8 do
+		local byShard = SL.StreamerChars[s]
+		if byShard then
+			for _, shTable in pairs(byShard) do
+				if type(shTable) == "table" then
+					for cSlot = 1, 7 do
+						local rec = shTable[cSlot]
+						if rec and rec.alias and rec.alias ~= L"" then
+							if normRawW == NormalizeWForMatch(rec.alias) then
+								return true
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+	return false
 end
 
 function SL.ResolvePlayerStreamerAlias(rawName, mobileId)
@@ -2096,17 +2368,31 @@ function SL.ResolvePlayerStreamerAlias(rawName, mobileId)
 		return isWStr and cached.w or cached.s
 	end
 
+	-- BUG-207 Step 0: Idempotency guard — if rawW is already a configured/preset alias, return unchanged!
+	local normRawW = NormalizeWForMatch(rawW)
+	if IsAlreadyKnownStreamerAlias(normRawW) then
+		local sameS = SL.NormalizeString(rawW)
+		if cacheKey ~= "" then
+			SL._CachedPlayerAliasByRaw[cacheKey] = { w = rawW, s = sameS }
+		end
+		return isWStr and rawW or sameS
+	end
+
 	local activeSlot = tonumber(SL.StreamerActiveSlot) or 1
 	local curShard   = (tonumber(SL.OwnShardId) and SL.OwnShardId >= 0) and SL.OwnShardId or (tonumber(SL.StreamerEditShard) or 16)
 	local resolvedW  = nil
 
+	-- BUG-207: 2-pass matching (Pass 1: exact trimmed case-insensitive match; Pass 2: longest substring match)
 	local function SearchSlotTable(slotIdx, shardIdx)
 		local shTable = SL.StreamerChars[slotIdx] and SL.StreamerChars[slotIdx][shardIdx]
 		if not shTable then return nil end
+
+		-- Pass 1: Exact match priority
 		for cSlot = 1, 7 do
 			local rec = shTable[cSlot]
 			if rec and rec.realName and rec.realName ~= L"" then
-				if rawW == rec.realName or (wstring.find and wstring.find(rawW, rec.realName, 1, true)) then
+				local normRealW = NormalizeWForMatch(rec.realName)
+				if normRealW ~= L"" and normRawW == normRealW then
 					if rec.alias and rec.alias ~= L"" then
 						return rec.alias
 					end
@@ -2114,7 +2400,26 @@ function SL.ResolvePlayerStreamerAlias(rawName, mobileId)
 				end
 			end
 		end
-		return nil
+
+		-- Pass 2: Longest substring match (for Paperdoll titles like "The Glorious Tetra")
+		local bestLen = 0
+		local bestW   = nil
+		for cSlot = 1, 7 do
+			local rec = shTable[cSlot]
+			if rec and rec.realName and rec.realName ~= L"" then
+				local normRealW = NormalizeWForMatch(rec.realName)
+				local rLen = (normRealW ~= L"") and (wstring.len(normRealW) or 0) or 0
+				if rLen > bestLen and wstring.find and wstring.find(normRawW, normRealW, 1, true) then
+					bestLen = rLen
+					if rec.alias and rec.alias ~= L"" then
+						bestW = rec.alias
+					else
+						bestW = (Artemis and Artemis.W and Artemis.W("Character " .. tostring(cSlot))) or StringToWString("Character " .. tostring(cSlot))
+					end
+				end
+			end
+		end
+		return bestW
 	end
 
 	-- 1. Check active slot & current shard
@@ -2141,10 +2446,23 @@ function SL.ResolvePlayerStreamerAlias(rawName, mobileId)
 		end
 	end
 
-	-- 4. Fallback: use Slot 1 character alias or Account alias when StreamerMode is active
+	-- 4. BUG-207 Fallback: Prefer actually selected character slot over hardcoded Slot 1
 	if not resolvedW then
+		local selCharSlot = tonumber(SL.StreamerActiveCharSlot) or 0
+		if selCharSlot < 1 or selCharSlot > 7 then
+			local lastSel = UserData and UserData.Settings and UserData.Settings.Login and tonumber(UserData.Settings.Login.lastCharacterSelected)
+			if lastSel ~= nil and lastSel >= 0 and lastSel <= 6 then
+				selCharSlot = lastSel + 1
+			end
+		end
 		local shTable = SL.StreamerChars[activeSlot] and SL.StreamerChars[activeSlot][curShard]
-		if shTable and shTable[1] and shTable[1].alias and shTable[1].alias ~= L"" then
+		if selCharSlot >= 1 and selCharSlot <= 7 then
+			if shTable and shTable[selCharSlot] and shTable[selCharSlot].alias and shTable[selCharSlot].alias ~= L"" then
+				resolvedW = shTable[selCharSlot].alias
+			else
+				resolvedW = (Artemis and Artemis.W and Artemis.W("Character " .. tostring(selCharSlot))) or StringToWString("Character " .. tostring(selCharSlot))
+			end
+		elseif shTable and shTable[1] and shTable[1].alias and shTable[1].alias ~= L"" then
 			resolvedW = shTable[1].alias
 		elseif SL.StreamerAccts[activeSlot] and SL.StreamerAccts[activeSlot].alias and SL.StreamerAccts[activeSlot].alias ~= L"" then
 			resolvedW = SL.StreamerAccts[activeSlot].alias
@@ -2159,6 +2477,10 @@ function SL.ResolvePlayerStreamerAlias(rawName, mobileId)
 	end
 	if cacheKey ~= "" then
 		SL._CachedPlayerAliasByRaw[cacheKey] = { w = resolvedW, s = resolvedS }
+	end
+	local resKey = SL.WStringKey(resolvedW)
+	if resKey ~= "" and resKey ~= cacheKey then
+		SL._CachedPlayerAliasByRaw[resKey] = { w = resolvedW, s = resolvedS }
 	end
 	return isWStr and resolvedW or resolvedS
 end
@@ -2215,23 +2537,41 @@ function SL.Initialize()
 	SL.OwnAccountKey = curKey
 	SL.OwnShardId = curShard
 
-	pcall(SL.SyncStreamerWaypointFromDisk, curKey)
-	pcall(SL.RefreshInGameStreamerNameDisplays)
-
-	if curKey ~= "" and entries[curKey] then
-		local rec = SL.CopyRecord(entries[curKey])
-		rec.nextTarget = "NONE"
-		if curShard >= 0 then
-			rec.targetShardId = curShard
-		end
-		rec.updatedAt = SL.GetNowTimestamp()
-		SL.OwnSession = SL.CopyRecord(rec)
-		entries[curKey] = rec
-		SL.SaveSessionStore(entries, { key = curKey, shardId = rec.targetShardId })
-	end
-
-	if Artemis.Scheduler then
+	-- Defer non-critical StreamerMode disk read & session writeback 1 tick after Frame 0
+	if Artemis.Scheduler and Artemis.Scheduler.Register then
+		Artemis.Scheduler.Register("SmartLogoutDeferredInit", "fast", function()
+			if Artemis.Scheduler and Artemis.Scheduler.Unregister then
+				pcall(Artemis.Scheduler.Unregister, "SmartLogoutDeferredInit")
+			end
+			pcall(SL.SyncStreamerWaypointFromDisk, curKey)
+			pcall(SL.RefreshInGameStreamerNameDisplays)
+			if curKey ~= "" and entries and entries[curKey] then
+				local rec = SL.CopyRecord(entries[curKey])
+				rec.nextTarget = "NONE"
+				if curShard >= 0 then
+					rec.targetShardId = curShard
+				end
+				rec.updatedAt = SL.GetNowTimestamp()
+				SL.OwnSession = SL.CopyRecord(rec)
+				entries[curKey] = rec
+				SL.SaveSessionStore(entries, { key = curKey, shardId = rec.targetShardId })
+			end
+		end)
 		Artemis.Scheduler.Register("SmartLogoutTick", "fast", SL.OnTick)
+	else
+		pcall(SL.SyncStreamerWaypointFromDisk, curKey)
+		pcall(SL.RefreshInGameStreamerNameDisplays)
+		if curKey ~= "" and entries[curKey] then
+			local rec = SL.CopyRecord(entries[curKey])
+			rec.nextTarget = "NONE"
+			if curShard >= 0 then
+				rec.targetShardId = curShard
+			end
+			rec.updatedAt = SL.GetNowTimestamp()
+			SL.OwnSession = SL.CopyRecord(rec)
+			entries[curKey] = rec
+			SL.SaveSessionStore(entries, { key = curKey, shardId = rec.targetShardId })
+		end
 	end
 
 	SL.UpdateControlBarButton()

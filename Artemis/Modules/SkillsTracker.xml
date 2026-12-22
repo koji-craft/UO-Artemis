@@ -1,11 +1,12 @@
 <Interface xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../Interface.xsd">
 	<Windows>
-		<Window name="SkillsTrackerSkillTemplate" movable="false" handleinput="true">
+		<Window name="SkillsTrackerSkillTemplate" movable="false" handleinput="true" draganddrop="true">
 			<Size>
-				<AbsPoint x="438" y="20" />
+				<AbsPoint x="398" y="20" />
 			</Size>
 			<EventHandlers>
 				<EventHandler event="OnRButtonUp" function="SkillsTracker.OnRowRButtonUp" />
+				<EventHandler event="OnMouseWheel" function="SkillsTracker.OnMouseWheel" />
 			</EventHandlers>
 			<Windows>
 				<FullResizeImage name="$parentRowBg" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
@@ -15,7 +16,7 @@
 					</Anchors>
 				</FullResizeImage>
 
-				<Button name="$parentUseBtn" layer="overlay" handleinput="true">
+				<Button name="$parentUseBtn" layer="overlay" handleinput="true" draganddrop="true">
 					<Size>
 						<AbsPoint x="16" y="16" />
 					</Size>
@@ -29,6 +30,7 @@
 						<EventHandler event="OnLButtonUp" function="SkillsTracker.OnRowUseLButtonUp" />
 						<EventHandler event="OnMouseOver" function="SkillsTracker.OnRowUseMouseOver" />
 						<EventHandler event="OnMouseOverEnd" function="ItemProperties.ClearMouseOverItem" />
+						<EventHandler event="OnMouseWheel" function="SkillsTracker.OnMouseWheel" />
 					</EventHandlers>
 					<Windows>
 						<FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
@@ -50,7 +52,7 @@
 
 				<Label name="$parentName" font="UO_DefaultText" maxchars="64" textalign="left" wordwrap="false" handleinput="false" layer="overlay">
 					<Size>
-						<AbsPoint x="210" y="22" />
+						<AbsPoint x="196" y="22" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
@@ -62,11 +64,11 @@
 
 				<Label name="$parentGain" font="UO_DefaultText" maxchars="32" textalign="right" wordwrap="false" handleinput="false" layer="overlay">
 					<Size>
-						<AbsPoint x="44" y="22" />
+						<AbsPoint x="64" y="22" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="152" y="3" />
+							<AbsPoint x="146" y="3" />
 						</Anchor>
 					</Anchors>
 					<Color r="85" g="240" b="145" a="255" />
@@ -78,7 +80,7 @@
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="236" y="3" />
+							<AbsPoint x="196" y="3" />
 						</Anchor>
 					</Anchors>
 					<Color r="240" g="245" b="255" a="255" />
@@ -90,7 +92,7 @@
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="269" y="3" />
+							<AbsPoint x="229" y="3" />
 						</Anchor>
 					</Anchors>
 					<Color r="140" g="165" b="200" a="255" />
@@ -102,7 +104,7 @@
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="280" y="3" />
+							<AbsPoint x="240" y="3" />
 						</Anchor>
 					</Anchors>
 					<Color r="240" g="245" b="255" a="255" />
@@ -114,7 +116,7 @@
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="313" y="3" />
+							<AbsPoint x="273" y="3" />
 						</Anchor>
 					</Anchors>
 					<Color r="140" g="165" b="200" a="255" />
@@ -126,7 +128,7 @@
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="324" y="3" />
+							<AbsPoint x="284" y="3" />
 						</Anchor>
 					</Anchors>
 					<Color r="240" g="245" b="255" a="255" />
@@ -138,7 +140,7 @@
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="357" y="3" />
+							<AbsPoint x="317" y="3" />
 						</Anchor>
 					</Anchors>
 					<Color r="140" g="165" b="200" a="255" />
@@ -150,7 +152,7 @@
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="368" y="3" />
+							<AbsPoint x="328" y="3" />
 						</Anchor>
 					</Anchors>
 					<Color r="240" g="245" b="255" a="255" />
@@ -158,11 +160,11 @@
 
 				<Label name="$parentValue" font="UO_DefaultText" maxchars="64" textalign="right" wordwrap="false" handleinput="false" layer="overlay">
 					<Size>
-						<AbsPoint x="290" y="22" />
+						<AbsPoint x="250" y="22" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="186" y="3" />
+							<AbsPoint x="146" y="3" />
 						</Anchor>
 					</Anchors>
 					<Color r="240" g="245" b="255" a="255" />
@@ -174,13 +176,14 @@
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="410" y="2" />
+							<AbsPoint x="370" y="2" />
 						</Anchor>
 					</Anchors>
 					<EventHandlers>
 						<EventHandler event="OnLButtonUp" function="SkillsTracker.OnRowStateClick" />
 						<EventHandler event="OnMouseOver" function="SkillsTracker.OnRowStateMouseOver" />
 						<EventHandler event="OnMouseOverEnd" function="SkillsTracker.OnRowStateMouseOverEnd" />
+						<EventHandler event="OnMouseWheel" function="SkillsTracker.OnMouseWheel" />
 					</EventHandlers>
 					<Windows>
 						<FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
@@ -223,9 +226,9 @@
 
 		<Window name="SkillsTrackerSPSkillTemplate" inherits="SkillsTrackerSkillTemplate" />
 
-		<Window name="SkillsTrackerWindow" movable="true" popable="true" layer="default">
+		<Window name="SkillsTrackerWindow" movable="true" popable="true" handleinput="true" draganddrop="true" layer="default">
 			<Size>
-				<AbsPoint x="446" y="64" />
+				<AbsPoint x="406" y="64" />
 			</Size>
 			<Anchors>
 				<Anchor point="topright" relativePoint="topright">
@@ -236,6 +239,7 @@
 				<EventHandler event="OnInitialize" function="SkillsTracker.Initialize" />
 				<EventHandler event="OnShutdown" function="SkillsTracker.Shutdown" />
 				<EventHandler event="OnRButtonUp" function="SkillsTracker.Context" />
+				<EventHandler event="OnMouseWheel" function="SkillsTracker.OnMouseWheel" />
 			</EventHandlers>
 			<Windows>
 				<FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
@@ -262,7 +266,7 @@
 				</FullResizeImage>
 				<FullResizeImage name="$parentHeaderBG" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
 					<Size>
-						<AbsPoint x="444" y="24" />
+						<AbsPoint x="404" y="24" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
@@ -281,7 +285,7 @@
 				</FullResizeImage>
 				<FullResizeImage name="$parentAccent" inherits="ArtemisOverlayRectTemplate" layer="overlay" handleinput="false">
 					<Size>
-						<AbsPoint x="444" y="2" />
+						<AbsPoint x="404" y="2" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
@@ -295,11 +299,11 @@
 
 				<Label name="$parentTitle" font="UO_DefaultText" maxchars="96" textalign="left" wordwrap="false" handleinput="false" layer="overlay">
 					<Size>
-						<AbsPoint x="420" y="24" />
+						<AbsPoint x="350" y="24" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="6" y="4" />
+							<AbsPoint x="6" y="5" />
 						</Anchor>
 					</Anchors>
 					<Color r="255" g="215" b="90" a="255" />
@@ -307,11 +311,22 @@
 
 				<Button name="$parentModeBtn" inherits="ArtemisFlatButtonTemplate" layer="popup">
 					<Size>
-						<AbsPoint x="58" y="18" />
+						<AbsPoint x="80" y="18" />
 					</Size>
 					<Anchors>
 						<Anchor point="topright" relativePoint="topright">
-							<AbsPoint x="-48" y="3" />
+							<AbsPoint x="-70" y="3" />
+						</Anchor>
+					</Anchors>
+				</Button>
+
+				<Button name="$parentGhostBtn" inherits="ArtemisHeaderIconButtonTemplate" layer="popup">
+					<Size>
+						<AbsPoint x="20" y="18" />
+					</Size>
+					<Anchors>
+						<Anchor point="topright" relativePoint="topright">
+							<AbsPoint x="-47" y="3" />
 						</Anchor>
 					</Anchors>
 				</Button>
@@ -340,7 +355,7 @@
 
 				<Label name="$parentInfoText" font="UO_DefaultText" textalign="left" handleinput="false" wordwrap="true" layer="overlay">
 					<Size>
-						<AbsPoint x="380" y="54" />
+						<AbsPoint x="360" y="54" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">

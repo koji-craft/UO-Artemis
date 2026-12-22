@@ -322,21 +322,37 @@
 			</Windows>
 		</Window>
 
-		<Window name ="LoginBuild" movable="false" layer="popup">
+		<Window name ="LoginBuild" movable="false" layer="overlay" handleinput="false">
 			<Size>
-				<AbsPoint x="400" y="30" />
+				<AbsPoint x="460" y="48" />
 			</Size>
 			<Anchors>
 				<Anchor point="bottomright" relativePoint="bottomright">
-					<AbsPoint x="-20" y="-20" />
+					<AbsPoint x="-20" y="-14" />
 				</Anchor>
 			</Anchors>
 			<Windows>
-				<Label name="$parentVersion" font="UO_Default_Outline_Text" linespacing="20" maxchars="64" textalign="center" autoresize="true" handleinput="false" wordwrap="true">
+				<Label name="$parentArtemisVersion" font="UO_Default_Outline_Text" linespacing="20" maxchars="128" textalign="right" autoresize="false" handleinput="false" wordwrap="false">
 					<Size>
-						<AbsPoint x="400" y="30" />
+						<AbsPoint x="460" y="22" />
 					</Size>
-					<Color r="255" g="255" b="255" a="255" />
+					<Anchors>
+						<Anchor point="topright" relativePoint="topright">
+							<AbsPoint x="0" y="0" />
+						</Anchor>
+					</Anchors>
+					<Color r="96" g="196" b="255" a="255" />
+				</Label>
+				<Label name="$parentVersion" font="UO_Default_Outline_Text" linespacing="20" maxchars="128" textalign="right" autoresize="false" handleinput="false" wordwrap="false">
+					<Size>
+						<AbsPoint x="460" y="22" />
+					</Size>
+					<Anchors>
+						<Anchor point="topright" relativePoint="topright">
+							<AbsPoint x="0" y="22" />
+						</Anchor>
+					</Anchors>
+					<Color r="205" g="214" b="226" a="255" />
 				</Label>
 			</Windows>
 		</Window>
@@ -1502,7 +1518,7 @@
 		<!-- Streamer Login Settings Window -->
 		<Window name="StreamerLoginConfigWindow" movable="true" layer="popup">
 			<Size>
-				<AbsPoint x="640" y="545" />
+				<AbsPoint x="700" y="545" />
 			</Size>
 			<Anchors>
 				<Anchor point="center" relativePoint="center" />
@@ -1534,22 +1550,22 @@
 				<!-- Title & Short 1-Line Description -->
 				<Label name="StreamerCfgTitle" font="UO_Subtitle" maxchars="64" textalign="center" handleinput="false">
 					<Size>
-						<AbsPoint x="590" y="24" />
+						<AbsPoint x="428" y="24" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="25" y="10" />
+							<AbsPoint x="24" y="10" />
 						</Anchor>
 					</Anchors>
 					<Color r="255" g="220" b="100" a="255" />
 				</Label>
 				<Label name="StreamerCfgDesc" font="UO_DefaultText" maxchars="128" textalign="center" handleinput="false">
 					<Size>
-						<AbsPoint x="590" y="20" />
+						<AbsPoint x="660" y="20" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="25" y="36" />
+							<AbsPoint x="20" y="36" />
 						</Anchor>
 					</Anchors>
 					<Color r="190" g="220" b="255" a="255" />
@@ -1558,7 +1574,7 @@
 				<!-- Account Slot Selector Row -->
 				<Label name="StreamerCfgAcctSlotTitle" font="UO_DefaultText" maxchars="64" textalign="left" handleinput="true">
 					<Size>
-						<AbsPoint x="145" y="22" />
+						<AbsPoint x="162" y="22" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
@@ -1573,7 +1589,7 @@
 				<Button name="StreamerCfgSlotPrevBtn" inherits="UO_Login_SmallPreviousButton" layer="popup">
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="175" y="59" />
+							<AbsPoint x="190" y="59" />
 						</Anchor>
 					</Anchors>
 					<EventHandlers>
@@ -1587,7 +1603,7 @@
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="210" y="62" />
+							<AbsPoint x="225" y="62" />
 						</Anchor>
 					</Anchors>
 					<Color r="120" g="255" b="160" a="255" />
@@ -1598,7 +1614,7 @@
 				<Button name="StreamerCfgSlotNextBtn" inherits="UO_Login_SmallNextButton" layer="popup">
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="375" y="59" />
+							<AbsPoint x="390" y="59" />
 						</Anchor>
 					</Anchors>
 					<EventHandlers>
@@ -1608,11 +1624,11 @@
 				</Button>
 				<Label name="StreamerCfgAcctStatus" font="UO_DefaultText" maxchars="64" textalign="left" handleinput="false">
 					<Size>
-						<AbsPoint x="200" y="22" />
+						<AbsPoint x="252" y="22" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="415" y="62" />
+							<AbsPoint x="430" y="62" />
 						</Anchor>
 					</Anchors>
 					<Color r="200" g="200" b="200" a="255" />
@@ -1621,7 +1637,7 @@
 				<!-- Account Alias Row -->
 				<Label name="StreamerCfgAcctAliasLabel" font="UO_DefaultText" maxchars="64" textalign="left" handleinput="true">
 					<Size>
-						<AbsPoint x="145" y="22" />
+						<AbsPoint x="162" y="22" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
@@ -1636,17 +1652,17 @@
 				<Window name="StreamerCfgAcctAliasField" inherits="StreamerEditBoxFieldTemplate">
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="175" y="92" />
+							<AbsPoint x="190" y="92" />
 						</Anchor>
 					</Anchors>
 				</Window>
 				<Label name="StreamerCfgAcctAliasHint" font="UO_DefaultText" maxchars="64" textalign="left" handleinput="false">
 					<Size>
-						<AbsPoint x="200" y="22" />
+						<AbsPoint x="252" y="22" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="415" y="96" />
+							<AbsPoint x="430" y="96" />
 						</Anchor>
 					</Anchors>
 					<Color r="170" g="190" b="210" a="255" />
@@ -1655,7 +1671,7 @@
 				<!-- Real Account ID Row (Masked) -->
 				<Label name="StreamerCfgAcctRealIdLabel" font="UO_DefaultText" maxchars="64" textalign="left" handleinput="true">
 					<Size>
-						<AbsPoint x="145" y="22" />
+						<AbsPoint x="162" y="22" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
@@ -1670,17 +1686,17 @@
 				<Window name="StreamerCfgAcctRealIdField" inherits="StreamerMaskedFieldTemplate">
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="175" y="126" />
+							<AbsPoint x="190" y="126" />
 						</Anchor>
 					</Anchors>
 				</Window>
 				<Label name="StreamerCfgAcctRealIdHint" font="UO_DefaultText" maxchars="64" textalign="left" handleinput="false">
 					<Size>
-						<AbsPoint x="200" y="22" />
+						<AbsPoint x="252" y="22" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="415" y="130" />
+							<AbsPoint x="430" y="130" />
 						</Anchor>
 					</Anchors>
 					<Color r="160" g="230" b="160" a="255" />
@@ -1689,7 +1705,7 @@
 				<!-- Account Password Row (Masked) -->
 				<Label name="StreamerCfgAcctPassLabel" font="UO_DefaultText" maxchars="64" textalign="left" handleinput="true">
 					<Size>
-						<AbsPoint x="145" y="22" />
+						<AbsPoint x="162" y="22" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
@@ -1704,17 +1720,17 @@
 				<Window name="StreamerCfgAcctPassField" inherits="StreamerMaskedFieldTemplate">
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="175" y="160" />
+							<AbsPoint x="190" y="160" />
 						</Anchor>
 					</Anchors>
 				</Window>
 				<Label name="StreamerCfgAcctPassHint" font="UO_DefaultText" maxchars="64" textalign="left" handleinput="false">
 					<Size>
-						<AbsPoint x="200" y="22" />
+						<AbsPoint x="252" y="22" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="415" y="164" />
+							<AbsPoint x="430" y="164" />
 						</Anchor>
 					</Anchors>
 					<Color r="160" g="230" b="160" a="255" />
@@ -1723,7 +1739,7 @@
 				<!-- Character Section Shard Selector -->
 				<Label name="StreamerCfgCharHeader" font="UO_DefaultText" maxchars="64" textalign="left" handleinput="true">
 					<Size>
-						<AbsPoint x="145" y="22" />
+						<AbsPoint x="162" y="22" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
@@ -1738,7 +1754,7 @@
 				<Button name="StreamerCfgShardPrevBtn" inherits="UO_Login_SmallPreviousButton" layer="popup">
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="175" y="203" />
+							<AbsPoint x="190" y="203" />
 						</Anchor>
 					</Anchors>
 					<EventHandlers>
@@ -1752,7 +1768,7 @@
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="210" y="206" />
+							<AbsPoint x="225" y="206" />
 						</Anchor>
 					</Anchors>
 					<Color r="120" g="230" b="255" a="255" />
@@ -1763,7 +1779,7 @@
 				<Button name="StreamerCfgShardNextBtn" inherits="UO_Login_SmallNextButton" layer="popup">
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft">
-							<AbsPoint x="375" y="203" />
+							<AbsPoint x="390" y="203" />
 						</Anchor>
 					</Anchors>
 					<EventHandlers>
@@ -1774,121 +1790,121 @@
 
 				<!-- 7 Character Slot Alias Rows (Slot 1..7) -->
 				<Label name="StreamerCfgCharSlot1Label" font="UO_DefaultText" maxchars="32" textalign="left" handleinput="true">
-					<Size><AbsPoint x="145" y="22" /></Size>
+					<Size><AbsPoint x="162" y="22" /></Size>
 					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="24" y="238" /></Anchor></Anchors>
 					<Color r="255" g="255" b="255" a="255" />
 					<EventHandlers><EventHandler event="OnMouseOver" function="Login.OnStreamerControlMouseOver" /></EventHandlers>
 				</Label>
 				<Window name="StreamerCfgCharSlot1Field" inherits="StreamerEditBoxFieldTemplate">
-					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="175" y="234" /></Anchor></Anchors>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="190" y="234" /></Anchor></Anchors>
 				</Window>
-				<Label name="StreamerCfgCharSlot1Hint" font="UO_DefaultText" maxchars="64" textalign="left" handleinput="false">
-					<Size><AbsPoint x="200" y="22" /></Size>
-					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="415" y="238" /></Anchor></Anchors>
+				<Label name="StreamerCfgCharSlot1Hint" font="UO_DefaultText" maxchars="80" textalign="left" handleinput="false">
+					<Size><AbsPoint x="252" y="22" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="430" y="238" /></Anchor></Anchors>
 					<Color r="170" g="190" b="210" a="255" />
 				</Label>
 
 				<Label name="StreamerCfgCharSlot2Label" font="UO_DefaultText" maxchars="32" textalign="left" handleinput="true">
-					<Size><AbsPoint x="145" y="22" /></Size>
+					<Size><AbsPoint x="162" y="22" /></Size>
 					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="24" y="270" /></Anchor></Anchors>
 					<Color r="255" g="255" b="255" a="255" />
 					<EventHandlers><EventHandler event="OnMouseOver" function="Login.OnStreamerControlMouseOver" /></EventHandlers>
 				</Label>
 				<Window name="StreamerCfgCharSlot2Field" inherits="StreamerEditBoxFieldTemplate">
-					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="175" y="266" /></Anchor></Anchors>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="190" y="266" /></Anchor></Anchors>
 				</Window>
-				<Label name="StreamerCfgCharSlot2Hint" font="UO_DefaultText" maxchars="64" textalign="left" handleinput="false">
-					<Size><AbsPoint x="200" y="22" /></Size>
-					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="415" y="270" /></Anchor></Anchors>
+				<Label name="StreamerCfgCharSlot2Hint" font="UO_DefaultText" maxchars="80" textalign="left" handleinput="false">
+					<Size><AbsPoint x="252" y="22" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="430" y="270" /></Anchor></Anchors>
 					<Color r="170" g="190" b="210" a="255" />
 				</Label>
 
 				<Label name="StreamerCfgCharSlot3Label" font="UO_DefaultText" maxchars="32" textalign="left" handleinput="true">
-					<Size><AbsPoint x="145" y="22" /></Size>
+					<Size><AbsPoint x="162" y="22" /></Size>
 					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="24" y="302" /></Anchor></Anchors>
 					<Color r="255" g="255" b="255" a="255" />
 					<EventHandlers><EventHandler event="OnMouseOver" function="Login.OnStreamerControlMouseOver" /></EventHandlers>
 				</Label>
 				<Window name="StreamerCfgCharSlot3Field" inherits="StreamerEditBoxFieldTemplate">
-					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="175" y="298" /></Anchor></Anchors>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="190" y="298" /></Anchor></Anchors>
 				</Window>
-				<Label name="StreamerCfgCharSlot3Hint" font="UO_DefaultText" maxchars="64" textalign="left" handleinput="false">
-					<Size><AbsPoint x="200" y="22" /></Size>
-					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="415" y="302" /></Anchor></Anchors>
+				<Label name="StreamerCfgCharSlot3Hint" font="UO_DefaultText" maxchars="80" textalign="left" handleinput="false">
+					<Size><AbsPoint x="252" y="22" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="430" y="302" /></Anchor></Anchors>
 					<Color r="170" g="190" b="210" a="255" />
 				</Label>
 
 				<Label name="StreamerCfgCharSlot4Label" font="UO_DefaultText" maxchars="32" textalign="left" handleinput="true">
-					<Size><AbsPoint x="145" y="22" /></Size>
+					<Size><AbsPoint x="162" y="22" /></Size>
 					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="24" y="334" /></Anchor></Anchors>
 					<Color r="255" g="255" b="255" a="255" />
 					<EventHandlers><EventHandler event="OnMouseOver" function="Login.OnStreamerControlMouseOver" /></EventHandlers>
 				</Label>
 				<Window name="StreamerCfgCharSlot4Field" inherits="StreamerEditBoxFieldTemplate">
-					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="175" y="330" /></Anchor></Anchors>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="190" y="330" /></Anchor></Anchors>
 				</Window>
-				<Label name="StreamerCfgCharSlot4Hint" font="UO_DefaultText" maxchars="64" textalign="left" handleinput="false">
-					<Size><AbsPoint x="200" y="22" /></Size>
-					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="415" y="334" /></Anchor></Anchors>
+				<Label name="StreamerCfgCharSlot4Hint" font="UO_DefaultText" maxchars="80" textalign="left" handleinput="false">
+					<Size><AbsPoint x="252" y="22" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="430" y="334" /></Anchor></Anchors>
 					<Color r="170" g="190" b="210" a="255" />
 				</Label>
 
 				<Label name="StreamerCfgCharSlot5Label" font="UO_DefaultText" maxchars="32" textalign="left" handleinput="true">
-					<Size><AbsPoint x="145" y="22" /></Size>
+					<Size><AbsPoint x="162" y="22" /></Size>
 					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="24" y="366" /></Anchor></Anchors>
 					<Color r="255" g="255" b="255" a="255" />
 					<EventHandlers><EventHandler event="OnMouseOver" function="Login.OnStreamerControlMouseOver" /></EventHandlers>
 				</Label>
 				<Window name="StreamerCfgCharSlot5Field" inherits="StreamerEditBoxFieldTemplate">
-					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="175" y="362" /></Anchor></Anchors>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="190" y="362" /></Anchor></Anchors>
 				</Window>
-				<Label name="StreamerCfgCharSlot5Hint" font="UO_DefaultText" maxchars="64" textalign="left" handleinput="false">
-					<Size><AbsPoint x="200" y="22" /></Size>
-					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="415" y="366" /></Anchor></Anchors>
+				<Label name="StreamerCfgCharSlot5Hint" font="UO_DefaultText" maxchars="80" textalign="left" handleinput="false">
+					<Size><AbsPoint x="252" y="22" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="430" y="366" /></Anchor></Anchors>
 					<Color r="170" g="190" b="210" a="255" />
 				</Label>
 
 				<Label name="StreamerCfgCharSlot6Label" font="UO_DefaultText" maxchars="32" textalign="left" handleinput="true">
-					<Size><AbsPoint x="145" y="22" /></Size>
+					<Size><AbsPoint x="162" y="22" /></Size>
 					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="24" y="398" /></Anchor></Anchors>
 					<Color r="255" g="255" b="255" a="255" />
 					<EventHandlers><EventHandler event="OnMouseOver" function="Login.OnStreamerControlMouseOver" /></EventHandlers>
 				</Label>
 				<Window name="StreamerCfgCharSlot6Field" inherits="StreamerEditBoxFieldTemplate">
-					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="175" y="394" /></Anchor></Anchors>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="190" y="394" /></Anchor></Anchors>
 				</Window>
-				<Label name="StreamerCfgCharSlot6Hint" font="UO_DefaultText" maxchars="64" textalign="left" handleinput="false">
-					<Size><AbsPoint x="200" y="22" /></Size>
-					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="415" y="398" /></Anchor></Anchors>
+				<Label name="StreamerCfgCharSlot6Hint" font="UO_DefaultText" maxchars="80" textalign="left" handleinput="false">
+					<Size><AbsPoint x="252" y="22" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="430" y="398" /></Anchor></Anchors>
 					<Color r="170" g="190" b="210" a="255" />
 				</Label>
 
 				<Label name="StreamerCfgCharSlot7Label" font="UO_DefaultText" maxchars="32" textalign="left" handleinput="true">
-					<Size><AbsPoint x="145" y="22" /></Size>
+					<Size><AbsPoint x="162" y="22" /></Size>
 					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="24" y="430" /></Anchor></Anchors>
 					<Color r="255" g="255" b="255" a="255" />
 					<EventHandlers><EventHandler event="OnMouseOver" function="Login.OnStreamerControlMouseOver" /></EventHandlers>
 				</Label>
 				<Window name="StreamerCfgCharSlot7Field" inherits="StreamerEditBoxFieldTemplate">
-					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="175" y="426" /></Anchor></Anchors>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="190" y="426" /></Anchor></Anchors>
 				</Window>
-				<Label name="StreamerCfgCharSlot7Hint" font="UO_DefaultText" maxchars="64" textalign="left" handleinput="false">
-					<Size><AbsPoint x="200" y="22" /></Size>
-					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="415" y="430" /></Anchor></Anchors>
+				<Label name="StreamerCfgCharSlot7Hint" font="UO_DefaultText" maxchars="80" textalign="left" handleinput="false">
+					<Size><AbsPoint x="252" y="22" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="430" y="430" /></Anchor></Anchors>
 					<Color r="170" g="190" b="210" a="255" />
 				</Label>
 
 				<!-- Status Feedback Line -->
 				<Label name="StreamerCfgFeedbackLabel" font="UO_DefaultText" maxchars="128" textalign="center" handleinput="false">
-					<Size><AbsPoint x="590" y="20" /></Size>
+					<Size><AbsPoint x="650" y="20" /></Size>
 					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="25" y="466" /></Anchor></Anchors>
 					<Color r="120" g="255" b="160" a="255" />
 				</Label>
 
 				<!-- Bottom Action Buttons -->
 				<Button name="StreamerCfgSaveBtn" inherits="UO_Login_Medium_Select_Button" font="UO_DefaultText" layer="popup">
-					<Size><AbsPoint x="169" y="39" /></Size>
-					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="22" y="492" /></Anchor></Anchors>
+					<Size><AbsPoint x="174" y="39" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="26" y="492" /></Anchor></Anchors>
 					<TextOffset x="0" y="10" />
 					<EventHandlers>
 						<EventHandler event="OnLButtonUp" function="Login.OnStreamerCfgSave" />
@@ -1896,8 +1912,8 @@
 					</EventHandlers>
 				</Button>
 				<Button name="StreamerCfgMapBtn" inherits="UO_Login_Medium_Select_Button" font="UO_DefaultText" layer="popup">
-					<Size><AbsPoint x="169" y="39" /></Size>
-					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="210" y="492" /></Anchor></Anchors>
+					<Size><AbsPoint x="174" y="39" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="212" y="492" /></Anchor></Anchors>
 					<TextOffset x="0" y="10" />
 					<EventHandlers>
 						<EventHandler event="OnLButtonUp" function="Login.ToggleStreamerMappingWindow" />
@@ -1905,7 +1921,8 @@
 					</EventHandlers>
 				</Button>
 				<Button name="StreamerCfgClearBtn" inherits="UO_Login_GumpButton" font="UO_DefaultText" layer="popup">
-					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="405" y="492" /></Anchor></Anchors>
+					<Size><AbsPoint x="132" y="39" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="398" y="492" /></Anchor></Anchors>
 					<TextOffset x="0" y="10" />
 					<EventHandlers>
 						<EventHandler event="OnLButtonUp" function="Login.OnStreamerCfgClearSlot" />
@@ -1913,7 +1930,8 @@
 					</EventHandlers>
 				</Button>
 				<Button name="StreamerCfgCloseBtn" inherits="UO_Login_GumpButton" font="UO_DefaultText" layer="popup">
-					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="530" y="492" /></Anchor></Anchors>
+					<Size><AbsPoint x="132" y="39" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="542" y="492" /></Anchor></Anchors>
 					<TextOffset x="0" y="10" />
 					<EventHandlers>
 						<EventHandler event="OnLButtonUp" function="Login.CloseStreamerConfigWindow" />

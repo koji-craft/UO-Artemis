@@ -98,15 +98,23 @@ function Mon.SaveNum(key, val)
 	end
 end
 
+Mon._GaugeEnabledCache = Mon._GaugeEnabledCache or {}
+
 function Mon.IsGaugeEnabled(gaugeId)
+	local cached = Mon._GaugeEnabledCache[gaugeId]
+	if cached ~= nil then return cached end
 	local spec = Mon.GaugeById[gaugeId]
 	if not spec then return false end
-	return Mon.LoadBool("ArtemisSysMon_Gauge_" .. tostring(gaugeId), spec.defaultEnabled == true)
+	local val = Mon.LoadBool("ArtemisSysMon_Gauge_" .. tostring(gaugeId), spec.defaultEnabled == true)
+	Mon._GaugeEnabledCache[gaugeId] = val
+	return val
 end
 
 function Mon.SetGaugeEnabled(gaugeId, enabled)
 	if not Mon.GaugeById[gaugeId] then return end
-	Mon.SaveBool("ArtemisSysMon_Gauge_" .. tostring(gaugeId), enabled == true)
+	local val = (enabled == true)
+	Mon._GaugeEnabledCache[gaugeId] = val
+	Mon.SaveBool("ArtemisSysMon_Gauge_" .. tostring(gaugeId), val)
 	-- Ensure at least 1 gauge remains enabled so the cluster is never empty
 	local anyActive = false
 	for i = 1, #Mon.Gauges do
@@ -187,7 +195,7 @@ function Mon.RegisterBuiltInGauges()
 		maxVal         = 120,
 		sampleFn       = function()
 			local fps = (Artemis.Scheduler and tonumber(Artemis.Scheduler.CurrentFPS)) or 60
-			local dtMs = Mon.SmoothedDeltaMs or (1000.0 / math.max(1, fps))
+			local dtMs = (Artemis.Scheduler and tonumber(Artemis.Scheduler.AvgFrameMs)) or (1000.0 / math.max(1, fps))
 			local col, subCol, stateTag
 			if fps >= 50 then
 				col      = { r = 72,  g = 248, b = 188 } -- Neon Emerald-Cyan
@@ -211,8 +219,9 @@ function Mon.RegisterBuiltInGauges()
 			}
 		end,
 		tooltipSpecFn  = function()
-			local fps = (Artemis.Scheduler and tonumber(Artemis.Scheduler.CurrentFPS)) or 60
-			local dtMs = Mon.SmoothedDeltaMs or (1000.0 / math.max(1, fps))
+			local fps   = (Artemis.Scheduler and tonumber(Artemis.Scheduler.CurrentFPS)) or 60
+			local dtMs  = (Artemis.Scheduler and tonumber(Artemis.Scheduler.AvgFrameMs)) or (1000.0 / math.max(1, fps))
+			local maxMs = (Artemis.Scheduler and tonumber(Artemis.Scheduler.MaxFrameMs)) or dtMs
 			local badgeText, badgeCol
 			if fps >= 50 then
 				badgeText = "● 快適 (SMOOTH)"
@@ -232,7 +241,7 @@ function Mon.RegisterBuiltInGauges()
 				rows       = {
 					{ kind = "note", text = "1秒間に画面を何回描き直せているかを表す滑らかさの指標です（数値が高いほど快適）。" },
 					{ kind = "section", left = "■ 現在の描画パフォーマンス", right = string.format("%d FPS", fps), rightColor = badgeCol },
-					{ kind = "kv", left = "1フレームあたりの処理時間", right = string.format("%.1f ms", dtMs), rightColor = { r = 225, g = 240, b = 255 } },
+					{ kind = "kv", left = "1フレームあたりの処理時間 (平均 / 最大スパイク)", right = string.format("%.1f ms / %.1f ms", dtMs, maxMs), rightColor = { r = 225, g = 240, b = 255 } },
 					{ kind = "kv", left = "メーター目盛り範囲 (12時方向 = 60 FPS)", right = "0 〜 120 FPS", rightColor = { r = 175, g = 195, b = 220 } },
 					{ kind = "section", left = "■ 判定目安" },
 					{ kind = "kv", left = "緑ゾーン (快適・滑らか)", right = "50 FPS 以上", rightColor = { r = 72, g = 248, b = 188 } },
@@ -257,8 +266,8 @@ function Mon.RegisterBuiltInGauges()
 		maxVal         = 200,
 		sampleFn       = function()
 			local diag = (Artemis.DataStore and Artemis.DataStore.GetDiagnostics and Artemis.DataStore.GetDiagnostics()) or {}
-			local mCnt    = tonumber(diag.mobileStatus) or 0
-			local nCnt    = tonumber(diag.mobileNames)  or 0
+			local mCnt    = (diag.transientMobileStatus ~= nil) and tonumber(diag.transientMobileStatus) or (tonumber(diag.mobileStatus) or 0)
+			local nCnt    = (diag.transientMobileNames  ~= nil) and tonumber(diag.transientMobileNames)  or (tonumber(diag.mobileNames)  or 0)
 			local oTotal  = tonumber(diag.objectInfo)   or 0
 			local oCache  = (diag.transientObjectInfo ~= nil) and tonumber(diag.transientObjectInfo) or oTotal
 			local total   = mCnt + nCnt + oCache
@@ -284,8 +293,12 @@ function Mon.RegisterBuiltInGauges()
 		end,
 		tooltipSpecFn  = function()
 			local diag = (Artemis.DataStore and Artemis.DataStore.GetDiagnostics and Artemis.DataStore.GetDiagnostics()) or {}
-			local mCnt    = tonumber(diag.mobileStatus) or 0
-			local nCnt    = tonumber(diag.mobileNames)  or 0
+			local mTotal  = tonumber(diag.mobileStatus) or 0
+			local nTotal  = tonumber(diag.mobileNames)  or 0
+			local mActive = tonumber(diag.activeMobileStatus) or 0
+			local nActive = tonumber(diag.activeMobileNames)  or 0
+			local mCnt    = (diag.transientMobileStatus ~= nil) and tonumber(diag.transientMobileStatus) or mTotal
+			local nCnt    = (diag.transientMobileNames  ~= nil) and tonumber(diag.transientMobileNames)  or nTotal
 			local oTotal  = tonumber(diag.objectInfo)   or 0
 			local oActive = tonumber(diag.activeObjectInfo) or 0
 			local oBag    = tonumber(diag.bagObjectInfo) or 0
@@ -294,6 +307,7 @@ function Mon.RegisterBuiltInGauges()
 			local oCache  = (diag.transientObjectInfo ~= nil) and tonumber(diag.transientObjectInfo) or oTotal
 			local iProps  = tonumber(diag.itemProps) or 0
 			local total   = mCnt + nCnt + oCache
+			local actMob  = math.max(mActive, nActive)
 
 			local badgeText, badgeCol
 			if total <= 80 then
@@ -326,16 +340,17 @@ function Mon.RegisterBuiltInGauges()
 					{
 						kind       = "section",
 						left       = "■ 常時保持データ : 表示中のため保護 (メーター除外・安全)",
-						right      = string.format("小計 %d 件", oActive),
+						right      = string.format("小計 %d 件", oActive + actMob),
 						rightColor = { r = 120, g = 235, b = 180 },
 					},
+					{ kind = "kv", left = "現在画面内にいるモブ・NPC・自キャラ (保護中)", right = string.format("%d 体", actMob), rightColor = { r = 205, g = 225, b = 240 } },
 					{ kind = "kv", left = "開いているカバン内のアイテム (Grid / List)", right = string.format("%d 件", oBag),   rightColor = { r = 205, g = 225, b = 240 } },
 					{ kind = "kv", left = "ペーパードールで装備中のアイテム",           right = string.format("%d 件", oEquip), rightColor = { r = 205, g = 225, b = 240 } },
 					{ kind = "kv", left = "ホットバー登録・ターゲット中 その他",         right = string.format("%d 件", oOther), rightColor = { r = 205, g = 225, b = 240 } },
 					{
 						kind       = "section",
 						left       = "■ クライアント全体の保持総数 (参考値)",
-						right      = string.format("総計 %d 件", mCnt + nCnt + oTotal),
+						right      = string.format("総計 %d 件", mTotal + nTotal + oTotal),
 						rightColor = { r = 220, g = 228, b = 240 },
 					},
 					{ kind = "kv", left = "アイテム情報 (ObjectInfo) 総計  [一時 O ＋ 常時保持]", right = string.format("%d 件", oTotal), rightColor = { r = 185, g = 200, b = 220 } },
@@ -356,6 +371,139 @@ function Mon.RegisterBuiltInGauges()
 		end,
 	})
 
+	-- Gauge 2.5 (BUG-221): VA MB (32-bit Virtual Address Space: 1500..2048 MB) [Optional: OFF by default, 2.5s throttled]
+	Mon.RegisterGauge({
+		id             = "va_mem",
+		order          = 25,
+		unitLabel      = "VA MB",
+		menuTitle      = "VA MB (32bit仮想空間: 1500〜2048MB)",
+		dialTexture    = "ui_gauge_tacho_va",
+		defaultEnabled = false,
+		minVal         = 1500,
+		maxVal         = 2048,
+		sampleFn       = function()
+			local SI = Artemis and Artemis.SystemInfo
+			-- 2.5s lightweight throttle so 3D meter stays live even when ARTEMIS Tools window is closed (0 I/O when OFF/hidden)
+			local nowClk = (os and os.clock and os.clock()) or nil
+			if nowClk then
+				if (nowClk - (Mon._lastVaTelePoll or -999.0)) >= 2.5 then
+					Mon._lastVaTelePoll = nowClk
+					if SI and SI.ReadTelemetryStore then
+						pcall(SI.ReadTelemetryStore)
+					end
+				end
+			else
+				if (Mon._vaTeleElapsed or 999.0) >= 2.5 then
+					Mon._vaTeleElapsed = 0.0
+					if SI and SI.ReadTelemetryStore then
+						pcall(SI.ReadTelemetryStore)
+					end
+				end
+			end
+
+			local own = SI and SI.Telemetry and SI.Telemetry.ownProc
+			local virtMB = (own and tonumber(own.virtMB)) or 0
+			if virtMB <= 0 then
+				return {
+					value     = 1500,
+					valueText = "--",
+					subText   = "NO LNCH",
+					color     = { r = 148, g = 163, b = 184 },
+					subColor  = { r = 148, g = 163, b = 184 },
+				}
+			end
+
+			local rounded = math.floor(virtMB + 0.5)
+			local pct = math.floor((virtMB / 2048.0) * 100.0 + 0.5)
+			local col, subCol, tag
+			if virtMB < 1800 then
+				col    = { r = 72,  g = 248, b = 188 } -- Safe Emerald-Cyan
+				subCol = { r = 155, g = 230, b = 200 }
+				tag    = "OK"
+			elseif virtMB < 1850 then
+				col    = { r = 255, g = 200, b = 64  } -- Warning Amber
+				subCol = { r = 255, g = 215, b = 120 }
+				tag    = "WARN"
+			else
+				col    = { r = 255, g = 72,  b = 76  } -- Critical Redline (Restart Recommended)
+				subCol = { r = 255, g = 140, b = 140 }
+				tag    = "CRIT"
+			end
+			return {
+				value     = virtMB,
+				valueText = string.format("%d", rounded),
+				subText   = string.format("%d%% | %s", pct, tag),
+				color     = col,
+				subColor  = subCol,
+			}
+		end,
+		tooltipSpecFn  = function()
+			local SI = Artemis and Artemis.SystemInfo
+			local own = SI and SI.Telemetry and SI.Telemetry.ownProc
+			local virtMB = (own and tonumber(own.virtMB)) or 0
+			local wsMB   = (own and tonumber(own.wsMB)) or 0
+			local privMB = (own and tonumber(own.privMB)) or 0
+
+			if virtMB <= 0 then
+				local grayCol = { r = 148, g = 163, b = 184 }
+				return {
+					title      = "VA MB — 32bit 仮想アドレス空間監視 (対2GB)",
+					badge      = "○ ランチャー未接続",
+					badgeColor = grayCol,
+					accent     = grayCol,
+					rows       = {
+						{ kind = "note", text = "UOSA.exe (32bit) の仮想アドレス空間使用量（上限 2,048 MB）を監視します。\n※ UOUILauncher.exe 起動中にリアルタイム計測されます。" },
+						{ kind = "kv", left = "針目盛り範囲 (1,500 MB 以下は 0% 待機)", right = "1,500 〜 2,048 MB", rightColor = { r = 175, g = 195, b = 220 } },
+						{ kind = "divider" },
+						{ kind = "note", text = "● ダブルクリック : PC情報・2GB監視を開く\n● 右クリック     : 計器・サイズ変更", color = { r = 165, g = 205, b = 245 } },
+					},
+				}
+			end
+
+			local rounded = math.floor(virtMB + 0.5)
+			local remain  = math.max(0, 2048 - rounded)
+			local pct     = math.floor((virtMB / 2048.0) * 100.0 + 0.5)
+			local badgeText, badgeCol
+			if virtMB < 1800 then
+				badgeText = "● 安全圏 (OK)"
+				badgeCol  = { r = 72,  g = 248, b = 188 }
+			elseif virtMB < 1850 then
+				badgeText = "▲ 注意域 (WARN)"
+				badgeCol  = { r = 255, g = 200, b = 64  }
+			else
+				badgeText = "■ 危険・再起動推奨 (CRIT)"
+				badgeCol  = { r = 255, g = 82,  b = 86  }
+			end
+
+			return {
+				title      = "VA MB — 32bit 仮想アドレス空間監視 (対2GB)",
+				badge      = badgeText,
+				badgeColor = badgeCol,
+				accent     = badgeCol,
+				rows       = {
+					{ kind = "note", text = "32bit クライアント (UOSA.exe) の仮想メモリ使用量です。2,048 MB に近づくとクラッシュの危険が高まります。" },
+					{ kind = "section", left = "■ 現在の仮想アドレス空間 (VA)", right = string.format("%d MB / 2,048 MB (%d%%)", rounded, pct), rightColor = badgeCol },
+					{ kind = "kv", left = "2GB 上限までの残り余裕", right = string.format("%d MB", remain), rightColor = badgeCol },
+					{ kind = "kv", left = "物理メモリ (Working Set / Private)", right = string.format("%d MB / %d MB", math.floor(wsMB + 0.5), math.floor(privMB + 0.5)), rightColor = { r = 205, g = 225, b = 245 } },
+					{ kind = "kv", left = "針目盛り範囲 (1,500 MB 以下は 0% 待機)", right = "1,500 〜 2,048 MB", rightColor = { r = 175, g = 195, b = 220 } },
+					{ kind = "section", left = "■ 判定目安" },
+					{ kind = "kv", left = "緑ゾーン (安全)", right = "1,799 MB 以下", rightColor = { r = 72, g = 248, b = 188 } },
+					{ kind = "kv", left = "黄ゾーン (注意)", right = "1,800 〜 1,849 MB", rightColor = { r = 255, g = 200, b = 64 } },
+					{ kind = "kv", left = "赤ゾーン (危険・クライアント再起動推奨)", right = "1,850 MB 以上", rightColor = { r = 255, g = 96, b = 96 } },
+					{ kind = "divider" },
+					{ kind = "note", text = "● ダブルクリック : PC情報・2GB監視を開く\n● 右クリック     : 計器・サイズ変更", color = { r = 165, g = 205, b = 245 } },
+				},
+			}
+		end,
+		onDblClick     = function()
+			if Artemis.Entertainment and Artemis.Entertainment.OpenTab then
+				Artemis.Entertainment.OpenTab("sysinfo")
+			elseif Artemis.SystemInfo and Artemis.SystemInfo.ToggleWindow then
+				Artemis.SystemInfo.ToggleWindow()
+			end
+		end,
+	})
+
 	-- Gauge 3: Frame Time (ms) [Optional: OFF by default, 1-click toggleable]
 	Mon.RegisterGauge({
 		id             = "ft",
@@ -367,7 +515,7 @@ function Mon.RegisterBuiltInGauges()
 		minVal         = 0,
 		maxVal         = 50,
 		sampleFn       = function()
-			local dtMs = Mon.SmoothedDeltaMs or 16.7
+			local dtMs = (Artemis.Scheduler and tonumber(Artemis.Scheduler.AvgFrameMs)) or 16.7
 			local col, subCol, tag
 			if dtMs <= 20.0 then
 				col    = { r = 76,  g = 225, b = 255 }
@@ -391,7 +539,8 @@ function Mon.RegisterBuiltInGauges()
 			}
 		end,
 		tooltipSpecFn  = function()
-			local dtMs = Mon.SmoothedDeltaMs or 16.7
+			local dtMs  = (Artemis.Scheduler and tonumber(Artemis.Scheduler.AvgFrameMs)) or 16.7
+			local maxMs = (Artemis.Scheduler and tonumber(Artemis.Scheduler.MaxFrameMs)) or dtMs
 			local col  = (dtMs <= 20.0 and { r = 76, g = 225, b = 255 }) or (dtMs <= 33.3 and { r = 255, g = 196, b = 64 }) or { r = 255, g = 82, b = 86 }
 			local tag  = (dtMs <= 20.0 and "● 快適 (SMOOTH)") or (dtMs <= 33.3 and "▲ スパイク (SPIKE)") or "■ 重い (HEAVY)"
 			return {
@@ -401,7 +550,7 @@ function Mon.RegisterBuiltInGauges()
 				accent     = col,
 				rows       = {
 					{ kind = "note", text = "画面1コマを描くのにかかった時間(ミリ秒)です。数値が小さいほど軽快に動作しています。" },
-					{ kind = "section", left = "■ 現在の応答時間", right = string.format("%.2f ms", dtMs), rightColor = col },
+					{ kind = "section", left = "■ 現在の応答時間 (平均 / 最大スパイク)", right = string.format("%.1f ms / %.1f ms", dtMs, maxMs), rightColor = col },
 					{ kind = "kv", left = "60 FPS 安定時の基準値", right = "16.67 ms", rightColor = { r = 175, g = 195, b = 220 } },
 					{ kind = "kv", left = "赤ライン (処理落ち・引っかかり検知)", right = "33.3 ms 超", rightColor = { r = 255, g = 96, b = 96 } },
 				},
@@ -589,7 +738,7 @@ function Mon.Initialize()
 	Mon.ActiveTooltipPod  = nil
 	Mon.ActiveTooltipSpec = nil
 
-	local isVis = Mon.LoadBool(Mon.VISIBLE_KEY, true)
+	local isVis = Mon.LoadBool(Mon.VISIBLE_KEY, false)
 	local isLocked = Mon.LoadBool(Mon.POS_LOCK_KEY, false)
 
 	UI.CreateWindow({
@@ -597,8 +746,8 @@ function Mon.Initialize()
 		width          = 282,
 		height         = 186,
 		point          = "topleft",
-		x              = 24,
-		y              = 160,
+		x              = 12,
+		y              = 200,
 		visible        = isVis,
 		movable        = not isLocked,
 		savePos        = true,
@@ -610,6 +759,15 @@ function Mon.Initialize()
 		onMouseOverEnd = function()
 			Mon.IsMouseOverCluster = false
 			Mon.ApplyHeaderVisibility()
+		end,
+		isScaleLocked = function()
+			return Mon.LoadBool(Mon.POS_LOCK_KEY, false) == true
+		end,
+		onCtrlWheel = function(_, delta)
+			local nextPct = UI.StepChoiceValue(Mon.GetSavedScalePct(), Mon.SCALE_CHOICES, delta)
+			if nextPct then
+				Mon.ApplyScale(nextPct)
+			end
 		end,
 	})
 
@@ -691,7 +849,7 @@ function Mon.Initialize()
 				label    = "システム監視ガンプを表示",
 				desc     = "FPS・WD(メモリ保持数)等を3Dアナログ＆デジタルメーターでリアルタイム監視します",
 				type     = "boolean",
-				default  = Mon.LoadBool(Mon.VISIBLE_KEY, true),
+				default  = Mon.LoadBool(Mon.VISIBLE_KEY, false),
 				onChange = function(val)
 					Mon.SetVisible(val == true)
 				end,
@@ -746,6 +904,8 @@ function Mon.EnsurePodCreated(gaugeSpec)
 	if not ringTex then
 		if baseTex == "ui_gauge_tacho_wd" then
 			ringTex = "ui_gauge_tacho_wd_ring"
+		elseif baseTex == "ui_gauge_tacho_va" then
+			ringTex = "ui_gauge_tacho_va_ring"
 		elseif baseTex == "ui_gauge_tacho_fps" then
 			ringTex = "ui_gauge_tacho_fps_ring"
 		else
@@ -1210,8 +1370,10 @@ function Mon.UpdateNow(instantNeedle)
 							LabelSetText(st.podName .. "ValueText", wVal)
 						end
 					end
-					if DoesWindowNameExist(st.podName .. "ValueText") then
-						LabelSetTextColor(st.podName .. "ValueText", c.r or 120, c.g or 245, c.b or 255)
+					local vr, vg, vb = c.r or 120, c.g or 245, c.b or 255
+					if (st.lastVR ~= vr or st.lastVG ~= vg or st.lastVB ~= vb) and DoesWindowNameExist(st.podName .. "ValueText") then
+						st.lastVR, st.lastVG, st.lastVB = vr, vg, vb
+						LabelSetTextColor(st.podName .. "ValueText", vr, vg, vb)
 					end
 
 					-- Update Bottom Sub-Telemetry Text (Dirty-Checked)
@@ -1227,7 +1389,11 @@ function Mon.UpdateNow(instantNeedle)
 						end
 					end
 					if sample.subColor and DoesWindowNameExist(st.podName .. "SubText") then
-						LabelSetTextColor(st.podName .. "SubText", sample.subColor.r or 175, sample.subColor.g or 195, sample.subColor.b or 220)
+						local sr, sg, sb = sample.subColor.r or 175, sample.subColor.g or 195, sample.subColor.b or 220
+						if st.lastSR ~= sr or st.lastSG ~= sg or st.lastSB ~= sb then
+							st.lastSR, st.lastSG, st.lastSB = sr, sg, sb
+							LabelSetTextColor(st.podName .. "SubText", sr, sg, sb)
+						end
 					end
 				end
 			end
@@ -1235,11 +1401,11 @@ function Mon.UpdateNow(instantNeedle)
 	end
 end
 
-function Mon.OnFastTick()
-	local dt = (Interface and tonumber(Interface.DeltaTime)) or 0.0167
-	if dt > 0 and dt < 1.0 then
-		Mon.SmoothedDeltaMs = (Mon.SmoothedDeltaMs * 0.85) + ((dt * 1000.0) * 0.15)
+function Mon.OnFastTick(dt)
+	if Artemis.Scheduler and tonumber(Artemis.Scheduler.AvgFrameMs) then
+		Mon.SmoothedDeltaMs = tonumber(Artemis.Scheduler.AvgFrameMs)
 	end
+	Mon._vaTeleElapsed = (Mon._vaTeleElapsed or 999.0) + math.min(0.25, math.max(0.01, tonumber(dt) or ((tonumber(Mon.SmoothedDeltaMs) or 50.0) * 0.001)))
 	Mon.UpdateNow(false)
 
 	if Mon.ActiveTooltipPod then
@@ -1263,7 +1429,7 @@ end
 -- 6. Interactive Handlers, Wide Telemetry Tooltip, Scale & Menu
 ----------------------------------------------------------------
 Mon.TooltipWindowName  = "ArtemisSysMonTooltip"
-Mon.TIP_W              = 516
+Mon.TIP_W              = 544
 Mon.TIP_MAX_ROWS       = 18
 Mon.ActiveTooltipPod   = nil
 Mon.ActiveTooltipSpec  = nil
@@ -1287,7 +1453,7 @@ function Mon.EnsureTooltipWindow()
 		text      = "",
 		x         = 14,
 		y         = 7,
-		width     = 330,
+		width     = 346,
 		height    = 20,
 		align     = "left",
 		wordWrap  = false,
@@ -1296,9 +1462,9 @@ function Mon.EnsureTooltipWindow()
 	})
 	UI.CreateLabel(tipWin, tipWin .. "Badge", {
 		text      = "",
-		x         = 346,
+		x         = 362,
 		y         = 7,
-		width     = 156,
+		width     = 168,
 		height    = 20,
 		align     = "right",
 		wordWrap  = false,
@@ -1326,7 +1492,7 @@ function Mon.EnsureTooltipWindow()
 			text      = "",
 			x         = 16,
 			y         = 0,
-			width     = 484,
+			width     = Mon.TIP_W - 32,
 			height    = 20,
 			align     = "left",
 			wordWrap  = true,
@@ -1337,9 +1503,9 @@ function Mon.EnsureTooltipWindow()
 
 		UI.CreateLabel(tipWin, rPrefix .. "Right", {
 			text      = "",
-			x         = 386,
+			x         = 334,
 			y         = 0,
-			width     = 114,
+			width     = 196,
 			height    = 20,
 			align     = "right",
 			wordWrap  = false,
@@ -1448,7 +1614,8 @@ function Mon.RenderStructuredTooltip(podName, data)
 
 				local lSc = 0.80
 				WindowSetScale(leftLbl, lSc * baseScale)
-				WindowSetDimensions(leftLbl, math.floor(366 / lSc + 0.5), 24)
+				local secLeftW = (r.right and r.right ~= "") and 312 or (Mon.TIP_W - 32)
+				WindowSetDimensions(leftLbl, math.floor(secLeftW / lSc + 0.5), 24)
 				if LabelSetWordWrap then LabelSetWordWrap(leftLbl, false) end
 				LabelSetText(leftLbl, W(r.left or ""))
 				UI.ApplyTextColor(leftLbl, r.leftColor or { r = 242, g = 214, b = 132 })
@@ -1456,12 +1623,12 @@ function Mon.RenderStructuredTooltip(podName, data)
 				WindowSetShowing(leftLbl, true)
 
 				if r.right and r.right ~= "" then
-					local rSc = 0.82
+					local rSc = 0.80
 					WindowSetScale(rightLbl, rSc * baseScale)
-					WindowSetDimensions(rightLbl, math.floor(116 / rSc + 0.5), 24)
+					WindowSetDimensions(rightLbl, math.floor(196 / rSc + 0.5), 24)
 					LabelSetText(rightLbl, W(r.right))
 					UI.ApplyTextColor(rightLbl, r.rightColor or { r = 240, g = 246, b = 255 })
-					UI.Anchor(rightLbl, "topleft", tipWin, "topleft", 384, curY + 3)
+					UI.Anchor(rightLbl, "topleft", tipWin, "topleft", 334, curY + 3)
 					WindowSetShowing(rightLbl, true)
 				else
 					WindowSetShowing(rightLbl, false)
@@ -1474,14 +1641,15 @@ function Mon.RenderStructuredTooltip(podName, data)
 				WindowSetShowing(rightLbl, false)
 
 				local nSc = 0.79
+				local noteW = Mon.TIP_W - 32
 				WindowSetScale(leftLbl, nSc * baseScale)
-				WindowSetDimensions(leftLbl, math.floor(484 / nSc + 0.5), 120)
+				WindowSetDimensions(leftLbl, math.floor(noteW / nSc + 0.5), 120)
 				if LabelSetWordWrap then LabelSetWordWrap(leftLbl, true) end
 				LabelSetText(leftLbl, W(r.text or ""))
 				UI.ApplyTextColor(leftLbl, r.color or { r = 198, g = 212, b = 230 })
 				local _, rawH = LabelGetTextDimensions(leftLbl)
 				local visH = math.max(17, math.ceil((tonumber(rawH) or 20) * nSc))
-				WindowSetDimensions(leftLbl, math.floor(484 / nSc + 0.5), math.ceil(visH / nSc) + 4)
+				WindowSetDimensions(leftLbl, math.floor(noteW / nSc + 0.5), math.ceil(visH / nSc) + 4)
 				UI.Anchor(leftLbl, "topleft", tipWin, "topleft", 16, curY)
 				WindowSetShowing(leftLbl, true)
 				curY = curY + visH + 4
@@ -1492,19 +1660,19 @@ function Mon.RenderStructuredTooltip(podName, data)
 
 				local lSc = 0.79
 				WindowSetScale(leftLbl, lSc * baseScale)
-				WindowSetDimensions(leftLbl, math.floor(366 / lSc + 0.5), 22)
+				WindowSetDimensions(leftLbl, math.floor(316 / lSc + 0.5), 22)
 				if LabelSetWordWrap then LabelSetWordWrap(leftLbl, false) end
 				LabelSetText(leftLbl, W(r.left or ""))
 				UI.ApplyTextColor(leftLbl, r.leftColor or { r = 214, g = 225, b = 238 })
 				UI.Anchor(leftLbl, "topleft", tipWin, "topleft", 22, curY)
 				WindowSetShowing(leftLbl, true)
 
-				local rSc = 0.83
+				local rSc = 0.82
 				WindowSetScale(rightLbl, rSc * baseScale)
-				WindowSetDimensions(rightLbl, math.floor(110 / rSc + 0.5), 22)
+				WindowSetDimensions(rightLbl, math.floor(188 / rSc + 0.5), 22)
 				LabelSetText(rightLbl, W(r.right or ""))
 				UI.ApplyTextColor(rightLbl, r.rightColor or { r = 240, g = 246, b = 255 })
-				UI.Anchor(rightLbl, "topleft", tipWin, "topleft", 390, curY)
+				UI.Anchor(rightLbl, "topleft", tipWin, "topleft", 342, curY)
 				WindowSetShowing(rightLbl, true)
 
 				curY = curY + 20
@@ -1923,6 +2091,14 @@ function Mon.OpenContextMenu()
 		0, "toggle_poslock", 0, isLocked
 	)
 	ContextMenu.CreateLuaContextMenuItemWithString(
+		W("★ システム情報・多窓メモリ監視 (SystemInfo) を開閉"),
+		0, "open_sysinfo", 0, false
+	)
+	ContextMenu.CreateLuaContextMenuItemWithString(
+		W("★ ブリタニア天体時計・月齢 (ChronoClock) を開閉"),
+		0, "open_chronoclock", 0, false
+	)
+	ContextMenu.CreateLuaContextMenuItemWithString(
 		W("今すぐ手動メモリ掃除 (WindowData GC) を実行"),
 		0, "run_gc_now", 0, false
 	)
@@ -1959,6 +2135,14 @@ function Mon.OnContextMenuSelect(returnCode, param)
 		Mon.ToggleFramelessMode()
 	elseif returnCode == "toggle_poslock" then
 		Mon.TogglePosLock()
+	elseif returnCode == "open_sysinfo" then
+		if Artemis.SystemInfo and Artemis.SystemInfo.ToggleWindow then
+			Artemis.SystemInfo.ToggleWindow()
+		end
+	elseif returnCode == "open_chronoclock" then
+		if Artemis.ChronoClock and Artemis.ChronoClock.ToggleWindow then
+			Artemis.ChronoClock.ToggleWindow()
+		end
 	elseif returnCode == "run_gc_now" then
 		if Artemis.DataStore and Artemis.DataStore.RunGarbageCollection then
 			Artemis.DataStore.RunGarbageCollection(true)

@@ -2743,6 +2743,9 @@ end
 function VRM.ParkGump(showChatHint)
 	local UI = Artemis.UI
 	if DoesWindowNameExist(VRM.WindowName) and WindowGetShowing(VRM.WindowName) then
+		if UI and UI.BlurWindowEditBoxes then
+			UI.BlurWindowEditBoxes(VRM.WindowName)
+		end
 		if UI and UI.SaveWindowPos then
 			UI.SaveWindowPos(VRM.WindowName)
 		end
@@ -2764,8 +2767,8 @@ function VRM.ParkGump(showChatHint)
 	VRM.HasActiveParkedGump()
 
 	if showChatHint and VRM.HasParkedReward and not VRM._ParkedHintShown then
+		-- BUG-323: Keep parked reward state silently without printing system chat notice
 		VRM._ParkedHintShown = true
-		PrintSystemNotice("[Artemis] 年次褒賞ガンプを待機状態で保持しました。ログイン中は「設定 ➔ ゲーム操作・安全設定」からいつでも再度開けます。")
 	end
 	RefreshSettingsMenuIfOpen()
 end
@@ -2773,6 +2776,9 @@ end
 function VRM.OpenOriginalRewardWindow(showSwitchNotice)
 	local UI = Artemis.UI
 	if DoesWindowNameExist(VRM.WindowName) and WindowGetShowing(VRM.WindowName) then
+		if UI and UI.BlurWindowEditBoxes then
+			UI.BlurWindowEditBoxes(VRM.WindowName)
+		end
 		if UI and UI.SaveWindowPos then
 			UI.SaveWindowPos(VRM.WindowName)
 		end
@@ -3357,6 +3363,9 @@ function VRM.OnClickSelectRewardItem(itemEntry)
 	-- Real reward item selection: hide Plan B so the server's final confirmation gump (454 etc.) appears cleanly in front!
 	local UI = Artemis.UI
 	if DoesWindowNameExist(VRM.WindowName) and WindowGetShowing(VRM.WindowName) then
+		if UI and UI.BlurWindowEditBoxes then
+			UI.BlurWindowEditBoxes(VRM.WindowName)
+		end
 		if UI and UI.SaveWindowPos then
 			UI.SaveWindowPos(VRM.WindowName)
 		end
@@ -3699,6 +3708,8 @@ function VRM.EnsureWindowBuilt()
 		width    = 226,
 		height   = 26,
 		text     = "",
+		template = "ArtemisCrispEditBoxTemplate",
+		font     = "UO_Chat_UMEGOTHIC_13pt",
 		onEnter  = function(wText)
 			local s = (wText and Artemis.S and Artemis.S(wText)) or ""
 			VRM._LastEditText = s

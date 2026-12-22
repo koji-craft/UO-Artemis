@@ -45,6 +45,46 @@
 			</TexCoords>
 		</FullResizeImage>
 
+		<!-- BUG-194: Smooth Vertical 3D Bar Gradient Overlay (4x32px single non-tiled quad, zero step-line) -->
+		<FullResizeImage name="ArtemisHudBarGradTemplate" texture="artemis_hud_bar_grad" layer="default" handleinput="false">
+			<Sizes>
+				<TopLeft x="0" y="0" />
+				<Middle x="0" y="0" />
+				<BottomRight x="0" y="0" />
+			</Sizes>
+			<TexCoords>
+				<TopLeft x="0" y="0" />
+				<TopCenter x="0" y="0" />
+				<TopRight x="4" y="0" />
+				<MiddleLeft x="0" y="0" />
+				<MiddleCenter x="0" y="0" />
+				<MiddleRight x="4" y="0" />
+				<BottomLeft x="0" y="32" />
+				<BottomCenter x="0" y="32" />
+				<BottomRight x="4" y="32" />
+			</TexCoords>
+		</FullResizeImage>
+
+		<!-- BUG-206: Rounded Metallic Steel Bevel 9-Slice Frame (128x64, 12x12 corners, transparent outside radius) -->
+		<FullResizeImage name="ArtemisHudSteelFrameTemplate" texture="artemis_hud_steel_frame" layer="background" handleinput="false">
+			<Sizes>
+				<TopLeft x="12" y="12" />
+				<Middle x="104" y="40" />
+				<BottomRight x="12" y="12" />
+			</Sizes>
+			<TexCoords>
+				<TopLeft x="0" y="0" />
+				<TopCenter x="12" y="0" />
+				<TopRight x="116" y="0" />
+				<MiddleLeft x="0" y="12" />
+				<MiddleCenter x="12" y="12" />
+				<MiddleRight x="116" y="12" />
+				<BottomLeft x="0" y="52" />
+				<BottomCenter x="12" y="52" />
+				<BottomRight x="116" y="52" />
+			</TexCoords>
+		</FullResizeImage>
+
 		<FullResizeImage name="ArtemisLineTemplate" texture="artemis_white_fill" layer="overlay" handleinput="false">
 			<Sizes>
 				<TopLeft x="0" y="0" />
@@ -71,6 +111,50 @@
 			</Size>
 			<TexCoords x="0" y="0" />
 		</DynamicImage>
+
+		<!-- Smooth Bilinear-Filtered 64x64 Sprite for High-DPI 3D Moon Phases & Celestial Icons -->
+		<DynamicImage name="ArtemisSmoothSpriteTemplate" texture="" filtering="true" texturescale="1.0" layer="overlay" handleinput="false" popable="false">
+			<Size>
+				<AbsPoint x="64" y="64" />
+			</Size>
+			<TexCoords x="0" y="0" />
+		</DynamicImage>
+
+		<!-- Reusable 56x56 Live 3D Mobile Portrait CircleImage (UpdatePortrait requires CircleImage!) -->
+		<CircleImage name="ArtemisPortraitCircleTemplate" texture="" numsegments="64" texturescale="1.0" layer="overlay" handleinput="false" popable="false">
+			<Size>
+				<AbsPoint x="56" y="56" />
+			</Size>
+		</CircleImage>
+
+		<!-- BUG-364: Unified 12x12 White-Base Leading Symbol Mini-Icon (32x32 DDS, tintable per theme) -->
+		<DynamicImage name="ArtemisSymIconTemplate" texture="" filtering="true" texturescale="1.0" layer="overlay" handleinput="false" popable="false">
+			<Size>
+				<AbsPoint x="12" y="12" />
+			</Size>
+			<TexCoords x="0" y="0" />
+		</DynamicImage>
+
+		<!-- Click-Through Field Character Effect Overlay Primitives (100% handleinput="false", layer="background") -->
+		<Window name="ArtemisFieldOverlayHostTemplate" layer="background" movable="false" handleinput="false" popable="false" savesettings="false">
+			<Size>
+				<AbsPoint x="512" y="512" />
+			</Size>
+		</Window>
+
+		<DynamicImage name="ArtemisFieldSpriteTemplate" texture="" filtering="true" texturescale="1.0" layer="background" handleinput="false" popable="false">
+			<Size>
+				<AbsPoint x="256" y="256" />
+			</Size>
+			<TexCoords x="0" y="0" />
+		</DynamicImage>
+
+		<Label name="ArtemisFieldLabelTemplate" font="UO_DefaultText" maxchars="64" textalign="center" wordwrap="false" handleinput="false" layer="background" popable="false">
+			<Size>
+				<AbsPoint x="240" y="22" />
+			</Size>
+			<Color r="235" g="245" b="255" a="240" />
+		</Label>
 
 		<!-- Per-Theme 6px Horizontal Stripe Overlay Primitives (Single-quad 16x2048 continuous stripe texture: zero vertical/horizontal tile seams at 70%, 75%, or any scale) -->
 		<FullResizeImage name="ArtemisStripeRectTemplate" texture="artemis_stripe_tall" layer="background" handleinput="false">
@@ -450,6 +534,17 @@
 					</Anchors>
 					<Color r="240" g="245" b="255" a="255" />
 				</Label>
+				<DynamicImage name="$parentIcon" texture="" filtering="true" texturescale="1.0" layer="overlay" handleinput="false" showing="false">
+					<Size>
+						<AbsPoint x="16" y="16" />
+					</Size>
+					<Anchors>
+						<Anchor point="center" relativePoint="center" relativeTo="$parent">
+							<AbsPoint x="0" y="0" />
+						</Anchor>
+					</Anchors>
+					<TexCoords x="0" y="0" />
+				</DynamicImage>
 				<FullResizeImage name="$parentStrike" inherits="ArtemisLineTemplate" layer="overlay" handleinput="false">
 					<Size>
 						<AbsPoint x="80" y="2" />
@@ -460,6 +555,50 @@
 						</Anchor>
 					</Anchors>
 				</FullResizeImage>
+			</Windows>
+		</Button>
+
+		<!-- BUG-107: Ultra-Light 4-Node Button Template (Button + Border + BG + Label; zero BGStripe / Icon / Strike overhead) -->
+		<Button name="ArtemisSlimButtonTemplate" layer="popup" handleinput="true" draganddrop="true" font="UO_DefaultText" textalign="center">
+			<Size>
+				<AbsPoint x="100" y="26" />
+			</Size>
+			<EventHandlers>
+				<EventHandler event="OnLButtonDown" function="Artemis.UI.OnButtonLButtonDown" />
+				<EventHandler event="OnLButtonUp" function="Artemis.UI.OnButtonLButtonUp" />
+				<EventHandler event="OnLButtonDblClk" function="Artemis.UI.OnButtonLButtonDblClk" />
+				<EventHandler event="OnRButtonUp" function="Artemis.UI.OnButtonRButtonUp" />
+				<EventHandler event="OnMouseOver" function="Artemis.UI.OnButtonMouseOver" />
+				<EventHandler event="OnMouseOverEnd" function="Artemis.UI.OnButtonMouseOverEnd" />
+			</EventHandlers>
+			<Windows>
+				<FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" layer="background">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" />
+						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent" />
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentBG" inherits="ArtemisSolidRectTemplate" layer="background">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="1" y="1" />
+						</Anchor>
+						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+							<AbsPoint x="-1" y="-1" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+				<Label name="$parentLabel" font="UO_DefaultText" maxchars="128" textalign="center" handleinput="false" wordwrap="false" layer="overlay">
+					<Size>
+						<AbsPoint x="96" y="22" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="2" y="3" />
+						</Anchor>
+					</Anchors>
+					<Color r="240" g="245" b="255" a="255" />
+				</Label>
 			</Windows>
 		</Button>
 
@@ -523,6 +662,103 @@
 				</Label>
 			</Windows>
 		</Button>
+
+		<!-- Dark-Fantasy Icon + Centered Text Pill Button Template (leftcenter native vertical centering) -->
+		<Button name="ArtemisIconTextPillButtonTemplate" layer="popup" handleinput="true" draganddrop="true" font="UO_DefaultText" textalign="center">
+			<Size>
+				<AbsPoint x="100" y="28" />
+			</Size>
+			<EventHandlers>
+				<EventHandler event="OnLButtonDown" function="Artemis.UI.OnButtonLButtonDown" />
+				<EventHandler event="OnLButtonUp" function="Artemis.UI.OnButtonLButtonUp" />
+				<EventHandler event="OnLButtonDblClk" function="Artemis.UI.OnButtonLButtonDblClk" />
+				<EventHandler event="OnRButtonUp" function="Artemis.UI.OnButtonRButtonUp" />
+				<EventHandler event="OnMouseOver" function="Artemis.UI.OnButtonMouseOver" />
+				<EventHandler event="OnMouseOverEnd" function="Artemis.UI.OnButtonMouseOverEnd" />
+			</EventHandlers>
+			<Windows>
+				<FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" layer="background">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" />
+						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent" />
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentBG" inherits="ArtemisSolidRectTemplate" layer="background">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="1" y="1" />
+						</Anchor>
+						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+							<AbsPoint x="-1" y="-1" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentBGStripe" inherits="ArtemisStripeRectTemplate" layer="background">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBG" />
+						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parentBG" />
+					</Anchors>
+				</FullResizeImage>
+				<DynamicImage name="$parentIcon" texture="" filtering="true" texturescale="1.0" layer="overlay" handleinput="false">
+					<Size>
+						<AbsPoint x="18" y="18" />
+					</Size>
+					<Anchors>
+						<Anchor point="left" relativePoint="left" relativeTo="$parent">
+							<AbsPoint x="10" y="0" />
+						</Anchor>
+					</Anchors>
+					<TexCoords x="0" y="0" />
+				</DynamicImage>
+				<Label name="$parentLabel" font="UO_DefaultText" maxchars="128" textalign="leftcenter" handleinput="false" wordwrap="false" layer="overlay">
+					<Size>
+						<AbsPoint x="160" y="28" />
+					</Size>
+					<Anchors>
+						<Anchor point="left" relativePoint="left" relativeTo="$parent">
+							<AbsPoint x="34" y="-1" />
+						</Anchor>
+					</Anchors>
+					<Color r="240" g="245" b="255" a="255" />
+				</Label>
+			</Windows>
+		</Button>
+
+		<!-- Modern Slim Dark ControlBar Dock Template (BUG-144 Plan A: 32px height, #0C1017 BG, 1px #4E5868 Border) -->
+		<Window name="ArtemisControlBarDockTemplate" movable="true" layer="default" popable="true" handleinput="true" draganddrop="true" savesettings="false">
+			<Size>
+				<AbsPoint x="520" y="32" />
+			</Size>
+			<EventHandlers>
+				<EventHandler event="OnShown" function="Artemis.UI.OnWindowShown" />
+				<EventHandler event="OnHidden" function="Artemis.UI.OnWindowHidden" />
+				<EventHandler event="OnLButtonDown" function="Artemis.UI.OnWindowLButtonDown" />
+				<EventHandler event="OnLButtonUp" function="Artemis.UI.OnWindowLButtonUp" />
+				<EventHandler event="OnLButtonDblClk" function="Artemis.UI.OnWindowLButtonDblClk" />
+				<EventHandler event="OnRButtonUp" function="Artemis.UI.OnWindowRButtonUp" />
+				<EventHandler event="OnMouseOver" function="Artemis.UI.OnWindowMouseOver" />
+				<EventHandler event="OnMouseOverEnd" function="Artemis.UI.OnWindowMouseOverEnd" />
+				<EventHandler event="OnMouseWheel" function="Artemis.UI.OnWindowMouseWheel" />
+			</EventHandlers>
+			<Windows>
+				<FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" />
+						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent" />
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentBG" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="1" y="1" />
+						</Anchor>
+						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+							<AbsPoint x="-1" y="-1" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+			</Windows>
+		</Window>
 
 		<!-- Modern Progress Bar / Gauge Template (HP / Mana / Stamina / Timer) -->
 		<Window name="ArtemisGaugeBarTemplate" movable="false" layer="default" handleinput="false">
@@ -608,6 +844,9 @@
 			<Size>
 				<AbsPoint x="300" y="26" />
 			</Size>
+			<EventHandlers>
+				<EventHandler event="OnLButtonDown" function="Artemis.UI.OnEditBoxLButtonDown" />
+			</EventHandlers>
 			<Windows>
 				<FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" layer="background">
 					<Anchors>
@@ -625,7 +864,7 @@
 						</Anchor>
 					</Anchors>
 				</FullResizeImage>
-				<EditBox name="$parentInput" font="UO_DefaultText" maxchars="512" layer="popup">
+				<EditBox name="$parentInput" font="UO_DefaultText" maxchars="512" scrolling="horz" layer="popup">
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
 							<AbsPoint x="6" y="3" />
@@ -635,6 +874,7 @@
 						</Anchor>
 					</Anchors>
 					<EventHandlers>
+						<EventHandler event="OnLButtonDown" function="Artemis.UI.OnEditBoxLButtonDown" />
 						<EventHandler event="OnKeyEnter" function="Artemis.UI.OnEditBoxEnter" />
 						<EventHandler event="OnKeyEscape" function="Artemis.UI.OnEditBoxEscape" />
 					</EventHandlers>
@@ -647,6 +887,9 @@
 			<Size>
 				<AbsPoint x="300" y="26" />
 			</Size>
+			<EventHandlers>
+				<EventHandler event="OnLButtonDown" function="Artemis.UI.OnEditBoxLButtonDown" />
+			</EventHandlers>
 			<Windows>
 				<FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" layer="background">
 					<Anchors>
@@ -664,7 +907,7 @@
 						</Anchor>
 					</Anchors>
 				</FullResizeImage>
-				<EditBox name="$parentInput" font="UO_Chat_UMEGOTHIC_13pt" maxchars="512" layer="popup">
+				<EditBox name="$parentInput" font="UO_Chat_UMEGOTHIC_13pt" maxchars="512" scrolling="horz" layer="popup">
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
 							<AbsPoint x="6" y="4" />
@@ -674,8 +917,136 @@
 						</Anchor>
 					</Anchors>
 					<EventHandlers>
+						<EventHandler event="OnLButtonDown" function="Artemis.UI.OnEditBoxLButtonDown" />
 						<EventHandler event="OnKeyEnter" function="Artemis.UI.OnEditBoxEnter" />
 						<EventHandler event="OnKeyEscape" function="Artemis.UI.OnEditBoxEscape" />
+					</EventHandlers>
+				</EditBox>
+			</Windows>
+		</Window>
+
+		<!-- Multiline Monospace EditBox Template (13pt Ume Gothic 1:2 Fixed-Width, Enter Newline, Vertical Scroll) -->
+		<Window name="ArtemisMultilineMonoEditBoxTemplate" movable="false" layer="popup" handleinput="true">
+			<Size>
+				<AbsPoint x="376" y="196" />
+			</Size>
+			<EventHandlers>
+				<EventHandler event="OnLButtonDown" function="Artemis.UI.OnEditBoxLButtonDown" />
+			</EventHandlers>
+			<Windows>
+				<FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" layer="background">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" />
+						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent" />
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentBG" inherits="ArtemisSolidRectTemplate" layer="background">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="1" y="1" />
+						</Anchor>
+						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+							<AbsPoint x="-1" y="-1" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+				<EditBox name="$parentInput" font="UO_Chat_UMEGOTHIC_13pt" maxchars="1024" scrolling="vert" wordwrap="true" textalign="left" layer="popup">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="8" y="6" />
+						</Anchor>
+						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+							<AbsPoint x="-8" y="-6" />
+						</Anchor>
+					</Anchors>
+					<EventHandlers>
+						<EventHandler event="OnLButtonDown" function="Artemis.UI.OnEditBoxLButtonDown" />
+						<EventHandler event="OnKeyEscape" function="Artemis.UI.OnEditBoxEscape" />
+					</EventHandlers>
+				</EditBox>
+			</Windows>
+		</Window>
+
+		<!-- Chat Log Copy Overlay Multiline EditBox (8192 chars, Drag-Select + Ctrl+C, ESC closes & releases focus) -->
+		<Window name="ArtemisChatCopyEditBoxTemplate" movable="false" layer="popup" handleinput="true">
+			<Size>
+				<AbsPoint x="420" y="220" />
+			</Size>
+			<EventHandlers>
+				<EventHandler event="OnLButtonDown" function="Artemis.UI.OnEditBoxLButtonDown" />
+			</EventHandlers>
+			<Windows>
+				<FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" />
+						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent" />
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentBG" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="1" y="1" />
+						</Anchor>
+						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+							<AbsPoint x="-1" y="-1" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+				<EditBox name="$parentInput" font="UO_Chat_UMEGOTHIC_13pt" maxchars="8192" scrolling="vert" wordwrap="true" textalign="left" layer="popup">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="8" y="6" />
+						</Anchor>
+						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+							<AbsPoint x="-8" y="-6" />
+						</Anchor>
+					</Anchors>
+					<EventHandlers>
+						<EventHandler event="OnLButtonDown" function="Artemis.UI.OnEditBoxLButtonDown" />
+						<EventHandler event="OnKeyEscape" function="ArtemisChatCopy.Close" />
+					</EventHandlers>
+				</EditBox>
+			</Windows>
+		</Window>
+
+		<!-- BUG-275: Book Bulk Paste / Import Multiline EditBox (4000 chars, Ctrl+V direct paste, live recount) -->
+		<Window name="ArtemisBookImportEditBoxTemplate" movable="false" layer="popup" handleinput="true">
+			<Size>
+				<AbsPoint x="460" y="180" />
+			</Size>
+			<EventHandlers>
+				<EventHandler event="OnLButtonDown" function="Artemis.UI.OnEditBoxLButtonDown" />
+			</EventHandlers>
+			<Windows>
+				<FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" />
+						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent" />
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentBG" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="1" y="1" />
+						</Anchor>
+						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+							<AbsPoint x="-1" y="-1" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+				<EditBox name="$parentInput" font="UO_Chat_UMEGOTHIC_13pt" maxchars="4000" scrolling="vert" wordwrap="true" textalign="left" layer="popup">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="8" y="6" />
+						</Anchor>
+						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+							<AbsPoint x="-8" y="-6" />
+						</Anchor>
+					</Anchors>
+					<EventHandlers>
+						<EventHandler event="OnLButtonDown" function="Artemis.UI.OnEditBoxLButtonDown" />
+						<EventHandler event="OnTextChanged" function="BookTemplate.OnImportEditChanged" />
+						<EventHandler event="OnKeyEscape" function="BookTemplate.CloseImportWindow" />
 					</EventHandlers>
 				</EditBox>
 			</Windows>
@@ -698,15 +1069,87 @@
 		<!--    Required so UOSA.exe never crashes on Gumps, ContextMenu,     -->
 		<!--    or Drag & Drop operations.                                    -->
 		<!-- ================================================================ -->
-		<Window name="CenterScreenText" movable="false" layer="background" handleinput="false">
-			<Size>
-				<AbsPoint x="10" y="10" />
-			</Size>
+		<Window name="CenterScreenText" movable="false" layer="overlay" handleinput="false" popable="false">
+			<Anchors>
+				<Anchor point="topleft" relativePoint="topleft" relativeTo="ResizeWindow" />
+				<Anchor point="bottomright" relativePoint="bottomright" relativeTo="ResizeWindow" />
+			</Anchors>
+			<EventHandlers>
+				<EventHandler event="OnInitialize" function="CenterScreenText.Initialize" />
+				<EventHandler event="OnUpdate" function="CenterScreenText.OnUpdate" />
+			</EventHandlers>
 			<Windows>
-				<Label name="$parentMeasureLabel" font="UO_DefaultText" maxchars="2048" autoresize="true" wordwrap="false" handleinput="false">
+				<Window name="$parentBanner" layer="overlay" handleinput="false" popable="false">
+					<Size>
+						<AbsPoint x="560" y="60" />
+					</Size>
+					<Anchors>
+						<Anchor point="top" relativePoint="top" relativeTo="ResizeWindow">
+							<AbsPoint x="0" y="84" />
+						</Anchor>
+					</Anchors>
+					<Windows>
+						<FullResizeImage name="$parentBG" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" />
+								<Anchor point="bottomright" relativePoint="bottomright" />
+							</Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="$parentTopLine" inherits="ArtemisOverlayRectTemplate" layer="default" handleinput="false">
+							<Size><AbsPoint x="560" y="2" /></Size>
+							<Anchors><Anchor point="topleft" relativePoint="topleft" /></Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="$parentBotLine" inherits="ArtemisOverlayRectTemplate" layer="default" handleinput="false">
+							<Size><AbsPoint x="560" y="2" /></Size>
+							<Anchors><Anchor point="bottomleft" relativePoint="bottomleft" /></Anchors>
+						</FullResizeImage>
+						<Label name="$parentTitleShadow" font="UO_GoldButtonText" maxchars="128" textalign="center" wordwrap="false" handleinput="false">
+							<Size><AbsPoint x="540" y="28" /></Size>
+							<Anchors>
+								<Anchor point="top" relativePoint="top">
+									<AbsPoint x="2" y="9" />
+								</Anchor>
+							</Anchors>
+							<Color r="0" g="0" b="0" a="255" />
+						</Label>
+						<Label name="$parentTitle" font="UO_GoldButtonText" maxchars="128" textalign="center" wordwrap="false" handleinput="false">
+							<Size><AbsPoint x="540" y="28" /></Size>
+							<Anchors>
+								<Anchor point="top" relativePoint="top">
+									<AbsPoint x="0" y="7" />
+								</Anchor>
+							</Anchors>
+							<Color r="255" g="212" b="108" a="255" />
+						</Label>
+						<Label name="$parentSubShadow" font="UO_Chat_UMEGOTHIC_11pt" maxchars="160" textalign="center" wordwrap="false" handleinput="false">
+							<Size><AbsPoint x="540" y="20" /></Size>
+							<Anchors>
+								<Anchor point="bottom" relativePoint="bottom">
+									<AbsPoint x="1" y="-5" />
+								</Anchor>
+							</Anchors>
+							<Color r="0" g="0" b="0" a="255" />
+						</Label>
+						<Label name="$parentSub" font="UO_Chat_UMEGOTHIC_11pt" maxchars="160" textalign="center" wordwrap="false" handleinput="false">
+							<Size><AbsPoint x="540" y="20" /></Size>
+							<Anchors>
+								<Anchor point="bottom" relativePoint="bottom">
+									<AbsPoint x="0" y="-6" />
+								</Anchor>
+							</Anchors>
+							<Color r="235" g="240" b="248" a="255" />
+						</Label>
+					</Windows>
+				</Window>
+				<Label name="$parentMeasureLabel" font="UO_DefaultText" maxchars="2048" autoresize="true" wordwrap="false" handleinput="false" layer="background">
 					<Size>
 						<AbsPoint x="0" y="20" />
 					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="-5000" y="-5000" />
+						</Anchor>
+					</Anchors>
 				</Label>
 			</Windows>
 		</Window>
@@ -819,6 +1262,17 @@
 				<EventHandler event="OnMouseOverEnd" function="ContextMenu.MenuItemMouseLeave" />
 			</EventHandlers>
 			<Windows>
+				<DynamicImage name="$parentLeadIcon" texture="" filtering="true" texturescale="1.0" layer="overlay" handleinput="false" showing="false">
+					<Size>
+						<AbsPoint x="15" y="15" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="8" y="7" />
+						</Anchor>
+					</Anchors>
+					<TexCoords x="0" y="0" />
+				</DynamicImage>
 				<FullResizeImage name="$parentSwatchBorder" inherits="ArtemisSolidRectTemplate" layer="overlay">
 					<Size>
 						<AbsPoint x="14" y="14" />
@@ -1238,6 +1692,17 @@
 						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parentRowBg" />
 					</Anchors>
 				</FullResizeImage>
+				<!-- [BUG-060] Neutral radial back-glow for dark/black item silhouette visibility in List view -->
+				<DynamicImage name="$parentGradGlow" texture="slot_grad_bg" texturescale="0.64" handleinput="false" popable="false" layer="background" showing="false">
+					<Size>
+						<AbsPoint x="40" y="40" />
+					</Size>
+					<Anchors>
+						<Anchor point="left" relativePoint="center" relativeTo="$parent">
+							<AbsPoint x="29" y="0" />
+						</Anchor>
+					</Anchors>
+				</DynamicImage>
 				<FullResizeImage name="$parentFilterBar" inherits="ArtemisSolidRectTemplate" handleinput="false" layer="overlay">
 					<Size>
 						<AbsPoint x="4" y="44" />
@@ -1314,6 +1779,17 @@
 						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parentSlotBg" />
 					</Anchors>
 				</FullResizeImage>
+				<!-- [BUG-060] Neutral radial back-glow for dark/black item silhouette visibility in Grid view -->
+				<DynamicImage name="$parentGradGlow" texture="slot_grad_bg" texturescale="0.64" handleinput="false" popable="false" layer="background" showing="false">
+					<Size>
+						<AbsPoint x="40" y="40" />
+					</Size>
+					<Anchors>
+						<Anchor point="center" relativePoint="center" relativeTo="$parent">
+							<AbsPoint x="0" y="0" />
+						</Anchor>
+					</Anchors>
+				</DynamicImage>
 				<DynamicImage name="$parentIcon" texturescale="1.0" handleinput="false" layer="default">
 					<Size>
 						<AbsPoint x="40" y="40" />
@@ -1392,6 +1868,17 @@
 					</Anchors>
 					<Color r="255" g="238" b="110" a="255" />
 				</Label>
+				<DynamicImage name="$parentProtectMark" texture="ui_icon_pd_insured" filtering="true" texturescale="1.0" handleinput="false" layer="overlay" showing="false">
+					<Size>
+						<AbsPoint x="14" y="14" />
+					</Size>
+					<Anchors>
+						<Anchor point="bottomright" relativePoint="bottomright">
+							<AbsPoint x="-1" y="-1" />
+						</Anchor>
+					</Anchors>
+					<TexCoords x="0" y="0" />
+				</DynamicImage>
 			</Windows>
 			<EventHandlers>
 				<EventHandler event="OnLButtonDown" function="ContainerWindow.OnItemClicked" />
@@ -1419,7 +1906,7 @@
 				<EventHandler event="OnSetMoving" function="ContainerWindow.OnSetMoving" />
 				<EventHandler event="OnRButtonUp" function="ContainerWindow.OnRightClickWindow" />
 				<EventHandler event="OnLButtonUp" function="ContainerWindow.OnContainerRelease" />
-				<EventHandler event="OnMouseWheel" function="WindowUtils.Scale" />
+				<EventHandler event="OnMouseWheel" function="ContainerWindow.OnMouseWheel" />
 			</EventHandlers>
 			<Windows>
 				<!-- Modern Flat Background (Shown in SA_Grid & List modes; MUST be a <Window> named $parentChrome so C++ never hides child icons!) -->
@@ -1514,7 +2001,7 @@
 						</Anchor>
 					</Anchors>
 					<Windows>
-						<DynamicImage name="$parentContainerIcon" texturescale="1.0" handleinput="false" layer="overlay">
+						<DynamicImage name="$parentContainerIcon" filtering="true" texturescale="1.0" handleinput="false" layer="overlay">
 							<Size>
 								<AbsPoint x="44" y="44" />
 							</Size>
@@ -1538,6 +2025,32 @@
 						</Anchor>
 					</Anchors>
 					<Color r="245" g="196" b="81" a="255" />
+				</Label>
+
+				<!-- Row 2: Root Backpack Weight Icon & Current/Max Weight Readout (BUG-382: centered in Row 2 icon gap) -->
+				<DynamicImage name="$parentWeightIcon" texture="ui_stat_weight" filtering="true" texturescale="1.0" handleinput="false" layer="overlay">
+					<Size>
+						<AbsPoint x="14" y="14" />
+					</Size>
+					<TextureDimensions x="64" y="64" />
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="140" y="44" />
+						</Anchor>
+					</Anchors>
+					<TexCoords x="0" y="0" />
+				</DynamicImage>
+
+				<Label name="$parentWeightLabel" font="UO_DefaultText" maxchars="64" textalign="left" handleinput="false" layer="overlay" wordwrap="false">
+					<Size>
+						<AbsPoint x="88" y="20" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="155" y="44" />
+						</Anchor>
+					</Anchors>
+					<Color r="215" g="232" b="250" a="255" />
 				</Label>
 
 				<!-- Contents / Weight Label -->
@@ -1785,14 +2298,14 @@
 					</EventHandlers>
 				</Button>
 
-				<!-- Row 2: [Loot All] Button (ActionGate Safe Queue Loot, placed on left of Row 2) -->
+				<!-- Row 2: [Loot All] Button (3D Loot Icon / ActionGate Safe Queue Loot) -->
 				<Button name="$parentLootAll" layer="overlay">
 					<Size>
-						<AbsPoint x="42" y="21" />
+						<AbsPoint x="28" y="22" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
-							<AbsPoint x="5" y="41" />
+							<AbsPoint x="6" y="40" />
 						</Anchor>
 					</Anchors>
 					<Windows>
@@ -1812,9 +2325,20 @@
 								</Anchor>
 							</Anchors>
 						</FullResizeImage>
+						<DynamicImage name="$parentIcon" texture="ui_icon_agent_loot" filtering="true" texturescale="0.3125" handleinput="false" layer="overlay">
+							<Size>
+								<AbsPoint x="20" y="20" />
+							</Size>
+							<Anchors>
+								<Anchor point="center" relativePoint="center" relativeTo="$parent">
+									<AbsPoint x="0" y="0" />
+								</Anchor>
+							</Anchors>
+							<TexCoords x="0" y="0" />
+						</DynamicImage>
 						<Label name="$parentLabel" font="UO_DefaultText" maxchars="32" textalign="center" handleinput="false" layer="overlay">
 							<Size>
-								<AbsPoint x="40" y="18" />
+								<AbsPoint x="26" y="18" />
 							</Size>
 							<Anchors>
 								<Anchor point="center" relativePoint="center" relativeTo="$parent">
@@ -1832,14 +2356,14 @@
 					</EventHandlers>
 				</Button>
 
-				<!-- Row 2: [Agent Organizer / Stop] Button (Organize container items or Stop ActionGate queue) -->
+				<!-- Row 2: [Agent Organizer / Stop] Button (3D Organizer Icon or Stop ActionGate queue) -->
 				<Button name="$parentAgentOrg" layer="overlay">
 					<Size>
-						<AbsPoint x="38" y="21" />
+						<AbsPoint x="28" y="22" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
-							<AbsPoint x="49" y="41" />
+							<AbsPoint x="37" y="40" />
 						</Anchor>
 					</Anchors>
 					<Windows>
@@ -1859,9 +2383,20 @@
 								</Anchor>
 							</Anchors>
 						</FullResizeImage>
+						<DynamicImage name="$parentIcon" texture="ui_icon_agent_organize" filtering="true" texturescale="0.3125" handleinput="false" layer="overlay">
+							<Size>
+								<AbsPoint x="20" y="20" />
+							</Size>
+							<Anchors>
+								<Anchor point="center" relativePoint="center" relativeTo="$parent">
+									<AbsPoint x="0" y="0" />
+								</Anchor>
+							</Anchors>
+							<TexCoords x="0" y="0" />
+						</DynamicImage>
 						<Label name="$parentLabel" font="UO_DefaultText" maxchars="32" textalign="center" handleinput="false" layer="overlay">
 							<Size>
-								<AbsPoint x="36" y="18" />
+								<AbsPoint x="26" y="18" />
 							</Size>
 							<Anchors>
 								<Anchor point="center" relativePoint="center" relativeTo="$parent">
@@ -1879,14 +2414,14 @@
 					</EventHandlers>
 				</Button>
 
-				<!-- Row 2: [Agent Restock] Button (Pull restock items from this bank/chest into Backpack) -->
+				<!-- Row 2: [Agent Restock] Button (3D Restock Icon / Pull restock items from this bank/chest into Backpack) -->
 				<Button name="$parentAgentRestock" layer="overlay">
 					<Size>
-						<AbsPoint x="38" y="21" />
+						<AbsPoint x="28" y="22" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
-							<AbsPoint x="89" y="41" />
+							<AbsPoint x="68" y="40" />
 						</Anchor>
 					</Anchors>
 					<Windows>
@@ -1906,9 +2441,20 @@
 								</Anchor>
 							</Anchors>
 						</FullResizeImage>
+						<DynamicImage name="$parentIcon" texture="ui_icon_agent_restock" filtering="true" texturescale="0.3125" handleinput="false" layer="overlay">
+							<Size>
+								<AbsPoint x="20" y="20" />
+							</Size>
+							<Anchors>
+								<Anchor point="center" relativePoint="center" relativeTo="$parent">
+									<AbsPoint x="0" y="0" />
+								</Anchor>
+							</Anchors>
+							<TexCoords x="0" y="0" />
+						</DynamicImage>
 						<Label name="$parentLabel" font="UO_DefaultText" maxchars="32" textalign="center" handleinput="false" layer="overlay">
 							<Size>
-								<AbsPoint x="36" y="18" />
+								<AbsPoint x="26" y="18" />
 							</Size>
 							<Anchors>
 								<Anchor point="center" relativePoint="center" relativeTo="$parent">
@@ -2052,14 +2598,14 @@
 					</EventHandlers>
 				</Button>
 
-				<!-- Row 1: [抽出] Container Loot Filter Config / Per-Container Override Button -->
+				<!-- Row 2: [抽出] Container Loot Filter Config / Per-Container Override Button (3D Filter Icon) -->
 				<Button name="$parentFilterCfgBtn" layer="overlay">
 					<Size>
-						<AbsPoint x="36" y="20" />
+						<AbsPoint x="28" y="22" />
 					</Size>
 					<Anchors>
-						<Anchor point="topright" relativePoint="topright" relativeTo="$parent">
-							<AbsPoint x="-30" y="9" />
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="99" y="40" />
 						</Anchor>
 					</Anchors>
 					<Windows>
@@ -2079,9 +2625,20 @@
 								</Anchor>
 							</Anchors>
 						</FullResizeImage>
+						<DynamicImage name="$parentIcon" texture="ui_icon_agent_filter" filtering="true" texturescale="0.3125" handleinput="false" layer="overlay">
+							<Size>
+								<AbsPoint x="20" y="20" />
+							</Size>
+							<Anchors>
+								<Anchor point="center" relativePoint="center" relativeTo="$parent">
+									<AbsPoint x="0" y="0" />
+								</Anchor>
+							</Anchors>
+							<TexCoords x="0" y="0" />
+						</DynamicImage>
 						<Label name="$parentLabel" font="UO_DefaultText" maxchars="16" textalign="center" handleinput="false" layer="overlay">
 							<Size>
-								<AbsPoint x="34" y="18" />
+								<AbsPoint x="26" y="18" />
 							</Size>
 							<Anchors>
 								<Anchor point="center" relativePoint="center" relativeTo="$parent">
@@ -2095,6 +2652,64 @@
 						<EventHandler event="OnLButtonUp" function="ContainerWindow.OnFilterCfgClick" />
 						<EventHandler event="OnRButtonUp" function="ContainerWindow.OnFilterCfgRClick" />
 						<EventHandler event="OnMouseOver" function="ContainerWindow.FilterCfgMouseOver" />
+						<EventHandler event="OnMouseOverEnd" function="ContainerWindow.ViewButtonMouseOverEnd" />
+					</EventHandlers>
+				</Button>
+
+				<!-- Row 2: [検索] Vendor-Search-Style Container Search Button (BUG-268) -->
+				<Button name="$parentSearchBtn" layer="overlay">
+					<Size>
+						<AbsPoint x="28" y="22" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="130" y="40" />
+						</Anchor>
+					</Anchors>
+					<Windows>
+						<FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" handleinput="false" layer="background">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" />
+								<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent" />
+							</Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="$parentBg" inherits="ArtemisSolidRectTemplate" handleinput="false" layer="background">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+									<AbsPoint x="1" y="1" />
+								</Anchor>
+								<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+									<AbsPoint x="-1" y="-1" />
+								</Anchor>
+							</Anchors>
+						</FullResizeImage>
+						<DynamicImage name="$parentIcon" texture="ui_icon_map_search" filtering="true" texturescale="0.3125" handleinput="false" layer="overlay">
+							<Size>
+								<AbsPoint x="20" y="20" />
+							</Size>
+							<Anchors>
+								<Anchor point="center" relativePoint="center" relativeTo="$parent">
+									<AbsPoint x="0" y="0" />
+								</Anchor>
+							</Anchors>
+							<TexCoords x="0" y="0" />
+						</DynamicImage>
+						<Label name="$parentLabel" font="UO_DefaultText" maxchars="16" textalign="center" handleinput="false" layer="overlay">
+							<Size>
+								<AbsPoint x="26" y="18" />
+							</Size>
+							<Anchors>
+								<Anchor point="center" relativePoint="center" relativeTo="$parent">
+									<AbsPoint x="0" y="1" />
+								</Anchor>
+							</Anchors>
+							<Color r="110" g="255" b="218" a="255" />
+						</Label>
+					</Windows>
+					<EventHandlers>
+						<EventHandler event="OnLButtonUp" function="ContainerWindow.OnSearchBtnClick" />
+						<EventHandler event="OnRButtonUp" function="ContainerWindow.OnSearchBtnRClick" />
+						<EventHandler event="OnMouseOver" function="ContainerWindow.SearchBtnMouseOver" />
 						<EventHandler event="OnMouseOverEnd" function="ContainerWindow.ViewButtonMouseOverEnd" />
 					</EventHandlers>
 				</Button>
@@ -2126,7 +2741,7 @@
 								</Anchor>
 							</Anchors>
 						</FullResizeImage>
-						<Label name="$parentLabel" font="UO_DefaultText" maxchars="8" textalign="center" handleinput="false" layer="overlay">
+						<Label name="$parentLabel" font="UO_DefaultText" maxchars="8" textalign="center" handleinput="false" layer="overlay" showing="false">
 							<Size>
 								<AbsPoint x="20" y="18" />
 							</Size>
@@ -2137,6 +2752,17 @@
 							</Anchors>
 							<Color r="255" g="110" b="110" a="255" />
 						</Label>
+						<DynamicImage name="$parentIcon" texture="ui_icon_sysmon_close" filtering="true" texturescale="1.0" layer="overlay" handleinput="false">
+							<Size>
+								<AbsPoint x="16" y="16" />
+							</Size>
+							<Anchors>
+								<Anchor point="center" relativePoint="center" relativeTo="$parent">
+									<AbsPoint x="0" y="0" />
+								</Anchor>
+							</Anchors>
+							<TexCoords x="0" y="0" />
+						</DynamicImage>
 					</Windows>
 					<EventHandlers>
 						<EventHandler event="OnLButtonUp" function="ContainerWindow.OnCloseButton" />
@@ -2157,12 +2783,17 @@
 					</Anchors>
 					<EventHandlers>
 						<EventHandler event="OnLButtonUp" function="ContainerWindow.OnContainerRelease" />
+						<EventHandler event="OnRButtonUp" function="ContainerWindow.OnRightClickWindow" />
 					</EventHandlers>
 					<Windows>
 						<Window name="$parentScrollChild" popable="false" draganddrop="true">
 							<Size>
 								<AbsPoint x="280" y="48" />
 							</Size>
+							<EventHandlers>
+								<EventHandler event="OnLButtonUp" function="ContainerWindow.OnContainerRelease" />
+								<EventHandler event="OnRButtonUp" function="ContainerWindow.OnRightClickWindow" />
+							</EventHandlers>
 							<Windows>
 								<Window name="$parentSplitSizer" popable="false" handleinput="false">
 									<Size>
@@ -2194,12 +2825,17 @@
 					</Anchors>
 					<EventHandlers>
 						<EventHandler event="OnLButtonUp" function="ContainerWindow.OnContainerRelease" />
+						<EventHandler event="OnRButtonUp" function="ContainerWindow.OnRightClickWindow" />
 					</EventHandlers>
 					<Windows>
-						<Window name="$parentScrollChild" popable="false">
+						<Window name="$parentScrollChild" popable="false" draganddrop="true">
 							<Size>
 								<AbsPoint x="220" y="0" />
 							</Size>
+							<EventHandlers>
+								<EventHandler event="OnLButtonUp" function="ContainerWindow.OnContainerRelease" />
+								<EventHandler event="OnRButtonUp" function="ContainerWindow.OnRightClickWindow" />
+							</EventHandlers>
 							<Windows>
 								<Window name="$parentSplitSizer" popable="false" handleinput="false">
 									<Size>
@@ -2219,7 +2855,7 @@
 					</Windows>
 				</ScrollWindow>
 
-				<!-- 2D FREEFORM VIEW (C++ renders 1-dot precision items into freeformcontainer_texture<id>) -->
+				<!-- 2D FREEFORM VIEW (C++ renders 1-dot precision items into freeformcontainer_texture<id>; BUG-480: match Default UI with no extra RButton intercept) -->
 				<DynamicImage name="$parentFreeformView" layer="popup">
 					<Size>
 						<AbsPoint x="262" y="262" />
@@ -2232,8 +2868,8 @@
 					</Anchors>
 				</DynamicImage>
 
-				<!-- ART LOCK SHIELD (Captures accidental drags when Art Lock is ON) -->
-				<Window name="$parentFreeformShield" movable="false" handleinput="true" layer="overlay">
+				<!-- ART LOCK SHIELD (Captures accidental drags when Art Lock is ON; BUG-480: explicit showing="false" so it never covers FreeformView before layout sync) -->
+				<Window name="$parentFreeformShield" movable="false" handleinput="true" layer="overlay" showing="false">
 					<Size>
 						<AbsPoint x="262" y="238" />
 					</Size>
@@ -2245,7 +2881,44 @@
 					</Anchors>
 					<EventHandlers>
 						<EventHandler event="OnLButtonDown" function="ContainerWindow.OnArtShieldClick" />
+						<EventHandler event="OnRButtonUp" function="ContainerWindow.OnRightClickWindow" />
 					</EventHandlers>
+				</Window>
+
+				<!-- BUG-234: Right-Side Compact Capacity Guide for Small Containers (N <= 3, handleinput="false" so drops pass through!) -->
+				<Window name="$parentSlimCapHint" movable="false" popable="false" handleinput="false" layer="overlay" showing="false">
+					<Size>
+						<AbsPoint x="128" y="40" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="60" y="73" />
+						</Anchor>
+					</Anchors>
+					<Windows>
+						<Label name="$parentMain" font="UO_DefaultText" maxchars="64" textalign="left" wordwrap="false" handleinput="false" layer="overlay">
+							<Size>
+								<AbsPoint x="176" y="20" />
+							</Size>
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft">
+									<AbsPoint x="0" y="2" />
+								</Anchor>
+							</Anchors>
+							<Color r="147" g="197" b="230" a="255" />
+						</Label>
+						<Label name="$parentSub" font="UO_DefaultText" maxchars="64" textalign="left" wordwrap="false" handleinput="false" layer="overlay">
+							<Size>
+								<AbsPoint x="176" y="20" />
+							</Size>
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft">
+									<AbsPoint x="0" y="21" />
+								</Anchor>
+							</Anchors>
+							<Color r="132" g="152" b="179" a="255" />
+						</Label>
+					</Windows>
 				</Window>
 
 				<!-- BOTTOM-RIGHT RESIZE BUTTON (Shown in SA_Grid & List modes) -->
@@ -2296,7 +2969,7 @@
 					</Anchors>
 				</FullResizeImage>
 				<!-- Radial Spotlight Gradient Backdrop for High Contrast on Dark/Black Items -->
-				<DynamicImage name="$parentGradGlow" texture="slot_grad_bg" texturescale="0.64" handleinput="false" layer="background">
+				<DynamicImage name="$parentGradGlow" texture="slot_grad_bg" texturescale="0.64" handleinput="false" popable="false" layer="background">
 					<Size>
 						<AbsPoint x="40" y="40" />
 					</Size>
@@ -2466,7 +3139,7 @@
 
 		<Window name="PaperdollWindow" movable="true" sticky="true" popable="true" layer="default">
 			<Size>
-				<AbsPoint x="336" y="500" />
+				<AbsPoint x="360" y="560" />
 			</Size>
 			<Anchors>
 				<Anchor point="topleft" relativePoint="topleft">
@@ -2480,10 +3153,29 @@
 				<EventHandler event="OnLButtonUp" function="PaperdollWindow.OnMouseDragEnd" />
 				<EventHandler event="OnSetMoving" function="PaperdollWindow.OnSetMoving" />
 				<EventHandler event="OnRButtonUp" function="PaperdollWindow.OnRightClickWindow" />
+				<EventHandler event="OnMouseWheel" function="PaperdollWindow.OnMouseWheel" />
 			</EventHandlers>
 			<Windows>
-				<!-- Subtle Dark Backdrop -->
-				<Window name="$parentChrome" movable="false" handleinput="false" layer="background">
+				<!-- Classic Stone-Arch Paperdoll Frame Overlay (BUG-054: Unified default) -->
+				<DynamicImage name="$parentStoneArchFrame" texture="artemis_pd_stone_arch" filtering="true" handleinput="false" popable="false" layer="background" showing="true">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" />
+						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent" />
+					</Anchors>
+					<TexCoords x="0" y="0" />
+				</DynamicImage>
+
+				<!-- BUG-076: Adjustable interior back-glow for dark/black equipment silhouette visibility -->
+				<DynamicImage name="$parentAvatarBgGlow" texture="artemis_pd_bg_glow" filtering="true" handleinput="false" popable="false" layer="background" showing="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" />
+						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent" />
+					</Anchors>
+					<TexCoords x="0" y="0" />
+				</DynamicImage>
+
+				<!-- Subtle Dark Backdrop (hidden under unified stone_arch) -->
+				<Window name="$parentChrome" movable="false" handleinput="false" layer="background" showing="false">
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" />
 						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent" />
@@ -2514,8 +3206,8 @@
 					</Windows>
 				</Window>
 
-				<!-- Top Compact Header Bar (Skills / Status Buttons + [X]) -->
-				<Window name="$parentHeaderBar" movable="false" handleinput="false" layer="default">
+				<!-- Top Compact Header Bar (hidden under unified stone_arch) -->
+				<Window name="$parentHeaderBar" movable="false" handleinput="false" layer="default" showing="false">
 					<Size>
 						<AbsPoint x="336" y="28" />
 					</Size>
@@ -2549,14 +3241,14 @@
 					</Windows>
 				</Window>
 
-				<!-- [X] Close Button -->
-				<Button name="$parentCloseButton" layer="overlay">
+				<!-- [Lock] Position Lock Button (Next to Close Button, hidden together with HideHeader) -->
+				<Button name="$parentLockButton" layer="overlay">
 					<Size>
 						<AbsPoint x="22" y="20" />
 					</Size>
 					<Anchors>
 						<Anchor point="topright" relativePoint="topright" relativeTo="$parent">
-							<AbsPoint x="-4" y="4" />
+							<AbsPoint x="-30" y="6" />
 						</Anchor>
 					</Anchors>
 					<Windows>
@@ -2576,7 +3268,64 @@
 								</Anchor>
 							</Anchors>
 						</FullResizeImage>
-						<Label name="$parentLabel" font="UO_DefaultText" maxchars="8" textalign="center" handleinput="false" layer="overlay">
+						<Label name="$parentLabel" font="UO_DefaultText" maxchars="8" textalign="center" handleinput="false" layer="overlay" showing="false">
+							<Size>
+								<AbsPoint x="20" y="18" />
+							</Size>
+							<Anchors>
+								<Anchor point="center" relativePoint="center" relativeTo="$parent">
+									<AbsPoint x="0" y="1" />
+								</Anchor>
+							</Anchors>
+							<Color r="230" g="238" b="248" a="255" />
+						</Label>
+						<DynamicImage name="$parentIcon" texture="ui_icon_pos_unlocked" filtering="true" texturescale="1.0" layer="overlay" handleinput="false">
+							<Size>
+								<AbsPoint x="14" y="14" />
+							</Size>
+							<Anchors>
+								<Anchor point="center" relativePoint="center" relativeTo="$parent">
+									<AbsPoint x="0" y="0" />
+								</Anchor>
+							</Anchors>
+							<TexCoords x="0" y="0" />
+						</DynamicImage>
+					</Windows>
+					<EventHandlers>
+						<EventHandler event="OnLButtonUp" function="PaperdollWindow.TogglePositionLock" />
+						<EventHandler event="OnMouseOver" function="PaperdollWindow.LockButtonMouseOver" />
+						<EventHandler event="OnMouseOverEnd" function="PaperdollWindow.CloseButtonMouseOverEnd" />
+					</EventHandlers>
+				</Button>
+
+				<!-- [X] Close Button -->
+				<Button name="$parentCloseButton" layer="overlay">
+					<Size>
+						<AbsPoint x="22" y="20" />
+					</Size>
+					<Anchors>
+						<Anchor point="topright" relativePoint="topright" relativeTo="$parent">
+							<AbsPoint x="-4" y="6" />
+						</Anchor>
+					</Anchors>
+					<Windows>
+						<FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" handleinput="false" layer="background">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" />
+								<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent" />
+							</Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="$parentBg" inherits="ArtemisSolidRectTemplate" handleinput="false" layer="background">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+									<AbsPoint x="1" y="1" />
+								</Anchor>
+								<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+									<AbsPoint x="-1" y="-1" />
+								</Anchor>
+							</Anchors>
+						</FullResizeImage>
+						<Label name="$parentLabel" font="UO_DefaultText" maxchars="8" textalign="center" handleinput="false" layer="overlay" showing="false">
 							<Size>
 								<AbsPoint x="20" y="18" />
 							</Size>
@@ -2587,11 +3336,40 @@
 							</Anchors>
 							<Color r="255" g="210" b="210" a="255" />
 						</Label>
+						<DynamicImage name="$parentIcon" texture="ui_icon_sysmon_close" filtering="true" texturescale="1.0" layer="overlay" handleinput="false">
+							<Size>
+								<AbsPoint x="16" y="16" />
+							</Size>
+							<Anchors>
+								<Anchor point="center" relativePoint="center" relativeTo="$parent">
+									<AbsPoint x="0" y="0" />
+								</Anchor>
+							</Anchors>
+							<TexCoords x="0" y="0" />
+						</DynamicImage>
 					</Windows>
 					<EventHandlers>
 						<EventHandler event="OnLButtonUp" function="PaperdollWindow.CloseWindow" />
 						<EventHandler event="OnMouseOver" function="PaperdollWindow.CloseButtonMouseOver" />
 						<EventHandler event="OnMouseOverEnd" function="PaperdollWindow.CloseButtonMouseOverEnd" />
+					</EventHandlers>
+				</Button>
+
+				<!-- BUG-203: Transparent 50x50 Hit Area over Top-Center 8-Point Star Medallion -> Toggle Virtues -->
+				<Button name="$parentVirtueButton" layer="overlay" handleinput="true">
+					<Size>
+						<AbsPoint x="50" y="50" />
+					</Size>
+					<Anchors>
+						<Anchor point="top" relativePoint="top" relativeTo="$parent">
+							<AbsPoint x="0" y="1" />
+						</Anchor>
+					</Anchors>
+					<EventHandlers>
+						<EventHandler event="OnLButtonUp" function="PaperdollWindow.OnVirtueButtonClick" />
+						<EventHandler event="OnRButtonUp" function="PaperdollWindow.CloseWindow" />
+						<EventHandler event="OnMouseOver" function="PaperdollWindow.OnVirtueButtonMouseOver" />
+						<EventHandler event="OnMouseOverEnd" function="PaperdollWindow.OnVirtueButtonMouseOverEnd" />
 					</EventHandlers>
 				</Button>
 
@@ -2611,9 +3389,41 @@
 						<EventHandler event="OnLButtonUp" function="PaperdollWindow.OnPaperdollTextureLButtonUp" />
 						<EventHandler event="OnLButtonDblClk" function="PaperdollWindow.OnPaperdollTextureLButtonDblClk" />
 						<EventHandler event="OnRButtonDown" function="PaperdollWindow.OnPaperdollTextureRButtonDown" />
+						<EventHandler event="OnRButtonUp" function="PaperdollWindow.OnPaperdollTextureRButtonUp" />
 						<EventHandler event="OnMouseOver" function="PaperdollWindow.OnPaperdollTextureMouseOver" />
 						<EventHandler event="OnMouseOverEnd" function="PaperdollWindow.OnPaperdollTextureMouseEnd" />
 					</EventHandlers>
+				</DynamicImage>
+
+				<!-- BUG-072: Classic 2D Paperdoll Texture (filtering="false" for crisp pixel art) -->
+				<DynamicImage name="$parentLegacyTexture" texture="" filtering="false" texturescale="2.0" handleinput="false" sticky="false" draganddrop="true" popable="false" layer="secondary" showing="false">
+					<Size>
+						<AbsPoint x="0" y="0" />
+					</Size>
+					<Anchors>
+						<Anchor point="center" relativePoint="center">
+							<AbsPoint x="0" y="0" />
+						</Anchor>
+					</Anchors>
+					<TexCoords x="0" y="0" />
+					<EventHandlers>
+						<EventHandler event="OnLButtonDown" function="PaperdollWindow.OnPaperdollTextureLButtonDown" />
+						<EventHandler event="OnLButtonUp" function="PaperdollWindow.OnPaperdollTextureLButtonUp" />
+						<EventHandler event="OnLButtonDblClk" function="PaperdollWindow.OnPaperdollTextureLButtonDblClk" />
+						<EventHandler event="OnRButtonDown" function="PaperdollWindow.OnPaperdollTextureRButtonDown" />
+						<EventHandler event="OnRButtonUp" function="PaperdollWindow.OnPaperdollTextureRButtonUp" />
+						<EventHandler event="OnMouseOver" function="PaperdollWindow.OnPaperdollTextureMouseOver" />
+						<EventHandler event="OnMouseOverEnd" function="PaperdollWindow.OnPaperdollTextureMouseEnd" />
+					</EventHandlers>
+				</DynamicImage>
+
+				<!-- BUG-286: Translucent front glass / crystal enclosure sheen rendered IN FRONT of avatar (handleinput=false, 0% over slots) -->
+				<DynamicImage name="$parentFrontCaseOverlay" texture="artemis_pd_glass_case_front" filtering="true" handleinput="false" popable="false" layer="secondary" showing="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" />
+						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent" />
+					</Anchors>
+					<TexCoords x="0" y="0" />
 				</DynamicImage>
 
 				<!-- ============================================================ -->
@@ -2857,16 +3667,19 @@
 				</Button>
 
 				<!-- ============================================================ -->
-				<!-- 2D FEET ICONS: Backpack + SPM/Abilities Book + Profile Scroll-->
+				<!-- 5 UNIFORM 3D FEET ICONS (38x38px, edge=14px, gap=7px = 246px)-->
+				<!-- (1) Backpack (2) Status Shield (3) Skills Scroll             -->
+				<!-- (4) Abilities Book (5) Mastery Book                          -->
+				<!-- + Profile Plaque anchored left of head (symmetrical to Sl.12)-->
 				<!-- ============================================================ -->
-				<!-- (1) 2D Leather Backpack Icon at Feet -->
-				<Button name="$parentToggleInventory" sticky="false" backgroundtexture="backpack_2d" highlighttexture="backpack_2d" texturescale="0.85" layer="overlay" popable="false" draganddrop="true">
+				<!-- (1) 3D Leather Backpack Icon -->
+				<Button name="$parentToggleInventory" sticky="false" backgroundtexture="backpack_2d" highlighttexture="backpack_2d" texturescale="0.59375" layer="overlay" popable="false" draganddrop="true">
 					<Size>
-						<AbsPoint x="54" y="54" />
+						<AbsPoint x="38" y="38" />
 					</Size>
 					<Anchors>
 						<Anchor point="bottomright" relativePoint="bottomleft" relativeTo="$parentItemSlotButton6">
-							<AbsPoint x="2" y="0" />
+							<AbsPoint x="14" y="0" />
 						</Anchor>
 					</Anchors>
 					<TexCoords>
@@ -2883,14 +3696,14 @@
 					</EventHandlers>
 				</Button>
 
-				<!-- (2) 2D SPM / Character Abilities Book Icon Next to Backpack -->
-				<Button name="$parentToggleCharacterAbilities" sticky="false" backgroundtexture="spm_book_2d" highlighttexture="spm_book_2d" texturescale="1.0" layer="overlay" popable="false">
+				<!-- (2) 3D Character Sheet / Status Shield Icon (Right of Backpack) -->
+				<Button name="$parentToggleCharacterSheet" sticky="false" backgroundtexture="ui_icon_pd_stats" highlighttexture="ui_icon_pd_stats" texturescale="0.59375" layer="overlay" popable="false">
 					<Size>
-						<AbsPoint x="20" y="52" />
+						<AbsPoint x="38" y="38" />
 					</Size>
 					<Anchors>
 						<Anchor point="bottomright" relativePoint="bottomleft" relativeTo="$parentToggleInventory">
-							<AbsPoint x="1" y="-1" />
+							<AbsPoint x="7" y="0" />
 						</Anchor>
 					</Anchors>
 					<TexCoords>
@@ -2900,21 +3713,21 @@
 						<PressedHighlit x="0" y="0" />
 					</TexCoords>
 					<EventHandlers>
-						<EventHandler event="OnLButtonUp" function="PaperdollWindow.ToggleCharacterAbilities" />
+						<EventHandler event="OnLButtonUp" function="PaperdollWindow.ToggleCharacterSheet" />
 						<EventHandler event="OnRButtonUp" function="PaperdollWindow.OnAvatarScaleBtnRightClick" />
 						<EventHandler event="OnMouseOver" function="PaperdollWindow.OnMouseOverActionBtn" />
 						<EventHandler event="OnMouseOverEnd" function="PaperdollWindow.OnMouseOverActionBtnEnd" />
 					</EventHandlers>
 				</Button>
 
-				<!-- (3) 2D Profile Scroll Icon at Feet -->
-				<Button name="$parentToggleProfile" sticky="false" backgroundtexture="profileButton" highlighttexture="profileButton" texturescale="1.0" layer="overlay" popable="false">
+				<!-- 3D Profile Dossier Plaque Icon (Left of Head, 42x42 equal-height symmetrical to Slot 12 Talisman; shown on own & other players' PDs) -->
+				<Button name="$parentToggleProfile" sticky="false" backgroundtexture="profileButton" highlighttexture="profileButton" texturescale="0.65625" layer="overlay" popable="false">
 					<Size>
-						<AbsPoint x="20" y="52" />
+						<AbsPoint x="42" y="42" />
 					</Size>
 					<Anchors>
-						<Anchor point="bottomright" relativePoint="bottomleft" relativeTo="$parentToggleCharacterAbilities">
-							<AbsPoint x="3" y="0" />
+						<Anchor point="topright" relativePoint="topleft" relativeTo="$parentItemSlotButton1">
+							<AbsPoint x="12" y="0" />
 						</Anchor>
 					</Anchors>
 					<TexCoords>
@@ -2931,19 +3744,70 @@
 					</EventHandlers>
 				</Button>
 
-				<!-- ============================================================ -->
-				<!-- TOP HEADER ICON BUTTONS: [Skill] & [Prop/Status]             -->
-				<!-- ============================================================ -->
-				<!-- 1. [Skill] Skills Window Toggle (3D Scroll Icon) -->
-				<Button name="$parentToggleSkills" inherits="PaperdollActionBtnTemplate">
+				<!-- (5) 3D Book of Masteries Icon (Left of Slot 13 Shoes) -->
+				<Button name="$parentToggleMasteryBook" sticky="false" backgroundtexture="mastery_book_2d" highlighttexture="mastery_book_2d" texturescale="0.59375" layer="overlay" popable="false">
 					<Size>
-						<AbsPoint x="28" y="22" />
+						<AbsPoint x="38" y="38" />
 					</Size>
 					<Anchors>
-						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
-							<AbsPoint x="6" y="3" />
+						<Anchor point="bottomleft" relativePoint="bottomright" relativeTo="$parentItemSlotButton13">
+							<AbsPoint x="-14" y="0" />
 						</Anchor>
 					</Anchors>
+					<TexCoords>
+						<Normal x="0" y="0" />
+						<NormalHighlit x="0" y="0" />
+						<Pressed x="0" y="0" />
+						<PressedHighlit x="0" y="0" />
+					</TexCoords>
+					<EventHandlers>
+						<EventHandler event="OnLButtonUp" function="PaperdollWindow.ToggleMasteryBook" />
+						<EventHandler event="OnRButtonUp" function="PaperdollWindow.OnAvatarScaleBtnRightClick" />
+						<EventHandler event="OnMouseOver" function="PaperdollWindow.OnMouseOverToggleMasteryBook" />
+						<EventHandler event="OnMouseOverEnd" function="PaperdollWindow.OnMouseOverActionBtnEnd" />
+					</EventHandlers>
+				</Button>
+
+				<!-- (4) 3D SPM / Character Abilities Book Icon (Left of Mastery Book) -->
+				<Button name="$parentToggleCharacterAbilities" sticky="false" backgroundtexture="spm_book_2d" highlighttexture="spm_book_2d" texturescale="0.59375" layer="overlay" popable="false">
+					<Size>
+						<AbsPoint x="38" y="38" />
+					</Size>
+					<Anchors>
+						<Anchor point="bottomleft" relativePoint="bottomright" relativeTo="$parentToggleMasteryBook">
+							<AbsPoint x="-7" y="0" />
+						</Anchor>
+					</Anchors>
+					<TexCoords>
+						<Normal x="0" y="0" />
+						<NormalHighlit x="0" y="0" />
+						<Pressed x="0" y="0" />
+						<PressedHighlit x="0" y="0" />
+					</TexCoords>
+					<EventHandlers>
+						<EventHandler event="OnLButtonUp" function="PaperdollWindow.ToggleCharacterAbilities" />
+						<EventHandler event="OnRButtonUp" function="PaperdollWindow.OnAvatarScaleBtnRightClick" />
+						<EventHandler event="OnMouseOver" function="PaperdollWindow.OnMouseOverActionBtn" />
+						<EventHandler event="OnMouseOverEnd" function="PaperdollWindow.OnMouseOverActionBtnEnd" />
+					</EventHandlers>
+				</Button>
+
+				<!-- (3) 3D Skills Scroll Icon (Center between Status Shield and Abilities Book) -->
+				<Button name="$parentToggleSkills" sticky="false" backgroundtexture="ui_icon_pd_skills" highlighttexture="ui_icon_pd_skills" texturescale="0.59375" layer="overlay" popable="false">
+					<Size>
+						<AbsPoint x="38" y="38" />
+					</Size>
+					<Anchors>
+						<Anchor point="bottomleft" relativePoint="bottomright" relativeTo="$parentToggleCharacterAbilities">
+							<AbsPoint x="-7" y="0" />
+						</Anchor>
+					</Anchors>
+					<TexCoords>
+						<Normal x="0" y="0" />
+						<NormalHighlit x="0" y="0" />
+						<Pressed x="0" y="0" />
+						<PressedHighlit x="0" y="0" />
+					</TexCoords>
 					<EventHandlers>
 						<EventHandler event="OnLButtonUp" function="PaperdollWindow.ToggleSkillsWindow" />
 						<EventHandler event="OnRButtonUp" function="PaperdollWindow.OnAvatarScaleBtnRightClick" />
@@ -2952,32 +3816,14 @@
 					</EventHandlers>
 				</Button>
 
-				<!-- 2. [Prop] Character Sheet / Properties Toggle (3D Shield & Sword Icon) -->
-				<Button name="$parentToggleCharacterSheet" inherits="PaperdollActionBtnTemplate">
+				<!-- Hidden Legacy Titles Button (Accessible via Right-Click Menu) -->
+				<Button name="$parentToggleTitles" inherits="PaperdollActionBtnTemplate" showing="false">
 					<Size>
 						<AbsPoint x="28" y="22" />
 					</Size>
 					<Anchors>
-						<Anchor point="topright" relativePoint="topleft" relativeTo="$parentToggleSkills">
-							<AbsPoint x="4" y="0" />
-						</Anchor>
-					</Anchors>
-					<EventHandlers>
-						<EventHandler event="OnLButtonUp" function="PaperdollWindow.ToggleCharacterSheet" />
-						<EventHandler event="OnRButtonUp" function="PaperdollWindow.OnAvatarScaleBtnRightClick" />
-						<EventHandler event="OnMouseOver" function="PaperdollWindow.OnMouseOverActionBtn" />
-						<EventHandler event="OnMouseOverEnd" function="PaperdollWindow.OnMouseOverActionBtnEnd" />
-					</EventHandlers>
-				</Button>
-
-				<!-- 3. [Titles] Player Titles Menu Button (3D Royal Crown & Honor Crest Icon) -->
-				<Button name="$parentToggleTitles" inherits="PaperdollActionBtnTemplate">
-					<Size>
-						<AbsPoint x="28" y="22" />
-					</Size>
-					<Anchors>
-						<Anchor point="topright" relativePoint="topleft" relativeTo="$parentToggleCharacterSheet">
-							<AbsPoint x="4" y="0" />
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="6" y="3" />
 						</Anchor>
 					</Anchors>
 					<EventHandlers>
@@ -2991,7 +3837,7 @@
 				<!-- ============================================================ -->
 				<!-- BOTTOM 3-LINE NAME & TITLE BOX (CC/SA Style)                 -->
 				<!-- ============================================================ -->
-				<Window name="$parentFooterBar" movable="false" handleinput="false" layer="default">
+				<Window name="$parentFooterBar" movable="false" handleinput="false" layer="default" showing="false">
 					<Size>
 						<AbsPoint x="336" y="66" />
 					</Size>
@@ -3035,7 +3881,7 @@
 							<AbsPoint x="0" y="-3" />
 						</Anchor>
 					</Anchors>
-					<Color r="255" g="220" b="110" a="255" />
+					<Color r="246" g="231" b="193" a="255" />
 				</Label>
 			</Windows>
 		</Window>
@@ -3110,16 +3956,18 @@
 			<EventHandlers>
 				<EventHandler event="OnLButtonDown" function="AdvancedBuff.OnLButtonDown" />
 				<EventHandler event="OnRButtonUp" function="AdvancedBuff.OnRButtonUp" />
+				<EventHandler event="OnMouseOver" function="AdvancedBuff.OnMouseOver" />
+				<EventHandler event="OnMouseOverEnd" function="AdvancedBuff.OnMouseOverEnd" />
 				<EventHandler event="OnShutdown" function="AdvancedBuff.Shutdown" />
-				<EventHandler event="OnMouseWheel" function="WindowUtils.Scale" />
+				<EventHandler event="OnMouseWheel" function="AdvancedBuff.OnMouseWheel" />
 			</EventHandlers>
 			<Windows>
-				<DynamicImage name="$parentImage" layer="background" handleinput="false">
+				<DynamicImage name="$parentImage" filtering="true" layer="background" handleinput="false">
 					<Size>
 						<AbsPoint x="97" y="52" />
 					</Size>
 				</DynamicImage>
-				<Button name="$parentContext" movable="false" backgroundtexture="AdvancedBuffButton" highlighttexture="AdvancedBuffButton" texturescale="1">
+				<Button name="$parentContext" movable="false" showing="false" handleinput="false" backgroundtexture="AdvancedBuffButton" highlighttexture="AdvancedBuffButton" texturescale="1">
 					<Size>
 						<AbsPoint x="14" y="14" />
 					</Size>
@@ -3134,7 +3982,7 @@
 						<PressedHighlit x="38" y="0" />
 					</TexCoords>
 				</Button>
-				<Button name="$parentLock" layer="default" backgroundtexture="UO_Core" highlighttexture="UO_Core" textureScale="1">
+				<Button name="$parentLock" layer="popup" showing="false" handleinput="false">
 					<Size>
 						<AbsPoint x="20" y="20" />
 					</Size>
@@ -3142,18 +3990,24 @@
 						<EventHandler event="OnLButtonUp" function="AdvancedBuff.LockMe" />
 						<EventHandler event="OnMouseOver" function="AdvancedBuff.LockTooltip" />
 					</EventHandlers>
-					<TexCoords>
-						<Normal x="0" y="0" />
-						<NormalHighlit x="0" y="0" />
-						<Pressed x="0" y="0" />
-						<PressedHighlit x="0" y="0" />
-						<Disabled x="0" y="0" />
-					</TexCoords>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topright" relativeTo="$parentContext">
 							<AbsPoint x="-5" y="-5" />
 						</Anchor>
 					</Anchors>
+					<Windows>
+						<DynamicImage name="$parentIcon" texture="ui_icon_pos_unlocked" filtering="true" texturescale="1.0" layer="overlay" handleinput="false">
+							<Size>
+								<AbsPoint x="20" y="20" />
+							</Size>
+							<Anchors>
+								<Anchor point="center" relativePoint="center" relativeTo="$parent">
+									<AbsPoint x="0" y="0" />
+								</Anchor>
+							</Anchors>
+							<TexCoords x="0" y="0" />
+						</DynamicImage>
+					</Windows>
 				</Button>
 			</Windows>
 		</Window>
@@ -3204,11 +4058,70 @@
 		</Window>
 
 		<!-- ================================================================ -->
-		<!-- 10. PATTERN-B ORNATE PLAYER STATUS HUD TEMPLATE (280x80)         -->
+		<!-- 10. MODERN FLAT PLAYER STATUS HUD TEMPLATE (BUG-129)             -->
+		<!--     Supports 3 live layouts (Standard+3Slots / Standard / Compact) -->
+		<!--     + 5-color Notoriety Circle Ring + 50%..110% scaling          -->
 		<!-- ================================================================ -->
+		<Window name="ArtemisPlayerHUDSpellSlotTemplate" movable="false" popable="false" handleinput="true" layer="overlay" savesettings="false">
+			<Size>
+				<AbsPoint x="22" y="18" />
+			</Size>
+			<EventHandlers>
+				<EventHandler event="OnLButtonUp" function="Artemis.PlayerHUD.OnSpellSlotLButtonUp" />
+				<EventHandler event="OnRButtonUp" function="Artemis.PlayerHUD.OnSpellSlotRButtonUp" />
+				<EventHandler event="OnMouseOver" function="Artemis.PlayerHUD.OnSpellSlotMouseOver" />
+				<EventHandler event="OnMouseOverEnd" function="Artemis.PlayerHUD.OnSpellSlotMouseOverEnd" />
+			</EventHandlers>
+			<Windows>
+				<FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" />
+						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent" />
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentBG" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="1" y="1" />
+						</Anchor>
+						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+							<AbsPoint x="-1" y="-1" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+				<DynamicImage name="$parentIcon" layer="default" handleinput="false">
+					<Size>
+						<AbsPoint x="16" y="16" />
+					</Size>
+					<Anchors>
+						<Anchor point="center" relativePoint="center" relativeTo="$parent" />
+					</Anchors>
+				</DynamicImage>
+				<Label name="$parentEmpty" font="UO_Chat_UMEGOTHIC_11pt" maxchars="4" textalign="center" handleinput="false" wordwrap="false" layer="overlay">
+					<Size>
+						<AbsPoint x="20" y="14" />
+					</Size>
+					<Anchors>
+						<Anchor point="center" relativePoint="center" relativeTo="$parent" />
+					</Anchors>
+					<Color r="130" g="146" b="170" a="255" />
+				</Label>
+				<FullResizeImage name="$parentSelfDot" inherits="ArtemisOverlayRectTemplate" layer="overlay" handleinput="false">
+					<Size>
+						<AbsPoint x="3" y="3" />
+					</Size>
+					<Anchors>
+						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+							<AbsPoint x="-2" y="-2" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+			</Windows>
+		</Window>
+
 		<Window name="ArtemisPlayerHUDTemplate" movable="true" layer="default" popable="true" handleinput="true" savesettings="false">
 			<Size>
-				<AbsPoint x="280" y="80" />
+				<AbsPoint x="306" y="70" />
 			</Size>
 			<EventHandlers>
 				<EventHandler event="OnShown" function="Artemis.UI.OnWindowShown" />
@@ -3219,166 +4132,360 @@
 				<EventHandler event="OnRButtonUp" function="Artemis.UI.OnWindowRButtonUp" />
 				<EventHandler event="OnMouseOver" function="Artemis.UI.OnWindowMouseOver" />
 				<EventHandler event="OnMouseOverEnd" function="Artemis.UI.OnWindowMouseOverEnd" />
+				<EventHandler event="OnMouseWheel" function="Artemis.UI.OnWindowMouseWheel" />
 			</EventHandlers>
 			<Windows>
-				<!-- 1. Base Armor Plate + 3D Medallion Icons (HP / MANA / STAM) -->
-				<DynamicImage name="$parentBase" texture="hud_pat_b_base" texturescale="1.0" layer="background" handleinput="false">
+				<!-- 1. BUG-206: Rounded Metallic Steel Bevel 9-Slice Frame (Neo Classic) + Tactical Sharp Rect Chrome -->
+				<FullResizeImage name="$parentSteelFrame" inherits="ArtemisHudSteelFrameTemplate" layer="background" handleinput="false" showing="true">
 					<Size>
-						<AbsPoint x="280" y="80" />
-					</Size>
-					<Anchors>
-						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" />
-					</Anchors>
-					<TexCoords x="0" y="0" />
-				</DynamicImage>
-
-				<!-- 2. Tintable Outer Ornate Double-Bevel Frame + Corner Clasps + Rune Ticks -->
-				<DynamicImage name="$parentOuterFrame" texture="hud_pat_b_outer_frame" texturescale="1.0" layer="background" handleinput="false">
-					<Size>
-						<AbsPoint x="280" y="80" />
-					</Size>
-					<Anchors>
-						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" />
-					</Anchors>
-					<TexCoords x="0" y="0" />
-				</DynamicImage>
-
-				<!-- 3. Three 3D Crystal/Potion Gauge Fill Bars (234x18 max) + Meniscus Sparks -->
-				<DynamicImage name="$parentHPFill" texture="hud_pat_b_hp_fill" texturescale="1.0" layer="default" handleinput="false">
-					<Size>
-						<AbsPoint x="234" y="18" />
+						<AbsPoint x="264" y="60" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
-							<AbsPoint x="35" y="7" />
+							<AbsPoint x="28" y="7" />
 						</Anchor>
 					</Anchors>
-					<TexCoords x="0" y="0" />
-				</DynamicImage>
-				<FullResizeImage name="$parentHPSpark" inherits="ArtemisOverlayRectTemplate" layer="default" handleinput="false">
+				</FullResizeImage>
+				<FullResizeImage name="$parentOuterEdge" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" />
+						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent" />
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="2" y="2" />
+						</Anchor>
+						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+							<AbsPoint x="-2" y="-2" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentTopHi" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="3" y="3" />
+						</Anchor>
+						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+							<AbsPoint x="-3" y="-3" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentBG" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="4" y="4" />
+						</Anchor>
+						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+							<AbsPoint x="-4" y="-4" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentNotoAccent" inherits="ArtemisOverlayRectTemplate" layer="default" handleinput="false">
 					<Size>
-						<AbsPoint x="2" y="16" />
+						<AbsPoint x="4" y="64" />
 					</Size>
 					<Anchors>
-						<Anchor point="topright" relativePoint="topright" relativeTo="$parentHPFill">
-							<AbsPoint x="0" y="1" />
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="2" y="2" />
+						</Anchor>
+						<Anchor point="bottomleft" relativePoint="bottomleft" relativeTo="$parent">
+							<AbsPoint x="2" y="-2" />
 						</Anchor>
 					</Anchors>
 				</FullResizeImage>
 
-				<DynamicImage name="$parentManaFill" texture="hud_pat_b_mana_fill" texturescale="1.0" layer="default" handleinput="false">
+				<!-- 2. Circular Portrait with Anti-Aliased Notoriety-Colored Ring Overlay (Green / Blue / Red / Orange / Grey) -->
+				<DynamicImage name="$parentPortraitWell" texture="artemis_hud_circle_aa" filtering="true" texturescale="1.0" layer="default" handleinput="false">
 					<Size>
-						<AbsPoint x="234" y="18" />
+						<AbsPoint x="56" y="56" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
-							<AbsPoint x="35" y="31" />
+							<AbsPoint x="7" y="7" />
 						</Anchor>
 					</Anchors>
 					<TexCoords x="0" y="0" />
 				</DynamicImage>
-				<FullResizeImage name="$parentManaSpark" inherits="ArtemisOverlayRectTemplate" layer="default" handleinput="false">
+				<CircleImage name="$parentPortrait" texture="" numsegments="64" texturescale="0.48" layer="default" handleinput="false">
 					<Size>
-						<AbsPoint x="2" y="16" />
+						<AbsPoint x="50" y="50" />
 					</Size>
 					<Anchors>
-						<Anchor point="topright" relativePoint="topright" relativeTo="$parentManaFill">
-							<AbsPoint x="0" y="1" />
-						</Anchor>
+						<Anchor point="center" relativePoint="center" relativeTo="$parentPortraitWell" />
 					</Anchors>
-				</FullResizeImage>
-
-				<DynamicImage name="$parentStamFill" texture="hud_pat_b_stam_fill" texturescale="1.0" layer="default" handleinput="false">
+					<TexCoords x="32" y="32" />
+				</CircleImage>
+				<DynamicImage name="$parentPortraitRing" texture="artemis_hud_ring_aa" filtering="true" texturescale="1.0" layer="overlay" handleinput="false">
 					<Size>
-						<AbsPoint x="234" y="18" />
+						<AbsPoint x="64" y="64" />
+					</Size>
+					<Anchors>
+						<Anchor point="center" relativePoint="center" relativeTo="$parentPortraitWell" />
+					</Anchors>
+					<TexCoords x="0" y="0" />
+				</DynamicImage>
+
+				<!-- 3. HP Bar (Dominant 22px Crimson / Poison Green / Mortal Amber) -->
+				<Window name="$parentHPBox" movable="false" popable="false" handleinput="false" layer="default">
+					<Size>
+						<AbsPoint x="200" y="22" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
-							<AbsPoint x="35" y="55" />
+							<AbsPoint x="70" y="6" />
 						</Anchor>
 					</Anchors>
-					<TexCoords x="0" y="0" />
-				</DynamicImage>
-				<FullResizeImage name="$parentStamSpark" inherits="ArtemisOverlayRectTemplate" layer="default" handleinput="false">
+					<Windows>
+						<FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" />
+								<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent" />
+							</Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="$parentTrack" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+									<AbsPoint x="1" y="1" />
+								</Anchor>
+								<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+									<AbsPoint x="-1" y="-1" />
+								</Anchor>
+							</Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="$parentFill" inherits="ArtemisOverlayRectTemplate" layer="default" handleinput="false">
+							<Size>
+								<AbsPoint x="198" y="20" />
+							</Size>
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+									<AbsPoint x="1" y="1" />
+								</Anchor>
+							</Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="$parentGloss" inherits="ArtemisHudBarGradTemplate" layer="default" handleinput="false">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" relativeTo="$parentFill" />
+								<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parentFill" />
+							</Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="$parentSpark" inherits="ArtemisOverlayRectTemplate" layer="secondary" handleinput="false">
+							<Size>
+								<AbsPoint x="2" y="20" />
+							</Size>
+							<Anchors>
+								<Anchor point="topright" relativePoint="topright" relativeTo="$parentFill" />
+							</Anchors>
+						</FullResizeImage>
+						<!-- BUG-210: Direct child label inside HPBox guarantees rendering above bar Fill/Gloss/Spark with built-in 360-deg outline -->
+						<Label name="$parentValText" font="UO_Overhead_Chat" maxchars="32" textalign="center" handleinput="false" wordwrap="false" layer="overlay">
+							<Size>
+								<AbsPoint x="200" y="24" />
+							</Size>
+							<Anchors>
+								<Anchor point="center" relativePoint="center" relativeTo="$parent" />
+							</Anchors>
+							<Color r="255" g="255" b="255" a="255" />
+						</Label>
+					</Windows>
+				</Window>
+
+				<!-- 4. Mana Bar (15px Royal Blue) -->
+				<Window name="$parentManaBox" movable="false" popable="false" handleinput="false" layer="default">
 					<Size>
-						<AbsPoint x="2" y="16" />
+						<AbsPoint x="200" y="15" />
 					</Size>
 					<Anchors>
-						<Anchor point="topright" relativePoint="topright" relativeTo="$parentStamFill">
-							<AbsPoint x="0" y="1" />
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="70" y="31" />
+						</Anchor>
+					</Anchors>
+					<Windows>
+						<FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" />
+								<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent" />
+							</Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="$parentTrack" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+									<AbsPoint x="1" y="1" />
+								</Anchor>
+								<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+									<AbsPoint x="-1" y="-1" />
+								</Anchor>
+							</Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="$parentFill" inherits="ArtemisOverlayRectTemplate" layer="default" handleinput="false">
+							<Size>
+								<AbsPoint x="198" y="13" />
+							</Size>
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+									<AbsPoint x="1" y="1" />
+								</Anchor>
+							</Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="$parentGloss" inherits="ArtemisHudBarGradTemplate" layer="default" handleinput="false">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" relativeTo="$parentFill" />
+								<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parentFill" />
+							</Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="$parentSpark" inherits="ArtemisOverlayRectTemplate" layer="secondary" handleinput="false">
+							<Size>
+								<AbsPoint x="2" y="13" />
+							</Size>
+							<Anchors>
+								<Anchor point="topright" relativePoint="topright" relativeTo="$parentFill" />
+							</Anchors>
+						</FullResizeImage>
+						<!-- BUG-210: Direct child label inside ManaBox -->
+						<Label name="$parentValText" font="UO_Overhead_Chat" maxchars="32" textalign="center" handleinput="false" wordwrap="false" layer="overlay">
+							<Size>
+								<AbsPoint x="200" y="24" />
+							</Size>
+							<Anchors>
+								<Anchor point="center" relativePoint="center" relativeTo="$parent" />
+							</Anchors>
+							<Color r="255" g="255" b="255" a="255" />
+						</Label>
+					</Windows>
+				</Window>
+
+				<!-- 5. Stamina Bar (15px Warm Amber Gold) -->
+				<Window name="$parentStamBox" movable="false" popable="false" handleinput="false" layer="default">
+					<Size>
+						<AbsPoint x="200" y="15" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="70" y="49" />
+						</Anchor>
+					</Anchors>
+					<Windows>
+						<FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" />
+								<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent" />
+							</Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="$parentTrack" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+									<AbsPoint x="1" y="1" />
+								</Anchor>
+								<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+									<AbsPoint x="-1" y="-1" />
+								</Anchor>
+							</Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="$parentFill" inherits="ArtemisOverlayRectTemplate" layer="default" handleinput="false">
+							<Size>
+								<AbsPoint x="198" y="13" />
+							</Size>
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+									<AbsPoint x="1" y="1" />
+								</Anchor>
+							</Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="$parentGloss" inherits="ArtemisHudBarGradTemplate" layer="default" handleinput="false">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" relativeTo="$parentFill" />
+								<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parentFill" />
+							</Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="$parentSpark" inherits="ArtemisOverlayRectTemplate" layer="secondary" handleinput="false">
+							<Size>
+								<AbsPoint x="2" y="13" />
+							</Size>
+							<Anchors>
+								<Anchor point="topright" relativePoint="topright" relativeTo="$parentFill" />
+							</Anchors>
+						</FullResizeImage>
+						<!-- BUG-210: Direct child label inside StamBox -->
+						<Label name="$parentValText" font="UO_Overhead_Chat" maxchars="32" textalign="center" handleinput="false" wordwrap="false" layer="overlay">
+							<Size>
+								<AbsPoint x="200" y="24" />
+							</Size>
+							<Anchors>
+								<Anchor point="center" relativePoint="center" relativeTo="$parent" />
+							</Anchors>
+							<Color r="255" g="255" b="255" a="255" />
+						</Label>
+					</Windows>
+				</Window>
+
+				<!-- 5b. BUG-210: Legacy optional tag labels (bar numerals now live inside *Box as direct child $parentValText!) -->
+				<Label name="$parentHPTag" font="UO_Overhead_Chat" maxchars="8" textalign="left" handleinput="false" wordwrap="false" layer="overlay">
+					<Size>
+						<AbsPoint x="36" y="24" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="76" y="11" />
+						</Anchor>
+					</Anchors>
+					<Color r="240" g="245" b="252" a="255" />
+				</Label>
+				<Label name="$parentManaTag" font="UO_Overhead_Chat" maxchars="8" textalign="left" handleinput="false" wordwrap="false" layer="overlay">
+					<Size>
+						<AbsPoint x="36" y="24" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="75" y="33" />
+						</Anchor>
+					</Anchors>
+					<Color r="228" g="240" b="255" a="255" />
+				</Label>
+				<Label name="$parentStamTag" font="UO_Overhead_Chat" maxchars="8" textalign="left" handleinput="false" wordwrap="false" layer="overlay">
+					<Size>
+						<AbsPoint x="36" y="24" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="75" y="51" />
+						</Anchor>
+					</Anchors>
+					<Color r="255" g="246" b="220" a="255" />
+				</Label>
+
+				<!-- 6. Right-Side Vertical Divider & 3 Quick-Cast Spell Slots (Shown in standard_slots mode) -->
+				<FullResizeImage name="$parentSlotsDivider" inherits="ArtemisOverlayRectTemplate" layer="default" handleinput="false">
+					<Size>
+						<AbsPoint x="1" y="58" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="275" y="6" />
 						</Anchor>
 					</Anchors>
 				</FullResizeImage>
-
-				<!-- 4. Overlay Gauge Frames: Fixed Gold for MANA/STAM + Notoriety-Tinted Frame for HP -->
-				<DynamicImage name="$parentMSFrame" texture="hud_pat_b_ms_frame" texturescale="1.0" layer="overlay" handleinput="false">
-					<Size>
-						<AbsPoint x="280" y="80" />
-					</Size>
+				<Window name="$parentSlot1" inherits="ArtemisPlayerHUDSpellSlotTemplate" id="1">
 					<Anchors>
-						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" />
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="279" y="6" />
+						</Anchor>
 					</Anchors>
-					<TexCoords x="0" y="0" />
-				</DynamicImage>
-
-				<DynamicImage name="$parentHPFrame" texture="hud_pat_b_hp_frame" texturescale="1.0" layer="overlay" handleinput="false">
-					<Size>
-						<AbsPoint x="280" y="80" />
-					</Size>
+				</Window>
+				<Window name="$parentSlot2" inherits="ArtemisPlayerHUDSpellSlotTemplate" id="2">
 					<Anchors>
-						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" />
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="279" y="26" />
+						</Anchor>
 					</Anchors>
-					<TexCoords x="0" y="0" />
-				</DynamicImage>
-
-				<!-- 5. Centered Outlined Gauge Value Labels + Right-Aligned HP Percentage -->
-				<Label name="$parentHPValOutline" font="UO_Overhead_Name" maxchars="64" textalign="center" handleinput="false" wordwrap="false" layer="overlay">
-					<Size><AbsPoint x="234" y="18" /></Size>
-					<Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parent"><AbsPoint x="34" y="4" /></Anchor></Anchors>
-					<Color r="0" g="0" b="0" a="255" />
-				</Label>
-				<Label name="$parentHPValShadow" font="UO_Overhead_Name" maxchars="64" textalign="center" handleinput="false" wordwrap="false" layer="overlay">
-					<Size><AbsPoint x="234" y="18" /></Size>
-					<Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parent"><AbsPoint x="36" y="6" /></Anchor></Anchors>
-					<Color r="0" g="0" b="0" a="255" />
-				</Label>
-				<Label name="$parentHPValText" font="UO_Overhead_Name" maxchars="64" textalign="center" handleinput="false" wordwrap="false" layer="overlay">
-					<Size><AbsPoint x="234" y="18" /></Size>
-					<Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parent"><AbsPoint x="35" y="5" /></Anchor></Anchors>
-					<Color r="255" g="255" b="255" a="255" />
-				</Label>
-
-				<Label name="$parentManaValOutline" font="UO_Overhead_Name" maxchars="64" textalign="center" handleinput="false" wordwrap="false" layer="overlay">
-					<Size><AbsPoint x="234" y="18" /></Size>
-					<Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parent"><AbsPoint x="34" y="28" /></Anchor></Anchors>
-					<Color r="0" g="0" b="0" a="255" />
-				</Label>
-				<Label name="$parentManaValShadow" font="UO_Overhead_Name" maxchars="64" textalign="center" handleinput="false" wordwrap="false" layer="overlay">
-					<Size><AbsPoint x="234" y="18" /></Size>
-					<Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parent"><AbsPoint x="36" y="30" /></Anchor></Anchors>
-					<Color r="0" g="0" b="0" a="255" />
-				</Label>
-				<Label name="$parentManaValText" font="UO_Overhead_Name" maxchars="64" textalign="center" handleinput="false" wordwrap="false" layer="overlay">
-					<Size><AbsPoint x="234" y="18" /></Size>
-					<Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parent"><AbsPoint x="35" y="29" /></Anchor></Anchors>
-					<Color r="255" g="255" b="255" a="255" />
-				</Label>
-
-				<Label name="$parentStamValOutline" font="UO_Overhead_Name" maxchars="64" textalign="center" handleinput="false" wordwrap="false" layer="overlay">
-					<Size><AbsPoint x="234" y="18" /></Size>
-					<Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parent"><AbsPoint x="34" y="52" /></Anchor></Anchors>
-					<Color r="0" g="0" b="0" a="255" />
-				</Label>
-				<Label name="$parentStamValShadow" font="UO_Overhead_Name" maxchars="64" textalign="center" handleinput="false" wordwrap="false" layer="overlay">
-					<Size><AbsPoint x="234" y="18" /></Size>
-					<Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parent"><AbsPoint x="36" y="54" /></Anchor></Anchors>
-					<Color r="0" g="0" b="0" a="255" />
-				</Label>
-				<Label name="$parentStamValText" font="UO_Overhead_Name" maxchars="64" textalign="center" handleinput="false" wordwrap="false" layer="overlay">
-					<Size><AbsPoint x="234" y="18" /></Size>
-					<Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parent"><AbsPoint x="35" y="53" /></Anchor></Anchors>
-					<Color r="255" g="255" b="255" a="255" />
-				</Label>
+				</Window>
+				<Window name="$parentSlot3" inherits="ArtemisPlayerHUDSpellSlotTemplate" id="3">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="279" y="46" />
+						</Anchor>
+					</Anchors>
+				</Window>
 			</Windows>
 		</Window>
 
@@ -3438,7 +4545,7 @@
 
 		<Window name="ArtemisTargetHUDTemplate" movable="true" layer="default" popable="true" handleinput="true" savesettings="false">
 			<Size>
-				<AbsPoint x="296" y="76" />
+				<AbsPoint x="278" y="70" />
 			</Size>
 			<EventHandlers>
 				<EventHandler event="OnShown" function="Artemis.UI.OnWindowShown" />
@@ -3449,146 +4556,199 @@
 				<EventHandler event="OnRButtonUp" function="Artemis.UI.OnWindowRButtonUp" />
 				<EventHandler event="OnMouseOver" function="Artemis.UI.OnWindowMouseOver" />
 				<EventHandler event="OnMouseOverEnd" function="Artemis.UI.OnWindowMouseOverEnd" />
+				<EventHandler event="OnMouseWheel" function="Artemis.UI.OnWindowMouseWheel" />
 			</EventHandlers>
 			<Windows>
-				<!-- 1. Base Armor Plate + Circular Portrait Well + Recessed HP Trough -->
-				<DynamicImage name="$parentBase" texture="target_hud_base" texturescale="1.0" layer="background" handleinput="false">
+				<!-- 1. BUG-206: Rounded Metallic Steel Bevel 9-Slice Frame (Neo Classic) + Tactical Sharp Rect Chrome -->
+				<FullResizeImage name="$parentSteelFrame" inherits="ArtemisHudSteelFrameTemplate" layer="background" handleinput="false" showing="true">
 					<Size>
-						<AbsPoint x="296" y="76" />
+						<AbsPoint x="262" y="60" />
 					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="28" y="20" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentOuterEdge" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" />
+						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent" />
 					</Anchors>
-					<TexCoords x="0" y="0" />
-				</DynamicImage>
-
-				<!-- 2. Character / Creature Circular Portrait & Object Icon (Masked into smooth circle by $parentMedallionRing on overlay) -->
-				<DynamicImage name="$parentPortrait" texture="" texturescale="1.0" layer="default" handleinput="false">
+				</FullResizeImage>
+				<FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="2" y="2" />
+						</Anchor>
+						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+							<AbsPoint x="-2" y="-2" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentInnerGlow" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="3" y="3" />
+						</Anchor>
+						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+							<AbsPoint x="-3" y="-3" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentBG" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="4" y="4" />
+						</Anchor>
+						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+							<AbsPoint x="-4" y="-4" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentNotoAccent" inherits="ArtemisOverlayRectTemplate" layer="default" handleinput="false">
 					<Size>
-						<AbsPoint x="48" y="48" />
+						<AbsPoint x="4" y="64" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
-							<AbsPoint x="14" y="14" />
+							<AbsPoint x="2" y="2" />
+						</Anchor>
+						<Anchor point="bottomleft" relativePoint="bottomleft" relativeTo="$parent">
+							<AbsPoint x="2" y="-2" />
 						</Anchor>
 					</Anchors>
-					<TexCoords x="0" y="0" />
-				</DynamicImage>
-
-				<DynamicImage name="$parentObject" texture="" texturescale="1.0" layer="default" handleinput="false">
+				</FullResizeImage>
+				<FullResizeImage name="$parentTitleSep" inherits="ArtemisOverlayRectTemplate" layer="default" handleinput="false">
 					<Size>
-						<AbsPoint x="46" y="46" />
-					</Size>
-					<Anchors>
-						<Anchor point="center" relativePoint="center" relativeTo="$parentPortrait">
-							<AbsPoint x="0" y="0" />
-						</Anchor>
-					</Anchors>
-					<TexCoords x="0" y="0" />
-				</DynamicImage>
-
-				<!-- 3. 3D Crystal HP Gauge Bar (212x18 max) + Meniscus Spark -->
-				<DynamicImage name="$parentHPFill" texture="target_hud_hp_fill" texturescale="1.0" layer="default" handleinput="false">
-					<Size>
-						<AbsPoint x="212" y="18" />
+						<AbsPoint x="200" y="1" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
-							<AbsPoint x="76" y="47" />
-						</Anchor>
-					</Anchors>
-					<TexCoords x="0" y="0" />
-				</DynamicImage>
-				<FullResizeImage name="$parentHPSpark" inherits="ArtemisOverlayRectTemplate" layer="default" handleinput="false">
-					<Size>
-						<AbsPoint x="2" y="16" />
-					</Size>
-					<Anchors>
-						<Anchor point="topright" relativePoint="topright" relativeTo="$parentHPFill">
-							<AbsPoint x="0" y="1" />
+							<AbsPoint x="68" y="36" />
 						</Anchor>
 					</Anchors>
 				</FullResizeImage>
 
-				<!-- 4. Overlay Frames: 3D Obsidian Medallion Ring + Outer Frame + Notoriety HP/Inner Ring -->
-				<DynamicImage name="$parentMedallionRing" texture="target_hud_medallion_ring" texturescale="1.0" layer="overlay" handleinput="false">
+				<!-- 2. Circular Portrait Well + CircleImage Avatar / Object Icon + Soft-Bloom Notoriety Ring -->
+				<DynamicImage name="$parentPortraitWell" texture="artemis_hud_circle_aa" filtering="true" texturescale="1.0" layer="default" handleinput="false">
 					<Size>
-						<AbsPoint x="296" y="76" />
+						<AbsPoint x="56" y="56" />
 					</Size>
 					<Anchors>
-						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" />
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="7" y="7" />
+						</Anchor>
+					</Anchors>
+					<TexCoords x="0" y="0" />
+				</DynamicImage>
+				<CircleImage name="$parentPortrait" texture="" numsegments="64" texturescale="0.48" layer="default" handleinput="false">
+					<Size>
+						<AbsPoint x="50" y="50" />
+					</Size>
+					<Anchors>
+						<Anchor point="center" relativePoint="center" relativeTo="$parentPortraitWell" />
+					</Anchors>
+					<TexCoords x="32" y="32" />
+				</CircleImage>
+				<DynamicImage name="$parentObject" texture="" texturescale="1.0" layer="default" handleinput="false">
+					<Size>
+						<AbsPoint x="44" y="44" />
+					</Size>
+					<Anchors>
+						<Anchor point="center" relativePoint="center" relativeTo="$parentPortraitWell" />
+					</Anchors>
+					<TexCoords x="0" y="0" />
+				</DynamicImage>
+				<DynamicImage name="$parentPortraitRing" texture="artemis_hud_ring_aa" filtering="true" texturescale="1.0" layer="overlay" handleinput="false">
+					<Size>
+						<AbsPoint x="64" y="64" />
+					</Size>
+					<Anchors>
+						<Anchor point="center" relativePoint="center" relativeTo="$parentPortraitWell" />
 					</Anchors>
 					<TexCoords x="0" y="0" />
 				</DynamicImage>
 
-				<DynamicImage name="$parentOuterFrame" texture="target_hud_outer_frame" texturescale="1.0" layer="overlay" handleinput="false">
+				<!-- 3. 22px Modern Flat Gloss + Leading Spark HP / Object / Corpse Bar -->
+				<Window name="$parentHPBox" movable="false" popable="false" handleinput="false" layer="default">
 					<Size>
-						<AbsPoint x="296" y="76" />
+						<AbsPoint x="200" y="22" />
 					</Size>
 					<Anchors>
-						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" />
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="70" y="42" />
+						</Anchor>
 					</Anchors>
-					<TexCoords x="0" y="0" />
-				</DynamicImage>
+					<Windows>
+						<FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" />
+								<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent" />
+							</Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="$parentTrack" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+									<AbsPoint x="1" y="1" />
+								</Anchor>
+								<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+									<AbsPoint x="-1" y="-1" />
+								</Anchor>
+							</Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="$parentFill" inherits="ArtemisOverlayRectTemplate" layer="default" handleinput="false">
+							<Size>
+								<AbsPoint x="198" y="20" />
+							</Size>
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+									<AbsPoint x="1" y="1" />
+								</Anchor>
+							</Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="$parentGloss" inherits="ArtemisHudBarGradTemplate" layer="default" handleinput="false">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" relativeTo="$parentFill" />
+								<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parentFill" />
+							</Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="$parentSpark" inherits="ArtemisOverlayRectTemplate" layer="secondary" handleinput="false">
+							<Size>
+								<AbsPoint x="2" y="20" />
+							</Size>
+							<Anchors>
+								<Anchor point="topright" relativePoint="topright" relativeTo="$parentFill" />
+							</Anchors>
+						</FullResizeImage>
+						<!-- BUG-210: Direct child label inside Target HPBox guarantees rendering above bar Fill/Gloss/Spark -->
+						<Label name="$parentValText" font="UO_Overhead_Chat" maxchars="64" textalign="center" handleinput="false" wordwrap="false" layer="overlay">
+							<Size>
+								<AbsPoint x="204" y="24" />
+							</Size>
+							<Anchors>
+								<Anchor point="center" relativePoint="center" relativeTo="$parent" />
+							</Anchors>
+							<Color r="255" g="255" b="255" a="255" />
+						</Label>
+					</Windows>
+				</Window>
 
-				<DynamicImage name="$parentHPFrame" texture="target_hud_hp_frame" texturescale="1.0" layer="overlay" handleinput="false">
-					<Size>
-						<AbsPoint x="296" y="76" />
-					</Size>
-					<Anchors>
-						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" />
-					</Anchors>
-					<TexCoords x="0" y="0" />
-				</DynamicImage>
-
-				<!-- 5. Outlined Text Labels (Name Line 1 & Line 2, Distance, HP Left, HP Right) -->
-				<Label name="$parentNameShadow" font="UO_Overhead_Name" maxchars="64" textalign="leftcenter" handleinput="false" wordwrap="false" layer="overlay">
-					<Size><AbsPoint x="124" y="18" /></Size>
-					<Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parent"><AbsPoint x="79" y="10" /></Anchor></Anchors>
-					<Color r="0" g="0" b="0" a="255" />
-				</Label>
-				<Label name="$parentNameText" font="UO_Overhead_Name" maxchars="64" textalign="leftcenter" handleinput="false" wordwrap="false" layer="overlay">
-					<Size><AbsPoint x="124" y="18" /></Size>
-					<Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parent"><AbsPoint x="78" y="9" /></Anchor></Anchors>
+				<!-- 4. BUG-210: Single-Label Built-in 360-deg Outlined UO_Overhead_Chat (Zero duplicate *Outline occlusion!) -->
+				<Label name="$parentNameText" font="UO_Overhead_Chat" maxchars="64" textalign="center" handleinput="false" wordwrap="false" layer="overlay">
+					<Size><AbsPoint x="182" y="24" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parent"><AbsPoint x="74" y="24" /></Anchor></Anchors>
 					<Color r="255" g="255" b="255" a="255" />
 				</Label>
-
-				<Label name="$parentName2Shadow" font="UO_Overhead_Name" maxchars="64" textalign="leftcenter" handleinput="false" wordwrap="false" layer="overlay">
-					<Size><AbsPoint x="208" y="18" /></Size>
-					<Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parent"><AbsPoint x="79" y="27" /></Anchor></Anchors>
-					<Color r="0" g="0" b="0" a="255" />
-				</Label>
-				<Label name="$parentName2Text" font="UO_Overhead_Name" maxchars="64" textalign="leftcenter" handleinput="false" wordwrap="false" layer="overlay">
-					<Size><AbsPoint x="208" y="18" /></Size>
-					<Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parent"><AbsPoint x="78" y="26" /></Anchor></Anchors>
+				<Label name="$parentName2Text" font="UO_Overhead_Chat" maxchars="64" textalign="center" handleinput="false" wordwrap="false" layer="overlay">
+					<Size><AbsPoint x="198" y="24" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parent"><AbsPoint x="74" y="36" /></Anchor></Anchors>
 					<Color r="255" g="255" b="255" a="255" />
 				</Label>
-
-				<Label name="$parentDistShadow" font="UO_Overhead_Name" maxchars="32" textalign="rightcenter" handleinput="false" wordwrap="false" layer="overlay">
-					<Size><AbsPoint x="46" y="18" /></Size>
-					<Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parent"><AbsPoint x="204" y="10" /></Anchor></Anchors>
-					<Color r="0" g="0" b="0" a="255" />
-				</Label>
-				<Label name="$parentDistText" font="UO_Overhead_Name" maxchars="32" textalign="rightcenter" handleinput="false" wordwrap="false" layer="overlay">
-					<Size><AbsPoint x="46" y="18" /></Size>
-					<Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parent"><AbsPoint x="203" y="9" /></Anchor></Anchors>
-					<Color r="185" g="225" b="255" a="255" />
-				</Label>
-
-				<Label name="$parentHPValOutline" font="UO_Overhead_Name" maxchars="64" textalign="center" handleinput="false" wordwrap="false" layer="overlay">
-					<Size><AbsPoint x="212" y="18" /></Size>
-					<Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parent"><AbsPoint x="75" y="44" /></Anchor></Anchors>
-					<Color r="0" g="0" b="0" a="255" />
-				</Label>
-				<Label name="$parentHPValShadow" font="UO_Overhead_Name" maxchars="64" textalign="center" handleinput="false" wordwrap="false" layer="overlay">
-					<Size><AbsPoint x="212" y="18" /></Size>
-					<Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parent"><AbsPoint x="77" y="46" /></Anchor></Anchors>
-					<Color r="0" g="0" b="0" a="255" />
-				</Label>
-				<Label name="$parentHPValText" font="UO_Overhead_Name" maxchars="64" textalign="center" handleinput="false" wordwrap="false" layer="overlay">
-					<Size><AbsPoint x="212" y="18" /></Size>
-					<Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parent"><AbsPoint x="76" y="45" /></Anchor></Anchors>
-					<Color r="255" g="255" b="255" a="255" />
+				<Label name="$parentDistText" font="UO_Overhead_Chat" maxchars="32" textalign="center" handleinput="false" wordwrap="false" layer="overlay">
+					<Size><AbsPoint x="186" y="22" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parent"><AbsPoint x="74" y="1" /></Anchor></Anchors>
+					<Color r="235" g="242" b="255" a="255" />
 				</Label>
 			</Windows>
 		</Window>
@@ -3637,7 +4797,7 @@
 				</FullResizeImage>
 				<Label name="$parentLabel" font="UO_Default_Outline_Text" maxchars="64" textalign="center" autoresize="false" wordwrap="false" handleinput="false" layer="popup">
 					<Size>
-						<AbsPoint x="150" y="16" />
+						<AbsPoint x="240" y="16" />
 					</Size>
 					<Anchors>
 						<Anchor point="top" relativePoint="bottom" relativeTo="$parent">
@@ -3651,7 +4811,7 @@
 
 		<Window name="MapWindow" movable="true" sticky="true" popable="true" layer="default">
 			<Size>
-				<AbsPoint x="580" y="560" />
+				<AbsPoint x="260" y="260" />
 			</Size>
 			<Anchors>
 				<Anchor point="topright" relativePoint="topright">
@@ -3666,7 +4826,6 @@
 				<EventHandler event="OnUpdate" function="MapWindow.OnUpdate" />
 				<EventHandler event="OnLButtonDown" function="MapWindow.OnMouseDrag" />
 				<EventHandler event="OnLButtonUp" function="MapWindow.OnMouseDragEnd" />
-				<EventHandler event="OnLButtonDblClk" function="MapWindow.OnHeaderDblClk" />
 				<EventHandler event="OnSetMoving" function="MapWindow.OnSetMoving" />
 				<EventHandler event="OnRButtonUp" function="MapWindow.OnWindowRButtonUp" />
 			</EventHandlers>
@@ -3689,7 +4848,7 @@
 				</FullResizeImage>
 				<FullResizeImage name="$parentHeaderBg" inherits="ArtemisOverlayRectTemplate" handleinput="false" layer="default">
 					<Size>
-						<AbsPoint x="578" y="26" />
+						<AbsPoint x="258" y="25" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
@@ -3702,7 +4861,21 @@
 				</FullResizeImage>
 				<FullResizeImage name="$parentAccent" inherits="ArtemisOverlayRectTemplate" handleinput="false" layer="overlay">
 					<Size>
-						<AbsPoint x="578" y="2" />
+						<AbsPoint x="258" y="1" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="1" y="26" />
+						</Anchor>
+						<Anchor point="topright" relativePoint="topright" relativeTo="$parent">
+							<AbsPoint x="-1" y="26" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+				<!-- BUG-128: Dedicated transparent drag & right-click hit layer across the entire 25px header bar (sits underneath icon buttons) -->
+				<Window name="$parentHeaderDrag" movable="false" popable="false" handleinput="true" layer="default">
+					<Size>
+						<AbsPoint x="258" y="25" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
@@ -3712,15 +4885,22 @@
 							<AbsPoint x="-1" y="1" />
 						</Anchor>
 					</Anchors>
-				</FullResizeImage>
+					<EventHandlers>
+						<EventHandler event="OnLButtonDown" function="MapWindow.OnMouseDrag" />
+						<EventHandler event="OnLButtonUp" function="MapWindow.OnMouseDragEnd" />
+						<EventHandler event="OnRButtonUp" function="MapWindow.OnWindowRButtonUp" />
+						<EventHandler event="OnMouseOver" function="MapWindow.OnHeaderMouseOver" />
+						<EventHandler event="OnMouseOverEnd" function="MapWindow.OnHeaderMouseOverEnd" />
+					</EventHandlers>
+				</Window>
 
 				<MaskWindow name="Map" movable="false" popable="false" layer="default" handleinput="true">
 					<Size>
-						<AbsPoint x="568" y="450" />
+						<AbsPoint x="256" y="231" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
-							<AbsPoint x="6" y="82" />
+							<AbsPoint x="2" y="27" />
 						</Anchor>
 					</Anchors>
 					<EventHandlers>
@@ -3761,7 +4941,7 @@
 
 				<Label name="$parentNavText" font="UO_Default_Outline_Text" maxchars="128" textalign="center" handleinput="false" wordwrap="false" layer="popup">
 					<Size>
-						<AbsPoint x="360" y="22" />
+						<AbsPoint x="250" y="22" />
 					</Size>
 					<Anchors>
 						<Anchor point="top" relativePoint="top" relativeTo="Map">
@@ -3773,11 +4953,11 @@
 
 				<Label name="$parentPlayerCoordsText" font="UO_Default_Outline_Text" maxchars="128" textalign="right" handleinput="false" wordwrap="true" layer="popup">
 					<Size>
-						<AbsPoint x="260" y="54" />
+						<AbsPoint x="240" y="54" />
 					</Size>
 					<Anchors>
 						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="Map">
-							<AbsPoint x="-6" y="-4" />
+							<AbsPoint x="-14" y="-4" />
 						</Anchor>
 					</Anchors>
 					<Color r="145" g="225" b="255" a="255" />
@@ -3785,16 +4965,56 @@
 
 				<DynamicImage name="MapCompass" texture="CompassTexture" handleinput="false" layer="overlay" scaleAnchor="center">
 					<Size>
-						<AbsPoint x="134" y="134" />
+						<AbsPoint x="40" y="40" />
 					</Size>
 					<Anchors>
 						<Anchor point="topright" relativePoint="topright" relativeTo="Map">
-							<AbsPoint x="-6" y="6" />
+							<AbsPoint x="-5" y="5" />
 						</Anchor>
 					</Anchors>
 				</DynamicImage>
 
+				<!-- BUG-128: Slim transparent right & bottom edge resize hit strips + compact bottom-right grip -->
+				<Window name="$parentResizeRight" movable="false" popable="false" handleinput="true" layer="popup">
+					<Size>
+						<AbsPoint x="5" y="218" />
+					</Size>
+					<Anchors>
+						<Anchor point="topright" relativePoint="topright" relativeTo="$parent">
+							<AbsPoint x="0" y="27" />
+						</Anchor>
+						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+							<AbsPoint x="0" y="-15" />
+						</Anchor>
+					</Anchors>
+					<EventHandlers>
+						<EventHandler event="OnLButtonDown" function="MapWindow.OnResizeBegin" />
+						<EventHandler event="OnMouseOver" function="MapWindow.OnResizeEdgeMouseOver" />
+						<EventHandler event="OnMouseOverEnd" function="MapWindow.OnHeaderMouseOverEnd" />
+					</EventHandlers>
+				</Window>
+				<Window name="$parentResizeBottom" movable="false" popable="false" handleinput="true" layer="popup">
+					<Size>
+						<AbsPoint x="245" y="5" />
+					</Size>
+					<Anchors>
+						<Anchor point="bottomleft" relativePoint="bottomleft" relativeTo="$parent">
+							<AbsPoint x="0" y="0" />
+						</Anchor>
+						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+							<AbsPoint x="-15" y="0" />
+						</Anchor>
+					</Anchors>
+					<EventHandlers>
+						<EventHandler event="OnLButtonDown" function="MapWindow.OnResizeBegin" />
+						<EventHandler event="OnMouseOver" function="MapWindow.OnResizeEdgeMouseOver" />
+						<EventHandler event="OnMouseOverEnd" function="MapWindow.OnHeaderMouseOverEnd" />
+					</EventHandlers>
+				</Window>
 				<Button name="$parentResizeButton" inherits="CoreWindowResizeButtonBottomRight" layer="popup">
+					<Size>
+						<AbsPoint x="14" y="14" />
+					</Size>
 					<Anchors>
 						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
 							<AbsPoint x="0" y="0" />
@@ -3802,6 +5022,8 @@
 					</Anchors>
 					<EventHandlers>
 						<EventHandler event="OnLButtonDown" function="MapWindow.OnResizeBegin" />
+						<EventHandler event="OnMouseOver" function="MapWindow.OnResizeEdgeMouseOver" />
+						<EventHandler event="OnMouseOverEnd" function="MapWindow.OnHeaderMouseOverEnd" />
 					</EventHandlers>
 				</Button>
 			</Windows>
@@ -4033,6 +5255,7 @@
 				<EventHandler event="OnRButtonUp" function="Artemis.SystemMonitor.OnPodRButtonUp" />
 				<EventHandler event="OnMouseOver" function="Artemis.SystemMonitor.OnPodMouseOver" />
 				<EventHandler event="OnMouseOverEnd" function="Artemis.SystemMonitor.OnPodMouseOverEnd" />
+				<EventHandler event="OnMouseWheel" function="Artemis.UI.OnWindowMouseWheel" />
 			</EventHandlers>
 			<Windows>
 				<!-- Subtle Pod Backing Card (hidden when Frameless mode is active) -->
@@ -4216,5 +5439,26 @@
 				</FullResizeImage>
 			</Windows>
 		</Window>
+
+		<!-- PROP-001: GPU Full-Screen Background Overlay FX Templates (Click-through, Behind All UI Windows) -->
+		<Window name="ArtemisScreenOverlayHostTemplate" movable="false" layer="background" popable="false" handleinput="false" savesettings="false">
+			<Size>
+				<AbsPoint x="1280" y="720" />
+			</Size>
+		</Window>
+
+		<DynamicImage name="ArtemisScreenOverlayImgTemplate" texture="" filtering="true" texturescale="1.0" layer="background" handleinput="false" popable="false">
+			<Size>
+				<AbsPoint x="512" y="512" />
+			</Size>
+			<TexCoords x="0" y="0" />
+		</DynamicImage>
+
+		<Label name="ArtemisCompassDistLabelTemplate" font="UO_Default_Outline_Text" maxchars="24" textalign="center" wordwrap="false" linespacing="14" handleinput="false" layer="background" popable="false">
+			<Size>
+				<AbsPoint x="72" y="18" />
+			</Size>
+			<Color r="240" g="245" b="255" a="255" />
+		</Label>
 	</Windows>
 </Interface>

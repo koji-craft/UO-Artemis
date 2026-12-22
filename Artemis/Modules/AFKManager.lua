@@ -28,23 +28,30 @@ AFK.ICON_ID       = 890005
 AFK.BannerName    = "ArtemisAFKBanner"
 
 -- Runtime State
-AFK.Enabled           = false
-AFK.Elapsed           = 0
-AFK.KeepAliveDelta    = 0
-AFK.OverheadDelta     = 0
-AFK.AutoHideDelta     = 0
-AFK.KeepAliveCount    = 0
-AFK.AckCount          = 0
-AFK.WaitingProfileAck = false
+AFK.Enabled                    = false
+AFK.Elapsed                    = 0
+AFK.KeepAliveDelta             = 0
+AFK.OverheadDelta              = 0
+AFK.AutoHideDelta              = 0
+AFK.KeepAliveCount             = 0
+AFK.AckCount                   = 0
+AFK.WaitingProfileAck          = false
+AFK.VendorSearchState          = "UNKNOWN" -- "UNKNOWN" | "CHECKING" | "UNAVAILABLE" | "READY"
+AFK.VendorSearchAlarmFired     = false
+AFK.VendorSearchWasUnavailable = false
+AFK.VendorSearchProbeDelta     = 0
+AFK.VendorSearchPrevCombatWait = false
+AFK._AlarmTimerIds             = {}
 
 -- Configurable Settings (Persisted via Interface.SaveBoolean / SaveNumber)
-AFK.KeepAliveInterval = 180 -- Default 180s (3 minutes)
-AFK.OverheadInterval  = 15  -- Every 15s local overhead text
-AFK.AutoHideInterval  = 12  -- Every 12s auto-hide check
-AFK.AutoHide          = true
-AFK.ShowOverhead      = true
-AFK.ChatLog           = true
-AFK.ShowBanner        = true
+AFK.KeepAliveInterval          = 180 -- Default 180s (3 minutes)
+AFK.OverheadInterval           = 15  -- Every 15s local overhead text
+AFK.AutoHideInterval           = 12  -- Every 12s auto-hide check
+AFK.AutoHide                   = true
+AFK.ShowOverhead               = true
+AFK.ChatLog                    = true
+AFK.ShowBanner                 = true
+AFK.VendorSearchAlarm          = true
 
 local function W(str)
 	if Artemis and Artemis.W then
@@ -59,10 +66,11 @@ end
 function AFK.LoadSettings()
 	if not Interface then return end
 	if Interface.LoadBoolean then
-		AFK.AutoHide     = Interface.LoadBoolean("Artemis_AFK_AutoHide", true)
-		AFK.ShowOverhead = Interface.LoadBoolean("Artemis_AFK_ShowOverhead", true)
-		AFK.ChatLog      = Interface.LoadBoolean("Artemis_AFK_ChatLog", true)
-		AFK.ShowBanner   = Interface.LoadBoolean("Artemis_AFK_ShowBanner", true)
+		AFK.AutoHide          = Interface.LoadBoolean("Artemis_AFK_AutoHide", true)
+		AFK.ShowOverhead      = Interface.LoadBoolean("Artemis_AFK_ShowOverhead", true)
+		AFK.ChatLog           = Interface.LoadBoolean("Artemis_AFK_ChatLog", true)
+		AFK.ShowBanner        = Interface.LoadBoolean("Artemis_AFK_ShowBanner", true)
+		AFK.VendorSearchAlarm = Interface.LoadBoolean("Artemis_AFK_VendorAlarm", true)
 	end
 	if Interface.LoadNumber then
 		local iv = tonumber(Interface.LoadNumber("Artemis_AFK_Interval", 180)) or 180
@@ -78,6 +86,7 @@ function AFK.SaveSettings()
 		Interface.SaveBoolean("Artemis_AFK_ShowOverhead", AFK.ShowOverhead == true)
 		Interface.SaveBoolean("Artemis_AFK_ChatLog", AFK.ChatLog == true)
 		Interface.SaveBoolean("Artemis_AFK_ShowBanner", AFK.ShowBanner == true)
+		Interface.SaveBoolean("Artemis_AFK_VendorAlarm", AFK.VendorSearchAlarm == true)
 	end
 	if Interface.SaveNumber then
 		Interface.SaveNumber("Artemis_AFK_Interval", tonumber(AFK.KeepAliveInterval) or 180)
@@ -85,9 +94,14 @@ function AFK.SaveSettings()
 end
 
 function AFK.IsPlayerHidden()
+	-- 1012 = Hidden/Stealth, 1036 = Invisibility, 1149 = Shadowjump
 	if BuffDebuff and BuffDebuff.BuffWindowId then
-		-- 1012 = Hidden/Stealth, 1036 = Invisibility, 1149 = Shadowjump
 		if BuffDebuff.BuffWindowId[1012] or BuffDebuff.BuffWindowId[1036] or BuffDebuff.BuffWindowId[1149] then
+			return true
+		end
+	end
+	if WindowData and WindowData.BuffDebuff then
+		if WindowData.BuffDebuff[1012] or WindowData.BuffDebuff[1036] or WindowData.BuffDebuff[1149] then
 			return true
 		end
 	end
@@ -103,6 +117,126 @@ end
 
 function AFK.FormatTimeWString(sec)
 	return StringToWString(AFK.FormatTimeString(sec))
+end
+
+----------------------------------------------------------------
+-- 1.5 Vendor Search Availability Monitor & 1-Time Alarm (BUG-485)
+----------------------------------------------------------------
+local function GetCombatLogoutRemainSec()
+	local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+	local canLogoutAt = (Interface and tonumber(Interface.CanLogout)) or 0
+	local rem = canLogoutAt - now
+	if rem > 1.0 then
+		return math.ceil(rem)
+	end
+	return 0
+end
+
+local function IsVendorSearchMaintWaitActive()
+	local vs = Artemis and Artemis.VendorSearch
+	return (vs and vs.State and vs.State.maintWaitActive == true) == true
+end
+
+function AFK.CancelPendingAlarmTimers()
+	if AFK._AlarmTimerIds and Artemis and Artemis.Scheduler and Artemis.Scheduler.CancelAfter then
+		for i = 1, #AFK._AlarmTimerIds do
+			pcall(Artemis.Scheduler.CancelAfter, AFK._AlarmTimerIds[i])
+		end
+	end
+	AFK._AlarmTimerIds = {}
+end
+
+function AFK.PlayVendorSearchReadyAlarm()
+	if not AFK.VendorSearchAlarm or type(PlaySound) ~= "function" then
+		return
+	end
+	AFK.CancelPendingAlarmTimers()
+
+	local function playChime(soundId)
+		local loc = WindowData and WindowData.PlayerLocation
+		local px = (loc and tonumber(loc.x)) or 0
+		local py = (loc and tonumber(loc.y)) or 0
+		local pz = (loc and tonumber(loc.z)) or 0
+		pcall(PlaySound, 1, soundId, px, py, pz)
+	end
+
+	-- Ascending 3-tone chime (498 -> +0.14s 503 -> +0.28s 531)
+	playChime(498)
+	if Artemis and Artemis.Scheduler and Artemis.Scheduler.After then
+		local t1 = Artemis.Scheduler.After(0.14, function()
+			if AFK.Enabled then playChime(503) end
+		end)
+		local t2 = Artemis.Scheduler.After(0.28, function()
+			if AFK.Enabled then playChime(531) end
+		end)
+		if t1 then AFK._AlarmTimerIds[#AFK._AlarmTimerIds + 1] = t1 end
+		if t2 then AFK._AlarmTimerIds[#AFK._AlarmTimerIds + 1] = t2 end
+	end
+end
+
+function AFK.ProbeVendorSearch()
+	if not AFK.Enabled then return false end
+	if DoesWindowNameExist and DoesWindowNameExist("ContextMenu") and WindowGetShowing and WindowGetShowing("ContextMenu") then
+		return false
+	end
+	local playerId = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
+	if playerId <= 0 then return false end
+	if ContextMenu and ContextMenu.RequestSilentProbe then
+		AFK.VendorSearchProbeDelta = 0
+		return ContextMenu.RequestSilentProbe(playerId, 2.5) == true
+	end
+	return false
+end
+
+local function ApplyVendorSearchAvailability(isReady)
+	if not AFK.Enabled then return end
+	local prevState = AFK.VendorSearchState
+	if isReady then
+		local becameReady = (prevState == "UNAVAILABLE") or (AFK.VendorSearchWasUnavailable == true)
+		AFK.VendorSearchState = "READY"
+		AFK.VendorSearchProbeDelta = 0
+		if becameReady and not AFK.VendorSearchAlarmFired then
+			AFK.VendorSearchAlarmFired = true
+			AFK.VendorSearchWasUnavailable = false
+			AFK.PlayVendorSearchReadyAlarm()
+			if AFK.ChatLog and WindowUtils and WindowUtils.ChatPrint then
+				WindowUtils.ChatPrint(
+					W("[AFKログ] ベンダー検索が可能になりました！"),
+					SystemData.ChatLogFilters.SYSTEM
+				)
+			end
+		end
+	else
+		AFK.VendorSearchState = "UNAVAILABLE"
+		AFK.VendorSearchWasUnavailable = true
+		AFK.VendorSearchAlarmFired = false
+	end
+	AFK.UpdateBannerUI()
+end
+
+function AFK.OnPlayerContextMenuUpdated(menuItems)
+	if not AFK.Enabled or type(menuItems) ~= "table" then return end
+	local isReady = false
+	for i = 1, #menuItems do
+		local item = menuItems[i]
+		if item then
+			local rc  = tonumber(item.returnCode) or 0
+			local tid = tonumber(item.tid) or 0
+			if rc == 1016 or tid == 1154679 then
+				local flg = math.floor(tonumber(item.flags) or 0)
+				if (flg % 2) == 0 then
+					isReady = true
+				end
+				break
+			end
+		end
+	end
+	ApplyVendorSearchAvailability(isReady)
+end
+
+function AFK.NotifyVendorSearchReady()
+	if not AFK.Enabled then return end
+	ApplyVendorSearchAvailability(true)
 end
 
 ----------------------------------------------------------------
@@ -199,8 +333,17 @@ end
 -- 3. Toggle AFK & Initial Hiding Execution
 ----------------------------------------------------------------
 function AFK.TryExecuteHiding(isInitial)
-	if not AFK.AutoHide or AFK.IsPlayerHidden() then
+	-- BUG-028: Only run Hiding on explicit user-triggered AFK start (C++ blocks timer skill calls)
+	if not isInitial or not AFK.AutoHide or AFK.IsPlayerHidden() then
 		return false
+	end
+	-- Skip if character has 0 Hiding skill (ServerId 21)
+	if WindowData and WindowData.SkillDynamicData and WindowData.SkillDynamicData[21] then
+		local dyn = WindowData.SkillDynamicData[21]
+		local val = math.max(tonumber(dyn.TempSkillValue) or 0, tonumber(dyn.RealSkillValue) or 0)
+		if val <= 0 then
+			return false
+		end
 	end
 	local isDead    = IsPlayerDead and IsPlayerDead()
 	local isCasting = Interface and Interface.CurrentSpell and Interface.CurrentSpell.casting
@@ -213,7 +356,11 @@ function AFK.TryExecuteHiding(isInitial)
 		pcall(UserActionToggleWarMode)
 	end
 	if UserActionUseSkill then
+		-- Suppress pre-call Lua cooldown hook; real C++-accepted Hiding fires SKILL_USE_REQUEST
+		local prevSuppress = HotbarSystem and HotbarSystem._SuppressSkillCd
+		if HotbarSystem then HotbarSystem._SuppressSkillCd = true end
 		pcall(UserActionUseSkill, 21) -- ServerId 21 = Hiding
+		if HotbarSystem then HotbarSystem._SuppressSkillCd = prevSuppress end
 		if isInitial and AFK.ChatLog and WindowUtils and WindowUtils.ChatPrint then
 			WindowUtils.ChatPrint(
 				W("[AFKログ] 開始時ハイド実行 (UserActionUseSkill(21))"),
@@ -226,20 +373,40 @@ function AFK.TryExecuteHiding(isInitial)
 end
 
 function AFK.SetEnabled(enable)
-	AFK.Enabled           = (enable == true)
-	AFK.Elapsed           = 0
-	AFK.KeepAliveDelta    = 0
-	AFK.OverheadDelta     = 0
-	AFK.AutoHideDelta     = 0
-	AFK.KeepAliveCount    = 0
-	AFK.AckCount          = 0
-	AFK.WaitingProfileAck = false
+	AFK.Enabled                    = (enable == true)
+	AFK.Elapsed                    = 0
+	AFK.KeepAliveDelta             = 0
+	AFK.OverheadDelta              = 0
+	AFK.AutoHideDelta              = 0
+	AFK.KeepAliveCount             = 0
+	AFK.AckCount                   = 0
+	AFK.WaitingProfileAck          = false
+	AFK.VendorSearchState          = "UNKNOWN"
+	AFK.VendorSearchAlarmFired     = false
+	AFK.VendorSearchWasUnavailable = false
+	AFK.VendorSearchProbeDelta     = 0
+	AFK.VendorSearchPrevCombatWait = false
+	AFK.CancelPendingAlarmTimers()
 
 	if AFK.Enabled then
 		-- Execute initial Hiding immediately while still inside the Hotbar/Button UserAction context
 		AFK.TryExecuteHiding(true)
 		AFK.SendSilentKeepAlive(false)
 		AFK.ShowLocalOverhead()
+
+		-- BUG-485: Initialize Vendor Search availability monitor
+		local gumpOpen = GumpData and GumpData.Gumps and GumpData.Gumps[999112] ~= nil
+		local combatRem = GetCombatLogoutRemainSec()
+		AFK.VendorSearchPrevCombatWait = (combatRem > 0)
+		if gumpOpen then
+			AFK.VendorSearchState = "READY"
+		else
+			AFK.VendorSearchState = "CHECKING"
+			if combatRem > 0 then
+				AFK.VendorSearchWasUnavailable = true
+			end
+			AFK.ProbeVendorSearch()
+		end
 
 		if WindowUtils and WindowUtils.ChatPrint then
 			local autoHideMsg = AFK.AutoHide and W("ON") or W("OFF")
@@ -274,14 +441,17 @@ function AFK.OnOneSecondTick()
 	end
 
 	local dt = 1.0
-	AFK.Elapsed        = AFK.Elapsed + dt
-	AFK.KeepAliveDelta = AFK.KeepAliveDelta + dt
-	AFK.OverheadDelta  = AFK.OverheadDelta + dt
+	AFK.Elapsed                = AFK.Elapsed + dt
+	AFK.KeepAliveDelta         = AFK.KeepAliveDelta + dt
+	AFK.OverheadDelta          = AFK.OverheadDelta + dt
+	AFK.VendorSearchProbeDelta = (AFK.VendorSearchProbeDelta or 0) + dt
 
 	-- 1. Periodic Silent Server Keep-Alive (0xB8)
+	local didKeepAlive = false
 	if AFK.KeepAliveDelta >= (AFK.KeepAliveInterval or 180) then
 		AFK.KeepAliveDelta = 0
 		AFK.SendSilentKeepAlive(false)
+		didKeepAlive = true
 	end
 
 	-- 2. Periodic Local Client-Only Overhead Timer
@@ -290,18 +460,36 @@ function AFK.OnOneSecondTick()
 		AFK.ShowLocalOverhead()
 	end
 
-	-- 3. Optional Auto Re-Hide Attempt if revealed
-	if AFK.AutoHide then
-		if AFK.IsPlayerHidden() then
-			AFK.AutoHideDelta = 0
-		else
-			AFK.AutoHideDelta = AFK.AutoHideDelta + dt
-			if AFK.AutoHideDelta >= (AFK.AutoHideInterval or 12) then
-				AFK.AutoHideDelta = 0
-				AFK.TryExecuteHiding(false)
-			end
+	-- 3. [BUG-485] Vendor Search Availability Monitor (zero polling once READY; shares VendorSearchManager maint probe)
+	local inCombatWait = (GetCombatLogoutRemainSec() > 0)
+	if AFK.VendorSearchPrevCombatWait and not inCombatWait then
+		-- Combat logout cooldown just cleared -> probe immediately
+		AFK.VendorSearchProbeDelta = 999
+	elseif (not AFK.VendorSearchPrevCombatWait) and inCombatWait then
+		-- Re-entered combat during AFK -> mark unavailable so next clearance alerts once
+		AFK.VendorSearchState          = "UNAVAILABLE"
+		AFK.VendorSearchWasUnavailable = true
+		AFK.VendorSearchAlarmFired     = false
+	end
+	AFK.VendorSearchPrevCombatWait = inCombatWait
+
+	if AFK.VendorSearchState == "CHECKING" then
+		if AFK.VendorSearchProbeDelta >= 3 then
+			AFK.ProbeVendorSearch()
+		end
+	elseif AFK.VendorSearchState == "UNAVAILABLE" then
+		if not IsVendorSearchMaintWaitActive() and AFK.VendorSearchProbeDelta >= 15 then
+			AFK.ProbeVendorSearch()
+		end
+	elseif AFK.VendorSearchState == "READY" then
+		if didKeepAlive and not IsVendorSearchMaintWaitActive() then
+			AFK.ProbeVendorSearch()
 		end
 	end
+
+	-- BUG-028: Periodic timer-based re-hide removed.
+	-- UOSA.exe C++ input guard (0x004c2be0) blocks UserActionUseSkill from Lua timers 100%,
+	-- so calling it every 12s had zero server effect while triggering fake skill cooldowns.
 
 	AFK.UpdateAllVisuals()
 end
@@ -319,14 +507,15 @@ function AFK.CreateBanner()
 
 	UI.CreateWindow({
 		name     = win,
-		width    = 396,
-		height   = 58,
+		width    = 438,
+		height   = 74,
 		point    = "top",
 		x        = 0,
 		y        = 52,
 		visible  = false,
 		movable  = true,
 		savePos  = true,
+		noStripe = true,
 		accent   = { r = 16, g = 185, b = 129, a = 1.0 },
 		border   = { r = 28, g = 140, b = 105, a = 0.95 },
 		onRClick = function()
@@ -337,10 +526,10 @@ function AFK.CreateBanner()
 	UI.CreateLabel(win, win .. "Title", {
 		text      = "● AFK 切断防止稼働中 [00:00]",
 		x         = 12,
-		y         = 8,
-		width     = 240,
-		height    = 20,
-		fontScale = 0.82,
+		y         = 7,
+		width     = 288,
+		height    = 18,
+		fontScale = 0.80,
 		wordWrap  = false,
 		color     = { r = 52, g = 211, b = 153 },
 	})
@@ -348,22 +537,34 @@ function AFK.CreateBanner()
 	UI.CreateLabel(win, win .. "Sub", {
 		text      = "Keep-Alive(0xB8): 送信 #0 / 応答 #0 | 次回: 180秒後",
 		x         = 12,
-		y         = 31,
-		width     = 248,
+		y         = 28,
+		width     = 288,
 		height    = 18,
-		fontScale = 0.74,
+		fontScale = 0.72,
 		wordWrap  = false,
 		color     = theme.TextSecondary or { r = 175, g = 190, b = 210 },
 	})
 
+	UI.CreateLabel(win, win .. "VendorStatus", {
+		text      = "ベンダー検索: 確認中...",
+		x         = 12,
+		y         = 49,
+		width     = 288,
+		height    = 18,
+		fontScale = 0.78,
+		wordWrap  = false,
+		color     = theme.TextSecondary or { r = 160, g = 180, b = 205 },
+	})
+
 	UI.CreateButton(win, win .. "BtnPing", {
 		text      = "通信",
-		x         = 264,
-		y         = 15,
+		x         = 306,
+		y         = 23,
 		width     = 54,
 		height    = 28,
 		fontScale = 0.80,
 		style     = "primary",
+		noStripe  = true,
 		tooltip   = "今すぐ無音Keep-Aliveパケット(0xB8)を手動送信します（ハイドは解除されません）",
 		onClick   = function()
 			AFK.KeepAliveDelta = 0
@@ -376,12 +577,13 @@ function AFK.CreateBanner()
 
 	UI.CreateButton(win, win .. "BtnStop", {
 		text      = "AFK解除",
-		x         = 322,
-		y         = 15,
+		x         = 364,
+		y         = 23,
 		width     = 64,
 		height    = 28,
 		fontScale = 0.80,
 		style     = "danger",
+		noStripe  = true,
 		tooltip   = "クリックでAFKモードを解除します（右クリックでAFK詳細設定）",
 		onClick   = function()
 			AFK.SetEnabled(false)
@@ -408,22 +610,52 @@ function AFK.UpdateBannerUI()
 
 	WindowSetShowing(win, true)
 
-	local timeStr = AFK.FormatTimeString(AFK.Elapsed)
-	local hidden  = AFK.IsPlayerHidden()
-	local stateTag = hidden and " [ハイド維持中]" or " [離席中]"
-	local titleCol = hidden and { r = 52, g = 211, b = 153 } or { r = 251, g = 191, b = 36 }
+	local UI      = Artemis.UI
+	local theme   = (Artemis.Config and Artemis.Config.Theme) or {}
+	local isLight = (theme.IsLightTheme == true)
 
-	Artemis.UI.SetText(
-		win .. "Title",
-		string.format("● AFK 切断防止 [%s]%s", timeStr, stateTag),
-		titleCol
-	)
+	local timeStr  = AFK.FormatTimeString(AFK.Elapsed)
+	local hidden   = AFK.IsPlayerHidden()
+	local stateTag = hidden and " [ハイド維持中]" or " [離席中]"
+	local titleCol = hidden
+		and (isLight and { r = 5, g = 122, b = 85 } or { r = 52, g = 211, b = 153 })
+		or  (isLight and { r = 166, g = 98, b = 0 } or { r = 251, g = 191, b = 36 })
+
+	local titleStr = string.format("● AFK 切断防止 [%s]%s", timeStr, stateTag)
+	if UI.FitTextToWidth then
+		titleStr = UI.FitTextToWidth(titleStr, nil, 0.80, 286)
+	end
+	UI.SetText(win .. "Title", titleStr, titleCol)
 
 	local remSec = math.max(0, math.ceil((AFK.KeepAliveInterval or 180) - (AFK.KeepAliveDelta or 0)))
-	Artemis.UI.SetText(
-		win .. "Sub",
-		string.format("Keep-Alive: 送信 #%d (応答 #%d) | 次回 %d秒後", AFK.KeepAliveCount or 0, AFK.AckCount or 0, remSec)
-	)
+	local subStr = string.format("Keep-Alive: 送信 #%d (応答 #%d) | 次回 %d秒後", AFK.KeepAliveCount or 0, AFK.AckCount or 0, remSec)
+	if UI.FitTextToWidth then
+		subStr = UI.FitTextToWidth(subStr, nil, 0.72, 286)
+	end
+	UI.SetText(win .. "Sub", subStr, theme.TextSecondary or (isLight and { r = 82, g = 68, b = 46 } or { r = 175, g = 190, b = 210 }))
+
+	if DoesWindowNameExist(win .. "VendorStatus") then
+		local vsStr, vsCol
+		if AFK.VendorSearchState == "READY" then
+			vsStr = "★ ベンダー検索可能"
+			vsCol = isLight and { r = 5, g = 122, b = 85 } or { r = 52, g = 211, b = 153 }
+		elseif AFK.VendorSearchState == "UNAVAILABLE" then
+			local combatRem = GetCombatLogoutRemainSec()
+			if combatRem > 0 then
+				vsStr = string.format("ベンダー検索: 待機中 (解除まで約%d秒)", combatRem)
+			else
+				vsStr = "ベンダー検索: 待機中..."
+			end
+			vsCol = isLight and { r = 166, g = 98, b = 0 } or { r = 251, g = 191, b = 36 }
+		else
+			vsStr = "ベンダー検索: 確認中..."
+			vsCol = theme.TextSecondary or (isLight and { r = 92, g = 78, b = 56 } or { r = 160, g = 180, b = 205 })
+		end
+		if UI.FitTextToWidth then
+			vsStr = UI.FitTextToWidth(vsStr, nil, 0.78, 286)
+		end
+		UI.SetText(win .. "VendorStatus", vsStr, vsCol)
+	end
 end
 
 function AFK.UpdateHotbarSlots()
@@ -435,8 +667,10 @@ function AFK.UpdateHotbarSlots()
 
 	for element, _ in pairs(slots) do
 		if element and DoesWindowNameExist(element) then
-			if DoesWindowNameExist(element .. "Alert") then
-				WindowSetShowing(element .. "Alert", AFK.Enabled == true)
+			if HotbarSystem.SetSlotAlert then
+				HotbarSystem.SetSlotAlert(element, false)
+			elseif DoesWindowNameExist(element .. "Alert") then
+				WindowSetShowing(element .. "Alert", false)
 			end
 			if DoesWindowNameExist(element .. "BandageTime") then
 				LabelSetText(element .. "BandageTime", timeW)
@@ -545,24 +779,32 @@ function AFK.BuildTooltipStrings()
 	local statusLine
 	if AFK.Enabled then
 		local hStr = AFK.IsPlayerHidden() and "ハイド維持中" or "離席中"
+		local vsTip = "確認中"
+		if AFK.VendorSearchState == "READY" then
+			vsTip = "利用可能"
+		elseif AFK.VendorSearchState == "UNAVAILABLE" then
+			vsTip = "待機中"
+		end
 		statusLine = string.format(
-			"【現在: ● 稼働中 (%s / %s)】\nKeep-Alive送信: #%d回 (サーバー応答: #%d回)",
+			"【現在: ● 稼働中 (%s / %s)】\nKeep-Alive送信: #%d回 (サーバー応答: #%d回)\nベンダー検索: %s",
 			AFK.FormatTimeString(AFK.Elapsed),
 			hStr,
 			AFK.KeepAliveCount or 0,
-			AFK.AckCount or 0
+			AFK.AckCount or 0,
+			vsTip
 		)
 	else
 		statusLine = "【現在: ○ 待機中 (OFF)】"
 	end
 
 	local cfgLine = string.format(
-		"\n・送信間隔: %d秒ごと (0xB8 無音通信)\n・開始時ハイド: %s / 頭上表示: %s\n・チャット確認ログ: %s / 上部バナー: %s\n\n[左クリック/キー]: AFK ON/OFF 切替\n[右クリック]: AFK詳細設定メニューを開く",
+		"\n・送信間隔: %d秒ごと (0xB8 無音通信)\n・開始時ハイド: %s / 頭上表示: %s\n・チャット確認ログ: %s / 上部バナー: %s\n・ベンダー検索開通アラーム: %s\n\n[左クリック/キー]: AFK ON/OFF 切替\n[右クリック]: AFK詳細設定メニューを開く",
 		AFK.KeepAliveInterval or 180,
 		AFK.AutoHide and "ON" or "OFF",
 		AFK.ShowOverhead and "ON" or "OFF",
 		AFK.ChatLog and "ON" or "OFF",
-		AFK.ShowBanner and "ON" or "OFF"
+		AFK.ShowBanner and "ON" or "OFF",
+		AFK.VendorSearchAlarm and "ON" or "OFF"
 	)
 	return titleW, W(statusLine .. cfgLine)
 end
@@ -610,6 +852,10 @@ function AFK.AppendSlotContextMenu(param)
 		W("画面上部にAFK稼働バナーを表示"),
 		0, "artemis_afk_banner", param, AFK.ShowBanner == true
 	)
+	ContextMenu.CreateLuaContextMenuItemWithString(
+		W("ベンダー検索開通時にアラーム音を鳴らす (1回)"),
+		0, "artemis_afk_vendor_alarm", param, AFK.VendorSearchAlarm == true
+	)
 
 	local curIv = tonumber(AFK.KeepAliveInterval) or 180
 	local ivSub = {
@@ -633,6 +879,11 @@ function AFK.AppendSlotContextMenu(param)
 	ContextMenu.CreateLuaContextMenuItemWithString(
 		W("★ 無操作警告(19分)受信時の動作"),
 		0, 0, param, false, iwSub
+	)
+	local feOn = Artemis and Artemis.FieldEffect and Artemis.FieldEffect.Settings and Artemis.FieldEffect.Settings.afkEffectEnabled
+	ContextMenu.CreateLuaContextMenuItemWithString(
+		W("★ AFKフィールド保護オーラ表示 (エフェクト設定...)"),
+		0, "artemis_afk_open_fieldeffect", param, feOn == true
 	)
 end
 
@@ -683,6 +934,15 @@ function AFK.HandleContextMenuReturnCode(returnCode, param)
 				SystemData.ChatLogFilters.SYSTEM
 			)
 		end
+	elseif returnCode == "artemis_afk_vendor_alarm" then
+		AFK.VendorSearchAlarm = not AFK.VendorSearchAlarm
+		AFK.SaveSettings()
+		if WindowUtils and WindowUtils.ChatPrint then
+			WindowUtils.ChatPrint(
+				W("[AFK設定] ベンダー検索開通アラーム: ") .. (AFK.VendorSearchAlarm and W("ON") or W("OFF")),
+				SystemData.ChatLogFilters.SYSTEM
+			)
+		end
 	elseif string.find(returnCode, "^artemis_afk_iv_") then
 		local sec = tonumber(string.sub(returnCode, 16))
 		if sec and sec >= 30 then
@@ -716,6 +976,10 @@ function AFK.HandleContextMenuReturnCode(returnCode, param)
 		end
 	elseif returnCode == "artemis_afk_spawn_bar" then
 		AFK.SpawnAFKBlockbar()
+	elseif returnCode == "artemis_afk_open_fieldeffect" then
+		if Artemis and Artemis.FieldEffect and Artemis.FieldEffect.OpenStudio then
+			Artemis.FieldEffect.OpenStudio(5)
+		end
 	end
 
 	AFK.RegisterActionData()
@@ -796,10 +1060,26 @@ function AFK.Initialize()
 		Artemis.Scheduler.Register("AFKManager1s", "1s", AFK.OnOneSecondTick)
 	end
 
+	-- Theme change listener for 7-theme live banner sync
+	if Artemis.Theme and type(Artemis.Theme.Listeners) == "table" then
+		Artemis.Theme.Listeners["AFKManager"] = function()
+			if AFK.Enabled then
+				AFK.UpdateBannerUI()
+			end
+		end
+	end
+
 	AFK.UpdateAllVisuals()
 end
 
 function AFK.Shutdown()
+	AFK.CancelPendingAlarmTimers()
+	AFK.VendorSearchState          = "UNKNOWN"
+	AFK.VendorSearchAlarmFired     = false
+	AFK.VendorSearchWasUnavailable = false
+	if Artemis.Theme and type(Artemis.Theme.Listeners) == "table" then
+		Artemis.Theme.Listeners["AFKManager"] = nil
+	end
 	if Artemis.Scheduler then
 		Artemis.Scheduler.Unregister("AFKManager1s")
 	end

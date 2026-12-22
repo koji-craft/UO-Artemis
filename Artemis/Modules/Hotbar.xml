@@ -110,7 +110,7 @@
 			<EventHandlers>
 				<EventHandler event="OnInitialize" function="Hotbar.Initialize" />
 				<EventHandler event="OnShutdown" function="Hotbar.Shutdown" />
-				<EventHandler event="OnMouseWheel" function="WindowUtils.Scale" />
+				<EventHandler event="OnMouseWheel" function="Hotbar.OnMouseWheel" />
 				<EventHandler event="OnMouseOverEnd" function="Hotbar.ItemMouseOverEnd" />
 			</EventHandlers>
 			<Windows>
@@ -169,8 +169,8 @@
 						</Anchor>
 					</Anchors>
 					<EventHandlers>
-						<EventHandler event="OnLButtonDown" function="Hotbar.OnHandleLButtonDown" />
-						<EventHandler event="OnLButtonUp" function="Hotbar.OnHandleLButtonUp" />
+						<EventHandler event="OnLButtonDown" function="Hotbar.OnHandleLButDown" />
+						<EventHandler event="OnLButtonUp" function="Hotbar.OnHandleLButUp" />
 					</EventHandlers>
 					<Windows>
 						<FullResizeImage name="$parentBorder" inherits="ArtemisSlotRectTemplate" handleinput="false" layer="background">
@@ -538,6 +538,22 @@
 								</Anchor>
 								<Anchor point="bottomright" relativePoint="bottomright">
 									<AbsPoint x="-1" y="-1" />
+								</Anchor>
+							</Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="$parentDiag1" inherits="ArtemisSlotRectTemplate" handleinput="false" layer="default">
+							<Size><AbsPoint x="3" y="1" /></Size>
+							<Anchors>
+								<Anchor point="bottomright" relativePoint="bottomright">
+									<AbsPoint x="-2" y="-4" />
+								</Anchor>
+							</Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="$parentDiag2" inherits="ArtemisSlotRectTemplate" handleinput="false" layer="default">
+							<Size><AbsPoint x="5" y="1" /></Size>
+							<Anchors>
+								<Anchor point="bottomright" relativePoint="bottomright">
+									<AbsPoint x="-2" y="-2" />
 								</Anchor>
 							</Anchors>
 						</FullResizeImage>

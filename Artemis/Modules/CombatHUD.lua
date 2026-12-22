@@ -33,28 +33,37 @@ NameColor.Notoriety = {
 }
 
 NameColor.TextColors = {
-	[1] = { r = 215, g = 222, b = 232 }, -- NONE (Slate Grey)
-	[2] = { r = 96,  g = 195, b = 255 }, -- INNOCENT (Sky Blue)
-	[3] = { r = 60,  g = 228, b = 64  }, -- FRIEND (UO Vivid Green)
-	[4] = { r = 203, g = 213, b = 225 }, -- CANATTACK (Neutral Grey)
-	[5] = { r = 180, g = 190, b = 205 }, -- CRIMINAL (Criminal Grey)
-	[6] = { r = 251, g = 146, b = 60  }, -- ENEMY (Vibrant Orange)
-	[7] = { r = 248, g = 113, b = 113 }, -- MURDERER (Crimson Red)
-	[8] = { r = 250, g = 204, b = 21  }, -- INVULNERABLE (Amber Gold)
+	[1] = { r = 225, g = 225, b = 225 }, -- NONE (Default UI GREY/SYS)
+	[2] = { r = 128, g = 200, b = 255 }, -- INNOCENT (Default UI BLUE)
+	[3] = { r = 0,   g = 180, b = 0   }, -- FRIEND (Default UI GREEN)
+	[4] = { r = 225, g = 225, b = 225 }, -- CANATTACK (Default UI GREY/SYS)
+	[5] = { r = 225, g = 225, b = 225 }, -- CRIMINAL (Default UI GREY/SYS)
+	[6] = { r = 242, g = 159, b = 77  }, -- ENEMY (Default UI ORANGE)
+	[7] = { r = 255, g = 64,  b = 64  }, -- MURDERER (Default UI RED)
+	[8] = { r = 255, g = 255, b = 0   }, -- INVULNERABLE (Default UI YELLOW)
 }
 
 NameColor.BorderColors = {
-	[1] = { r = 71,  g = 85,  b = 105, a = 0.95 },
-	[2] = { r = 38,  g = 142, b = 218, a = 0.95 },
-	[3] = { r = 28,  g = 180, b = 36,  a = 0.95 },
-	[4] = { r = 100, g = 116, b = 139, a = 0.95 },
-	[5] = { r = 120, g = 132, b = 152, a = 0.95 },
-	[6] = { r = 217, g = 119, b = 36,  a = 0.95 },
-	[7] = { r = 210, g = 52,  b = 62,  a = 0.95 },
-	[8] = { r = 202, g = 158, b = 18,  a = 0.95 },
+	[1] = { r = 225, g = 225, b = 225, a = 0.95 },
+	[2] = { r = 128, g = 200, b = 255, a = 0.95 },
+	[3] = { r = 0,   g = 180, b = 0,   a = 0.95 },
+	[4] = { r = 225, g = 225, b = 225, a = 0.95 },
+	[5] = { r = 225, g = 225, b = 225, a = 0.95 },
+	[6] = { r = 242, g = 159, b = 77,  a = 0.95 },
+	[7] = { r = 255, g = 64,  b = 64,  a = 0.95 },
+	[8] = { r = 255, g = 255, b = 0,   a = 0.95 },
 }
 
-NameColor.AuraColors = NameColor.TextColors
+NameColor.AuraColors = {
+	[1] = { r = 225, g = 225, b = 225 }, -- NONE (Default UI GREY/SYS)
+	[2] = { r = 0,   g = 130, b = 255 }, -- INNOCENT (Default UI BLUE)
+	[3] = { r = 0,   g = 255, b = 0   }, -- FRIEND (Default UI GREEN)
+	[4] = { r = 70,  g = 70,  b = 70  }, -- CANATTACK (Default UI GREY/SYS)
+	[5] = { r = 70,  g = 70,  b = 70  }, -- CRIMINAL (Default UI GREY/SYS)
+	[6] = { r = 242, g = 159, b = 77  }, -- ENEMY (Default UI ORANGE)
+	[7] = { r = 255, g = 0,   b = 0   }, -- MURDERER (Default UI RED)
+	[8] = { r = 255, g = 255, b = 0   }, -- INVULNERABLE (Default UI YELLOW)
+}
 
 function NameColor.UpdateLabelNameColor(windowTextName, visualStateId)
 	if not windowTextName or not DoesWindowNameExist(windowTextName) then
@@ -75,9 +84,9 @@ end
 HealthBarColor = HealthBarColor or {}
 HealthBarColor.HealthVisualState = { Default = 1, Poison = 2, Cursed = 3 }
 HealthBarColor.BarColor = {
-	[1] = { r = 16,  g = 185, b = 129, a = 0.95 }, -- Default (Emerald)
-	[2] = { r = 34,  g = 197, b = 94,  a = 0.95 }, -- Poison (Neon Green)
-	[3] = { r = 234, g = 179, b = 8,   a = 0.95 }, -- Cursed / Paralyzed / Yellow (Amber Gold)
+	[1] = { r = 255, g = 0,   b = 0, a = 0.96 }, -- Default (Default UI Red)
+	[2] = { r = 0,   g = 255, b = 0, a = 0.96 }, -- Poison (Default UI Green)
+	[3] = { r = 255, g = 255, b = 0, a = 0.96 }, -- Cursed / Paralyzed / Invulnerable (Default UI Yellow)
 }
 
 function HealthBarColor.UpdateHealthBarColor(windowTintName, visualStateId)
@@ -149,17 +158,21 @@ CombatHUD.Defaults = {
 	MoSQuickSpell3      = 0, -- 0 = Auto (Greater Heal / Remove Curse)
 	RightClickCloseBar  = true,
 	AutoCloseDeadBars   = false,
-	MobileBarScalePct   = 100,
-	TargetHUDScalePct   = 100,
+	MobileBarScalePct   = 90,
+	TargetHUDScalePct   = 90,
 	TargetLocked        = false,
 	TargetFrameMode     = "both", -- "both" or "hp_only"
 	ShowTargetButtons   = true,
-	BuffBarScalePct     = 100,
+	BuffBarScalePct     = 90,
 	BuffExpandDir       = "right", -- "right", "left", "down"
 	BuffMaxPerRow       = 8,
 }
 
 function CombatHUD.GetSetting(key)
+	-- BUG-077: RestoreTargetHUD toggle removed from settings; always return true so legacy OFF profiles recover automatically
+	if key == "ShowTargetHUD" then
+		return true
+	end
 	local saveKey = "ArtemisCombatHUD_" .. tostring(key)
 	local defVal = CombatHUD.Defaults[key]
 	if type(defVal) == "boolean" then
@@ -204,7 +217,7 @@ end
 
 
 ----------------------------------------------------------------
--- 5. TargetWindow (Ornate 3D Medallion & Portrait Current Target Gump)
+-- 5. TargetWindow (Modern Flat Twin of PlayerHUD — BUG-133)
 ----------------------------------------------------------------
 TargetWindow = TargetWindow or {}
 TargetWindow.WindowName = "TargetWindow"
@@ -217,10 +230,12 @@ TargetWindow.CORPSE_TYPE = 4
 TargetWindow.MobileType = 2
 TargetWindow.ObjectType = 3
 TargetWindow.CorpseType = 4
-TargetWindow.WIDTH = 296
-TargetWindow.HEIGHT = 76
-TargetWindow.BAR_MAX_W = 212
-TargetWindow.BAR_H = 18
+TargetWindow.WIDTH = 278
+TargetWindow.HEIGHT = 70
+TargetWindow.BAR_MAX_W = 198
+TargetWindow.BAR_H = 20
+TargetWindow.PORT_DIAM = 50
+TargetWindow.SCALE_PRESETS = { 50, 60, 70, 80, 90, 100, 110 }
 
 TargetWindow.Buttons = TargetWindow.Buttons or {}
 TargetWindow.PreviousTargets = TargetWindow.PreviousTargets or {}
@@ -229,64 +244,116 @@ TargetWindow.KnownTamable = TargetWindow.KnownTamable or {}
 TargetWindow.RegisterTime = TargetWindow.RegisterTime or {}
 TargetWindow.CurrentCreature = nil
 TargetWindow.Locked = false
-TargetWindow.LastHPTexture = ""
+TargetWindow.LastBarPalette = nil
+TargetWindow.LastFrameColSig = nil
+TargetWindow.LastFillW = -1
+TargetWindow.LastHPValStr = nil
 TargetWindow.LastDist = -999
 TargetWindow.LastUsingPaperdollTex = false
 TargetWindow.ButtonRefreshAccum = 0
 TargetWindow.LastNameW = nil
 TargetWindow.LastNameCol = nil
 
+-- Unified Modern Notoriety Palette (Synced with PlayerHUD.NotorietyColors — BUG-133)
 TargetWindow.NotorietyFrameColors = {
-	[1] = { r = 192, g = 204, b = 220 }, -- NONE (Silver-Grey)
-	[2] = { r = 72,  g = 188, b = 255 }, -- INNOCENT (Royal Sky Blue)
-	[3] = { r = 60,  g = 228, b = 64  }, -- FRIEND (UO Vivid Green)
-	[4] = { r = 192, g = 204, b = 220 }, -- CANATTACK (Silver-Grey)
-	[5] = { r = 175, g = 188, b = 205 }, -- CRIMINAL (Criminal Grey)
-	[6] = { r = 255, g = 148, b = 48  }, -- ENEMY (Fiery Amber-Orange)
-	[7] = { r = 255, g = 64,  b = 68  }, -- MURDERER (Crimson Red)
-	[8] = { r = 255, g = 215, b = 68  }, -- INVULNERABLE (Royal Gold)
+	[1] = { r = 156, g = 163, b = 175 }, -- NONE (#9CA3AF Grey)
+	[2] = { r = 0,   g = 130, b = 255 }, -- INNOCENT (Default UI Official Aura Blue #0082FF — BUG-149)
+	[3] = { r = 34,  g = 197, b = 94  }, -- FRIEND (#22C55E Green)
+	[4] = { r = 156, g = 163, b = 175 }, -- CANATTACK (#9CA3AF Grey)
+	[5] = { r = 156, g = 163, b = 175 }, -- CRIMINAL (#9CA3AF Grey)
+	[6] = { r = 245, g = 158, b = 11  }, -- ENEMY (#F59E0B Orange)
+	[7] = { r = 239, g = 68,  b = 68  }, -- MURDERER (#EF4444 Red)
+	[8] = { r = 250, g = 204, b = 21  }, -- INVULNERABLE / OBJECT (#FACC15 Yellow)
 }
-TargetWindow.AntiqueGoldColor = { r = 218, g = 172, b = 78 }
-TargetWindow.HonorPurpleColor = { r = 192, g = 108, b = 255 }
+TargetWindow.AntiqueGoldColor  = { r = 250, g = 204, b = 21 }
+TargetWindow.HonorPurpleColor  = { r = 192, g = 112, b = 250 }
+TargetWindow.InnocentNameColor = { r = 128, g = 216, b = 255 } -- BUG-206: Bright sky blue (#80D8FF) + 360-deg black outline
+TargetWindow.LEGACY_SHARED_KEY = "ArtemisHUD_StyleMode"
+TargetWindow.STYLE_MODE_KEY    = "ArtemisTargetHUD_StyleMode" -- BUG-206: Independent Target HUD style
+TargetWindow.CurrentStyleMode  = "classic"
 
-TargetWindow.TextLabels = {
-	"NameShadow",   "NameText",
-	"Name2Shadow",  "Name2Text",
-	"DistShadow",   "DistText",
-	"HPValOutline", "HPValShadow", "HPValText",
+TargetWindow.BarPalettes = {
+	normal = {
+		fill   = { r = 204, g = 34,  b = 46  }, -- Deep Crimson (BUG-194)
+		track  = { r = 24,  g = 10,  b = 14  },
+		border = { r = 54,  g = 18,  b = 22  },
+		spark  = { r = 255, g = 216, b = 220 },
+	},
+	poison = {
+		fill   = { r = 38,  g = 162, b = 66  }, -- Deep Emerald (BUG-194)
+		track  = { r = 10,  g = 28,  b = 16  },
+		border = { r = 22,  g = 68,  b = 34  },
+		spark  = { r = 215, g = 255, b = 224 },
+	},
+	mortal = {
+		fill   = { r = 186, g = 134, b = 20  }, -- Deep Amber (BUG-194)
+		track  = { r = 32,  g = 22,  b = 8   },
+		border = { r = 84,  g = 60,  b = 16  },
+		spark  = { r = 255, g = 242, b = 198 },
+	},
+	object = {
+		fill   = { r = 186, g = 138, b = 22  },
+		track  = { r = 32,  g = 22,  b = 8   },
+		border = { r = 92,  g = 68,  b = 18  },
+		spark  = { r = 255, g = 244, b = 205 },
+	},
+	corpse = {
+		fill   = { r = 75,  g = 85,  b = 99  },
+		track  = { r = 22,  g = 27,  b = 36  },
+		border = { r = 55,  g = 65,  b = 81  },
+		spark  = { r = 205, g = 214, b = 228 },
+	},
 }
+
+-- BUG-210: Single-label UO_Overhead_Chat (zero duplicate *Outline labels; bar value inside HPBox)
+TargetWindow.TextLabels = {
+	"NameText",
+	"Name2Text",
+	"DistText",
+	"HPBoxValText",
+}
+
+function TargetWindow.ForceLabelColor(lbl, r, g, b)
+	if not lbl or not DoesWindowNameExist(lbl) then return end
+	r = tonumber(r) or 255
+	g = tonumber(g) or 255
+	b = tonumber(b) or 255
+	-- BUG-206 / BUG-057: Force glyph vertex color rebuild via Artemis.UI.ForceLabelColor (with L"" bounce fallback)
+	if Artemis and Artemis.UI and Artemis.UI.ForceLabelColor then
+		Artemis.UI.ForceLabelColor(lbl, r, g, b, true)
+		return
+	end
+	local dummyR = (r == 1) and 2 or 1
+	LabelSetTextColor(lbl, dummyR, g, b)
+	LabelSetTextColor(lbl, r, g, b)
+	if LabelGetText and LabelSetText then
+		local curW = LabelGetText(lbl)
+		if curW and curW ~= L"" then
+			LabelSetText(lbl, L"")
+			LabelSetText(lbl, curW)
+		end
+	end
+end
 
 function TargetWindow.SetOutlinedLabel(win, baseName, wStrOrStr, colR, colG, colB, useFit)
 	local W = (Artemis and Artemis.W) or StringToWString
 	local wStr = (type(wStrOrStr) == "wstring") and wStrOrStr or W(tostring(wStrOrStr or ""))
-	local outlineName = win .. baseName .. "Outline"
-	local shadowName  = win .. baseName .. "Shadow"
-	local textName    = win .. baseName .. "Text"
-	if DoesWindowNameExist(outlineName) then
-		if useFit and WindowUtils and WindowUtils.FitTextToLabel then
-			WindowUtils.FitTextToLabel(outlineName, wStr)
-		else
-			LabelSetText(outlineName, wStr)
-		end
-		LabelSetTextColor(outlineName, 0, 0, 0)
-	end
-	if DoesWindowNameExist(shadowName) then
-		if useFit and WindowUtils and WindowUtils.FitTextToLabel then
-			WindowUtils.FitTextToLabel(shadowName, wStr)
-		else
-			LabelSetText(shadowName, wStr)
-		end
-		LabelSetTextColor(shadowName, 0, 0, 0)
-	end
+	-- BUG-210: Bar value label is a direct child of HPBox; UO_Overhead_Chat provides built-in 360-deg outline
+	local textName = (baseName == "HPVal") and (win .. "HPBoxValText") or (win .. baseName .. "Text")
 	if DoesWindowNameExist(textName) then
+		if colR and colG and colB then
+			LabelSetTextColor(textName, colR, colG, colB)
+		end
 		if useFit and WindowUtils and WindowUtils.FitTextToLabel then
 			WindowUtils.FitTextToLabel(textName, wStr)
 		else
 			LabelSetText(textName, wStr)
 		end
 		if colR and colG and colB then
-			LabelSetTextColor(textName, colR, colG, colB)
+			TargetWindow.ForceLabelColor(textName, colR, colG, colB)
 		end
+		WindowSetAlpha(textName, 1.0)
+		WindowSetShowing(textName, true)
 	end
 end
 
@@ -296,101 +363,170 @@ function TargetWindow.GetWinScale()
 	return baseScale * (pct / 100.0)
 end
 
+TargetWindow.FullOPLNameCache  = TargetWindow.FullOPLNameCache  or {}
+TargetWindow.OwnedItemPropsRef = TargetWindow.OwnedItemPropsRef or {}
+TargetWindow.PendingOPLNameId  = 0
+
+local TRUNCATED_29_SUFFIX_FIXES = {
+	{ tail = " drago",    add = "n" },
+	{ tail = " gargoyl",  add = "e" },
+	{ tail = " elementa", add = "l" },
+	{ tail = " oversee",  add = "r" },
+	{ tail = " behemot",  add = "h" },
+	{ tail = " nightmar", add = "e" },
+	{ tail = " Minota",   add = "ur" },
+}
+
+function TargetWindow.ResolveFullMobileName(id, mobNameW)
+	if not mobNameW or wstring.len(mobNameW) == 0 then
+		return mobNameW
+	end
+	local W = (Artemis and Artemis.W) or StringToWString
+	local rawLen = wstring.len(mobNameW)
+
+	-- 1. Check cached OPL full name for this mobile ID
+	local cached = id and TargetWindow.FullOPLNameCache and TargetWindow.FullOPLNameCache[id]
+	if cached and wstring.len(cached) > rawLen then
+		return cached
+	end
+
+	-- 2. Inspect WindowData.ItemProperties (OPL Line 1) to recover characters beyond the 29-char MobileName packet limit
+	if id and id ~= 0 and WindowData and WindowData.ItemProperties then
+		local propData = WindowData.ItemProperties[id]
+		if not propData and rawLen >= 28 and WindowData.ItemProperties.Type then
+			pcall(RegisterWindowData, WindowData.ItemProperties.Type, id)
+			TargetWindow.OwnedItemPropsRef[id] = true
+			TargetWindow.PendingOPLNameId = id
+			propData = WindowData.ItemProperties[id]
+		end
+		if propData and propData.PropertiesList and propData.PropertiesList[1] then
+			local line1W = propData.PropertiesList[1]
+			if WindowUtils and WindowUtils.translateMarkup then
+				local okM, trW = pcall(WindowUtils.translateMarkup, line1W)
+				if okM and trW then line1W = trW end
+			end
+			local sOpl = WStringToString and WStringToString(line1W) or ""
+			if sOpl and sOpl ~= "" then
+				sOpl = string.gsub(sOpl, "<[^>]+>", "")
+				sOpl = string.gsub(sOpl, "%s*%([tT][aA][mM][eE]%)%s*$", "")
+				sOpl = string.gsub(sOpl, "%s*%([bB][oO][nN][dD][eE][dD]%)%s*$", "")
+				sOpl = string.gsub(sOpl, "%s*%([sS][uU][mM][mM][oO][nN][eE][dD]%)%s*$", "")
+				sOpl = string.gsub(sOpl, "^%s+", "")
+				sOpl = string.gsub(sOpl, "%s+$", "")
+				local sMob = WStringToString and WStringToString(mobNameW) or ""
+				sMob = string.gsub(sMob, "^%s+", "")
+				sMob = string.gsub(sMob, "%s+$", "")
+				if #sMob >= 20 and #sOpl > #sMob then
+					local lowOpl = string.lower(sOpl)
+					local lowMob = string.lower(sMob)
+					local pos = string.find(lowOpl, lowMob, 1, true)
+					if pos then
+						local completed = string.sub(sOpl, pos)
+						local fullW = W(completed)
+						TargetWindow.FullOPLNameCache[id] = fullW
+						if TargetWindow.PendingOPLNameId == id then
+							TargetWindow.PendingOPLNameId = 0
+						end
+						return fullW
+					end
+				end
+			end
+		end
+	end
+
+	-- 3. Instant 0-frame suffix completion when packet hit the 29-char ASCII limit before OPL arrives
+	if rawLen >= 28 and WStringToString then
+		local sMob = WStringToString(mobNameW) or ""
+		local lowMob = string.lower(sMob)
+		for i = 1, #TRUNCATED_29_SUFFIX_FIXES do
+			local rule = TRUNCATED_29_SUFFIX_FIXES[i]
+			local tLow = string.lower(rule.tail)
+			if #lowMob >= #tLow and string.sub(lowMob, -#tLow) == tLow then
+				return mobNameW .. W(rule.add)
+			end
+		end
+	end
+
+	return mobNameW
+end
+
 function TargetWindow.SetTargetName(win, wStrOrStr, colR, colG, colB)
 	local W = (Artemis and Artemis.W) or StringToWString
-	local wStr = (type(wStrOrStr) == "wstring") and wStrOrStr or W(tostring(wStrOrStr or ""))
+	local wStr
+	if type(wStrOrStr) == "wstring" then
+		wStr = (Artemis and Artemis.RepairUtf8MojibakeW) and Artemis.RepairUtf8MojibakeW(wStrOrStr) or wStrOrStr
+	else
+		wStr = W(tostring(wStrOrStr or ""))
+	end
+	local r = tonumber(colR) or 255
+	local g = tonumber(colG) or 255
+	local b = tonumber(colB) or 255
 	TargetWindow.LastNameW = wStr
-	TargetWindow.LastNameCol = { r = colR or 255, g = colG or 255, b = colB or 255 }
+	TargetWindow.LastNameCol = { r = r, g = g, b = b }
 
-	local text1   = win .. "NameText"
-	local shadow1 = win .. "NameShadow"
-	local text2   = win .. "Name2Text"
-	local shadow2 = win .. "Name2Shadow"
+	local text1 = win .. "NameText"
+	local text2 = win .. "Name2Text"
 	if not DoesWindowNameExist(text1) then return end
 
 	local winScale = TargetWindow.GetWinScale()
+	local isTactical = (TargetWindow.GetStyleMode and TargetWindow.GetStyleMode() == "tactical")
 	local hasDist = (TargetWindow.LastDist and TargetWindow.LastDist >= 0)
-	local visW1 = hasDist and 124 or 170
-	local visW2 = 208
-
-	-- First test if it fits on a single line at 0.90 scale
-	local sc1 = 0.90
-	local unscaledW1 = math.floor(visW1 / sc1 + 0.5)
-	local unscaledH1 = math.floor(18 / sc1 + 0.5)
-	WindowSetDimensions(text1, unscaledW1, unscaledH1)
-	WindowSetDimensions(shadow1, unscaledW1, unscaledH1)
-	WindowSetScale(text1, winScale * sc1)
-	WindowSetScale(shadow1, winScale * sc1)
-	LabelSetWordWrap(text1, false)
-	LabelSetWordWrap(shadow1, false)
-	LabelSetText(text1, wStr)
-	local fullTextW = LabelGetTextDimensions(text1) or 0
-
-	if fullTextW <= unscaledW1 or not DoesWindowNameExist(text2) then
-		-- Fits on 1 line: center vertically in the upper header compartment (y=15)
-		WindowClearAnchors(text1)
-		WindowAddAnchor(text1, "topleft", win, "topleft", 78, 15)
-		WindowClearAnchors(shadow1)
-		WindowAddAnchor(shadow1, "topleft", win, "topleft", 79, 16)
-		LabelSetText(shadow1, wStr)
-		LabelSetTextColor(shadow1, 0, 0, 0)
-		LabelSetText(text1, wStr)
-		LabelSetTextColor(text1, colR or 255, colG or 255, colB or 255)
-		if DoesWindowNameExist(text2) then
-			LabelSetText(text2, L"")
-			WindowSetShowing(text2, false)
-		end
-		if DoesWindowNameExist(shadow2) then
-			LabelSetText(shadow2, L"")
-			WindowSetShowing(shadow2, false)
-		end
-		return
+	local nameX = isTactical and 66 or 74
+	local visW1 = isTactical and (hasDist and 126 or 162) or 178
+	local visW2 = isTactical and 166 or 202
+	local alignMode = isTactical and "leftcenter" or "center"
+	if LabelSetTextAlign then
+		pcall(LabelSetTextAlign, text1, alignMode)
+		if DoesWindowNameExist(text2) then pcall(LabelSetTextAlign, text2, alignMode) end
 	end
 
-	-- Long name: use 2 lines at 0.82 scale (Line 1 at y=9, Line 2 at y=26 spanning full 208px width!)
-	local sc2 = 0.82
+	-- 1. Try crisp 1-line display with single-label built-in 360-deg outlined UO_Overhead_Chat (BUG-210)
+	local tryScales = isTactical and { 0.88, 0.80, 0.72 } or { 0.92, 0.84, 0.74 }
+	for _, scTry in ipairs(tryScales) do
+		local unscaledW1 = math.floor(visW1 / scTry + 0.5)
+		local unscaledH1 = math.max(24, math.floor(24 / scTry + 0.5))
+		WindowSetDimensions(text1, unscaledW1, unscaledH1)
+		WindowSetScale(text1, winScale * scTry)
+		LabelSetWordWrap(text1, false)
+		LabelSetTextColor(text1, r, g, b)
+		LabelSetText(text1, wStr)
+		local fullTextW = LabelGetTextDimensions(text1) or 0
+
+		if fullTextW <= unscaledW1 or not DoesWindowNameExist(text2) then
+			local y1 = isTactical and 7 or 25
+			WindowClearAnchors(text1)
+			WindowAddAnchor(text1, "topleft", win, "topleft", nameX, y1)
+			WindowSetShowing(text1, true)
+			LabelSetTextColor(text1, r, g, b)
+			LabelSetText(text1, wStr)
+			TargetWindow.ForceLabelColor(text1, r, g, b)
+			if DoesWindowNameExist(text2) then
+				LabelSetText(text2, L"")
+				WindowSetShowing(text2, false)
+			end
+			return
+		end
+	end
+
+	-- 2. Long name fallback: clean 2-line wrap (BUG-210)
+	local sc2 = isTactical and 0.72 or 0.74
 	local line1MaxW = math.floor(visW1 / sc2 + 0.5)
 	local line2MaxW = math.floor(visW2 / sc2 + 0.5)
-	local lineH = math.floor(16 / sc2 + 0.5)
+	local lineH = math.max(24, math.floor(20 / sc2 + 0.5))
 
 	WindowSetDimensions(text1, line1MaxW, lineH)
-	WindowSetDimensions(shadow1, line1MaxW, lineH)
 	WindowSetScale(text1, winScale * sc2)
-	WindowSetScale(shadow1, winScale * sc2)
-
-	-- Check if 0.82 scale alone makes it fit on 1 line
-	LabelSetText(text1, wStr)
-	local sc2FullW = LabelGetTextDimensions(text1) or 0
-	if sc2FullW <= line1MaxW then
-		WindowClearAnchors(text1)
-		WindowAddAnchor(text1, "topleft", win, "topleft", 78, 18)
-		WindowClearAnchors(shadow1)
-		WindowAddAnchor(shadow1, "topleft", win, "topleft", 79, 19)
-		LabelSetText(shadow1, wStr)
-		LabelSetTextColor(shadow1, 0, 0, 0)
-		LabelSetText(text1, wStr)
-		LabelSetTextColor(text1, colR or 255, colG or 255, colB or 255)
-		WindowSetShowing(text2, false)
-		WindowSetShowing(shadow2, false)
-		return
-	end
-
-	-- Split across Line 1 and Line 2 (prefer word boundary on spaces, fallback to char boundary)
+	LabelSetWordWrap(text1, false)
 	WindowClearAnchors(text1)
-	WindowAddAnchor(text1, "topleft", win, "topleft", 78, 9)
-	WindowClearAnchors(shadow1)
-	WindowAddAnchor(shadow1, "topleft", win, "topleft", 79, 10)
+	WindowAddAnchor(text1, "topleft", win, "topleft", nameX, isTactical and 2 or 22)
+	WindowSetShowing(text1, true)
 
 	WindowSetDimensions(text2, line2MaxW, lineH)
-	WindowSetDimensions(shadow2, line2MaxW, lineH)
 	WindowSetScale(text2, winScale * sc2)
-	WindowSetScale(shadow2, winScale * sc2)
+	LabelSetWordWrap(text2, false)
 	WindowClearAnchors(text2)
-	WindowAddAnchor(text2, "topleft", win, "topleft", 78, 26)
-	WindowClearAnchors(shadow2)
-	WindowAddAnchor(shadow2, "topleft", win, "topleft", 79, 27)
+	WindowAddAnchor(text2, "topleft", win, "topleft", nameX, isTactical and 15 or 35)
 	WindowSetShowing(text2, true)
-	WindowSetShowing(shadow2, true)
 
 	local totalLen = wstring.len(wStr)
 	local fitIdx = 1
@@ -408,7 +544,7 @@ function TargetWindow.SetTargetName(win, wStrOrStr, colR, colG, colB)
 	if fitIdx < totalLen and wstring.sub(wStr, fitIdx + 1, fitIdx + 1) == spaceChar then
 		splitSpace = fitIdx + 1
 	else
-		local minSearch = math.max(1, math.floor(fitIdx * 0.45))
+		local minSearch = math.max(1, math.floor(fitIdx * 0.35))
 		for i = fitIdx, minSearch, -1 do
 			if wstring.sub(wStr, i, i) == spaceChar then
 				splitSpace = i
@@ -429,71 +565,305 @@ function TargetWindow.SetTargetName(win, wStrOrStr, colR, colG, colB)
 		line2 = wstring.sub(line2, 2)
 	end
 
-	LabelSetText(shadow1, line1)
-	LabelSetTextColor(shadow1, 0, 0, 0)
-	LabelSetText(text1, line1)
-	LabelSetTextColor(text1, colR or 255, colG or 255, colB or 255)
-
-	if WindowUtils and WindowUtils.FitTextToLabel then
-		WindowUtils.FitTextToLabel(shadow2, line2)
-		WindowUtils.FitTextToLabel(text2, line2)
-	else
-		LabelSetText(shadow2, line2)
-		LabelSetText(text2, line2)
+	LabelSetText(text2, line2)
+	local tx2 = LabelGetTextDimensions(text2) or 0
+	if tx2 > line2MaxW then
+		local ellW = W("...")
+		local len2 = wstring.len(line2)
+		for k = len2 - 1, 1, -1 do
+			local cand = wstring.sub(line2, 1, k) .. ellW
+			LabelSetText(text2, cand)
+			if (LabelGetTextDimensions(text2) or 0) <= line2MaxW then
+				line2 = cand
+				break
+			end
+		end
 	end
-	LabelSetTextColor(shadow2, 0, 0, 0)
-	LabelSetTextColor(text2, colR or 255, colG or 255, colB or 255)
+
+	LabelSetTextColor(text1, r, g, b)
+	LabelSetText(text1, line1)
+	TargetWindow.ForceLabelColor(text1, r, g, b)
+
+	LabelSetTextColor(text2, r, g, b)
+	LabelSetText(text2, line2)
+	TargetWindow.ForceLabelColor(text2, r, g, b)
 end
 
-function TargetWindow.UpdateBarFill(fillWin, sparkWin, curVal, maxVal)
+function TargetWindow.ApplyBarPalette(kind)
+	kind = kind or "normal"
+	if TargetWindow.LastBarPalette == kind then
+		return
+	end
+	local pal = TargetWindow.BarPalettes[kind] or TargetWindow.BarPalettes.normal
+	TargetWindow.LastBarPalette = kind
+	local box = TargetWindow.WindowName .. "HPBox"
+	if not DoesWindowNameExist(box) then return end
+	if DoesWindowNameExist(box .. "Border") then
+		WindowSetTintColor(box .. "Border", pal.border.r, pal.border.g, pal.border.b)
+		WindowSetAlpha(box .. "Border", 0.96)
+	end
+	if DoesWindowNameExist(box .. "Track") then
+		WindowSetTintColor(box .. "Track", pal.track.r, pal.track.g, pal.track.b)
+		WindowSetAlpha(box .. "Track", 0.96)
+	end
+	if DoesWindowNameExist(box .. "Fill") then
+		WindowSetTintColor(box .. "Fill", pal.fill.r, pal.fill.g, pal.fill.b)
+		WindowSetAlpha(box .. "Fill", 0.98)
+	end
+	if DoesWindowNameExist(box .. "Gloss") then
+		WindowSetTintColor(box .. "Gloss", 255, 255, 255)
+		WindowSetAlpha(box .. "Gloss", 1.0)
+	end
+	if DoesWindowNameExist(box .. "Spark") then
+		WindowSetTintColor(box .. "Spark", pal.spark.r, pal.spark.g, pal.spark.b)
+		WindowSetAlpha(box .. "Spark", 0.85)
+	end
+end
+
+function TargetWindow.UpdateBarFill(curVal, maxVal)
+	local box = TargetWindow.WindowName .. "HPBox"
+	local fillWin  = box .. "Fill"
+	local glossWin = box .. "Gloss"
+	local sparkWin = box .. "Spark"
 	if not DoesWindowNameExist(fillWin) then return 0 end
 	local ratio = math.max(0.0, math.min(1.0, (tonumber(curVal) or 0) / math.max(1, tonumber(maxVal) or 1)))
 	local fillW = math.floor(TargetWindow.BAR_MAX_W * ratio + 0.5)
-	if fillW <= 0 then
-		WindowSetShowing(fillWin, false)
-		if sparkWin and DoesWindowNameExist(sparkWin) then
-			WindowSetShowing(sparkWin, false)
-		end
-	else
-		WindowSetShowing(fillWin, true)
-		WindowSetDimensions(fillWin, fillW, TargetWindow.BAR_H)
-		if sparkWin and DoesWindowNameExist(sparkWin) then
-			WindowSetShowing(sparkWin, ratio > 0.02 and ratio < 0.995)
+	if TargetWindow.LastFillW ~= fillW then
+		TargetWindow.LastFillW = fillW
+		if fillW <= 0 then
+			WindowSetShowing(fillWin, false)
+			if DoesWindowNameExist(glossWin) then WindowSetShowing(glossWin, false) end
+			if DoesWindowNameExist(sparkWin) then WindowSetShowing(sparkWin, false) end
+		else
+			WindowSetShowing(fillWin, true)
+			WindowSetDimensions(fillWin, fillW, TargetWindow.BAR_H)
+			if DoesWindowNameExist(glossWin) then
+				WindowSetShowing(glossWin, fillW >= 4)
+			end
+			if DoesWindowNameExist(sparkWin) then
+				WindowSetShowing(sparkWin, ratio > 0.02 and ratio < 0.995)
+				WindowSetDimensions(sparkWin, 2, TargetWindow.BAR_H)
+			end
 		end
 	end
 	return ratio
 end
 
+function TargetWindow.EnsureStyleMigrated()
+	if TargetWindow._StyleMigrated then return end
+	TargetWindow._StyleMigrated = true
+	if not Interface or not Interface.LoadString then return end
+	local saved = Interface.LoadString(TargetWindow.STYLE_MODE_KEY, "")
+	if saved == "classic" or saved == "tactical" then
+		return
+	end
+	-- BUG-206: Auto-migrate from legacy shared key (ArtemisHUD_StyleMode) on first run
+	local shared = Interface.LoadString(TargetWindow.LEGACY_SHARED_KEY, "")
+	local style = (shared == "tactical") and "tactical" or "classic"
+	if Interface.SaveString then
+		Interface.SaveString(TargetWindow.STYLE_MODE_KEY, style)
+	end
+end
+
+function TargetWindow.GetStyleMode()
+	TargetWindow.EnsureStyleMigrated()
+	if Interface and Interface.LoadString then
+		local m = Interface.LoadString(TargetWindow.STYLE_MODE_KEY, "classic")
+		if m == "tactical" or m == "classic" then return m end
+	end
+	return "classic"
+end
+
+function TargetWindow.SetStyleMode(mode)
+	mode = (mode == "tactical") and "tactical" or "classic"
+	if Interface and Interface.SaveString then
+		Interface.SaveString(TargetWindow.STYLE_MODE_KEY, mode)
+	end
+	TargetWindow.CurrentStyleMode = mode
+	TargetWindow.ApplyStyleLayout()
+	TargetWindow.LastFrameColSig = nil
+	TargetWindow.LastHPValStr = nil
+	TargetWindow.LastDist = -999
+	TargetWindow.LastFillW = -1
+	if TargetWindow.HasTarget and TargetWindow.TargetId ~= 0 then
+		TargetWindow.UpdateTarget()
+	end
+end
+
+function TargetWindow.ApplyStyleLayout()
+	local win = TargetWindow.WindowName
+	if not DoesWindowNameExist(win) then return end
+
+	local mode = TargetWindow.GetStyleMode()
+	TargetWindow.CurrentStyleMode = mode
+	local isTactical = (mode == "tactical")
+
+	-- BUG-206: Transparent parent container in Classic (290x88) allows floating Distance above steel frame & +6px protruding 72px medallion!
+	local winW = isTactical and 278 or 290
+	local winH = isTactical and 64  or 88
+	TargetWindow.WIDTH  = winW
+	TargetWindow.HEIGHT = winH
+	WindowSetDimensions(win, winW, winH)
+	if Artemis.UI and Artemis.UI.Windows and Artemis.UI.Windows[win] then
+		Artemis.UI.Windows[win].width  = winW
+		Artemis.UI.Windows[win].height = winH
+	end
+
+	-- Steel Bevel 9-Slice Frame (Classic) vs Sharp Dark Rect Chrome (Tactical)
+	if DoesWindowNameExist(win .. "SteelFrame") then
+		WindowSetShowing(win .. "SteelFrame", not isTactical)
+		if not isTactical then
+			WindowClearAnchors(win .. "SteelFrame")
+			WindowAddAnchor(win .. "SteelFrame", "topleft", win, "topleft", 28, 20)
+			WindowSetDimensions(win .. "SteelFrame", 262, 60)
+			WindowSetTintColor(win .. "SteelFrame", 255, 255, 255)
+			WindowSetAlpha(win .. "SteelFrame", 1.0)
+		end
+	end
+	local rectParts = { "OuterEdge", "Border", "InnerGlow", "BG" }
+	for i = 1, #rectParts do
+		local rp = win .. rectParts[i]
+		if DoesWindowNameExist(rp) then
+			WindowSetShowing(rp, isTactical)
+		end
+	end
+	if isTactical then
+		if DoesWindowNameExist(win .. "OuterEdge") then
+			WindowSetTintColor(win .. "OuterEdge", 0, 0, 0)
+			WindowSetAlpha(win .. "OuterEdge", 0.98)
+		end
+		if DoesWindowNameExist(win .. "BG") then
+			WindowSetTintColor(win .. "BG", 9, 13, 20)
+			WindowSetAlpha(win .. "BG", 0.96)
+		end
+	end
+	if DoesWindowNameExist(win .. "NotoAccent") then
+		WindowSetShowing(win .. "NotoAccent", isTactical)
+		WindowSetDimensions(win .. "NotoAccent", 4, math.max(10, winH - 4))
+	end
+	if DoesWindowNameExist(win .. "TitleSep") then
+		WindowSetShowing(win .. "TitleSep", isTactical)
+		if isTactical then
+			WindowClearAnchors(win .. "TitleSep")
+			WindowAddAnchor(win .. "TitleSep", "topleft", win, "topleft", 64, 31)
+			WindowSetDimensions(win .. "TitleSep", 206, 1)
+			WindowSetTintColor(win .. "TitleSep", 60, 76, 98)
+			WindowSetAlpha(win .. "TitleSep", 0.90)
+		end
+	end
+
+	-- Portrait geometry (BUG-206: Giant 72px protruding medallion centered at (36,50) in Classic vs 54px in Tactical)
+	local wellDiam = isTactical and 48 or 62
+	local portDiam = isTactical and 44 or 58
+	local ringDiam = isTactical and 54 or 72
+	local portX    = isTactical and 9  or 5
+	local portY    = isTactical and 8  or 19
+	TargetWindow.PORT_DIAM = portDiam
+	if DoesWindowNameExist(win .. "PortraitWell") then
+		WindowClearAnchors(win .. "PortraitWell")
+		WindowAddAnchor(win .. "PortraitWell", "topleft", win, "topleft", portX, portY)
+		WindowSetDimensions(win .. "PortraitWell", wellDiam, wellDiam)
+	end
+	if DoesWindowNameExist(win .. "Portrait") then
+		WindowSetDimensions(win .. "Portrait", portDiam, portDiam)
+	end
+	if DoesWindowNameExist(win .. "PortraitRing") then
+		WindowClearAnchors(win .. "PortraitRing")
+		WindowAddAnchor(win .. "PortraitRing", "center", win .. "PortraitWell", "center", 0, 0)
+		WindowSetDimensions(win .. "PortraitRing", ringDiam, ringDiam)
+		DynamicImageSetTextureDimensions(win .. "PortraitRing", 128, 128)
+		DynamicImageSetTextureScale(win .. "PortraitRing", 1.0)
+		DynamicImageSetTexture(win .. "PortraitRing", isTactical and "artemis_hud_ring_aa" or "artemis_hud_medallion_ring", 0, 0)
+	end
+
+	-- Compact top-right [Lock][X] button positions (unobtrusive 15x15 inside steel plate in Classic, 18x18 in Tactical)
+	local btnSz = isTactical and 18 or 15
+	local lockX = isTactical and 232 or 252
+	local clrX  = isTactical and 252 or 269
+	local btnY  = isTactical and 7   or 24
+	if DoesWindowNameExist(win .. "LockBtn") then
+		WindowClearAnchors(win .. "LockBtn")
+		WindowAddAnchor(win .. "LockBtn", "topleft", win, "topleft", lockX, btnY)
+		WindowSetDimensions(win .. "LockBtn", btnSz, btnSz)
+	end
+	if DoesWindowNameExist(win .. "ClearBtn") then
+		WindowClearAnchors(win .. "ClearBtn")
+		WindowAddAnchor(win .. "ClearBtn", "topleft", win, "topleft", clrX, btnY)
+		WindowSetDimensions(win .. "ClearBtn", btnSz, btnSz)
+		if DoesWindowNameExist(win .. "ClearBtnLabel") then
+			WindowSetDimensions(win .. "ClearBtnLabel", btnSz - 2, btnSz - 2)
+		end
+	end
+
+	-- HP Bar geometry (20px at y=51 in Classic vs oversized 24px at y=34 in Tactical)
+	local barX = isTactical and 64  or 74
+	local barY = isTactical and 34  or 51
+	local barW = isTactical and 206 or 204
+	local barH = isTactical and 24  or 20
+	TargetWindow.BAR_MAX_W = barW - 2
+	TargetWindow.BAR_H     = barH - 2
+	if DoesWindowNameExist(win .. "HPBox") then
+		WindowClearAnchors(win .. "HPBox")
+		WindowAddAnchor(win .. "HPBox", "topleft", win, "topleft", barX, barY)
+		WindowSetDimensions(win .. "HPBox", barW, barH)
+	end
+
+	TargetWindow.SetScalePct(TargetWindow.GetScalePct())
+end
+
 function TargetWindow.GetScalePct()
 	local pct = tonumber(CombatHUD.GetSetting("TargetHUDScalePct")) or 100
-	if pct < 70 or pct > 100 then pct = 100 end
+	if pct < 50 or pct > 110 then pct = 100 end
 	return pct
 end
 
 function TargetWindow.SetScalePct(pct)
-	pct = math.max(70, math.min(100, math.floor((tonumber(pct) or 100) + 0.5)))
+	pct = math.max(50, math.min(110, math.floor((tonumber(pct) or 100) + 0.5)))
 	CombatHUD.SetSetting("TargetHUDScalePct", pct)
 	local win = TargetWindow.WindowName
 	if DoesWindowNameExist(win) then
 		local baseScale = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
 		local winScale = baseScale * (pct / 100.0)
 		WindowSetScale(win, winScale)
+		if DoesWindowNameExist(win .. "HPBox") then
+			WindowSetScale(win .. "HPBox", winScale)
+		end
+		local isTactical = (TargetWindow.GetStyleMode() == "tactical")
 
-		local scDist = 0.84
-		for _, sfx in ipairs({ "DistShadow", "DistText" }) do
-			local lbl = win .. sfx
-			if DoesWindowNameExist(lbl) then
-				WindowSetDimensions(lbl, math.floor(46 / scDist + 0.5), math.floor(18 / scDist + 0.5))
-				WindowSetScale(lbl, winScale * scDist)
+		local scDist = 0.76
+		local distLbl = win .. "DistText"
+		if DoesWindowNameExist(distLbl) then
+			local dW = math.floor((isTactical and 40 or 186) / scDist + 0.5)
+			local dH = math.max(22, math.floor(20 / scDist + 0.5))
+			WindowClearAnchors(distLbl)
+			if isTactical then
+				WindowAddAnchor(distLbl, "topleft", win, "topleft", 190, 8)
+				if LabelSetTextAlign then pcall(LabelSetTextAlign, distLbl, "rightcenter") end
+			else
+				-- BUG-206 / BUG-210: Floating Distance centered cleanly ABOVE the steel frame (y=1 inside 290x88 transparent parent!)
+				WindowAddAnchor(distLbl, "topleft", win, "topleft", 74, 1)
+				if LabelSetTextAlign then pcall(LabelSetTextAlign, distLbl, "center") end
 			end
+			WindowSetDimensions(distLbl, dW, dH)
+			WindowSetScale(distLbl, winScale * scDist)
+			WindowSetAlpha(distLbl, 1.0)
+			WindowSetShowing(distLbl, true)
 		end
 
-		for _, sfx in ipairs({ "HPValOutline", "HPValShadow", "HPValText" }) do
-			local lbl = win .. sfx
-			if DoesWindowNameExist(lbl) then
-				WindowSetDimensions(lbl, 212, 18)
-				WindowSetScale(lbl, winScale)
-			end
+		local scVal = isTactical and 0.92 or 0.82
+		local valLbl = win .. "HPBoxValText"
+		if DoesWindowNameExist(valLbl) then
+			-- BUG-210: Direct child of HPBox anchored center->center for zero bar occlusion at all scales
+			local barW = isTactical and 206 or 204
+			local barH = isTactical and 24  or 20
+			local vW = math.floor(barW / scVal + 0.5)
+			local vH = math.max(24, math.floor((barH + 6) / scVal + 0.5))
+			WindowClearAnchors(valLbl)
+			WindowAddAnchor(valLbl, "center", win .. "HPBox", "center", 0, 0)
+			WindowSetDimensions(valLbl, vW, vH)
+			WindowSetScale(valLbl, winScale * scVal)
+			WindowSetAlpha(valLbl, 1.0)
+			WindowSetShowing(valLbl, true)
 		end
 
 		if TargetWindow.LastNameW and TargetWindow.LastNameCol then
@@ -519,17 +889,32 @@ function TargetWindow.ApplyFrameColors(notoCol)
 	local win = TargetWindow.WindowName
 	if not DoesWindowNameExist(win) then return end
 	notoCol = notoCol or TargetWindow.NotorietyFrameColors[1]
-	local mode = CombatHUD.GetSetting("TargetFrameMode")
-	if DoesWindowNameExist(win .. "HPFrame") then
-		WindowSetTintColor(win .. "HPFrame", notoCol.r, notoCol.g, notoCol.b)
-	end
-	if DoesWindowNameExist(win .. "OuterFrame") then
-		if mode == "hp_only" then
-			local gold = TargetWindow.AntiqueGoldColor
-			WindowSetTintColor(win .. "OuterFrame", gold.r, gold.g, gold.b)
+	local isTactical = (TargetWindow.GetStyleMode() == "tactical")
+	local sig = string.format("%s:%d:%d:%d", isTactical and "T" or "C", notoCol.r or 156, notoCol.g or 163, notoCol.b or 175)
+	if TargetWindow.LastFrameColSig == sig then return end
+	TargetWindow.LastFrameColSig = sig
+
+	if DoesWindowNameExist(win .. "Border") then
+		if isTactical then
+			WindowSetTintColor(win .. "Border", 74, 88, 108)
+			WindowSetAlpha(win .. "Border", 1.0)
 		else
-			WindowSetTintColor(win .. "OuterFrame", notoCol.r, notoCol.g, notoCol.b)
+			-- Plan 2: Steel blue-grey bevel frame (keeps plate calm while medallion ring glows with notoriety)
+			WindowSetTintColor(win .. "Border", 92, 118, 148)
+			WindowSetAlpha(win .. "Border", 1.0)
 		end
+	end
+	if DoesWindowNameExist(win .. "InnerGlow") then
+		WindowSetTintColor(win .. "InnerGlow", 138, 166, 198)
+		WindowSetAlpha(win .. "InnerGlow", isTactical and 0.22 or 0.34)
+	end
+	if DoesWindowNameExist(win .. "NotoAccent") then
+		WindowSetTintColor(win .. "NotoAccent", notoCol.r, notoCol.g, notoCol.b)
+		WindowSetAlpha(win .. "NotoAccent", 0.98)
+	end
+	if DoesWindowNameExist(win .. "PortraitRing") then
+		WindowSetTintColor(win .. "PortraitRing", notoCol.r, notoCol.g, notoCol.b)
+		WindowSetAlpha(win .. "PortraitRing", 1.0)
 	end
 end
 
@@ -589,7 +974,7 @@ function TargetWindow.Initialize()
 	if savedX ~= nil and savedY ~= nil and savedX >= 0 and savedY >= 0 and savedX < 3000 and savedY < 2000 then
 		UI.Anchor(win, "topleft", "Root", "topleft", savedX, savedY)
 	else
-		UI.Anchor(win, "top", "Root", "top", 0, 44)
+		UI.Anchor(win, "topleft", "Root", "topleft", 420, 52)
 	end
 
 	UI.Windows[win] = {
@@ -628,6 +1013,15 @@ function TargetWindow.Initialize()
 				ItemProperties.ClearMouseOverItem()
 			end
 		end,
+		isScaleLocked = function()
+			return CombatHUD.GetSetting("TargetLocked") == true
+		end,
+		onCtrlWheel = function(_, delta)
+			local nextPct = UI.StepChoiceValue(TargetWindow.GetScalePct(), TargetWindow.SCALE_PRESETS, delta)
+			if nextPct then
+				TargetWindow.SetScalePct(nextPct)
+			end
+		end,
 	}
 
 	-- Register CurrentTarget & Mobile/Object/Paperdoll events first so nothing can skip them
@@ -645,49 +1039,89 @@ function TargetWindow.Initialize()
 		WindowRegisterEventHandler(win, WindowData.HealthBarColor.Event, "TargetWindow.HandleTintHealthBarEvent")
 	end
 
-	-- Style glowing leading-edge meniscus spark
-	UI.ApplyStyle(win .. "HPSpark", { r = 255, g = 240, b = 185, a = 0.92 })
+	-- Fixed Modern Flat Dark Plate & Circular Well / Soft-Bloom Ring Setup
+	if DoesWindowNameExist(win .. "BG") then
+		WindowSetTintColor(win .. "BG", 12, 16, 23)
+		WindowSetAlpha(win .. "BG", 0.95)
+	end
+	if DoesWindowNameExist(win .. "PortraitWell") then
+		WindowSetDimensions(win .. "PortraitWell", 56, 56)
+		DynamicImageSetTextureDimensions(win .. "PortraitWell", 128, 128)
+		DynamicImageSetTextureScale(win .. "PortraitWell", 1.0)
+		DynamicImageSetTexture(win .. "PortraitWell", "artemis_hud_circle_aa", 0, 0)
+		WindowSetTintColor(win .. "PortraitWell", 11, 15, 22)
+		WindowSetAlpha(win .. "PortraitWell", 1.0)
+	end
+	if DoesWindowNameExist(win .. "PortraitRing") then
+		WindowClearAnchors(win .. "PortraitRing")
+		WindowAddAnchor(win .. "PortraitRing", "center", win .. "PortraitWell", "center", 0, 0)
+		WindowSetDimensions(win .. "PortraitRing", 64, 64)
+		DynamicImageSetTextureDimensions(win .. "PortraitRing", 128, 128)
+		DynamicImageSetTextureScale(win .. "PortraitRing", 1.0)
+		DynamicImageSetTexture(win .. "PortraitRing", "artemis_hud_ring_aa", 0, 0)
+		WindowSetShowing(win .. "PortraitRing", true)
+	end
 
-	-- Header Position Lock 3D Pin Button
+	TargetWindow.LastBarPalette  = nil
+	TargetWindow.LastFrameColSig = nil
+	TargetWindow.LastFillW       = -1
+	TargetWindow.LastHPValStr    = nil
+	TargetWindow._SyncHpCur      = nil
+	TargetWindow._SyncHpMax      = nil
+	TargetWindow._SyncHpDead     = nil
+	TargetWindow._SyncHpVis      = nil
+	TargetWindow._SyncHpNoto     = nil
+	TargetWindow._InUpdateMobile = false
+	TargetWindow.ApplyBarPalette("normal")
+
+	-- Header Position Lock Pin Button (18x18 compact dark)
 	UI.CreateIconButton(win, win .. "LockBtn", {
 		icon     = "ui_icon_pos_unlocked",
 		iconSize = 13,
-		x        = 251,
-		y        = 10,
+		x        = 232,
+		y        = 7,
 		width    = 18,
-		height   = 16,
+		height   = 18,
 		style    = "ghost",
+		noStripe = true,
+		bg       = { r = 20, g = 27, b = 40, a = 0.92 },
+		border   = { r = 71, g = 85, b = 105, a = 0.92 },
 		onClick  = function()
 			TargetWindow.ToggleLock()
 		end,
 	})
 
-	-- Header Close / Clear Button [X]
+	-- Header Close / Clear Button [×] (18x18 compact dark red)
 	UI.CreateButton(win, win .. "ClearBtn", {
-		text      = "X",
-		x         = 271,
-		y         = 10,
-		width     = 17,
-		height    = 16,
+		text      = "×",
+		x         = 252,
+		y         = 7,
+		width     = 18,
+		height    = 18,
 		style     = "ghost",
-		fontScale = 0.68,
-		tooltip   = "ターゲット表示を閉じます",
+		noStripe  = true,
+		bg        = { r = 35, g = 18, b = 22, a = 0.92 },
+		border    = { r = 127, g = 29, b = 29, a = 0.95 },
+		textColor = { r = 248, g = 160, b = 160 },
+		fontScale = 0.78,
+		tooltip   = "現在のターゲットを解除して閉じます",
 		onClick   = function()
-			TargetWindow.ClearPreviousTarget()
-			WindowSetShowing(win, false)
+			if Actions and Actions.ClearTarget then
+				Actions.ClearTarget()
+			else
+				TargetWindow.ClearPreviousTarget()
+				WindowSetShowing(win, false)
+			end
 		end,
 	})
 
 	if DoesWindowNameExist(win .. "Name2Text") then
 		WindowSetShowing(win .. "Name2Text", false)
 	end
-	if DoesWindowNameExist(win .. "Name2Shadow") then
-		WindowSetShowing(win .. "Name2Shadow", false)
-	end
 
 	TargetWindow.ApplyLockState()
+	TargetWindow.ApplyStyleLayout()
 	TargetWindow.ApplyFrameColors(TargetWindow.NotorietyFrameColors[1])
-	TargetWindow.SetScalePct(TargetWindow.GetScalePct())
 	WindowSetShowing(win, false)
 
 	if WindowData and WindowData.CurrentTarget and (tonumber(WindowData.CurrentTarget.TargetId) or 0) ~= 0 then
@@ -730,24 +1164,58 @@ function TargetWindow.ClearPreviousTarget()
 	TargetWindow.PortraitRetryTicks = 0
 	TargetWindow.LastNameW = nil
 	TargetWindow.LastNameCol = nil
+	TargetWindow.LastFillW = -1
+	TargetWindow.LastHPValStr = nil
+	TargetWindow.LastFrameColSig = nil
+	TargetWindow._SyncHpCur = nil
+	TargetWindow._SyncHpMax = nil
+	TargetWindow._SyncHpDead = nil
+	TargetWindow._SyncHpVis = nil
+	TargetWindow._SyncHpNoto = nil
 
 	if prevId and prevId ~= 0 then
 		if prevType == TargetWindow.MOBILE_TYPE then
 			if MobileHealthBar and MobileHealthBar.hasWindow[prevId] then
 				MobileHealthBar.RefreshTargetHighlight(prevId)
-			else
-				local playerId = (WindowData and WindowData.PlayerStatus and WindowData.PlayerStatus.PlayerId) or 0
-				local isParty = (PartyHealthBar and PartyHealthBar.HasWindow and PartyHealthBar.HasWindow(prevId)) or false
-				if prevId ~= playerId and not isParty then
-					local hasOverhead = DoesWindowNameExist("OverheadTextWindow_" .. tostring(prevId))
-						or (OverheadBar and OverheadBar.HasWindow and OverheadBar.HasWindow(prevId))
-					if not hasOverhead then
+			end
+			local playerId = (WindowData and WindowData.PlayerStatus and WindowData.PlayerStatus.PlayerId) or 0
+			local isParty = (PartyHealthBar and PartyHealthBar.HasWindow and PartyHealthBar.HasWindow(prevId)) or false
+			local ownedName   = TargetWindow.OwnedMobileNameRef and TargetWindow.OwnedMobileNameRef[prevId]
+			local ownedStatus = TargetWindow.OwnedMobileStatusRef and TargetWindow.OwnedMobileStatusRef[prevId]
+			local ownedHbCol  = TargetWindow.OwnedHealthBarColorRef and TargetWindow.OwnedHealthBarColorRef[prevId]
+			local ownedProps  = TargetWindow.OwnedItemPropsRef and TargetWindow.OwnedItemPropsRef[prevId]
+			if TargetWindow.OwnedMobileNameRef then TargetWindow.OwnedMobileNameRef[prevId] = nil end
+			if TargetWindow.OwnedMobileStatusRef then TargetWindow.OwnedMobileStatusRef[prevId] = nil end
+			if TargetWindow.OwnedHealthBarColorRef then TargetWindow.OwnedHealthBarColorRef[prevId] = nil end
+			if TargetWindow.OwnedItemPropsRef then TargetWindow.OwnedItemPropsRef[prevId] = nil end
+			if TargetWindow.PendingOPLNameId == prevId then TargetWindow.PendingOPLNameId = 0 end
+			if ownedProps and WindowData and WindowData.ItemProperties and WindowData.ItemProperties.Type then
+				if WindowData.ItemProperties.CurrentHover ~= prevId then
+					pcall(UnregisterWindowData, WindowData.ItemProperties.Type, prevId)
+				end
+			end
+
+			if prevId ~= playerId and not isParty then
+				local hasOverhead = (OverheadText and OverheadText.ActiveIdList and OverheadText.ActiveIdList[prevId] == true)
+					or DoesWindowNameExist("OverheadTextWindow_" .. tostring(prevId))
+					or (OverheadBar and OverheadBar.HasWindow and OverheadBar.HasWindow(prevId))
+				local hasMhb = (MobileHealthBar and MobileHealthBar.hasWindow and MobileHealthBar.hasWindow[prevId] == true) or false
+				if ownedName then
+					if Artemis and Artemis.DataStore and Artemis.DataStore.HandOffMobileNameToGC then
+						Artemis.DataStore.HandOffMobileNameToGC(prevId, true)
+					elseif not hasOverhead and not hasMhb then
 						pcall(UnregisterWindowData, WindowData.MobileName.Type, prevId)
 					end
-					if not (OverheadText and OverheadText.NeedsMobileStatus and OverheadText.NeedsMobileStatus(prevId)) then
+				end
+				if ownedStatus then
+					if Artemis and Artemis.DataStore and Artemis.DataStore.HandOffMobileStatusToGC then
+						Artemis.DataStore.HandOffMobileStatusToGC(prevId, true)
+					elseif not (OverheadText and OverheadText.NeedsMobileStatus and OverheadText.NeedsMobileStatus(prevId)) and not hasMhb then
 						pcall(UnregisterWindowData, WindowData.MobileStatus.Type, prevId)
-						pcall(UnregisterWindowData, WindowData.HealthBarColor.Type, prevId)
 					end
+				end
+				if ownedHbCol and not (OverheadText and OverheadText.NeedsMobileStatus and OverheadText.NeedsMobileStatus(prevId)) and not hasMhb then
+					pcall(UnregisterWindowData, WindowData.HealthBarColor.Type, prevId)
 				end
 			end
 			TargetWindow.RegisterTime[prevId] = nil
@@ -792,12 +1260,14 @@ function TargetWindow.BindMonsterPortrait(pWin, id)
 		pcall(UpdatePortrait, "target_portrait", true, id)
 	end
 	if DoesWindowNameExist(pWin) then
-		local sc = 48.0 / 58.0
-		WindowSetDimensions(pWin, 48, 48)
-		DynamicImageSetTextureDimensions(pWin, 48, 48)
-		DynamicImageSetTextureScale(pWin, sc)
-		DynamicImageSetTexture(pWin, "target_portrait", 3, 3)
-		DynamicImageSetTextureScale(pWin, sc)
+		local diam = TargetWindow.PORT_DIAM or 50
+		WindowSetDimensions(pWin, diam, diam)
+		if CircleImageSetTextureScale then
+			pcall(CircleImageSetTextureScale, pWin, diam / 56.0)
+		end
+		if CircleImageSetTexture then
+			pcall(CircleImageSetTexture, pWin, "target_portrait", 32, 32)
+		end
 		WindowSetTintColor(pWin, 255, 255, 255)
 		WindowSetAlpha(pWin, 1.0)
 		WindowSetShowing(pWin, true)
@@ -817,6 +1287,7 @@ function TargetWindow.UpdatePortraitOrIcon(id, tType)
 	local win = TargetWindow.WindowName
 	if not DoesWindowNameExist(win) or not id or id == 0 then return end
 	local pWin = win .. "Portrait"
+	local diam = TargetWindow.PORT_DIAM or 50
 
 	if tType == TargetWindow.MOBILE_TYPE then
 		local usedPaperdoll = false
@@ -829,25 +1300,26 @@ function TargetWindow.UpdatePortraitOrIcon(id, tType)
 			end
 			local textureData = SystemData and SystemData.PaperdollTexture and SystemData.PaperdollTexture[id]
 			if textureData ~= nil and DoesWindowNameExist(pWin) then
-				local cx, cy, sc, sliceSz
-				if tonumber(textureData.IsLegacy) == 1 then
-					cx = -88 - (tonumber(textureData.xOffset) or 0)
-					cy = 14 - (tonumber(textureData.yOffset) or 0)
-					sliceSz = 60
-					sc = 48.0 / 60.0
+				local isLeg = tonumber(textureData.IsLegacy) or 0
+				local xOff  = tonumber(textureData.xOffset) or 0
+				local yOff  = tonumber(textureData.yOffset) or 0
+				local ox, oy, sc
+				if isLeg == 1 then
+					ox = -88 - xOff
+					oy = 14 - yOff
+					sc = diam / 58.0
 				else
-					cx = -11 - (tonumber(textureData.xOffset) or 0)
-					cy = -191 - (tonumber(textureData.yOffset) or 0)
-					sliceSz = 111
-					sc = 48.0 / 111.0
+					ox = -11 - xOff
+					oy = -191 - yOff
+					sc = diam / 104.0
 				end
-				local tx = math.max(0, math.floor(cx - sliceSz * 0.5 + 0.5))
-				local ty = math.max(0, math.floor(cy - sliceSz * 0.5 + 0.5))
-				WindowSetDimensions(pWin, 48, 48)
-				DynamicImageSetTextureDimensions(pWin, 48, 48)
-				DynamicImageSetTextureScale(pWin, sc)
-				DynamicImageSetTexture(pWin, "paperdoll_texture" .. tostring(id), tx, ty)
-				DynamicImageSetTextureScale(pWin, sc)
+				WindowSetDimensions(pWin, diam, diam)
+				if CircleImageSetTextureScale then
+					pcall(CircleImageSetTextureScale, pWin, sc)
+				end
+				if CircleImageSetTexture then
+					pcall(CircleImageSetTexture, pWin, "paperdoll_texture" .. tostring(id), ox, oy)
+				end
 				WindowSetTintColor(pWin, 255, 255, 255)
 				WindowSetAlpha(pWin, 1.0)
 				WindowSetShowing(pWin, true)
@@ -891,6 +1363,7 @@ end
 function TargetWindow.UpdateTarget()
 	local win = TargetWindow.WindowName
 	if not DoesWindowNameExist(win) then return end
+	if SmartTarget and SmartTarget.IsClearingTarget then return end
 
 	if not CombatHUD.GetSetting("ShowTargetHUD") then
 		TargetWindow.ClearPreviousTarget()
@@ -913,7 +1386,9 @@ function TargetWindow.UpdateTarget()
 
 	if not WindowData or not WindowData.CurrentTarget or not WindowData.CurrentTarget.HasTarget or newId == 0 then
 		TargetWindow.LastPolledTargetId = 0
-		WindowSetShowing(win, false)
+		if WindowGetShowing(win) then
+			WindowSetShowing(win, false)
+		end
 		return
 	end
 
@@ -921,14 +1396,33 @@ function TargetWindow.UpdateTarget()
 	TargetWindow.TargetId = newId
 	TargetWindow.TargetType = tType
 	TargetWindow.HasTarget = true
-	WindowSetShowing(win, true)
+	if not WindowGetShowing(win) then
+		WindowSetShowing(win, true)
+	end
 
 	if tType == TargetWindow.MOBILE_TYPE then
+		TargetWindow.OwnedMobileNameRef     = TargetWindow.OwnedMobileNameRef or {}
+		TargetWindow.OwnedMobileStatusRef   = TargetWindow.OwnedMobileStatusRef or {}
+		TargetWindow.OwnedHealthBarColorRef = TargetWindow.OwnedHealthBarColorRef or {}
 		if not (WindowData.MobileName and WindowData.MobileName[newId]) then
-			pcall(RegisterWindowData, WindowData.MobileName.Type, newId)
+			if Artemis and Artemis.DataStore and Artemis.DataStore.EnsureMobileNamePopulated then
+				local _, didReg = Artemis.DataStore.EnsureMobileNamePopulated(newId)
+				if didReg then
+					TargetWindow.OwnedMobileNameRef[newId] = true
+				end
+			else
+				pcall(RegisterWindowData, WindowData.MobileName.Type, newId)
+				TargetWindow.OwnedMobileNameRef[newId] = true
+			end
 		end
-		pcall(RegisterWindowData, WindowData.MobileStatus.Type, newId)
-		pcall(RegisterWindowData, WindowData.HealthBarColor.Type, newId)
+		if not TargetWindow.OwnedMobileStatusRef[newId] then
+			pcall(RegisterWindowData, WindowData.MobileStatus.Type, newId)
+			TargetWindow.OwnedMobileStatusRef[newId] = true
+		end
+		if not TargetWindow.OwnedHealthBarColorRef[newId] then
+			pcall(RegisterWindowData, WindowData.HealthBarColor.Type, newId)
+			TargetWindow.OwnedHealthBarColorRef[newId] = true
+		end
 		TargetWindow.RegisterTime[newId] = (Interface and Interface.TimeSinceLogin) or 0
 
 		if CreaturesDB and CreaturesDB.GetName then
@@ -972,8 +1466,8 @@ function TargetWindow.UpdateTarget()
 	end
 end
 
-function TargetWindow.UpdateMobile()
-	local id = TargetWindow.TargetId
+local function UpdateMobileCore()
+	local id = tonumber(TargetWindow.TargetId) or 0
 	local win = TargetWindow.WindowName
 	if id == 0 or not DoesWindowNameExist(win) then return end
 
@@ -981,12 +1475,14 @@ function TargetWindow.UpdateMobile()
 	local hasPd = WindowData and WindowData.CurrentTarget and (WindowData.CurrentTarget.HasPaperdoll == true or WindowData.CurrentTarget.HasPaperdoll == 1)
 	if not TargetWindow.LastUsingPaperdollTex and hasPd then
 		if SystemData and SystemData.PaperdollTexture and SystemData.PaperdollTexture[id] ~= nil then
-			TargetWindow.UpdatePortraitOrIcon(id, TargetWindow.MOBILE_TYPE)
+			pcall(TargetWindow.UpdatePortraitOrIcon, id, TargetWindow.MOBILE_TYPE)
 		end
 	end
 
-	local notoIdx = MobileHealthBar.GetNotorietyIndex(id)
-	local textCol = NameColor.TextColors[notoIdx] or NameColor.TextColors[1]
+	local notoIdx = (MobileHealthBar and MobileHealthBar.GetNotorietyIndex and MobileHealthBar.GetNotorietyIndex(id)) or 1
+	local textCol = (notoIdx == 2 and TargetWindow.InnocentNameColor)
+		or NameColor.TextColors[notoIdx]
+		or NameColor.TextColors[1]
 	local frameCol = TargetWindow.NotorietyFrameColors[notoIdx] or TargetWindow.NotorietyFrameColors[1]
 
 	if Interface and Interface.CurrentHonor == id then
@@ -1000,18 +1496,39 @@ function TargetWindow.UpdateMobile()
 	local mobNameW = (WindowData.MobileName and WindowData.MobileName[id] and WindowData.MobileName[id].MobName)
 		or (WindowData.MobileStatus and WindowData.MobileStatus[id] and WindowData.MobileStatus[id].MobName)
 	if mobNameW and wstring.len(mobNameW) > 0 then
+		local okRes, resolved = pcall(TargetWindow.ResolveFullMobileName, id, mobNameW)
+		if okRes and resolved and wstring.len(resolved) > 0 then
+			mobNameW = resolved
+		end
 		if Artemis and Artemis.ResolvePlayerStreamerAlias then
 			mobNameW = Artemis.ResolvePlayerStreamerAlias(mobNameW, id)
 		end
-		TargetWindow.SetTargetName(win, mobNameW, textCol.r, textCol.g, textCol.b)
+		if Artemis and Artemis.MonsterNameReplacer and Artemis.MonsterNameReplacer.Resolve then
+			mobNameW = Artemis.MonsterNameReplacer.Resolve(mobNameW, id, "targethud", false)
+		end
+		pcall(TargetWindow.SetTargetName, win, mobNameW, textCol.r, textCol.g, textCol.b)
 	end
 
-	local mData = (Interface and Interface.GetMobileData and Interface.GetMobileData(id, true))
-		or (WindowData.MobileStatus and WindowData.MobileStatus[id])
+	local rawMs = WindowData and WindowData.MobileStatus and WindowData.MobileStatus[id]
+	local mData = rawMs
+		or (Interface and Interface.GetMobileData and Interface.GetMobileData(id, true))
+	local rawMaxHp = (mData and tonumber(mData.MaxHealth)) or 0
 	local curHealth = (mData and tonumber(mData.CurrentHealth)) or 100
 	local maxHealth = (mData and tonumber(mData.MaxHealth)) or 100
-	local isDead = (mData and mData.IsDead == true) or false
-	if maxHealth <= 0 then maxHealth = 100 end
+	local TF = Artemis and Artemis.TargetFilter
+	local isDead
+	if TF and TF.IsMobileTrulyDead then
+		isDead = TF.IsMobileTrulyDead(id, mData)
+	else
+		isDead = (mData and mData.IsDead == true) or false
+	end
+	-- BUG-421: Unreceived HP placeholder (MaxHealth <= 0) while alive -> full 100/100 bar
+	if not isDead and rawMaxHp <= 0 then
+		curHealth = 100
+		maxHealth = 100
+	elseif maxHealth <= 0 then
+		maxHealth = 100
+	end
 
 	local pct = 0
 	if not isDead then
@@ -1020,42 +1537,85 @@ function TargetWindow.UpdateMobile()
 		curHealth = 0
 	end
 	if HotbarSystem then
-		HotbarSystem.CurrentTargLife = pct
+		HotbarSystem.CurrentTargLife = (not isDead and pct <= 0) and 1 or pct
 	end
 
 	local visualState = 0
-	if WindowData and WindowData.HealthBarColor and WindowData.HealthBarColor[id] then
+	if Artemis and Artemis.DataStore and Artemis.DataStore.GetMobileVisualState then
+		visualState = Artemis.DataStore.GetMobileVisualState(id)
+	elseif WindowData and WindowData.HealthBarColor and WindowData.HealthBarColor[id] then
 		visualState = tonumber(WindowData.HealthBarColor[id].VisualStateId) or 0
 	end
 	local isInvul = (notoIdx == NameColor.Notoriety.INVULNERABLE)
 
-	local hpTex = "target_hud_hp_fill"
+	local palKind = "normal"
 	if visualState == 1 then
-		hpTex = "target_hud_hp_poison"
+		palKind = "poison"
 	elseif visualState == 2 or isInvul then
-		hpTex = "target_hud_hp_mortal"
+		palKind = "mortal"
 	end
+	TargetWindow.ApplyBarPalette(palKind)
 
-	if hpTex ~= TargetWindow.LastHPTexture then
-		TargetWindow.LastHPTexture = hpTex
-		if DoesWindowNameExist(win .. "HPFill") then
-			DynamicImageSetTexture(win .. "HPFill", hpTex, 0, 0)
+	local W = (Artemis and Artemis.W) or StringToWString
+	local isTactical = (TargetWindow.GetStyleMode() == "tactical")
+	local hasRealHP = (maxHealth ~= 255 and maxHealth ~= 100 and maxHealth ~= 25)
+	local isSubPctAlive = (not isDead) and (not isInvul) and (curHealth <= 0)
+	local baseVal
+	if isDead then
+		baseVal = "0% (DEAD)"
+	elseif isInvul then
+		baseVal = "100% (INVUL)"
+		curHealth = maxHealth
+	elseif isSubPctAlive then
+		local lowLabel = (maxHealth == 25) and "<4%" or "<1%"
+		baseVal = isTactical and lowLabel or ("Health: " .. lowLabel)
+	elseif isTactical then
+		if hasRealHP then
+			baseVal = string.format("%d%%  %d/%d", pct, curHealth, maxHealth)
+		else
+			baseVal = tostring(pct) .. "%"
+		end
+	else
+		if hasRealHP then
+			baseVal = string.format("Health: %d%% (%d/%d)", pct, curHealth, maxHealth)
+		else
+			baseVal = string.format("Health: %d%%", pct)
 		end
 	end
 
-	local valText = tostring(pct) .. "%"
-	if isDead then
-		valText = "0% (DEAD)"
-	elseif isInvul then
-		valText = "100% (INVUL)"
-		curHealth = maxHealth
-	elseif maxHealth ~= 255 and maxHealth ~= 100 and maxHealth ~= 25 then
-		valText = string.format("%d / %d", curHealth, maxHealth)
+	local valW
+	if not isDead and not isInvul and visualState == 1 then
+		valW = W(baseVal) .. W(" (毒)")
+	elseif not isDead and not isInvul and visualState == 2 then
+		valW = W(baseVal) .. W(" (モータル)")
+	else
+		valW = W(baseVal)
 	end
 
-	TargetWindow.UpdateBarFill(win .. "HPFill", win .. "HPSpark", curHealth, maxHealth)
-	TargetWindow.SetOutlinedLabel(win, "HPVal", valText, 255, 255, 255, false)
+	local fillCur = isSubPctAlive and math.max(0.5, maxHealth * 0.025) or curHealth
+	TargetWindow.UpdateBarFill(fillCur, maxHealth)
+	local valSig = palKind .. ":" .. baseVal
+	if TargetWindow.LastHPValStr ~= valSig then
+		TargetWindow.LastHPValStr = valSig
+		TargetWindow.SetOutlinedLabel(win, "HPVal", valW, 255, 255, 255, false)
+	end
+
+	-- BUG-449: Cache raw numeric MobileStatus fields for O(1) FastTick diff sync (zero allocation)
+	TargetWindow._SyncHpCur  = (rawMs and tonumber(rawMs.CurrentHealth)) or -1
+	TargetWindow._SyncHpMax  = (rawMs and tonumber(rawMs.MaxHealth)) or -1
+	TargetWindow._SyncHpDead = (rawMs and rawMs.IsDead == true) and 1 or 0
+	TargetWindow._SyncHpVis  = visualState or 0
+	TargetWindow._SyncHpNoto = notoIdx or 0
 end
+
+function TargetWindow.UpdateMobile()
+	if TargetWindow._InUpdateMobile then return end
+	TargetWindow._InUpdateMobile = true
+	pcall(UpdateMobileCore)
+	TargetWindow._InUpdateMobile = false
+end
+
+TargetWindow.UpdateStatus = TargetWindow.UpdateMobile
 
 function TargetWindow.UpdateObjectOrCorpse(id, tag)
 	local win = TargetWindow.WindowName
@@ -1065,20 +1625,26 @@ function TargetWindow.UpdateObjectOrCorpse(id, tag)
 
 	local obj = WindowData.ObjectInfo and WindowData.ObjectInfo[id]
 	local nameW = (obj and obj.name and wstring.len(obj.name) > 0) and obj.name or Artemis.W(tag)
-	TargetWindow.SetTargetName(win, nameW, 255, 218, 110)
-
-	local frameCol = (tag == "CORPSE") and { r = 185, g = 195, b = 212 } or TargetWindow.AntiqueGoldColor
-	TargetWindow.ApplyFrameColors(frameCol)
-
-	if TargetWindow.LastHPTexture ~= "target_hud_hp_mortal" then
-		TargetWindow.LastHPTexture = "target_hud_hp_mortal"
-		if DoesWindowNameExist(win .. "HPFill") then
-			DynamicImageSetTexture(win .. "HPFill", "target_hud_hp_mortal", 0, 0)
-		end
+	if Artemis and Artemis.RepairUtf8MojibakeW then
+		nameW = Artemis.RepairUtf8MojibakeW(nameW)
+	end
+	if tag == "CORPSE" and Artemis and Artemis.MonsterNameReplacer and Artemis.MonsterNameReplacer.Resolve then
+		nameW = Artemis.MonsterNameReplacer.Resolve(nameW, id, "targethud", true)
 	end
 
-	TargetWindow.UpdateBarFill(win .. "HPFill", win .. "HPSpark", (tag == "CORPSE") and 0 or 100, 100)
-	TargetWindow.SetOutlinedLabel(win, "HPVal", tag, 255, 235, 175, false)
+	local isCorpse = (tag == "CORPSE")
+	local nameCol  = isCorpse and { r = 200, g = 208, b = 220 } or { r = 250, g = 204, b = 21 }
+	local frameCol = isCorpse and TargetWindow.NotorietyFrameColors[1] or TargetWindow.NotorietyFrameColors[8]
+	TargetWindow.SetTargetName(win, nameW, nameCol.r, nameCol.g, nameCol.b)
+	TargetWindow.ApplyFrameColors(frameCol)
+
+	TargetWindow.ApplyBarPalette(isCorpse and "corpse" or "object")
+	TargetWindow.UpdateBarFill(100, 100)
+	local valSig = "tag:" .. tostring(tag)
+	if TargetWindow.LastHPValStr ~= valSig then
+		TargetWindow.LastHPValStr = valSig
+		TargetWindow.SetOutlinedLabel(win, "HPVal", tag, 255, 255, 255, false)
+	end
 end
 
 function TargetWindow.UpdateObjectInfo()
@@ -1111,7 +1677,9 @@ function TargetWindow.UpdateDistance(skipNameRelayout)
 		if dist and dist >= 0 and dist <= 40 then
 			if TargetWindow.LastDist ~= dist then
 				TargetWindow.LastDist = dist
-				TargetWindow.SetOutlinedLabel(win, "Dist", tostring(dist) .. "m", 185, 225, 255, false)
+				local isTactical = (TargetWindow.GetStyleMode() == "tactical")
+				local dStr = isTactical and (tostring(dist) .. "m") or ("Distance: " .. tostring(dist))
+				TargetWindow.SetOutlinedLabel(win, "Dist", dStr, 235, 242, 255, false)
 			end
 		else
 			if TargetWindow.LastDist ~= -1 then
@@ -1132,22 +1700,100 @@ function TargetWindow.UpdateDistance(skipNameRelayout)
 	end
 end
 
+local VENDOR_TITLE_KEYWORDS = {
+	"the provisioner", "the mage", "the necromancer", "the blacksmith", "the tailor", "the tinker",
+	"the carpenter", "the bowyer", "the jeweler", "the jeweller", "the alchemist", "the herbalist",
+	"the scribe", "the butcher", "the baker", "the cook", "the innkeeper",
+	"the tavernkeeper", "the barkeep", "the waiter", "the cobbler", "the furtrader",
+	"the tanner", "the leatherworker", "the weaver", "the armourer", "the armorer", "the weaponsmith",
+	"the shipwright", "the mapmaker", "the architect", "the real estate broker",
+	"the bard", "the animal trainer", "the farmer", "the fisherman", "the glassblower",
+	"the stonecrafter", "the beekeeper", "the variety dealer", "the mystic", "the artificer",
+	"the guildmaster", "the guildmistress", "the instructor", "the veterinarian",
+	"the rancher", "the miller", "themiller", "the vintner", "the healer", "the wandering healer",
+	"the keeper of chivalry", "the arcanist", "the monk", "the fortune teller", "thefortune teller",
+	"the hairstylist", "the custom hairstylist",
+}
+
+function TargetWindow.IsVendorNPC(mobileId)
+	mobileId = tonumber(mobileId) or 0
+	if mobileId <= 0 then return false end
+	local playerId = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
+	if mobileId == playerId then return false end
+	if MobilesOnScreen and MobilesOnScreen.IsPet and MobilesOnScreen.IsPet(mobileId) then
+		return false
+	end
+	if IsBanker and IsBanker(mobileId) then
+		return false
+	end
+	if IsVendor and IsVendor(mobileId) then
+		return true
+	end
+	if WindowData and WindowData.ObjectInfo then
+		local obj = WindowData.ObjectInfo[mobileId]
+		if obj and (obj.sellContainerId ~= nil or (obj.shopName ~= nil and obj.shopName ~= L"")) then
+			return true
+		end
+	end
+	local notoIdx = (MobileHealthBar and MobileHealthBar.GetNotorietyIndex and MobileHealthBar.GetNotorietyIndex(mobileId)) or 1
+	if notoIdx == NameColor.Notoriety.INVULNERABLE then
+		local mobNameW = (WindowData and WindowData.MobileName and WindowData.MobileName[mobileId] and WindowData.MobileName[mobileId].MobName)
+			or (WindowData and WindowData.MobileStatus and WindowData.MobileStatus[mobileId] and WindowData.MobileStatus[mobileId].MobName)
+		if mobNameW and WStringToString then
+			local sLow = string.lower(WStringToString(mobNameW) or "")
+			for i = 1, #VENDOR_TITLE_KEYWORDS do
+				if string.find(sLow, VENDOR_TITLE_KEYWORDS[i], 1, true) then
+					return true
+				end
+			end
+		end
+		local propData = WindowData and WindowData.ItemProperties and WindowData.ItemProperties[mobileId]
+		if propData and propData.PropertiesList and WStringToString then
+			for i = 1, #propData.PropertiesList do
+				local pLine = propData.PropertiesList[i]
+				if pLine then
+					local pLow = string.lower(WStringToString(pLine) or "")
+					for k = 1, #VENDOR_TITLE_KEYWORDS do
+						if string.find(pLow, VENDOR_TITLE_KEYWORDS[k], 1, true) then
+							return true
+						end
+					end
+				end
+			end
+		end
+	end
+	return false
+end
+
 function TargetWindow.GetActionsList(mobileId)
 	local items = {}
 	if not ContextMenu or not ContextMenu.DefaultValues or not mobileId or mobileId == 0 then
 		return items
 	end
-	if IsBanker and IsBanker(mobileId) then
+	local okBank, isBank = false, false
+	if IsBanker then okBank, isBank = pcall(IsBanker, mobileId) end
+	if okBank and isBank then
 		table.insert(items, { returnCode = ContextMenu.DefaultValues.OpenBankbox })
+	elseif TargetWindow.IsVendorNPC(mobileId) then
+		table.insert(items, { returnCode = ContextMenu.DefaultValues.VendorBuy })
+		table.insert(items, { returnCode = ContextMenu.DefaultValues.VendorSell })
 	end
-	if IsBodDealer and IsBodDealer(mobileId) then
-		table.insert(items, { returnCode = ContextMenu.DefaultValues.BodRequest })
-		table.insert(items, { returnCode = ContextMenu.DefaultValues.Bribe })
+	if IsBodDealer then
+		local okBod, isBod = pcall(IsBodDealer, mobileId)
+		if okBod and isBod then
+			table.insert(items, { returnCode = ContextMenu.DefaultValues.BodRequest })
+			table.insert(items, { returnCode = ContextMenu.DefaultValues.Bribe })
+		end
 	end
-	if IsPartyMember and IsPartyMember(mobileId) then
+	local okParty, isParty = false, false
+	if IsPartyMember then okParty, isParty = pcall(IsPartyMember, mobileId) end
+	if okParty and isParty then
 		table.insert(items, { returnCode = ContextMenu.DefaultValues.RemovePartyMember })
-	elseif IsPlayer and IsPlayer(mobileId) then
-		table.insert(items, { returnCode = ContextMenu.DefaultValues.AddPartyMember })
+	elseif IsPlayer then
+		local okPl, isPl = pcall(IsPlayer, mobileId)
+		if okPl and isPl then
+			table.insert(items, { returnCode = ContextMenu.DefaultValues.AddPartyMember })
+		end
 	end
 	if MobilesOnScreen and MobilesOnScreen.IsPet and MobilesOnScreen.IsPet(mobileId) then
 		table.insert(items, { returnCode = ContextMenu.DefaultValues.PetGuard })
@@ -1157,8 +1803,11 @@ function TargetWindow.GetActionsList(mobileId)
 		table.insert(items, { returnCode = ContextMenu.DefaultValues.PetStop })
 	elseif TargetWindow.KnownTamable[mobileId] == true then
 		table.insert(items, { returnCode = ContextMenu.DefaultValues.Tame })
-	elseif TargetWindow.KnownTamable[mobileId] == nil and IsTamable and IsTamable(mobileId) then
-		table.insert(items, { returnCode = ContextMenu.DefaultValues.Tame })
+	elseif TargetWindow.KnownTamable[mobileId] == nil and IsTamable then
+		local okTm, isTm = pcall(IsTamable, mobileId)
+		if okTm and isTm then
+			table.insert(items, { returnCode = ContextMenu.DefaultValues.Tame })
+		end
 	end
 	return items
 end
@@ -1257,7 +1906,7 @@ function TargetWindow.OnItemDblClicked()
 	if IsMobile and IsMobile(id) then
 		if IsBanker and IsBanker(id) and ContextMenu and ContextMenu.RequestContextAction then
 			ContextMenu.RequestContextAction(id, ContextMenu.DefaultValues.OpenBankbox)
-		elseif IsVendor and IsVendor(id) and ContextMenu and ContextMenu.RequestContextAction then
+		elseif TargetWindow.IsVendorNPC(id) and ContextMenu and ContextMenu.RequestContextAction then
 			ContextMenu.RequestContextAction(id, ContextMenu.DefaultValues.VendorBuy)
 		elseif IsOldQuestGiver and IsOldQuestGiver(id) and ContextMenu and ContextMenu.RequestContextAction then
 			ContextMenu.RequestContextAction(id, ContextMenu.DefaultValues.NPCTalk)
@@ -1270,36 +1919,68 @@ function TargetWindow.OnItemDblClicked()
 end
 
 function TargetWindow.MobileStatusUpdate()
-	if WindowData.UpdateInstanceId == TargetWindow.TargetId then
-		TargetWindow.UpdateMobile()
+	local instId = tonumber(WindowData and WindowData.UpdateInstanceId)
+	local tgtId = tonumber(TargetWindow.TargetId)
+	if instId and tgtId and instId == tgtId then
+		pcall(TargetWindow.UpdateMobile)
+		if #TargetWindow.Buttons <= 0 then
+			TargetWindow.UpdateButtons()
+		end
 	end
 end
 
 function TargetWindow.HandleUpdateNameEvent()
-	if WindowData.UpdateInstanceId == TargetWindow.TargetId then
-		TargetWindow.UpdateMobile()
+	local instId = tonumber(WindowData and WindowData.UpdateInstanceId)
+	local tgtId = tonumber(TargetWindow.TargetId)
+	if instId and tgtId and instId == tgtId then
+		pcall(TargetWindow.UpdateMobile)
+		if #TargetWindow.Buttons <= 0 then
+			TargetWindow.UpdateButtons()
+		end
 	end
 end
 
 function TargetWindow.HandleTintHealthBarEvent()
-	if WindowData.UpdateInstanceId == TargetWindow.TargetId then
-		TargetWindow.UpdateMobile()
+	local instId = tonumber(WindowData and WindowData.UpdateInstanceId)
+	local tgtId = tonumber(TargetWindow.TargetId)
+	if instId and tgtId and instId == tgtId then
+		pcall(TargetWindow.UpdateMobile)
 	end
 end
 
 function TargetWindow.BuildSettingsSubMenuItems()
 	local W = (Artemis and Artemis.W) or StringToWString
 	local curPct = TargetWindow.GetScalePct()
-	local curMode = CombatHUD.GetSetting("TargetFrameMode")
+	local curStyle = TargetWindow.GetStyleMode()
 	local showBtns = (CombatHUD.GetSetting("ShowTargetButtons") == true)
 	local isLocked = (CombatHUD.GetSetting("TargetLocked") == true)
+	local isEn = (Artemis and Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
 	local items = {}
+
+	table.insert(items, {
+		str = W(((curStyle == "classic") and "★ " or "    ") .. (isEn and "Style: Neo Classic (Medallion & Top Dist)" or "スタイル: ネオ・クラシック（大径メダリオン＆上端距離）")),
+		flags = 0,
+		returnCode = 4321,
+		param = "classic",
+	})
+	table.insert(items, {
+		str = W(((curStyle == "tactical") and "★ " or "    ") .. (isEn and "Style: Tactical Sharp (Large HP)" or "スタイル: タクティカル・シャープ（特大HP＆発光バー）")),
+		flags = 0,
+		returnCode = 4322,
+		param = "tactical",
+	})
 
 	if TargetWindow.TargetId ~= 0 then
 		table.insert(items, {
 			str = W("ターゲットのHPバーを引き抜く"),
 			flags = 0,
 			returnCode = 4301,
+			param = TargetWindow.TargetId,
+		})
+		table.insert(items, {
+			str = W("✎ モンスター名を日本語登録..."),
+			flags = 0,
+			returnCode = 4315,
 			param = TargetWindow.TargetId,
 		})
 	end
@@ -1315,25 +1996,13 @@ function TargetWindow.BuildSettingsSubMenuItems()
 		returnCode = 4313,
 		param = 0,
 	})
-	table.insert(items, {
-		str = W(((curMode == "both") and "★ " or "    ") .. "枠色連動: 外枠＋内リング＋HP枠"),
-		flags = 0,
-		returnCode = 4311,
-		param = "both",
-	})
-	table.insert(items, {
-		str = W(((curMode == "hp_only") and "★ " or "    ") .. "枠色連動: 内リング＋HP枠のみ (外枠は金)"),
-		flags = 0,
-		returnCode = 4312,
-		param = "hp_only",
-	})
-	for i = 1, #CombatHUD.SCALE_PRESETS do
-		local pct = CombatHUD.SCALE_PRESETS[i]
+	for i = 1, #TargetWindow.SCALE_PRESETS do
+		local pct = TargetWindow.SCALE_PRESETS[i]
 		local prefix = (pct == curPct) and "★ " or "    "
 		table.insert(items, {
 			str = W(prefix .. "表示倍率: " .. tostring(pct) .. "%"),
 			flags = 0,
-			returnCode = 4200 + pct,
+			returnCode = 4100 + pct,
 			param = pct,
 		})
 	end
@@ -1342,7 +2011,9 @@ end
 
 function TargetWindow.OnContextMenuSelection(returnCode, param)
 	local code = tonumber(returnCode) or 0
-	if code > 4200 and code <= 4300 then
+	if code >= 4150 and code <= 4210 then
+		TargetWindow.SetScalePct(code - 4100)
+	elseif code > 4210 and code <= 4300 then
 		TargetWindow.SetScalePct(code - 4200)
 	elseif code == 4311 then
 		CombatHUD.SetSetting("TargetFrameMode", "both")
@@ -1355,6 +2026,10 @@ function TargetWindow.OnContextMenuSelection(returnCode, param)
 		TargetWindow.UpdateButtons()
 	elseif code == 4314 then
 		TargetWindow.ToggleLock()
+	elseif code == 4321 then
+		TargetWindow.SetStyleMode("classic")
+	elseif code == 4322 then
+		TargetWindow.SetStyleMode("tactical")
 	elseif code == 4301 and tonumber(param) and tonumber(param) > 0 then
 		MobileHealthBar.CreateHealthBar(tonumber(param), "pinned")
 	elseif code == 4302 and tonumber(param) and tonumber(param) > 0 then
@@ -1362,6 +2037,10 @@ function TargetWindow.OnContextMenuSelection(returnCode, param)
 			ContextMenu.RequestServerContextMenu(tonumber(param))
 		elseif RequestContextMenu then
 			RequestContextMenu(tonumber(param))
+		end
+	elseif code == 4315 then
+		if Artemis and Artemis.MonsterNameReplacer and Artemis.MonsterNameReplacer.OpenRegisterDialogForObject then
+			Artemis.MonsterNameReplacer.OpenRegisterDialogForObject(tonumber(param) or TargetWindow.TargetId, TargetWindow.LastNameW)
 		end
 	end
 end
@@ -1373,41 +2052,32 @@ function TargetWindow.OpenSettingsMenu()
 	ContextMenu.CleanUp()
 	local W = (Artemis and Artemis.W) or StringToWString
 	local curPct = TargetWindow.GetScalePct()
+	local curStyle = TargetWindow.GetStyleMode()
+	local isEn = (Artemis and Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
+
+	ContextMenu.CreateLuaContextMenuItemWithString(
+		W(((curStyle == "classic") and "★ " or "    ") .. (isEn and "Style: Neo Classic (Medallion & Top Dist)" or "スタイル: ネオ・クラシック（大径メダリオン＆上端距離）")),
+		0, 4321, "classic", false
+	)
+	ContextMenu.CreateLuaContextMenuItemWithString(
+		W(((curStyle == "tactical") and "★ " or "    ") .. (isEn and "Style: Tactical Sharp (Large HP)" or "スタイル: タクティカル・シャープ（特大HP＆発光バー）")),
+		0, 4322, "tactical", false
+	)
 
 	local scaleSub = {}
-	for i = 1, #CombatHUD.SCALE_PRESETS do
-		local pct = CombatHUD.SCALE_PRESETS[i]
+	for i = 1, #TargetWindow.SCALE_PRESETS do
+		local pct = TargetWindow.SCALE_PRESETS[i]
 		local prefix = (pct == curPct) and "★ " or "    "
 		table.insert(scaleSub, {
 			str = W(prefix .. tostring(pct) .. "%"),
 			flags = 0,
-			returnCode = 4200 + pct,
+			returnCode = 4100 + pct,
 			param = pct,
 		})
 	end
 	ContextMenu.CreateLuaContextMenuItemWithString(
 		W("ターゲットHUD 表示倍率 (" .. tostring(curPct) .. "%)"),
 		0, 0, "null", false, scaleSub
-	)
-
-	local curMode = CombatHUD.GetSetting("TargetFrameMode")
-	local frameSub = {
-		{
-			str = W(((curMode == "both") and "★ " or "    ") .. "外枠＋内リング＋HP枠をネーム色にする"),
-			flags = 0,
-			returnCode = 4311,
-			param = "both",
-		},
-		{
-			str = W(((curMode == "hp_only") and "★ " or "    ") .. "内リング＋HP枠のみネーム色 (外枠は金)"),
-			flags = 0,
-			returnCode = 4312,
-			param = "hp_only",
-		},
-	}
-	ContextMenu.CreateLuaContextMenuItemWithString(
-		W("ネーム色フレーム連動範囲"),
-		0, 0, "null", false, frameSub
 	)
 
 	local showBtns = (CombatHUD.GetSetting("ShowTargetButtons") == true)
@@ -1426,6 +2096,10 @@ function TargetWindow.OpenSettingsMenu()
 		ContextMenu.CreateLuaContextMenuItemWithString(
 			W("ターゲットのHPバーを引き抜く"),
 			0, 4301, TargetWindow.TargetId, false
+		)
+		ContextMenu.CreateLuaContextMenuItemWithString(
+			W("✎ モンスター名を日本語登録..."),
+			0, 4315, TargetWindow.TargetId, false
 		)
 		ContextMenu.CreateLuaContextMenuItemWithString(
 			W("ターゲットのメニューを開く"),
@@ -1467,7 +2141,7 @@ PartyHealthBar.WIDTH = 204
 PartyHealthBar.HEIGHT = 56
 
 function PartyHealthBar.HasWindow(mobileId)
-	return PartyHealthBar.hasWindow[mobileId] == true
+	return (PartyHealthBar.hasWindow ~= nil and PartyHealthBar.hasWindow[mobileId] == true) or false
 end
 
 function PartyHealthBar.HasWindowByIndex(memberIndex)
@@ -1634,8 +2308,16 @@ function PartyHealthBar.RefreshHealthBar(memberIndex, mobileId)
 		PartyHealthBar.windowDisabled[prevId] = nil
 		local playerId = (WindowData and WindowData.PlayerStatus and WindowData.PlayerStatus.PlayerId) or 0
 		if prevId ~= playerId and (not TargetWindow or TargetWindow.TargetId ~= prevId) and not MobileHealthBar.HasWindow(prevId) then
-			pcall(UnregisterWindowData, WindowData.MobileStatus.Type, prevId)
-			pcall(UnregisterWindowData, WindowData.MobileName.Type, prevId)
+			if Artemis and Artemis.DataStore and Artemis.DataStore.HandOffMobileStatusToGC then
+				Artemis.DataStore.HandOffMobileStatusToGC(prevId, true)
+			else
+				pcall(UnregisterWindowData, WindowData.MobileStatus.Type, prevId)
+			end
+			if Artemis and Artemis.DataStore and Artemis.DataStore.HandOffMobileNameToGC then
+				Artemis.DataStore.HandOffMobileNameToGC(prevId, true)
+			else
+				pcall(UnregisterWindowData, WindowData.MobileName.Type, prevId)
+			end
 			pcall(UnregisterWindowData, WindowData.HealthBarColor.Type, prevId)
 		end
 	end
@@ -1742,8 +2424,9 @@ AdvancedBuff.EvilLocked = false
 -- 6: ---| (Evil: expand Left,  timer top)
 -- 7: |-   (Evil: expand Down,  timer left)
 -- 8: -|   (Good: expand Down,  timer right)
-AdvancedBuff.GoodDirection = 1
+AdvancedBuff.GoodDirection = 5
 AdvancedBuff.EvilDirection = 2
+AdvancedBuff.SCALE_PRESETS = { 60, 70, 80, 90, 100, 110, 120, 130 }
 
 AdvancedBuff.ReverseOrderGood = {}
 AdvancedBuff.ReverseOrderEvil = {}
@@ -1753,19 +2436,52 @@ AdvancedBuff.PrevIconsGood = 0
 AdvancedBuff.PrevIconsEvil = 0
 
 function AdvancedBuff.ApplyLockButtonTexture(windowName, isLocked)
-	local lockBtn = windowName .. "Lock"
-	if not DoesWindowNameExist(lockBtn) then return end
-	local texture = "UO_Core"
-	if isLocked then
-		ButtonSetTexture(lockBtn, InterfaceCore.ButtonStates.STATE_NORMAL, texture, 69, 341)
-		ButtonSetTexture(lockBtn, InterfaceCore.ButtonStates.STATE_NORMAL_HIGHLITE, texture, 92, 341)
-		ButtonSetTexture(lockBtn, InterfaceCore.ButtonStates.STATE_PRESSED, texture, 92, 341)
-		ButtonSetTexture(lockBtn, InterfaceCore.ButtonStates.STATE_PRESSED_HIGHLITE, texture, 92, 341)
-	else
-		ButtonSetTexture(lockBtn, InterfaceCore.ButtonStates.STATE_NORMAL, texture, 117, 341)
-		ButtonSetTexture(lockBtn, InterfaceCore.ButtonStates.STATE_NORMAL_HIGHLITE, texture, 142, 341)
-		ButtonSetTexture(lockBtn, InterfaceCore.ButtonStates.STATE_PRESSED, texture, 142, 341)
-		ButtonSetTexture(lockBtn, InterfaceCore.ButtonStates.STATE_PRESSED_HIGHLITE, texture, 142, 341)
+	if type(windowName) ~= "string" or windowName == "" then return end
+	if DoesWindowNameExist(windowName .. "Context") then
+		WindowSetShowing(windowName .. "Context", false)
+	end
+	if DoesWindowNameExist(windowName .. "Lock") then
+		WindowSetShowing(windowName .. "Lock", false)
+	end
+	local imgWin = windowName .. "Image"
+	if DoesWindowNameExist(imgWin) then
+		WindowSetTintColor(imgWin, 255, 255, 255)
+		WindowSetAlpha(imgWin, isLocked and 0.16 or 0.92)
+	end
+end
+
+function AdvancedBuff.OnMouseOver()
+	local activeName = SystemData and SystemData.ActiveWindow and SystemData.ActiveWindow.name
+	if activeName ~= AdvancedBuff.WindowNameGood and activeName ~= AdvancedBuff.WindowNameEvil then
+		return
+	end
+	local isGood = (activeName == AdvancedBuff.WindowNameGood)
+	local isLocked = isGood and AdvancedBuff.GoodLocked or AdvancedBuff.EvilLocked
+	local imgWin = activeName .. "Image"
+	if DoesWindowNameExist(imgWin) then
+		WindowSetAlpha(imgWin, isLocked and 0.78 or 1.0)
+	end
+	if Tooltips and Tooltips.CreateTextOnlyTooltip then
+		local W = (Artemis and Artemis.W) or StringToWString
+		local label = isGood and "バフ枠" or "デバフ枠"
+		local tip = isLocked
+			and (label .. "（位置ロック中）\n右クリックでロック解除・回転・倍率変更")
+			or  (label .. "\n左ドラッグで移動 / 右クリックでロック・回転・倍率変更")
+		Tooltips.CreateTextOnlyTooltip(activeName, W(tip))
+		Tooltips.Finalize()
+		Tooltips.AnchorTooltip(Tooltips.ANCHOR_WINDOW_TOP)
+	end
+end
+
+function AdvancedBuff.OnMouseOverEnd()
+	local activeName = SystemData and SystemData.ActiveWindow and SystemData.ActiveWindow.name
+	if activeName == AdvancedBuff.WindowNameGood then
+		AdvancedBuff.ApplyLockButtonTexture(activeName, AdvancedBuff.GoodLocked)
+	elseif activeName == AdvancedBuff.WindowNameEvil then
+		AdvancedBuff.ApplyLockButtonTexture(activeName, AdvancedBuff.EvilLocked)
+	end
+	if Tooltips and Tooltips.ClearTooltip then
+		Tooltips.ClearTooltip()
 	end
 end
 
@@ -1781,7 +2497,7 @@ function AdvancedBuff.Initialize()
 	if WindowGetAnchorCount(AdvancedBuff.WindowNameGood) > 0 then
 		WindowClearAnchors(AdvancedBuff.WindowNameGood)
 	end
-	WindowSetOffsetFromParent(AdvancedBuff.WindowNameGood, 451, 125)
+	WindowSetOffsetFromParent(AdvancedBuff.WindowNameGood, 272, 52)
 	if WindowUtils and WindowUtils.RestoreWindowPosition then
 		WindowUtils.RestoreWindowPosition(AdvancedBuff.WindowNameGood)
 	end
@@ -1795,7 +2511,7 @@ function AdvancedBuff.Initialize()
 	if WindowGetAnchorCount(AdvancedBuff.WindowNameEvil) > 0 then
 		WindowClearAnchors(AdvancedBuff.WindowNameEvil)
 	end
-	WindowSetOffsetFromParent(AdvancedBuff.WindowNameEvil, 585, 125)
+	WindowSetOffsetFromParent(AdvancedBuff.WindowNameEvil, 272, 100)
 	if WindowUtils and WindowUtils.RestoreWindowPosition then
 		WindowUtils.RestoreWindowPosition(AdvancedBuff.WindowNameEvil)
 	end
@@ -1814,11 +2530,11 @@ function AdvancedBuff.Initialize()
 	AdvancedBuff.ApplyLockButtonTexture(AdvancedBuff.WindowNameEvil, AdvancedBuff.EvilLocked)
 
 	if Interface and Interface.LoadNumber then
-		AdvancedBuff.GoodDirection = tonumber(Interface.LoadNumber("AdvancedBuffGoodDirection", AdvancedBuff.GoodDirection)) or 1
+		AdvancedBuff.GoodDirection = tonumber(Interface.LoadNumber("AdvancedBuffGoodDirection", AdvancedBuff.GoodDirection)) or 5
 		AdvancedBuff.EvilDirection = tonumber(Interface.LoadNumber("AdvancedBuffEvilDirection", AdvancedBuff.EvilDirection)) or 2
 	end
 	if AdvancedBuff.GoodDirection ~= 1 and AdvancedBuff.GoodDirection ~= 3 and AdvancedBuff.GoodDirection ~= 5 and AdvancedBuff.GoodDirection ~= 8 then
-		AdvancedBuff.GoodDirection = 1
+		AdvancedBuff.GoodDirection = 5
 	end
 	if AdvancedBuff.EvilDirection ~= 2 and AdvancedBuff.EvilDirection ~= 4 and AdvancedBuff.EvilDirection ~= 6 and AdvancedBuff.EvilDirection ~= 7 then
 		AdvancedBuff.EvilDirection = 2
@@ -1828,6 +2544,7 @@ function AdvancedBuff.Initialize()
 end
 
 function AdvancedBuff.Shutdown()
+	if Interface and Interface.IsShuttingDown then return end
 	if BuffDebuff and BuffDebuff.SaveStateToSettings and not BuffDebuff.IsShuttingDown then
 		pcall(BuffDebuff.SaveStateToSettings)
 	end
@@ -1841,68 +2558,62 @@ function AdvancedBuff.Shutdown()
 end
 
 function AdvancedBuff.UpdateDirections(isRotating)
-	-- GOOD (Green Vine Dockspot)
+	-- GOOD (BUG-137: Modern Slim L-Rail A-2 18x72 + Soft-Bloom Node, 256x256 Atlas)
 	local goodWin = AdvancedBuff.WindowNameGood
 	if DoesWindowNameExist(goodWin) then
 		local goodX, goodY = WindowGetOffsetFromParent(goodWin .. "Context")
+		local img = goodWin .. "Image"
 		if AdvancedBuff.GoodDirection == 1 then
-			DynamicImageSetTexture(goodWin .. "Image", "AdvancedBuffDockspot", 3, 0)
-			WindowSetDimensions(goodWin, 106, 71)
-			DynamicImageSetTextureDimensions(goodWin .. "Image", 97, 52)
-			WindowSetDimensions(goodWin .. "Image", 97, 52)
-			WindowClearAnchors(goodWin .. "Image")
-			WindowAddAnchor(goodWin .. "Image", "topright", goodWin, "topright", 0, 10)
+			WindowSetDimensions(goodWin, 96, 66)
+			DynamicImageSetTextureDimensions(img, 96, 40)
+			WindowSetDimensions(img, 96, 40)
+			DynamicImageSetTextureScale(img, 1.0)
+			DynamicImageSetTexture(img, "ArtemisBuffArrowDock", 0, 0)
+			WindowClearAnchors(img)
+			WindowAddAnchor(img, "bottomright", goodWin, "bottomright", 0, 0)
 
 			WindowClearAnchors(goodWin .. "Context")
-			WindowAddAnchor(goodWin .. "Context", "bottomright", goodWin, "bottomright", -3, -11)
-			WindowSetTintColor(goodWin .. "Image", 170, 254, 141)
-
-			WindowClearAnchors(goodWin .. "Lock")
-			WindowAddAnchor(goodWin .. "Lock", "topleft", goodWin .. "Context", "topright", -5, -5)
+			WindowAddAnchor(goodWin .. "Context", "bottomright", goodWin, "bottomright", -6, -6)
+			WindowSetTintColor(img, 255, 255, 255)
 		elseif AdvancedBuff.GoodDirection == 3 then
-			DynamicImageSetTexture(goodWin .. "Image", "AdvancedBuffDockspot", 107, 1)
-			WindowSetDimensions(goodWin, 71, 106)
-			DynamicImageSetTextureDimensions(goodWin .. "Image", 52, 97)
-			WindowSetDimensions(goodWin .. "Image", 52, 97)
-			WindowClearAnchors(goodWin .. "Image")
-			WindowAddAnchor(goodWin .. "Image", "bottomleft", goodWin, "bottomleft", 0, 0)
+			WindowSetDimensions(goodWin, 66, 96)
+			DynamicImageSetTextureDimensions(img, 40, 96)
+			WindowSetDimensions(img, 40, 96)
+			DynamicImageSetTextureScale(img, 1.0)
+			DynamicImageSetTexture(img, "ArtemisBuffArrowDock", 0, 92)
+			WindowClearAnchors(img)
+			WindowAddAnchor(img, "bottomleft", goodWin, "bottomleft", 0, 0)
 
 			WindowClearAnchors(goodWin .. "Context")
-			WindowAddAnchor(goodWin .. "Context", "bottomleft", goodWin, "bottomleft", 3, -2)
-			WindowSetTintColor(goodWin .. "Image", 170, 254, 141)
-
-			WindowClearAnchors(goodWin .. "Lock")
-			WindowAddAnchor(goodWin .. "Lock", "topright", goodWin .. "Context", "topleft", 5, -5)
+			WindowAddAnchor(goodWin .. "Context", "bottomleft", goodWin, "bottomleft", 6, -6)
+			WindowSetTintColor(img, 255, 255, 255)
 		elseif AdvancedBuff.GoodDirection == 5 then
-			DynamicImageSetTexture(goodWin .. "Image", "AdvancedBuffDockspot", 121, 112)
-			WindowSetDimensions(goodWin, 106, 71)
-			DynamicImageSetTextureDimensions(goodWin .. "Image", 97, 52)
-			WindowSetDimensions(goodWin .. "Image", 97, 52)
-			WindowClearAnchors(goodWin .. "Image")
-			WindowAddAnchor(goodWin .. "Image", "topleft", goodWin, "topleft", 0, 0)
+			WindowSetDimensions(goodWin, 96, 66)
+			DynamicImageSetTextureDimensions(img, 96, 40)
+			WindowSetDimensions(img, 96, 40)
+			DynamicImageSetTextureScale(img, 1.0)
+			DynamicImageSetTexture(img, "ArtemisBuffArrowDock", 100, 0)
+			WindowClearAnchors(img)
+			WindowAddAnchor(img, "topleft", goodWin, "topleft", 0, 0)
 
 			WindowClearAnchors(goodWin .. "Context")
-			WindowAddAnchor(goodWin .. "Context", "topleft", goodWin, "topleft", 2, 3)
-			WindowSetTintColor(goodWin .. "Image", 170, 254, 141)
-
-			WindowClearAnchors(goodWin .. "Lock")
-			WindowAddAnchor(goodWin .. "Lock", "topright", goodWin .. "Context", "topleft", 5, -5)
+			WindowAddAnchor(goodWin .. "Context", "topleft", goodWin, "topleft", 6, 6)
+			WindowSetTintColor(img, 255, 255, 255)
 		elseif AdvancedBuff.GoodDirection == 8 then
-			DynamicImageSetTexture(goodWin .. "Image", "AdvancedBuffDockspot", 55, 121)
-			WindowSetDimensions(goodWin, 71, 106)
-			DynamicImageSetTextureDimensions(goodWin .. "Image", 52, 97)
-			WindowSetDimensions(goodWin .. "Image", 52, 97)
-			WindowClearAnchors(goodWin .. "Image")
-			WindowAddAnchor(goodWin .. "Image", "topright", goodWin, "topright", 0, 0)
+			WindowSetDimensions(goodWin, 66, 96)
+			DynamicImageSetTextureDimensions(img, 40, 96)
+			WindowSetDimensions(img, 40, 96)
+			DynamicImageSetTextureScale(img, 1.0)
+			DynamicImageSetTexture(img, "ArtemisBuffArrowDock", 44, 92)
+			WindowClearAnchors(img)
+			WindowAddAnchor(img, "topright", goodWin, "topright", 0, 0)
 
 			WindowClearAnchors(goodWin .. "Context")
-			WindowAddAnchor(goodWin .. "Context", "topright", goodWin, "topright", -2, 2)
-			WindowSetTintColor(goodWin .. "Image", 170, 254, 141)
-
-			WindowClearAnchors(goodWin .. "Lock")
-			WindowAddAnchor(goodWin .. "Lock", "topleft", goodWin .. "Context", "topright", -5, -5)
+			WindowAddAnchor(goodWin .. "Context", "topright", goodWin, "topright", -6, 6)
+			WindowSetTintColor(img, 255, 255, 255)
 		end
 
+		AdvancedBuff.ApplyLockButtonTexture(goodWin, AdvancedBuff.GoodLocked)
 		AdvancedBuff.HandleReAnchorBuffGood(1)
 		if isRotating and isRotating == 0 then
 			local goodX_new, goodY_new = WindowGetOffsetFromParent(goodWin .. "Context")
@@ -1915,68 +2626,62 @@ function AdvancedBuff.UpdateDirections(isRotating)
 		end
 	end
 
-	-- EVIL (Orange-Red Vine Dockspot)
+	-- EVIL (BUG-137: Modern Slim L-Rail A-2 18x72 + Soft-Bloom Node, 256x256 Atlas)
 	local evilWin = AdvancedBuff.WindowNameEvil
 	if DoesWindowNameExist(evilWin) then
 		local evilX, evilY = WindowGetOffsetFromParent(evilWin .. "Context")
+		local img = evilWin .. "Image"
 		if AdvancedBuff.EvilDirection == 2 then
-			DynamicImageSetTexture(evilWin .. "Image", "AdvancedBuffDockspot", 1, 56)
-			WindowSetDimensions(evilWin, 106, 71)
-			DynamicImageSetTextureDimensions(evilWin .. "Image", 97, 52)
-			WindowSetDimensions(evilWin .. "Image", 97, 52)
-			WindowClearAnchors(evilWin .. "Image")
-			WindowAddAnchor(evilWin .. "Image", "topleft", evilWin, "topleft", 0, 10)
+			WindowSetDimensions(evilWin, 96, 66)
+			DynamicImageSetTextureDimensions(img, 96, 40)
+			WindowSetDimensions(img, 96, 40)
+			DynamicImageSetTextureScale(img, 1.0)
+			DynamicImageSetTexture(img, "ArtemisBuffArrowDock", 0, 44)
+			WindowClearAnchors(img)
+			WindowAddAnchor(img, "bottomleft", evilWin, "bottomleft", 0, 0)
 
 			WindowClearAnchors(evilWin .. "Context")
-			WindowAddAnchor(evilWin .. "Context", "bottomleft", evilWin, "bottomleft", 2, -11)
-			WindowSetTintColor(evilWin .. "Image", 255, 149, 152)
-
-			WindowClearAnchors(evilWin .. "Lock")
-			WindowAddAnchor(evilWin .. "Lock", "topright", evilWin .. "Context", "topleft", 5, -5)
+			WindowAddAnchor(evilWin .. "Context", "bottomleft", evilWin, "bottomleft", 6, -6)
+			WindowSetTintColor(img, 255, 255, 255)
 		elseif AdvancedBuff.EvilDirection == 4 then
-			DynamicImageSetTexture(evilWin .. "Image", "AdvancedBuffDockspot", 162, 1)
-			WindowSetDimensions(evilWin, 71, 106)
-			DynamicImageSetTextureDimensions(evilWin .. "Image", 52, 97)
-			WindowSetDimensions(evilWin .. "Image", 52, 97)
-			WindowClearAnchors(evilWin .. "Image")
-			WindowAddAnchor(evilWin .. "Image", "bottomright", evilWin, "bottomright", 0, 0)
+			WindowSetDimensions(evilWin, 66, 96)
+			DynamicImageSetTextureDimensions(img, 40, 96)
+			WindowSetDimensions(img, 40, 96)
+			DynamicImageSetTextureScale(img, 1.0)
+			DynamicImageSetTexture(img, "ArtemisBuffArrowDock", 88, 92)
+			WindowClearAnchors(img)
+			WindowAddAnchor(img, "bottomright", evilWin, "bottomright", 0, 0)
 
 			WindowClearAnchors(evilWin .. "Context")
-			WindowAddAnchor(evilWin .. "Context", "bottomright", evilWin, "bottomright", -3, -2)
-			WindowSetTintColor(evilWin .. "Image", 255, 149, 152)
-
-			WindowClearAnchors(evilWin .. "Lock")
-			WindowAddAnchor(evilWin .. "Lock", "topleft", evilWin .. "Context", "topright", -5, -5)
+			WindowAddAnchor(evilWin .. "Context", "bottomright", evilWin, "bottomright", -6, -6)
+			WindowSetTintColor(img, 255, 255, 255)
 		elseif AdvancedBuff.EvilDirection == 6 then
-			DynamicImageSetTexture(evilWin .. "Image", "AdvancedBuffDockspot", 116, 166)
-			WindowSetDimensions(evilWin, 106, 71)
-			DynamicImageSetTextureDimensions(evilWin .. "Image", 97, 52)
-			WindowSetDimensions(evilWin .. "Image", 97, 52)
-			WindowClearAnchors(evilWin .. "Image")
-			WindowAddAnchor(evilWin .. "Image", "topright", evilWin, "topright", 0, 0)
+			WindowSetDimensions(evilWin, 96, 66)
+			DynamicImageSetTextureDimensions(img, 96, 40)
+			WindowSetDimensions(img, 96, 40)
+			DynamicImageSetTextureScale(img, 1.0)
+			DynamicImageSetTexture(img, "ArtemisBuffArrowDock", 100, 44)
+			WindowClearAnchors(img)
+			WindowAddAnchor(img, "topright", evilWin, "topright", 0, 0)
 
 			WindowClearAnchors(evilWin .. "Context")
-			WindowAddAnchor(evilWin .. "Context", "topright", evilWin, "topright", -2, 3)
-			WindowSetTintColor(evilWin .. "Image", 255, 149, 152)
-
-			WindowClearAnchors(evilWin .. "Lock")
-			WindowAddAnchor(evilWin .. "Lock", "topleft", evilWin .. "Context", "topright", -5, -5)
+			WindowAddAnchor(evilWin .. "Context", "topright", evilWin, "topright", -6, 6)
+			WindowSetTintColor(img, 255, 255, 255)
 		elseif AdvancedBuff.EvilDirection == 7 then
-			DynamicImageSetTexture(evilWin .. "Image", "AdvancedBuffDockspot", 0, 121)
-			WindowSetDimensions(evilWin, 71, 106)
-			DynamicImageSetTextureDimensions(evilWin .. "Image", 52, 97)
-			WindowSetDimensions(evilWin .. "Image", 52, 97)
-			WindowClearAnchors(evilWin .. "Image")
-			WindowAddAnchor(evilWin .. "Image", "topleft", evilWin, "topleft", 0, 0)
+			WindowSetDimensions(evilWin, 66, 96)
+			DynamicImageSetTextureDimensions(img, 40, 96)
+			WindowSetDimensions(img, 40, 96)
+			DynamicImageSetTextureScale(img, 1.0)
+			DynamicImageSetTexture(img, "ArtemisBuffArrowDock", 132, 92)
+			WindowClearAnchors(img)
+			WindowAddAnchor(img, "topleft", evilWin, "topleft", 0, 0)
 
 			WindowClearAnchors(evilWin .. "Context")
-			WindowAddAnchor(evilWin .. "Context", "topleft", evilWin, "topleft", 3, 3)
-			WindowSetTintColor(evilWin .. "Image", 255, 149, 152)
-
-			WindowClearAnchors(evilWin .. "Lock")
-			WindowAddAnchor(evilWin .. "Lock", "topright", evilWin .. "Context", "topleft", 5, -5)
+			WindowAddAnchor(evilWin .. "Context", "topleft", evilWin, "topleft", 6, 6)
+			WindowSetTintColor(img, 255, 255, 255)
 		end
 
+		AdvancedBuff.ApplyLockButtonTexture(evilWin, AdvancedBuff.EvilLocked)
 		AdvancedBuff.HandleReAnchorBuffEvil(1)
 		if isRotating and isRotating == 1 then
 			local evilX_new, evilY_new = WindowGetOffsetFromParent(evilWin .. "Context")
@@ -2095,6 +2800,9 @@ function AdvancedBuff.OpenContextMenu(isGood, clickedBuffId)
 	local curScale = (DoesWindowNameExist(targetWin) and WindowGetScale(targetWin)) or baseScale
 	local curPct = math.floor((curScale / baseScale) * 100 + 0.5)
 
+	-- 1. Quick 90-degree rotate + explicit 4-direction submenu
+	ContextMenu.CreateLuaContextMenuItemWithString(W("90° 回転"), 0, isGood and 4505 or 4506, 0, false)
+
 	if isGood then
 		local curDir = AdvancedBuff.GoodDirection
 		local dirSub = {
@@ -2115,14 +2823,15 @@ function AdvancedBuff.OpenContextMenu(isGood, clickedBuffId)
 		ContextMenu.CreateLuaContextMenuItemWithString(W("デバフ枠の向き (上下左右に回転)"), 0, 0, "null", false, dirSub)
 	end
 
+	-- 2. Resize (60% - 130%)
 	local scaleSub = {}
-	for i = 1, #CombatHUD.SCALE_PRESETS do
-		local pct = CombatHUD.SCALE_PRESETS[i]
+	for i = 1, #AdvancedBuff.SCALE_PRESETS do
+		local pct = AdvancedBuff.SCALE_PRESETS[i]
 		local prefix = (math.abs(pct - curPct) <= 4) and "★ " or "    "
 		table.insert(scaleSub, {
 			str = W(prefix .. tostring(pct) .. "%"),
 			flags = 0,
-			returnCode = (isGood and 4600 or 4700) + pct,
+			returnCode = (isGood and 4600 or 4800) + pct,
 			param = pct,
 		})
 	end
@@ -2131,14 +2840,39 @@ function AdvancedBuff.OpenContextMenu(isGood, clickedBuffId)
 		0, 0, "null", false, scaleSub
 	)
 
+	-- 3. Position Lock
+	local isLocked = isGood and AdvancedBuff.GoodLocked or AdvancedBuff.EvilLocked
+	local lockStr = isLocked
+		and "★ [位置ロック] 固定中・レール控えめ表示（解除する）"
+		or  "    [位置ロック] 枠を固定してレールを控えめ表示"
+	ContextMenu.CreateLuaContextMenuItemWithString(W(lockStr), 0, isGood and 4501 or 4502, 0, false)
+
 	if clickedBuffId and tonumber(clickedBuffId) and tonumber(clickedBuffId) > 0 then
-		ContextMenu.CreateLuaContextMenuItemWithString(W("このアイコン表示を消去"), 0, 4801, tonumber(clickedBuffId), false)
+		ContextMenu.CreateLuaContextMenuItemWithString(W("このアイコン表示を消去"), 0, 4951, tonumber(clickedBuffId), false)
 	end
-	ContextMenu.CreateLuaContextMenuItemWithString(W("全バフ・デバフ表示をリセット"), 0, 4802, 0, false)
+	ContextMenu.CreateLuaContextMenuItemWithString(W("全バフ・デバフ表示をリセット"), 0, 4952, 0, false)
 
 	ContextMenu.ActivateLuaContextMenu(function(returnCode, param)
 		local code = tonumber(returnCode) or 0
-		if code == 4511 or code == 4513 or code == 4515 or code == 4518 then
+		if code == 4501 then
+			AdvancedBuff.GoodLocked = not AdvancedBuff.GoodLocked
+			if Interface and Interface.SaveBoolean then
+				Interface.SaveBoolean("AdvancedBuffGoodLocked", AdvancedBuff.GoodLocked)
+			end
+			WindowSetMovable(AdvancedBuff.WindowNameGood, not AdvancedBuff.GoodLocked)
+			AdvancedBuff.ApplyLockButtonTexture(AdvancedBuff.WindowNameGood, AdvancedBuff.GoodLocked)
+		elseif code == 4502 then
+			AdvancedBuff.EvilLocked = not AdvancedBuff.EvilLocked
+			if Interface and Interface.SaveBoolean then
+				Interface.SaveBoolean("AdvancedBuffEvilLocked", AdvancedBuff.EvilLocked)
+			end
+			WindowSetMovable(AdvancedBuff.WindowNameEvil, not AdvancedBuff.EvilLocked)
+			AdvancedBuff.ApplyLockButtonTexture(AdvancedBuff.WindowNameEvil, AdvancedBuff.EvilLocked)
+		elseif code == 4505 then
+			AdvancedBuff.RotateGood()
+		elseif code == 4506 then
+			AdvancedBuff.RotateEvil()
+		elseif code == 4511 or code == 4513 or code == 4515 or code == 4518 then
 			AdvancedBuff.GoodDirection = tonumber(param) or 1
 			if Interface and Interface.SaveNumber then
 				Interface.SaveNumber("AdvancedBuffGoodDirection", AdvancedBuff.GoodDirection)
@@ -2150,7 +2884,7 @@ function AdvancedBuff.OpenContextMenu(isGood, clickedBuffId)
 				Interface.SaveNumber("AdvancedBuffEvilDirection", AdvancedBuff.EvilDirection)
 			end
 			AdvancedBuff.UpdateDirections(1)
-		elseif code > 4600 and code <= 4700 then
+		elseif code >= 4650 and code <= 4750 then
 			local pct = code - 4600
 			local bScale = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
 			if DoesWindowNameExist(AdvancedBuff.WindowNameGood) then
@@ -2160,8 +2894,8 @@ function AdvancedBuff.OpenContextMenu(isGood, clickedBuffId)
 				end
 			end
 			BuffDebuff.UpdateTimer(0)
-		elseif code > 4700 and code <= 4800 then
-			local pct = code - 4700
+		elseif code >= 4850 and code <= 4950 then
+			local pct = code - 4800
 			local bScale = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
 			if DoesWindowNameExist(AdvancedBuff.WindowNameEvil) then
 				WindowSetScale(AdvancedBuff.WindowNameEvil, bScale * (pct / 100.0))
@@ -2170,12 +2904,44 @@ function AdvancedBuff.OpenContextMenu(isGood, clickedBuffId)
 				end
 			end
 			BuffDebuff.UpdateTimer(0)
-		elseif code == 4801 and tonumber(param) then
+		elseif code == 4951 and tonumber(param) then
 			BuffDebuff.HandleBuffRemoved(tonumber(param))
-		elseif code == 4802 then
+		elseif code == 4952 then
 			BuffDebuff.ClearAllBuffs()
 		end
 	end)
+end
+
+-- BUG-351: Unified Ctrl+MouseWheel scaling for Good / Evil Buff bars (respects Artemis.UILock & bar lock)
+function AdvancedBuff.OnMouseWheel(x, y, delta, flags)
+	local UI = Artemis and Artemis.UI
+	if not UI or not UI.IsCtrlWheel or not UI.IsCtrlWheel(flags) then
+		return
+	end
+	if UI.IsGlobalFrameLocked and UI.IsGlobalFrameLocked() then
+		return
+	end
+	local actWin = SystemData.ActiveWindow and SystemData.ActiveWindow.name
+	if not actWin then return end
+	local topWin = (WindowUtils and WindowUtils.GetTopmostDialog and WindowUtils.GetTopmostDialog(actWin)) or actWin
+	local isGood = (topWin == AdvancedBuff.WindowNameGood)
+	local isEvil = (topWin == AdvancedBuff.WindowNameEvil)
+	if not isGood and not isEvil then return end
+	if (isGood and AdvancedBuff.GoodLocked) or (isEvil and AdvancedBuff.EvilLocked) then
+		return
+	end
+	local bScale = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
+	local curScale = tonumber(WindowGetScale(topWin)) or bScale
+	local curPct = math.floor(((curScale / bScale) * 100.0) + 0.5)
+	local nextPct = UI.StepChoiceValue(curPct, AdvancedBuff.SCALE_PRESETS, delta)
+	if not nextPct then return end
+	WindowSetScale(topWin, bScale * (nextPct / 100.0))
+	if WindowUtils and WindowUtils.SaveScale then
+		WindowUtils.SaveScale(topWin)
+	end
+	if BuffDebuff and BuffDebuff.UpdateTimer then
+		BuffDebuff.UpdateTimer(0)
+	end
 end
 
 function AdvancedBuff.AnchorTimerInsideIcon(iconName)
@@ -2200,7 +2966,7 @@ function AdvancedBuff.HandleReAnchorBuffGood(position)
 				WindowClearAnchors(iconName)
 				AdvancedBuff.ReverseOrderGood[buffId] = i
 				if i == 1 then
-					WindowAddAnchor(iconName, "topright", AdvancedBuff.WindowNameGood, "topright", -20, 5)
+					WindowAddAnchor(iconName, "bottomright", AdvancedBuff.WindowNameGood, "bottomright", -19, -18)
 				else
 					WindowAddAnchor(iconName, "topleft", "BuffDebuffIcon" .. tostring(AdvancedBuff.TableOrderGood[i - 1]), "topright", -5, 0)
 				end
@@ -2216,7 +2982,7 @@ function AdvancedBuff.HandleReAnchorBuffGood(position)
 				WindowClearAnchors(iconName)
 				AdvancedBuff.ReverseOrderGood[buffId] = i
 				if i == 1 then
-					WindowAddAnchor(iconName, "bottomleft", AdvancedBuff.WindowNameGood, "bottomleft", 18, -18)
+					WindowAddAnchor(iconName, "bottomleft", AdvancedBuff.WindowNameGood, "bottomleft", 18, -19)
 				else
 					WindowAddAnchor(iconName, "topleft", "BuffDebuffIcon" .. tostring(AdvancedBuff.TableOrderGood[i - 1]), "bottomleft", 0, -5)
 				end
@@ -2232,7 +2998,7 @@ function AdvancedBuff.HandleReAnchorBuffGood(position)
 				WindowClearAnchors(iconName)
 				AdvancedBuff.ReverseOrderGood[buffId] = i
 				if i == 1 then
-					WindowAddAnchor(iconName, "topleft", AdvancedBuff.WindowNameGood, "topleft", 20, 20)
+					WindowAddAnchor(iconName, "topleft", AdvancedBuff.WindowNameGood, "topleft", 19, 18)
 				else
 					WindowAddAnchor(iconName, "topright", "BuffDebuffIcon" .. tostring(AdvancedBuff.TableOrderGood[i - 1]), "topleft", 5, 0)
 				end
@@ -2248,7 +3014,7 @@ function AdvancedBuff.HandleReAnchorBuffGood(position)
 				WindowClearAnchors(iconName)
 				AdvancedBuff.ReverseOrderGood[buffId] = i
 				if i == 1 then
-					WindowAddAnchor(iconName, "topright", AdvancedBuff.WindowNameGood, "topright", -20, 20)
+					WindowAddAnchor(iconName, "topright", AdvancedBuff.WindowNameGood, "topright", -18, 19)
 				else
 					WindowAddAnchor(iconName, "bottomleft", "BuffDebuffIcon" .. tostring(AdvancedBuff.TableOrderGood[i - 1]), "topleft", 0, 5)
 				end
@@ -2272,7 +3038,7 @@ function AdvancedBuff.HandleReAnchorBuffEvil(position)
 				WindowClearAnchors(iconName)
 				AdvancedBuff.ReverseOrderEvil[buffId] = i
 				if i == 1 then
-					WindowAddAnchor(iconName, "topleft", AdvancedBuff.WindowNameEvil, "topleft", 20, 5)
+					WindowAddAnchor(iconName, "bottomleft", AdvancedBuff.WindowNameEvil, "bottomleft", 19, -18)
 				else
 					WindowAddAnchor(iconName, "topright", "BuffDebuffIcon" .. tostring(AdvancedBuff.TableOrderEvil[i - 1]), "topleft", 5, 0)
 				end
@@ -2288,7 +3054,7 @@ function AdvancedBuff.HandleReAnchorBuffEvil(position)
 				WindowClearAnchors(iconName)
 				AdvancedBuff.ReverseOrderEvil[buffId] = i
 				if i == 1 then
-					WindowAddAnchor(iconName, "bottomright", AdvancedBuff.WindowNameEvil, "bottomright", -18, -18)
+					WindowAddAnchor(iconName, "bottomright", AdvancedBuff.WindowNameEvil, "bottomright", -18, -19)
 				else
 					WindowAddAnchor(iconName, "topleft", "BuffDebuffIcon" .. tostring(AdvancedBuff.TableOrderEvil[i - 1]), "bottomleft", 0, -5)
 				end
@@ -2304,7 +3070,7 @@ function AdvancedBuff.HandleReAnchorBuffEvil(position)
 				WindowClearAnchors(iconName)
 				AdvancedBuff.ReverseOrderEvil[buffId] = i
 				if i == 1 then
-					WindowAddAnchor(iconName, "topright", AdvancedBuff.WindowNameEvil, "topright", -20, 20)
+					WindowAddAnchor(iconName, "topright", AdvancedBuff.WindowNameEvil, "topright", -19, 18)
 				else
 					WindowAddAnchor(iconName, "topleft", "BuffDebuffIcon" .. tostring(AdvancedBuff.TableOrderEvil[i - 1]), "topright", -5, 0)
 				end
@@ -2320,7 +3086,7 @@ function AdvancedBuff.HandleReAnchorBuffEvil(position)
 				WindowClearAnchors(iconName)
 				AdvancedBuff.ReverseOrderEvil[buffId] = i
 				if i == 1 then
-					WindowAddAnchor(iconName, "topright", AdvancedBuff.WindowNameEvil, "topright", -12, 18)
+					WindowAddAnchor(iconName, "topleft", AdvancedBuff.WindowNameEvil, "topleft", 18, 19)
 				else
 					WindowAddAnchor(iconName, "bottomleft", "BuffDebuffIcon" .. tostring(AdvancedBuff.TableOrderEvil[i - 1]), "topleft", 0, 5)
 				end
@@ -2438,15 +3204,39 @@ function BuffDebuff.BuildIconLookup()
 	end
 end
 
+function BuffDebuff.MarkReloadRestoreAllowed()
+	local playerId = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
+	if playerId <= 0 then return end
+	BuffDebuff.AllowRestoreNextLoad = true
+	local DS = Artemis and Artemis.DataStore
+	if DS then
+		if DS.SaveBoolean then DS.SaveBoolean("Artemis_Buff_AllowRestore", true) end
+		if DS.SaveNumber then DS.SaveNumber("Artemis_Buff_PlayerId", playerId) end
+	end
+	if ChatWindow and type(ChatWindow.Settings) == "table" then
+		ChatWindow.Settings.ArtemisBuffs = nil
+		if type(ChatWindow.Settings.ArtemisBuffsByPlayer) ~= "table" then
+			ChatWindow.Settings.ArtemisBuffsByPlayer = {}
+		end
+		local key = tostring(playerId)
+		local entry = ChatWindow.Settings.ArtemisBuffsByPlayer[key]
+		if type(entry) ~= "table" then
+			entry = { playerId = playerId, count = 0, list = {} }
+			ChatWindow.Settings.ArtemisBuffsByPlayer[key] = entry
+		end
+		entry.playerId     = playerId
+		entry.allowRestore = true
+	end
+end
+
 function BuffDebuff.SaveStateToSettings()
 	if BuffDebuff.IsShuttingDown or BuffDebuff.IsRestoring then return end
 	local DS = Artemis and Artemis.DataStore
 	if not DS or not DS.SaveNumber then return end
 
 	local playerId = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
-	if playerId > 0 then
-		DS.SaveNumber("Artemis_Buff_PlayerId", playerId)
-	end
+	if playerId <= 0 then return end
+	DS.SaveNumber("Artemis_Buff_PlayerId", playerId)
 
 	local prevCount = tonumber(DS.LoadNumber("Artemis_Buff_Count", 0)) or 0
 	local count = 0
@@ -2481,9 +3271,17 @@ function BuffDebuff.SaveStateToSettings()
 						tipW = tipW .. bData.ToolTipWStringVector[t]
 					end
 				end
+				if WindowUtils and WindowUtils.translateMarkup then
+					if nameW ~= L"" then nameW = WindowUtils.translateMarkup(nameW) end
+					if tipW  ~= L"" then tipW  = WindowUtils.translateMarkup(tipW)  end
+				end
+				local nameUtf8 = (Artemis and Artemis.S and Artemis.S(nameW)) or ""
+				local tipUtf8  = (Artemis and Artemis.S and Artemis.S(tipW)) or ""
 				if DS.SaveWString then
-					DS.SaveWString("Artemis_Buff_Name_" .. count, nameW)
-					DS.SaveWString("Artemis_Buff_Tip_" .. count, tipW)
+					local safeNameW = (nameW ~= L"") and wstring.gsub(nameW, L"\n", L"\\n") or L""
+					local safeTipW  = (tipW  ~= L"") and wstring.gsub(tipW,  L"\n", L"\\n") or L""
+					DS.SaveWString("Artemis_Buff_Name_" .. count, safeNameW)
+					DS.SaveWString("Artemis_Buff_Tip_" .. count, safeTipW)
 				end
 
 				savedList[count] = {
@@ -2493,6 +3291,8 @@ function BuffDebuff.SaveStateToSettings()
 					rem    = hasT and rem or 0,
 					max    = hasT and maxT or 0,
 					good   = bData.good and 1 or 0,
+					name   = nameUtf8,
+					tip    = tipUtf8,
 				}
 			end
 		end
@@ -2514,21 +3314,30 @@ function BuffDebuff.SaveStateToSettings()
 		end
 	end
 
-	-- Mirror into ChatWindow.Settings (SavedVariables.lua written on every ReloadUI)
+	-- Mirror into per-player ChatWindow.Settings map (BUG-189: isolate per character ID & purge legacy shared slot)
 	if ChatWindow and type(ChatWindow.Settings) == "table" then
-		ChatWindow.Settings.ArtemisBuffs = {
-			playerId = playerId,
-			count    = count,
-			list     = savedList,
+		ChatWindow.Settings.ArtemisBuffs = nil
+		if type(ChatWindow.Settings.ArtemisBuffsByPlayer) ~= "table" then
+			ChatWindow.Settings.ArtemisBuffsByPlayer = {}
+		end
+		ChatWindow.Settings.ArtemisBuffsByPlayer[tostring(playerId)] = {
+			playerId     = playerId,
+			count        = count,
+			list         = savedList,
+			allowRestore = (BuffDebuff.AllowRestoreNextLoad == true),
 		}
 	end
 end
 
-function BuffDebuff.ClearSavedState()
+function BuffDebuff.ClearSavedState(targetPlayerId)
 	local DS = Artemis and Artemis.DataStore
 	if not DS or not DS.SaveNumber then return end
 	local prevCount = tonumber(DS.LoadNumber("Artemis_Buff_Count", 0)) or 0
 	DS.SaveNumber("Artemis_Buff_Count", 0)
+	if DS.SaveBoolean then
+		DS.SaveBoolean("Artemis_Buff_AllowRestore", false)
+	end
+	BuffDebuff.AllowRestoreNextLoad = false
 	if DS.DeleteSetting then
 		DS.DeleteSetting("Artemis_BuffSnapshot")
 		for idx = 1, math.max(prevCount, 16) do
@@ -2544,6 +3353,10 @@ function BuffDebuff.ClearSavedState()
 	end
 	if ChatWindow and type(ChatWindow.Settings) == "table" then
 		ChatWindow.Settings.ArtemisBuffs = nil
+		local pid = tonumber(targetPlayerId) or (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
+		if pid > 0 and type(ChatWindow.Settings.ArtemisBuffsByPlayer) == "table" then
+			ChatWindow.Settings.ArtemisBuffsByPlayer[tostring(pid)] = nil
+		end
 	end
 end
 
@@ -2561,27 +3374,61 @@ end
 
 function BuffDebuff.RestoreStateFromSettings()
 	local DS = Artemis and Artemis.DataStore
-	if not DS or not DS.LoadNumber then return end
+	if not DS or not DS.LoadNumber then return true end
+
+	-- BUG-189: Must wait until curPlayerId > 0 is confirmed; never bypass when PlayerId == 0
+	local curPlayerId = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
+	if curPlayerId <= 0 then
+		return false
+	end
+
+	-- Purge legacy shared slot so stale cross-character snapshots can never leak
+	local byPlayer = nil
+	if ChatWindow and type(ChatWindow.Settings) == "table" then
+		ChatWindow.Settings.ArtemisBuffs = nil
+		if type(ChatWindow.Settings.ArtemisBuffsByPlayer) == "table" then
+			byPlayer = ChatWindow.Settings.ArtemisBuffsByPlayer[tostring(curPlayerId)]
+		end
+	end
+
+	-- BUG-189: One-shot /reloadui restore gate — consume immediately so normal login / x-close never restores ghost buffs
+	local dsAllow = (DS.LoadBoolean and DS.LoadBoolean("Artemis_Buff_AllowRestore", false)) == true
+	local cwAllow = (type(byPlayer) == "table" and byPlayer.allowRestore == true)
+	if DS.SaveBoolean then
+		DS.SaveBoolean("Artemis_Buff_AllowRestore", false)
+	end
+	if type(byPlayer) == "table" then
+		byPlayer.allowRestore = false
+	end
+	BuffDebuff.AllowRestoreNextLoad = false
+
+	if not dsAllow and not cwAllow then
+		return true
+	end
 
 	local count = tonumber(DS.LoadNumber("Artemis_Buff_Count", 0)) or 0
 	local savedPlayerId = tonumber(DS.LoadNumber("Artemis_Buff_PlayerId", 0)) or 0
 	local fallbackList = nil
+	local fullTextById = {}
 
-	if count <= 0 and ChatWindow and type(ChatWindow.Settings) == "table" and type(ChatWindow.Settings.ArtemisBuffs) == "table" then
-		local ab = ChatWindow.Settings.ArtemisBuffs
-		if (tonumber(ab.count) or 0) > 0 and type(ab.list) == "table" then
-			count = tonumber(ab.count) or 0
-			savedPlayerId = tonumber(ab.playerId) or savedPlayerId
-			fallbackList = ab.list
+	if type(byPlayer) == "table" and (tonumber(byPlayer.count) or 0) > 0 and type(byPlayer.list) == "table" then
+		for _, item in ipairs(byPlayer.list) do
+			if type(item) == "table" and tonumber(item.id) then
+				fullTextById[tonumber(item.id)] = item
+			end
+		end
+		if count <= 0 or savedPlayerId ~= curPlayerId then
+			count = tonumber(byPlayer.count) or 0
+			savedPlayerId = tonumber(byPlayer.playerId) or 0
+			fallbackList = byPlayer.list
 		end
 	end
 
-	if count <= 0 then return end
+	if count <= 0 then return true end
 
-	local curPlayerId = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
-	if savedPlayerId > 0 and curPlayerId > 0 and savedPlayerId ~= curPlayerId then
-		BuffDebuff.ClearSavedState()
-		return
+	-- Strict playerId match required (BUG-189)
+	if savedPlayerId <= 0 or curPlayerId <= 0 or savedPlayerId ~= curPlayerId then
+		return true
 	end
 
 	BuffDebuff.IsRestoring = true
@@ -2612,8 +3459,26 @@ function BuffDebuff.RestoreStateFromSettings()
 					end
 				end
 				if textureId and textureId ~= -1 then
-					local nameW = (DS.LoadWString and DS.LoadWString("Artemis_Buff_Name_" .. idx, L"")) or L""
-					local tipW  = (DS.LoadWString and DS.LoadWString("Artemis_Buff_Tip_" .. idx, L"")) or L""
+					local fullEntry = fullTextById[buffId]
+					local W = (Artemis and Artemis.W) or StringToWString
+					local nameW = L""
+					local tipW  = L""
+					if fullEntry and type(fullEntry.name) == "string" and fullEntry.name ~= "" then
+						nameW = W(fullEntry.name)
+					else
+						nameW = (DS.LoadWString and DS.LoadWString("Artemis_Buff_Name_" .. idx, L"")) or L""
+						if nameW ~= L"" then nameW = wstring.gsub(nameW, L"\\n", L"\n") end
+					end
+					if fullEntry and type(fullEntry.tip) == "string" and fullEntry.tip ~= "" then
+						tipW = W(fullEntry.tip)
+					else
+						tipW = (DS.LoadWString and DS.LoadWString("Artemis_Buff_Tip_" .. idx, L"")) or L""
+						if tipW ~= L"" then tipW = wstring.gsub(tipW, L"\\n", L"\n") end
+					end
+					if WindowUtils and WindowUtils.translateMarkup then
+						if nameW ~= L"" then nameW = WindowUtils.translateMarkup(nameW) end
+						if tipW  ~= L"" then tipW  = WindowUtils.translateMarkup(tipW)  end
+					end
 					BuffDebuff.BuffData[buffId] = {
 						abilityId           = buffId,
 						TimerSeconds        = remSec,
@@ -2636,11 +3501,13 @@ function BuffDebuff.RestoreStateFromSettings()
 	end
 	BuffDebuff.IsRestoring = false
 	if restoredAny then
+		AdvancedBuff.ApplyLockButtonTexture(AdvancedBuff.WindowNameGood, AdvancedBuff.GoodLocked)
 		AdvancedBuff.HandleReAnchorBuffGood(1)
+		AdvancedBuff.ApplyLockButtonTexture(AdvancedBuff.WindowNameEvil, AdvancedBuff.EvilLocked)
 		AdvancedBuff.HandleReAnchorBuffEvil(1)
 		BuffDebuff.UpdateTimer(0)
-		BuffDebuff.SaveStateToSettings()
 	end
+	return true
 end
 
 function BuffDebuff.Initialize()
@@ -2661,8 +3528,7 @@ function BuffDebuff.Initialize()
 		WindowRegisterEventHandler("BuffDebuff", WindowData.BuffDebuff.Event, "BuffDebuff.ShouldCreateNewBuff")
 	end
 
-	-- Restore any active buffs/transformations across UI /reload
-	BuffDebuff.RestoreStateFromSettings()
+	-- BUG-189: Deferred to Tick1s() so curPlayerId > 0 is guaranteed before one-shot /reloadui restore check
 end
 
 function BuffDebuff.retrieveBuffData(buffData)
@@ -2704,37 +3570,71 @@ function BuffDebuff.ShouldCreateNewBuff()
 		if buffId == 1109 then CenterScreenText.SendCenterScreenTexture("panic") end
 	end
 
-	local buffData = {}
-	if not BuffDebuff.retrieveBuffData(buffData) then
-		return
-	end
-	BuffDebuff.BuffData[buffId] = buffData
-
 	if WindowData.BuffDebuff.IsBeingRemoved == true then
-		if BuffDebuff.BuffWindowId[buffId] == true then
+		if BuffDebuff.BuffWindowId[buffId] == true and BuffDebuff.BuffData[buffId] ~= nil then
 			if buffId == 1043 then -- Curse removes Clumsy/Feeblemind/Weaken
 				if BuffDebuff.ReverseOrder[1040] ~= nil then BuffDebuff.HandleBuffRemoved(1040) end
 				if BuffDebuff.ReverseOrder[1041] ~= nil then BuffDebuff.HandleBuffRemoved(1041) end
 				if BuffDebuff.ReverseOrder[1042] ~= nil then BuffDebuff.HandleBuffRemoved(1042) end
 			end
 			BuffDebuff.HandleBuffRemoved(buffId)
+		else
+			-- BUG-493: Late removal packet after client timer expiry (Tick1s) or missing BuffData
+			-- must never write an IsBeingRemoved=true ghost back into BuffData; clean state & notify listeners.
+			if buffId == 1043 then
+				if BuffDebuff.ReverseOrder[1040] ~= nil then BuffDebuff.HandleBuffRemoved(1040) end
+				if BuffDebuff.ReverseOrder[1041] ~= nil then BuffDebuff.HandleBuffRemoved(1041) end
+				if BuffDebuff.ReverseOrder[1042] ~= nil then BuffDebuff.HandleBuffRemoved(1042) end
+			end
+			BuffDebuff.ReverseOrder[buffId] = nil
+			BuffDebuff.BuffWindowId[buffId] = false
+			BuffDebuff.BuffData[buffId] = nil
+			BuffDebuff.Timers[buffId] = nil
+			BuffDebuff.MaxTimers[buffId] = nil
+			BuffDebuff.ActiveBuffs[buffId] = nil
+			BuffDebuff.Fade[buffId] = nil
+			BuffDebuff.NotifyListeners(buffId, true, nil, 0, false)
 		end
-	else
-		local textureId = BuffDebuff.ServerIdToIconId[buffId] or -1
-		if textureId == -1 and CSVUtilities and CSVUtilities.getRowIdWithColumnValue and WindowData.BuffDataCSV then
-			local rowServerNum = CSVUtilities.getRowIdWithColumnValue(WindowData.BuffDataCSV, "ServerId", buffId)
-			if rowServerNum and WindowData.BuffDataCSV[rowServerNum] and WindowData.BuffDataCSV[rowServerNum].IconId then
-				textureId = tonumber(WindowData.BuffDataCSV[rowServerNum].IconId) or -1
-				if textureId > 0 then
-					BuffDebuff.ServerIdToIconId[buffId] = textureId
-				end
+		return
+	end
+
+	local buffData = {}
+	if not BuffDebuff.retrieveBuffData(buffData) then
+		return
+	end
+	BuffDebuff.BuffData[buffId] = buffData
+
+	local textureId = BuffDebuff.ServerIdToIconId[buffId] or -1
+	if textureId == -1 and CSVUtilities and CSVUtilities.getRowIdWithColumnValue and WindowData.BuffDataCSV then
+		local rowServerNum = CSVUtilities.getRowIdWithColumnValue(WindowData.BuffDataCSV, "ServerId", buffId)
+		if rowServerNum and WindowData.BuffDataCSV[rowServerNum] and WindowData.BuffDataCSV[rowServerNum].IconId then
+			textureId = tonumber(WindowData.BuffDataCSV[rowServerNum].IconId) or -1
+			if textureId > 0 then
+				BuffDebuff.ServerIdToIconId[buffId] = textureId
 			end
 		end
-		if textureId and textureId ~= -1 then
-			BuffDebuff.CreateNewBuff()
-		else
-			BuffDebuff.BuffData[buffId] = nil
-		end
+	end
+	if textureId and textureId ~= -1 then
+		BuffDebuff.CreateNewBuff()
+	else
+		BuffDebuff.BuffData[buffId] = nil
+	end
+end
+
+-- BUG-045: Generic Buff/Debuff listener API for telemetry & extensions
+BuffDebuff.Listeners = BuffDebuff.Listeners or {}
+function BuffDebuff.RegisterListener(id, fn)
+	if type(id) ~= "string" or id == "" or type(fn) ~= "function" then return end
+	BuffDebuff.Listeners[id] = fn
+end
+function BuffDebuff.UnregisterListener(id)
+	if type(id) == "string" then
+		BuffDebuff.Listeners[id] = nil
+	end
+end
+function BuffDebuff.NotifyListeners(buffId, isRemoved, buffData, timerSec, isRestoring)
+	for _, fn in pairs(BuffDebuff.Listeners) do
+		pcall(fn, buffId, isRemoved == true, buffData, tonumber(timerSec) or 0, isRestoring == true)
 	end
 end
 
@@ -2873,6 +3773,7 @@ function BuffDebuff.CreateNewBuff(targetBuffId, isRestore)
 	if not isRestore then
 		BuffDebuff.SaveStateToSettings()
 	end
+	BuffDebuff.NotifyListeners(buffId, false, buffData, BuffDebuff.Timers[buffId] or 0, isRestore == true)
 end
 
 function BuffDebuff.HandleBuffRemoved(buffId)
@@ -2896,6 +3797,7 @@ function BuffDebuff.HandleBuffRemoved(buffId)
 		for i, id in ipairs(AdvancedBuff.TableOrderGood) do
 			AdvancedBuff.ReverseOrderGood[id] = i
 		end
+		AdvancedBuff.ApplyLockButtonTexture(AdvancedBuff.WindowNameGood, AdvancedBuff.GoodLocked)
 		AdvancedBuff.HandleReAnchorBuffGood(1)
 	else
 		local position = AdvancedBuff.ReverseOrderEvil[buffId]
@@ -2912,6 +3814,7 @@ function BuffDebuff.HandleBuffRemoved(buffId)
 		for i, id in ipairs(AdvancedBuff.TableOrderEvil) do
 			AdvancedBuff.ReverseOrderEvil[id] = i
 		end
+		AdvancedBuff.ApplyLockButtonTexture(AdvancedBuff.WindowNameEvil, AdvancedBuff.EvilLocked)
 		AdvancedBuff.HandleReAnchorBuffEvil(1)
 	end
 
@@ -2946,6 +3849,7 @@ function BuffDebuff.HandleBuffRemoved(buffId)
 	if not BuffDebuff.IsShuttingDown then
 		BuffDebuff.SaveStateToSettings()
 	end
+	BuffDebuff.NotifyListeners(buffId, true, nil, 0, false)
 end
 
 function BuffDebuff.UpdateTimer(timePassed)
@@ -3027,8 +3931,11 @@ end
 
 function BuffDebuff.Tick1s()
 	if not BuffDebuff.RestoredOnTick then
-		BuffDebuff.RestoredOnTick = true
-		pcall(BuffDebuff.RestoreStateFromSettings)
+		local curPid = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
+		if curPid > 0 then
+			BuffDebuff.RestoredOnTick = true
+			pcall(BuffDebuff.RestoreStateFromSettings)
+		end
 	end
 	if not BuffDebuff.Timers then return end
 	local expiredBuffs = {}
@@ -3219,7 +4126,7 @@ function CombatHUD.RegisterSettings()
 				key     = "ShowMobilesOnScreen",
 				type    = "toggle",
 				label   = "移動ターゲットドックUI (MobilesOnScreen) を表示する",
-				tooltip = "画面内のモバイルをフィルター別に自動一覧表示する移動ターゲットドック（標準2ドック：全部 / 自分のペットのみ）を表示します。",
+				tooltip = "画面内のモバイルをフィルター別に自動一覧表示する移動ターゲットドック（標準1ドック：全部・展開状態）を表示します。",
 				get     = function() return CombatHUD.GetSetting("ShowMobilesOnScreen") end,
 				set     = function(val)
 					if MobilesOnScreen and MobilesOnScreen.SetShowing then
@@ -3244,9 +4151,9 @@ function CombatHUD.RegisterSettings()
 			{
 				key     = "ResetMoSDocksBtn",
 				type    = "button",
-				label   = "移動ターゲットドックをデフォルト2個（全部 / 自分のペットのみ）に戻す",
+				label   = "移動ターゲットドックをデフォルト1個（全部・展開状態）に戻す",
 				btnText = "デフォルトに戻す",
-				tooltip = "移動ターゲットドックを初期構成の2個（全部 / 自分のペットのみ）にリセットします。",
+				tooltip = "移動ターゲットドックを初期構成の1個（全部・折りたたまない展開状態）にリセットします。",
 				onClick = function()
 					if MobilesOnScreen and MobilesOnScreen.ResetToDefaultDocks then
 						MobilesOnScreen.ResetToDefaultDocks()
@@ -3294,7 +4201,7 @@ function CombatHUD.RegisterSettings()
 end
 
 function CombatHUD.FastTick()
-	if TargetWindow and CombatHUD.GetSetting("ShowTargetHUD") then
+	if TargetWindow and CombatHUD.GetSetting("ShowTargetHUD") and not (SmartTarget and SmartTarget.IsClearingTarget) then
 		local ct = WindowData and WindowData.CurrentTarget
 		local rawId = (ct and (ct.HasTarget == true or ct.HasTarget == 1) and tonumber(ct.TargetId)) or 0
 		if TargetWindow.LastPolledTargetId ~= rawId then
@@ -3314,6 +4221,36 @@ function CombatHUD.FastTick()
 			end
 		end
 		if TargetWindow.TargetType == TargetWindow.MOBILE_TYPE and TargetWindow.TargetId ~= 0 then
+			-- BUG-449: Lightweight O(1) integer-diff HP/state sync (zero string alloc / zero UI call when unchanged)
+			local tid = tonumber(TargetWindow.TargetId) or 0
+			if tid ~= 0 then
+				local ms = WindowData and WindowData.MobileStatus and WindowData.MobileStatus[tid]
+				local rawCur = (ms and tonumber(ms.CurrentHealth)) or -1
+				local rawMax = (ms and tonumber(ms.MaxHealth)) or -1
+				local rawDead = (ms and ms.IsDead == true) and 1 or 0
+				local rawVis = 0
+				if Artemis and Artemis.DataStore and Artemis.DataStore.GetMobileVisualState then
+					rawVis = Artemis.DataStore.GetMobileVisualState(tid) or 0
+				elseif WindowData and WindowData.HealthBarColor and WindowData.HealthBarColor[tid] then
+					rawVis = tonumber(WindowData.HealthBarColor[tid].VisualStateId) or 0
+				end
+				local rawNoto = (MobileHealthBar and MobileHealthBar.GetNotorietyIndex and MobileHealthBar.GetNotorietyIndex(tid)) or 1
+				if TargetWindow._SyncHpCur ~= rawCur
+					or TargetWindow._SyncHpMax ~= rawMax
+					or TargetWindow._SyncHpDead ~= rawDead
+					or TargetWindow._SyncHpVis ~= rawVis
+					or TargetWindow._SyncHpNoto ~= rawNoto
+				then
+					pcall(TargetWindow.UpdateMobile)
+				end
+			end
+			if TargetWindow.PendingOPLNameId == TargetWindow.TargetId and WindowData and WindowData.ItemProperties then
+				local pData = WindowData.ItemProperties[TargetWindow.TargetId]
+				if pData and pData.PropertiesList and pData.PropertiesList[1] then
+					TargetWindow.PendingOPLNameId = 0
+					TargetWindow.UpdateMobile()
+				end
+			end
 			local hasPd = WindowData and WindowData.CurrentTarget and (WindowData.CurrentTarget.HasPaperdoll == true or WindowData.CurrentTarget.HasPaperdoll == 1)
 			if not TargetWindow.LastUsingPaperdollTex and hasPd then
 				if SystemData and SystemData.PaperdollTexture and SystemData.PaperdollTexture[TargetWindow.TargetId] ~= nil then

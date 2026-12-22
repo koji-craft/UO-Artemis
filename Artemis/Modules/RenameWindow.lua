@@ -153,6 +153,9 @@ local function ApplyWindowTheme(winName)
 	end
 
 	StyleFlatButton(winName .. "CloseButton",   24, 22, "X",               118, 28, 36,  235, 92, 98,   255, 235, 238)
+	if Artemis and Artemis.UI and Artemis.UI.ApplyCloseButtonIcon then
+		Artemis.UI.ApplyCloseButtonIcon(winName .. "CloseButton", 24, 22, "ui_icon_sysmon_close")
+	end
 	StyleFlatButton(winName .. "SubmitButton", 154, 26, "決定 (Enter)",    priBg.r, priBg.g, priBg.b, priBdr.r, priBdr.g, priBdr.b, priTxt.r, priTxt.g, priTxt.b)
 	StyleFlatButton(winName .. "ClearButton",  112, 26, "クリア",          btnBg.r, btnBg.g, btnBg.b, btnBdr.r, btnBdr.g, btnBdr.b, clrTxt.r, clrTxt.g, clrTxt.b)
 	StyleFlatButton(winName .. "CancelButton", 146, 26, "キャンセル (Esc)", 124, 30, 38,  235, 96, 102,  255, 238, 240)
@@ -337,6 +340,9 @@ end
 
 function RenameWindow.OnCancel()
 	HideButtonTooltip()
+	if DoesWindowNameExist("RenameWindowTextEntryBox") then
+		WindowAssignFocus("RenameWindowTextEntryBox", false)
+	end
 	if DoesWindowNameExist("RenameWindow") then
 		WindowSetShowing("RenameWindow", false)
 	end
@@ -405,6 +411,7 @@ function RenameWindow.OnTextChanged(text)
 end
 
 function RenameWindow.Shutdown()
+	if Interface and Interface.IsShuttingDown then return end
 	HideButtonTooltip()
 	if DoesWindowNameExist("RenameWindow") then
 		WindowSetShowing("RenameWindow", false)

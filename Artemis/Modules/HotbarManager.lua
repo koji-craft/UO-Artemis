@@ -130,7 +130,18 @@ function HM.Initialize()
 			pcall(CreateWindow, wName, false)
 		end
 	end
-	if DoesWindowNameExist("ResizeWindow") then
+	-- BUG-394: Unify ResizeWindow border visibility with ControlBar viewport preset & ShowViewportBorder setting
+	-- (re-applying ControlBar preset also prevents ResizeWindow.Initialize from overwriting saved viewport with stale bounds)
+	if Artemis and Artemis.ControlBar then
+		if Artemis.ControlBar.InstallResizeWindowHook then
+			pcall(Artemis.ControlBar.InstallResizeWindowHook)
+		end
+		if Artemis.ControlBar.ApplyViewportPreset then
+			pcall(Artemis.ControlBar.ApplyViewportPreset, Artemis.ControlBar.CurrentPresetId, Artemis.ControlBar.CurrentAnchorId, false)
+		elseif Artemis.ControlBar.SyncResizeWindowVisibility then
+			pcall(Artemis.ControlBar.SyncResizeWindowVisibility)
+		end
+	elseif DoesWindowNameExist("ResizeWindow") then
 		WindowSetShowing("ResizeWindow", false)
 	end
 
@@ -172,28 +183,35 @@ function HM.Initialize()
 	end
 end
 
-function HM.OnFastTick()
+function HM.OnFastTick(elapsed)
 	if not HM._VerifiedDefaultHotbarOnTick then
 		HM._VerifiedDefaultHotbarOnTick = true
 		if HotbarSystem and HotbarSystem.EnsureDefaultHotbar then
 			pcall(HotbarSystem.EnsureDefaultHotbar)
 		end
 	end
-	local dt = (Interface and Interface.DeltaTime and Interface.DeltaTime > 0) and Interface.DeltaTime or 0.05
+	-- BUG-014: Use Scheduler's accumulated elapsed time instead of single-frame Interface.DeltaTime (fixes 3x-6x slowdown)
+	local dt = tonumber(elapsed)
+	if not dt or dt <= 0 then
+		dt = (Interface and Interface.DeltaTime and Interface.DeltaTime > 0) and Interface.DeltaTime or 0.05
+	end
+	if dt < 0.001 then dt = 0.001 elseif dt > 0.25 then dt = 0.25 end
 	if HotbarSystem and HotbarSystem.Update then
 		pcall(HotbarSystem.Update, dt)
 	end
 	if HotbarSystem then
-		if (HotbarSystem.GrapeDelayTime or 0) > 0 then HotbarSystem.GrapeDelayTime = HotbarSystem.GrapeDelayTime - dt end
-		if (HotbarSystem.AppleDelayTime or 0) > 0 then HotbarSystem.AppleDelayTime = HotbarSystem.AppleDelayTime - dt end
-		if (HotbarSystem.HealPotDelayTime or 0) > 0 then HotbarSystem.HealPotDelayTime = HotbarSystem.HealPotDelayTime - dt end
-		if (HotbarSystem.BandageDelayTime or 0) > 0 then HotbarSystem.BandageDelayTime = HotbarSystem.BandageDelayTime - dt end
-		if (HotbarSystem.StunTime or 0) > 0 then HotbarSystem.StunTime = HotbarSystem.StunTime - dt end
-		if (HotbarSystem.EvasionCooldown or 0) > 0 then HotbarSystem.EvasionCooldown = HotbarSystem.EvasionCooldown - dt end
-		if (HotbarSystem.AttunementCooldown or 0) > 0 then HotbarSystem.AttunementCooldown = HotbarSystem.AttunementCooldown - dt end
-		if (HotbarSystem.EtherealVoyageCooldown or 0) > 0 then HotbarSystem.EtherealVoyageCooldown = HotbarSystem.EtherealVoyageCooldown - dt end
-		if (HotbarSystem.ReflectionCooldown or 0) > 0 then HotbarSystem.ReflectionCooldown = HotbarSystem.ReflectionCooldown - dt end
-		if (HotbarSystem.SkillDelayTime or 0) > 0 then HotbarSystem.SkillDelayTime = HotbarSystem.SkillDelayTime - dt end
+		if (HotbarSystem.GrapeDelayTime or 0) > 0 then HotbarSystem.GrapeDelayTime = math.max(0, HotbarSystem.GrapeDelayTime - dt) end
+		if (HotbarSystem.AppleDelayTime or 0) > 0 then HotbarSystem.AppleDelayTime = math.max(0, HotbarSystem.AppleDelayTime - dt) end
+		if (HotbarSystem.HealPotDelayTime or 0) > 0 then HotbarSystem.HealPotDelayTime = math.max(0, HotbarSystem.HealPotDelayTime - dt) end
+		if (HotbarSystem.BandageDelayTime or 0) > 0 then HotbarSystem.BandageDelayTime = math.max(0, HotbarSystem.BandageDelayTime - dt) end
+		if (HotbarSystem.StunTime or 0) > 0 then HotbarSystem.StunTime = math.max(0, HotbarSystem.StunTime - dt) end
+		if (HotbarSystem.EvasionCooldown or 0) > 0 then HotbarSystem.EvasionCooldown = math.max(0, HotbarSystem.EvasionCooldown - dt) end
+		if (HotbarSystem.AttunementCooldown or 0) > 0 then HotbarSystem.AttunementCooldown = math.max(0, HotbarSystem.AttunementCooldown - dt) end
+		if (HotbarSystem.EtherealVoyageCooldown or 0) > 0 then HotbarSystem.EtherealVoyageCooldown = math.max(0, HotbarSystem.EtherealVoyageCooldown - dt) end
+		if (HotbarSystem.ReflectionCooldown or 0) > 0 then HotbarSystem.ReflectionCooldown = math.max(0, HotbarSystem.ReflectionCooldown - dt) end
+		if (not HotbarSystem.SkillDelayExpireAt or HotbarSystem.SkillDelayExpireAt <= 0) and (HotbarSystem.SkillDelayTime or 0) > 0 then
+			HotbarSystem.SkillDelayTime = math.max(0, HotbarSystem.SkillDelayTime - dt)
+		end
 	end
 end
 
@@ -204,8 +222,9 @@ function HM.GetHotbarIds()
 	local ids = {}
 	if SystemData and SystemData.Hotbar and SystemData.Hotbar.HotbarIds then
 		for _, id in pairs(SystemData.Hotbar.HotbarIds) do
-			if tonumber(id) then
-				table.insert(ids, tonumber(id))
+			local hid = tonumber(id)
+			if hid and not (HotbarSystem and HotbarSystem.IsInternalTempHotbar and HotbarSystem.IsInternalTempHotbar(hid)) then
+				table.insert(ids, hid)
 			end
 		end
 	else
@@ -318,6 +337,9 @@ end
 
 function HM.SpawnQuickHotbar(numSlots, isVertical)
 	if not HotbarSystem or not HotbarSystem.SpawnNewHotbar then return end
+	if HotbarSystem.AreHotbarsHidden and HotbarSystem.AreHotbarsHidden() then
+		HotbarSystem.SetAllHotbarsHidden(false)
+	end
 	local newId = HotbarSystem.SpawnNewHotbar(nil, numSlots or 12)
 	if newId then
 		HM.StyleHotbarWindow(newId)
@@ -329,6 +351,9 @@ end
 
 function HM.SpawnBlockHotbars(rows, cols)
 	if not Hotbar or not Hotbar.CreateNew then return end
+	if HotbarSystem and HotbarSystem.AreHotbarsHidden and HotbarSystem.AreHotbarsHidden() then
+		HotbarSystem.SetAllHotbarsHidden(false)
+	end
 	local spec = towstring(tostring(cols) .. "x" .. tostring(rows))
 	pcall(Hotbar.CreateNew, nil, spec)
 	HM.StyleAllOpenHotbars()
@@ -443,7 +468,7 @@ function HM.CreatePanel()
 
 	-- Title & Close
 	UI.CreateLabel(win, win .. "Title", {
-		text     = "ホットバー管理 ＆ 呪文・技能クイックパレット",
+		text     = "クイックパレット",
 		x        = 14,
 		y        = 8,
 		width    = 910,
@@ -479,14 +504,25 @@ function HM.CreatePanel()
 		{ id = "BtnActions",   text = "アクション一覧",        w = 136, fn = function() if Actions and Actions.ToggleActionsWindow then Actions.ToggleActionsWindow() end end },
 		{ id = "BtnMacros",    text = "マクロ作成・一覧",      w = 140, fn = function() if Actions and Actions.ToggleMacrosWindow then Actions.ToggleMacrosWindow() end end },
 		{
-			id          = "BtnAgentHub",
-			text        = "★ エージェント管理",
-			w           = 166,
-			style       = "success",
-			tooltip     = "エージェント統合管理（整理・補充・自動売買・装備セット・地面回収）\n・左クリック: エージェント管理画面を開閉\n・右クリック: ホットバー登録アイコン選択メニュー\n・ドラッグ: エージェント管理ハブをホットバーへ登録",
-			onMouseDown = function() if Artemis.Agents and Artemis.Agents.BeginDragAction then Artemis.Agents.BeginDragAction(5706) end end,
-			fn          = function() if Artemis.Agents and Artemis.Agents.ToggleWindow then Artemis.Agents.ToggleWindow() end end,
-			onRClick    = function() if Artemis.Agents and Artemis.Agents.OpenHotbarDragMenu then Artemis.Agents.OpenHotbarDragMenu() end end,
+			id       = "BtnAgentHub",
+			text     = "★ エージェント管理",
+			w        = 166,
+			style    = "success",
+			tooltip  = "エージェント統合管理（整理・補充・自動売買・装備セット・地面回収）\n・左クリック: エージェント管理画面を開閉\n・右クリック: ホットバー登録アイコン選択メニュー",
+			fn       = function() if Artemis.Agents and Artemis.Agents.ToggleWindow then Artemis.Agents.ToggleWindow() end end,
+			onRClick = function() if Artemis.Agents and Artemis.Agents.OpenHotbarDragMenu then Artemis.Agents.OpenHotbarDragMenu() end end,
+		},
+		{
+			id      = "BtnToggleShowAll",
+			text    = "全バー: 表示中",
+			w       = 144,
+			style   = "default",
+			tooltip = "ホットバーの画面表示／非表示を一括切り替えします（非表示にしてもログイン後・/reloadui後も非表示を維持し、キーバインドとRG動作はそのまま機能します）。",
+			fn      = function()
+				if HotbarSystem and HotbarSystem.SetAllHotbarsHidden then
+					HotbarSystem.SetAllHotbarsHidden(not HotbarSystem.AreHotbarsHidden())
+				end
+			end,
 		},
 	}
 	local rx = 14
@@ -724,6 +760,48 @@ function HM.OnSpellSlotClick(slotIdx)
 	UserActionCastSpell(spellId)
 end
 
+-- BUG-284: Cached English spell names from SpellsInfo.SpellsData (all 8 tabs / 137 spells, O(1) lookup)
+HM._EnglishSpellNameById = nil
+
+function HM.EnsureEnglishSpellNames()
+	if HM._EnglishSpellNameById then
+		return HM._EnglishSpellNameById
+	end
+	if SpellsInfo and not SpellsInfo.SpellsData and type(SpellsInfo.Initialize) == "function" then
+		TextParsing = TextParsing or {}
+		TextParsing.Heal     = TextParsing.Heal     or { r = 63,  g = 199, b = 73  }
+		TextParsing.Curse    = TextParsing.Curse    or { r = 192, g = 69,  b = 192 }
+		TextParsing.Paralyze = TextParsing.Paralyze or { r = 245, g = 155, b = 33  }
+		TextParsing.Neutral  = TextParsing.Neutral  or { r = 200, g = 200, b = 200 }
+		pcall(SpellsInfo.Initialize)
+	end
+	local map = {}
+	local hasExplicitName = {}
+	if SpellsInfo and type(SpellsInfo.SpellsData) == "table" then
+		for key, entry in pairs(SpellsInfo.SpellsData) do
+			if type(entry) == "table" and type(entry.id) == "number" and entry.id > 0 then
+				local id = entry.id
+				local explicit = (type(entry.name) == "string" and entry.name ~= "")
+				local nm = explicit and entry.name or (type(key) == "string" and key or nil)
+				if nm and (not map[id] or (explicit and not hasExplicitName[id])) then
+					map[id] = nm
+					if explicit then
+						hasExplicitName[id] = true
+					end
+				end
+			end
+		end
+	end
+	HM._EnglishSpellNameById = map
+	return map
+end
+
+function HM.GetEnglishSpellName(spellId)
+	if not spellId then return nil end
+	local map = HM.EnsureEnglishSpellNames()
+	return map and map[spellId] or nil
+end
+
 function HM.RefreshPanelUI()
 	local win = HM.PanelName
 	if not DoesWindowNameExist(win) or not WindowGetShowing(win) then return end
@@ -745,6 +823,12 @@ function HM.RefreshPanelUI()
 	if DoesWindowNameExist(win .. "BarCountLbl") then
 		LabelSetText(win .. "BarCountLbl", Artemis.W(string.format("現在: %d本", #ids)))
 	end
+	if DoesWindowNameExist(win .. "BtnToggleShowAll") and HotbarSystem and HotbarSystem.AreHotbarsHidden then
+		local hidden = HotbarSystem.AreHotbarsHidden()
+		Artemis.UI.SetButtonStyle(win .. "BtnToggleShowAll", hidden and "warning" or "primary", hidden and "全バー: 非表示中" or "全バー: 表示中")
+	end
+
+	local isEn = (Artemis and Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
 
 	for i = 1, 32 do
 		local spellId = HM.GetSpellIdForSlot(i)
@@ -767,7 +851,16 @@ function HM.RefreshPanelUI()
 					DynamicImageSetTexture(sq, tex, tx or 0, ty or 0)
 					DynamicImageSetTextureScale(sq, 36.0 / 64.0)
 				end
-				local nameW = (tid and GetStringFromTid and GetStringFromTid(tid)) or Artemis.W("Spell " .. tostring(spellId))
+				local nameW = nil
+				if isEn then
+					local enName = HM.GetEnglishSpellName(spellId)
+					if enName and enName ~= "" then
+						nameW = Artemis.W(enName)
+					end
+				end
+				if not nameW then
+					nameW = (tid and GetStringFromTid and GetStringFromTid(tid)) or Artemis.W("Spell " .. tostring(spellId))
+				end
 				LabelSetText(textBtn .. "Label", L" " .. nameW)
 			else
 				WindowSetShowing(iconBtn, false)

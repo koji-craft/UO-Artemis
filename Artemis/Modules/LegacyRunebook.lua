@@ -268,35 +268,34 @@ function LegacyRunebook.Initialize()
 		LegacyRunebook.knownWindows[self.windowName] = self
 		local windowName = self.windowName
 		LegacyRunebook.NumActiveRunes[windowName] = NUM_LegacyRunebook_PAGE_END
-		LegacyRunebook.ResetDefaultIconText(self)
-		LegacyRunebook.CreateRuneWindows(self)
 
-		local locWindowName = windowName.."Location"
-		WindowSetShowing(locWindowName, false)
-		
-		WindowSetScale(WindowUtils.GetActiveDialog(), 0.88)
+		WindowSetAlpha(windowName, 0.0)
+		WindowSetFontAlpha(windowName, 0.0)
+		if DoesWindowNameExist(windowName .. "Book") then
+			WindowSetShowing(windowName .. "Book", false)
+		end
+		if DoesWindowNameExist(windowName .. "Chrome") then
+			WindowSetShowing(windowName .. "Chrome", false)
+		end
+		if DoesWindowNameExist(windowName .. "Location") then
+			WindowSetShowing(windowName .. "Location", false)
+		end
+		WindowClearAnchors(windowName)
+		WindowAddAnchor(windowName, "topleft", "Root", "topleft", -5000, -5000)
+		if WindowForceProcessAnchors then
+			pcall(WindowForceProcessAnchors, windowName)
+		end
+		WindowSetShowing(windowName, false)
+
 		Interface.OnCloseCallBack[self.windowName] = GGManager.destroyActiveWindow
-		WindowSetShowing(windowName .. "Chrome", false)
 		GGManager.registerWindow(self.windowName, self)
 		self.broadcastHasBeenSent = false 
 
-		-- Restore the selection left pending by a rune move so the moved rune stays highlighted
-		local pending = LegacyRunebook.PendingMoveSelection
-		LegacyRunebook.PendingMoveSelection = nil
-		if( pending ~= nil ) then
-			if( pending >= 1 and pending <= LegacyRunebook.NumActiveRunes[windowName] ) then
-				LegacyRunebook.ResetRuneDefaultIconText(self)
-				LegacyRunebook.SelectedRuneLocation(self, pending)
-				LegacyRunebook.CurrentSelection = pending
-				LegacyRunebook.UpdateCoordTextandLoc(self)
-				LegacyRunebook.EnableDefaultButtons(windowName)
-				local selLabelName = windowName.."RuneButton"..tostring(pending).."Name"
-				LabelSetTextColor( selLabelName, LegacyRunebook.SelectItemLabel.r, LegacyRunebook.SelectItemLabel.g, LegacyRunebook.SelectItemLabel.b )
-			end
-		end
-
 		if Artemis and Artemis.RunebookManager and Artemis.RunebookManager.OpenRunebook then
 			pcall(Artemis.RunebookManager.OpenRunebook, self)
+		else
+			LegacyRunebook.ResetDefaultIconText(self)
+			LegacyRunebook.CreateRuneWindows(self)
 		end
 	end
 end
@@ -326,8 +325,6 @@ function LegacyRunebook.Shutdown()
 	if Artemis and Artemis.RunebookManager and Artemis.RunebookManager.OnLegacyRunebookClosed then
 		pcall(Artemis.RunebookManager.OnLegacyRunebookClosed, windowName)
 	end
-	--Save actual Position GG Manger has a bug and is not saving it
-	WindowUtils.SaveWindowPosition(windowName, false, "LEGACY_Runebook_GUMP")
 	GGManager.unregisterActiveWindow()
 end
 

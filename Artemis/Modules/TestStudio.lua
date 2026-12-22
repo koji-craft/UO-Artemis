@@ -23,7 +23,7 @@ local TS = TestStudio
 
 TS.WIN_NAME        = "ArtemisTestStudioWindow"
 TS.ACTION_ID       = 5765
-TS.ICON_ID         = 855024
+TS.ICON_ID         = 890074
 TS.DUMP_LOG_NAME   = "ArtemisTestDumpLog"
 TS.DUMP_FILE_PATH  = "logs/artemis_test_dump.txt"
 
@@ -63,10 +63,24 @@ local function GetPlayerId()
 	return (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
 end
 
-local function SetStatus(msg)
+local function NotifyChatLine(textStr)
+	local wMsg = W(textStr)
+	local sysFilter = (SystemData and SystemData.ChatLogFilters and SystemData.ChatLogFilters.SYSTEM) or 1
+	if WindowUtils and WindowUtils.ChatPrint then
+		pcall(WindowUtils.ChatPrint, wMsg, sysFilter)
+	elseif TextLogAddEntry then
+		pcall(TextLogAddEntry, "Chat", sysFilter, wMsg)
+	end
+end
+
+local function SetStatus(msg, detailLines)
 	TS.StatusMessage = tostring(msg or "")
 	if DoesWindowNameExist(TS.WIN_NAME .. "StatusLbl") and Artemis.UI then
 		Artemis.UI.SetText(TS.WIN_NAME .. "StatusLbl", "▶ " .. TS.StatusMessage)
+	end
+	NotifyChatLine("[TestStudio] " .. TS.StatusMessage)
+	if type(detailLines) == "table" and DoesWindowNameExist(TS.WIN_NAME .. "ResultBoxLbl") and Artemis.UI then
+		Artemis.UI.SetText(TS.WIN_NAME .. "ResultBoxLbl", table.concat(detailLines, "\n"))
 	end
 end
 
@@ -400,16 +414,16 @@ function TS.OpenMockTradeWindow()
 	WindowData.TradeInfo = {
 		containerId         = myContId,
 		containerId2        = peerContId,
-		playerName          = W("Self (自分)"),
-		tradePartnerName    = W("Lady Silver [取引相手]"),
-		playerAccept        = false,
-		tradePartnerAccept  = true,
-		myGold              = 250000,
-		myPlatinum          = 1,
-		theirGold           = 1500000,
-		theirPlatinum       = 3,
-		playerGold          = 9850000,
-		playerPlatinum      = 12,
+		playerName          = W("Mimi"),
+		tradeName           = W("Lady Silver"),
+		containerIdAccept   = false,
+		containerId2Accept  = true,
+		myTradeGold         = 250000,
+		myTradePlat         = 1,
+		theirTradeGold      = 1500000,
+		theirTradePlat      = 3,
+		myGoldBalance       = 594598135,
+		myPlatBalance       = 12,
 	}
 
 	WindowData.ContainerWindow = WindowData.ContainerWindow or {}
@@ -427,16 +441,14 @@ function TS.OpenMockTradeWindow()
 	}
 
 	TS.TradeMockActive = true
-	if not DoesWindowNameExist("UO_TradeWindow") then
-		pcall(CreateWindow, "UO_TradeWindow", true)
+	if DoesWindowNameExist("TradeWindow") then
+		pcall(DestroyWindow, "TradeWindow")
 	end
-	if TradeWindow.UpdateContents then
-		pcall(TradeWindow.UpdateContents)
+	pcall(CreateWindow, "TradeWindow", true)
+	if DoesWindowNameExist("TradeWindow") then
+		WindowSetShowing("TradeWindow", true)
 	end
-	if DoesWindowNameExist("UO_TradeWindow") then
-		WindowSetShowing("UO_TradeWindow", true)
-	end
-	SetStatus("模擬トレードウィンドウを開きました (相手チェックON・1.5M Gold + 3 Plat 提示状態)")
+	SetStatus("模擬トレードウィンドウを開きました (相手承認済・1.5M Gold + 3 Plat 提示状態)")
 end
 
 ----------------------------------------------------------------
@@ -517,6 +529,518 @@ function TS.DumpCurrentTargetData()
 end
 
 ----------------------------------------------------------------
+-- 4b. Vendor Search Studio & Results Mock Simulator
+----------------------------------------------------------------
+function TS.SimulateVendorSearchMocks()
+	if not (Artemis and Artemis.VendorSearch) then
+		SetStatus("VendorSearchManager が読み込まれていません")
+		return
+	end
+	local VS = Artemis.VendorSearch
+	VS.State.resultsPage = 1
+	VS.State.resultsItems = {
+		{
+			rowIdx       = 1,
+			itemName     = "商品引換証 [ブラックパール]",
+			vendorName   = "出品者: Atlantic Bulk Reagents",
+			quantity     = 60000,
+			warnings     = {},
+			specs        = {
+				{ text = "ブラックパール: 60,000", highlight = true },
+				{ text = "★ブレス", highlight = false },
+			},
+			isAuction    = false,
+			priceNum     = 720000,
+			priceDisplay = "720,000 gp",
+			unitPrice    = 12.0,
+			isBestUnit   = true,
+			facetInfo    = { name = "トランメル", short = "トラメル", color = { r = 34, g = 211, b = 238 }, isFel = false },
+			rawTooltip   = "商品引換証\nブラックパール: 60000\nブレス属性\n価格: 720,000",
+			page         = 1,
+		},
+		{
+			rowIdx       = 2,
+			itemName     = "Bracelet Of The Magus",
+			vendorName   = "出品者: Luna East Market",
+			quantity     = 1,
+			warnings     = {},
+			specs        = {
+				{ text = "魔法 +15", highlight = true },
+				{ text = "知性評価 +15", highlight = true },
+				{ text = "FC 1", highlight = true },
+				{ text = "FCR 3", highlight = true },
+				{ text = "LMC 8%", highlight = true },
+				{ text = "呪文ダメ 18%", highlight = true },
+			},
+			isAuction    = false,
+			priceNum     = 45000000,
+			priceDisplay = "45,000,000 gp",
+			unitPrice    = 45000000,
+			isBestUnit   = false,
+			facetInfo    = { name = "マラス", short = "マラス", color = { r = 129, g = 140, b = 248 }, isFel = false },
+			rawTooltip   = "Bracelet Of The Magus\n魔法 +15\n知性評価 +15\nファストキャスト 1\nキャストリカバリ 3\nマナコスト -8%\n魔法ダメージ +18%",
+			page         = 1,
+		},
+		{
+			rowIdx       = 3,
+			itemName     = "Eye Of The Reaping Gale",
+			vendorName   = "出品者: Auction Safe #14",
+			quantity     = 1,
+			warnings     = {},
+			specs        = {
+				{ text = "★ブレス", highlight = false },
+				{ text = "呪文ダメ 20%", highlight = true },
+				{ text = "マナ回復 4", highlight = true },
+			},
+			isAuction    = true,
+			priceNum     = 300000000,
+			priceDisplay = "300,000,000 gp",
+			unitPrice    = 300000000,
+			isBestUnit   = false,
+			facetInfo    = { name = "トランメル", short = "トラメル", color = { r = 34, g = 211, b = 238 }, isFel = false },
+			rawTooltip   = "Eye Of The Reaping Gale\nブレス属性\n魔法ダメージ +20%\nマナ回復 4\nオークション対象",
+			page         = 1,
+		},
+		{
+			rowIdx       = 4,
+			itemName     = "Ring Of The Vile",
+			vendorName   = "出品者: Trap Vendor",
+			quantity     = 1,
+			warnings     = {
+				{ text = "⚠ カース", isDanger = true },
+				{ text = "⚠ 短命(アンティ)", isDanger = true },
+			},
+			specs        = {
+				{ text = "命中 +15%", highlight = true },
+				{ text = "回避 +15%", highlight = true },
+				{ text = "武ダメ +25%", highlight = true },
+				{ text = "速度 10%", highlight = true },
+			},
+			isAuction    = false,
+			priceNum     = 2500000,
+			priceDisplay = "2,500,000 gp",
+			unitPrice    = 2500000,
+			isBestUnit   = false,
+			facetInfo    = { name = "フェルッカ", short = "フェルッカ", color = { r = 239, g = 68, b = 68 }, isFel = true },
+			rawTooltip   = "Ring Of The Vile\nカース\nアンティーク\n命中増加 +15%\n回避増加 +15%\n武器ダメージ +25%\n速度増加 10%",
+			page         = 1,
+		},
+	}
+	VS.RebuildSearchWindow()
+	VS.RebuildResultsWindow(true)
+	SetStatus("スマート・ベンダー検索スタジオ＆結果ビューア（模擬データ4件）を展開しました")
+end
+
+----------------------------------------------------------------
+-- 4c. Action 5208 (Clear Current Target) End-to-End Self-Test
+----------------------------------------------------------------
+function TS.InjectMockTarget()
+	if not WindowData or not TargetWindow then return false end
+	WindowData.MobileName     = WindowData.MobileName     or {}
+	WindowData.MobileStatus   = WindowData.MobileStatus   or {}
+	WindowData.HealthBarColor = WindowData.HealthBarColor or {}
+	WindowData.CurrentTarget  = WindowData.CurrentTarget  or {}
+
+	WindowData.MobileName[MOCK_ENEMY_ID_1]   = { MobName = W("Ancient Wyrm [MockTarget]"), Notoriety = 6 }
+	WindowData.MobileStatus[MOCK_ENEMY_ID_1] = { MobName = W("Ancient Wyrm [MockTarget]"), CurrentHealth = 780, MaxHealth = 1000, Notoriety = 6, IsDead = false }
+	WindowData.HealthBarColor[MOCK_ENEMY_ID_1] = { VisualStateId = 0 }
+
+	WindowData.CurrentTarget.TargetId     = MOCK_ENEMY_ID_1
+	WindowData.CurrentTarget.TargetType   = TargetWindow.MOBILE_TYPE or 2
+	WindowData.CurrentTarget.HasTarget    = true
+	WindowData.CurrentTarget.HasPaperdoll = false
+
+	if TargetWindow.UpdateTarget then
+		pcall(TargetWindow.UpdateTarget)
+	end
+	SetStatus("模擬ターゲット『Ancient Wyrm [MockTarget]』を対象HUDにセットしました")
+	return true
+end
+
+function TS.RunClearTargetSelfTest()
+	local checks = {}
+	local allPass = true
+	local function check(label, cond)
+		checks[#checks + 1] = (cond and "[PASS] " or "[FAIL] ") .. label
+		if not cond then allPass = false end
+	end
+
+	-- 1. Verify ActionData[5208] registration & ResolveActionData
+	if ActionsWindow and ActionsWindow.EnsureActionDataInitialized then
+		ActionsWindow.EnsureActionDataInitialized()
+	end
+	local ad5208 = ActionsWindow and ActionsWindow.ActionData and ActionsWindow.ActionData[5208]
+	check("ActionData[5208] registered (icon=890001)", ad5208 ~= nil and tonumber(ad5208.iconId) == 890001 and ad5208.inActionWindow == true)
+
+	if ActionsWindow and ActionsWindow.ResolveActionData and ad5208 then
+		local resolved, rId = ActionsWindow.ResolveActionData(ad5208.type, 5208, "script Actions.ClearTarget()")
+		check("ResolveActionData(5208) exact match", resolved == ad5208 and rId == 5208)
+		local resolvedByCb, rIdByCb = ActionsWindow.ResolveActionData(ad5208.type, 0, "script Actions.ClearTarget()")
+		check("ResolveActionData(callback) O(1) match", resolvedByCb == ad5208 and rIdByCb == 5208)
+	end
+
+	if Artemis and Artemis.SmartTarget and Artemis.SmartTarget.ParseCommandText then
+		local pId = Artemis.SmartTarget.ParseCommandText("script Actions.ClearTarget()")
+		check("SmartTarget.ParseCommandText -> 5208", pId == 5208)
+		check("IsFilterableActionId(5208) == false", Artemis.SmartTarget.IsFilterableActionId(5208) == false)
+	end
+
+	-- 2. Inject mock target, verify TargetWindow opens, then run Actions.ClearTarget()
+	TS.InjectMockTarget()
+	local tWin = (TargetWindow and TargetWindow.WindowName) or "TargetWindow"
+	local shownBefore = DoesWindowNameExist(tWin) and WindowGetShowing(tWin)
+	check("Mock target active before ClearTarget", TargetWindow ~= nil and TargetWindow.TargetId == MOCK_ENEMY_ID_1 and shownBefore == true)
+
+	local clearOk = (Actions and Actions.ClearTarget and Actions.ClearTarget()) or false
+	local shownAfter = DoesWindowNameExist(tWin) and WindowGetShowing(tWin)
+	local ctCleared = WindowData and WindowData.CurrentTarget and WindowData.CurrentTarget.HasTarget == false and tonumber(WindowData.CurrentTarget.TargetId) == 0
+	local twCleared = TargetWindow and tonumber(TargetWindow.TargetId) == 0 and TargetWindow.HasTarget == false and shownAfter == false
+	local histKept  = TargetWindow and TargetWindow.PreviousTargets and TargetWindow.PreviousTargets[#TargetWindow.PreviousTargets] == MOCK_ENEMY_ID_1
+
+	check("Actions.ClearTarget() returned true", clearOk == true)
+	check("WindowData.CurrentTarget cleared", ctCleared == true)
+	check("TargetWindow hidden & state zeroed", twCleared == true)
+	check("PreviousTargets preserved cleared ID", histKept == true)
+
+	-- Clean up mock mobile tables
+	if WindowData and WindowData.MobileName then WindowData.MobileName[MOCK_ENEMY_ID_1] = nil end
+	if WindowData and WindowData.MobileStatus then WindowData.MobileStatus[MOCK_ENEMY_ID_1] = nil end
+	if WindowData and WindowData.HealthBarColor then WindowData.HealthBarColor[MOCK_ENEMY_ID_1] = nil end
+
+	for i = 1, #checks do
+		Artemis.Log("[5208 SelfTest] " .. checks[i])
+		NotifyChatLine("  " .. checks[i])
+	end
+
+	local summary = (allPass and "✅ 全項目 PASS (" or "❌ FAILあり (") .. tostring(#checks) .. "項目): Action 5208 現在のターゲット解除 検証完了"
+	SetStatus(summary, checks)
+	return allPass, checks
+end
+
+----------------------------------------------------------------
+-- 4d. R-01-18 TargetFilter & AttackAll 7-Target (with 0x0057acae placeholders) Automated Self-Test
+----------------------------------------------------------------
+function TS.RunTargetAndAttackAllSelfTest()
+	local TF = Artemis and Artemis.TargetFilter
+	local ST = Artemis and Artemis.SmartTarget
+	if not TF or not ST or not WindowData then
+		SetStatus("TargetFilter / SmartTarget モジュールが未ロードです")
+		return false, {}
+	end
+
+	local checks  = {}
+	local allPass = true
+	local function check(label, cond)
+		checks[#checks + 1] = (cond and "[PASS] " or "[FAIL] ") .. label
+		if not cond then allPass = false end
+	end
+
+	WindowData.MobileName   = WindowData.MobileName   or {}
+	WindowData.MobileStatus = WindowData.MobileStatus or {}
+
+	local baseId = 992000
+	local mockDefs = {
+		-- 1..3: Normal populated red/grey monsters & wild animals
+		{ id = baseId + 1, name = "a greater dragon", noto = 6, dist = 3, placeholder = false, expectPass = true  },
+		{ id = baseId + 2, name = "an ogre lord",     noto = 6, dist = 5, placeholder = false, expectPass = true  },
+		{ id = baseId + 3, name = "a grizzly bear",   noto = 3, dist = 6, placeholder = false, expectPass = true  },
+		-- 4..5: C++ 0x0057acae empty MobileStatus placeholder state (MobName=L"", Notoriety=0, MaxHealth=0 in MobileStatus, real name/noto in MobileName)
+		{ id = baseId + 4, name = "ヒグマ",           noto = 3, dist = 4, placeholder = true,  expectPass = true  },
+		{ id = baseId + 5, name = "リッチロード",     noto = 6, dist = 7, placeholder = true,  expectPass = true  },
+		-- 6..7: Should be excluded (Yellow Invulnerable Vendor & Innocent Blue Town Healer)
+		{ id = baseId + 6, name = "Barnaby the banker",        noto = 7, dist = 2, placeholder = false, expectPass = false },
+		{ id = baseId + 7, name = "Alden the wandering healer", noto = 1, dist = 4, placeholder = true,  expectPass = false },
+	}
+
+	local mockLookup = {}
+	local mockIdList = {}
+	for i = 1, #mockDefs do
+		local m = mockDefs[i]
+		mockLookup[m.id] = m
+		mockIdList[#mockIdList + 1] = m.id
+		WindowData.MobileName[m.id] = {
+			MobName   = W(m.name),
+			Notoriety = m.noto,
+		}
+		if m.placeholder then
+			-- Simulate C++ 0x0057acae empty placeholder table
+			WindowData.MobileStatus[m.id] = {
+				MobName       = L"",
+				Notoriety     = 0,
+				CurrentHealth = 0,
+				MaxHealth     = 0,
+				Race          = 1,
+				IsDead        = false,
+			}
+		else
+			WindowData.MobileStatus[m.id] = {
+				MobName       = W(m.name),
+				Notoriety     = m.noto,
+				CurrentHealth = 100,
+				MaxHealth     = 100,
+				Race          = 1,
+				IsDead        = false,
+			}
+		end
+	end
+
+	local origIsMobile  = _G.IsMobile
+	local origGetDist   = _G.GetDistanceFromPlayer
+	local origGetAllMob = TF.GetAllOnScreenMobiles
+
+	_G.IsMobile = function(id)
+		if mockLookup[id] then return true end
+		return origIsMobile and origIsMobile(id) or false
+	end
+	_G.GetDistanceFromPlayer = function(id)
+		if mockLookup[id] then return mockLookup[id].dist end
+		return origGetDist and origGetDist(id) or 5
+	end
+	TF.GetAllOnScreenMobiles = function()
+		return mockIdList
+	end
+
+	local testNoto = TF.DEFAULT_ATTACK_NOTO or "0001111000110000000011100"
+
+	-- 1. Evaluate & ExplainEvaluation across all 7 mobiles (including 0x0057acae placeholders)
+	for i = 1, #mockDefs do
+		local m = mockDefs[i]
+		local evalRes = TF.Evaluate(m.id, testNoto, 22, false, false)
+		local expRes, expReason = TF.ExplainEvaluation(m.id, testNoto, 22, false, false)
+		check(string.format("Evaluate #%d (%s) == %s [%s]", i, m.name, tostring(m.expectPass), tostring(expReason)),
+			evalRes == m.expectPass and expRes == m.expectPass)
+	end
+
+	-- 2. Verify CollectSortedAttackTargets & BeginAttackTargetSweep + SelectTargetStep on all 5 passing targets
+	local validTargets = ST.CollectSortedAttackTargets(testNoto, 20)
+	check("CollectSortedAttackTargets found 5/7 valid targets", #validTargets == 5)
+
+	if #validTargets == 5 then
+		local orderedIds, nearestId = ST.BeginAttackTargetSweep(validTargets)
+		check("Nearest target is id=" .. tostring(baseId + 1) .. " (dist=3)", nearestId == (baseId + 1))
+		check("Ordered sweep has 5 targets ending with nearestId", #orderedIds == 5 and orderedIds[5] == nearestId)
+
+		for idx = 1, #orderedIds do
+			local tid = orderedIds[idx]
+			ST.SelectTargetStep(tid, nearestId)
+			local curTargetId = WindowData.CurrentTarget and tonumber(WindowData.CurrentTarget.TargetId) or 0
+			local flagged     = ST.FlaggedMobiles and ST.FlaggedMobiles[tid] ~= nil
+			check(string.format("SelectTargetStep[%d] id=%d set CurrentTarget & Flagged", idx, tid),
+				curTargetId == tid and flagged == true)
+		end
+		ST.OnAttackAllMacroFinish(nearestId, 0)
+		check("EngineAttackGuards restored on finish", ST._savedEngineAttackGuards == nil)
+	end
+
+	-- 3. Verify SmartTarget.Diagnose outputs all 7 entries and counts 5 passing
+	local diagList, diagPass = ST.Diagnose(testNoto)
+	check("SmartTarget.Diagnose returned 7 entries / 5 pass", type(diagList) == "table" and #diagList == 7 and diagPass == 5)
+
+	-- Restore hooks & clean up mock mobile tables
+	_G.IsMobile              = origIsMobile
+	_G.GetDistanceFromPlayer = origGetDist
+	TF.GetAllOnScreenMobiles = origGetAllMob
+	for i = 1, #mockDefs do
+		local mid = mockDefs[i].id
+		WindowData.MobileName[mid]   = nil
+		WindowData.MobileStatus[mid] = nil
+		if Artemis.DataStore and Artemis.DataStore.KnownMobileMeta then
+			Artemis.DataStore.KnownMobileMeta[mid] = nil
+		end
+		if TF.MobileClassCache then
+			TF.MobileClassCache[mid] = nil
+		end
+	end
+	ST.ClearAllFlaggedMobiles()
+
+	for i = 1, #checks do
+		Artemis.Log("[R-01-18 SelfTest] " .. checks[i])
+		NotifyChatLine("  " .. checks[i])
+	end
+
+	local summary = (allPass and "✅ 全項目 PASS (" or "❌ FAILあり (") .. tostring(#checks) .. "項目): ターゲット＆AttackAll 7体同時検証完了"
+	SetStatus(summary, checks)
+	return allPass, checks
+end
+
+function TS.RunShopkeeperSelfTest()
+	if not Shopkeeper or not Shopkeeper.Initialize then
+		SetStatus("Shopkeeper モジュールが見つかりません")
+		return false
+	end
+
+	local checks = {}
+	local allPass = true
+	local function check(label, cond)
+		if cond then
+			checks[#checks + 1] = "✅ " .. label
+		else
+			checks[#checks + 1] = "❌ " .. label
+			allPass = false
+		end
+	end
+
+	-- 1. Verify Shopkeeper.stripFirstNumber
+	local stripped1 = WStringToString(Shopkeeper.stripFirstNumber(W("999 Nightshade")))
+	local stripped2 = WStringToString(Shopkeeper.stripFirstNumber(W("20\tGreater Heal Potion")))
+	local stripped3 = WStringToString(Shopkeeper.stripFirstNumber(W("Katana")))
+	check("stripFirstNumber ('999 Nightshade' -> 'Nightshade')", stripped1 == "Nightshade" and stripped2 == "Greater Heal Potion" and stripped3 == "Katana")
+
+	-- Save original state & hooks
+	WindowData = WindowData or {}
+	WindowData.ShopData = WindowData.ShopData or {}
+	WindowData.ObjectInfo = WindowData.ObjectInfo or {}
+	WindowData.ContainerWindow = WindowData.ContainerWindow or {}
+	WindowData.ItemProperties = WindowData.ItemProperties or {}
+	SystemData = SystemData or {}
+	SystemData.Events = SystemData.Events or { SHOP_OFFER_ACCEPT = 9901, SHOP_CANCEL_OFFER = 9902 }
+
+	local origShopData = WindowData.ShopData
+	local origBroadcast = _G.BroadcastEvent
+	local firedEvents = {}
+	_G.BroadcastEvent = function(ev)
+		firedEvents[#firedEvents + 1] = ev
+	end
+
+	local merchId = 889900
+	local sellContId = 889901
+	local item1Id = 889911
+	local item2Id = 889912
+	local testWin = "Shopkeeper_SelfTest"
+
+	-- 2. Test BUY Mode (C++ contract: ObjectInfo[merchId].sellContainerId -> ContainerWindow[sellContId] -> ObjectInfo/ItemProperties)
+	WindowData.ShopData = {
+		IsSelling = false,
+		OfferIds = {},
+		OfferQuantities = {},
+	}
+	WindowData.ObjectInfo[merchId] = {
+		sellContainerId = sellContId,
+	}
+	WindowData.ContainerWindow[sellContId] = {
+		numItems = 2,
+		ContainedItems = {
+			[1] = { objectId = item1Id },
+			[2] = { objectId = item2Id },
+		},
+	}
+	WindowData.ObjectInfo[item1Id] = {
+		objectType = 3976,
+		hueId = 0,
+		shopValue = 3,
+		shopQuantity = 500,
+	}
+	WindowData.ItemProperties[item1Id] = {
+		PropertiesList = { [1] = W("500 Nightshade") },
+	}
+	WindowData.ObjectInfo[item2Id] = {
+		objectType = 3852,
+		hueId = 0,
+		shopValue = 15,
+		shopQuantity = 40,
+	}
+	WindowData.ItemProperties[item2Id] = {
+		PropertiesList = { [1] = W("40 Greater Heal Potion") },
+	}
+
+	if DoesWindowNameExist(testWin) then
+		DestroyWindow(testWin)
+	end
+	CreateWindowFromTemplate(testWin, "Shopkeeper", "Root")
+	SystemData.DynamicWindowId = merchId
+	SystemData.ActiveWindow = { name = testWin }
+	Shopkeeper.Initialize()
+
+	local stBuy = Shopkeeper.OpenWindows[testWin]
+	check("Buy Mode loaded 2 items from sellContainerId", stBuy ~= nil and #stBuy.items == 2)
+	if stBuy and #stBuy.items == 2 then
+		check("Buy Item #1 name='Nightshade', price=3, stock=500",
+			stBuy.items[1].name == "Nightshade" and stBuy.items[1].price == 3 and stBuy.items[1].totalQuantity == 500)
+		check("Buy Item #2 name='Greater Heal Potion', price=15, stock=40",
+			stBuy.items[2].name == "Greater Heal Potion" and stBuy.items[2].price == 15 and stBuy.items[2].totalQuantity == 40)
+
+		-- Test real button click callbacks via SystemData.ActiveWindow.name (Row1BtnP1, Row1BtnP10, Row1BtnM1, Row2BtnMax, Row2BtnZero)
+		SystemData.ActiveWindow = { name = testWin .. "Row1BtnP10" }
+		Shopkeeper.OnRowPlus10()
+		Shopkeeper.OnRowPlus10()
+		SystemData.ActiveWindow = { name = testWin .. "Row1BtnP1" }
+		Shopkeeper.OnRowPlus1()
+		SystemData.ActiveWindow = { name = testWin .. "Row1BtnM1" }
+		Shopkeeper.OnRowMinus1()
+		check("Row1 Button Clicks (+10, +10, +1, -1 -> 20)", stBuy.cart[1] == 20)
+
+		SystemData.ActiveWindow = { name = testWin .. "Row2BtnMax" }
+		Shopkeeper.OnRowMax()
+		check("Row2 [全] Button Click (-> 40)", stBuy.cart[2] == 40)
+		SystemData.ActiveWindow = { name = testWin .. "Row2BtnZero" }
+		Shopkeeper.OnRowZero()
+		check("Row2 [0] Button Click (-> 0)", stBuy.cart[2] == 0)
+		for _ = 1, 5 do
+			SystemData.ActiveWindow = { name = testWin .. "Row2BtnP1" }
+			Shopkeeper.OnRowPlus1()
+		end
+		check("Row2 [+1] x5 Button Click (-> 5)", stBuy.cart[2] == 5)
+
+		SystemData.ActiveWindow = { name = testWin .. "AcceptBtn" }
+		Shopkeeper.OnAcceptOffer()
+
+		check("Buy Accept populated OfferIds[1..2] & OfferQuantities[1..2]",
+			WindowData.ShopData.OfferIds[1] == item1Id and WindowData.ShopData.OfferQuantities[1] == 20
+			and WindowData.ShopData.OfferIds[2] == item2Id and WindowData.ShopData.OfferQuantities[2] == 5)
+		check("Buy Accept fired SHOP_OFFER_ACCEPT", firedEvents[#firedEvents] == SystemData.Events.SHOP_OFFER_ACCEPT)
+	end
+
+	-- 3. Test SELL Mode (C++ contract: WindowData.ShopData.Sell parallel arrays + cancel event on close)
+	firedEvents = {}
+	WindowData.ShopData = {
+		IsSelling = true,
+		Sell = {
+			Ids        = { 889921, 889922 },
+			Names      = { W("Katana"), W("12 Gold Ring") },
+			Quantities = { 1, 12 },
+			Prices     = { 16, 45 },
+			Types      = { 5118, 4234 },
+			Hues       = { 0, 1153 },
+		},
+		OfferIds = {},
+		OfferQuantities = {},
+	}
+	CreateWindowFromTemplate(testWin, "Shopkeeper", "Root")
+	SystemData.DynamicWindowId = merchId
+	SystemData.ActiveWindow = { name = testWin }
+	Shopkeeper.Initialize()
+
+	local stSell = Shopkeeper.OpenWindows[testWin]
+	check("Sell Mode loaded 2 items from ShopData.Sell parallel arrays", stSell ~= nil and stSell.isSelling == true and #stSell.items == 2)
+	if stSell and #stSell.items == 2 then
+		check("Sell Item #2 stripped name='Gold Ring', qty=12, price=45",
+			stSell.items[2].name == "Gold Ring" and stSell.items[2].totalQuantity == 12 and stSell.items[2].price == 45)
+	end
+
+	-- Close without accepting -> verify SHOP_CANCEL_OFFER is broadcast
+	SystemData.ActiveWindow = { name = testWin }
+	DestroyWindow(testWin)
+	if Shopkeeper.OpenWindows[testWin] then
+		Shopkeeper.Shutdown()
+	end
+	check("Closing without accept fired SHOP_CANCEL_OFFER", firedEvents[#firedEvents] == SystemData.Events.SHOP_CANCEL_OFFER)
+
+	-- Cleanup mock data
+	_G.BroadcastEvent = origBroadcast
+	WindowData.ShopData = origShopData
+	WindowData.ObjectInfo[merchId] = nil
+	WindowData.ContainerWindow[sellContId] = nil
+	WindowData.ObjectInfo[item1Id] = nil
+	WindowData.ObjectInfo[item2Id] = nil
+	WindowData.ItemProperties[item1Id] = nil
+	WindowData.ItemProperties[item2Id] = nil
+
+	local summary = (allPass and "✅ 全項目 PASS (" or "❌ FAILあり (") .. tostring(#checks) .. "項目): Shopkeeper (Buy/Sell C++契約) 自動検証完了"
+	SetStatus(summary, checks)
+	return allPass, checks
+end
+
+----------------------------------------------------------------
 -- 5. Test Studio Window UI Construction
 ----------------------------------------------------------------
 function TS.BuildWindow()
@@ -525,15 +1049,40 @@ function TS.BuildWindow()
 
 	local win = TS.WIN_NAME
 	UI.CreateWindow({
-		name    = win,
-		title   = "🧪 Artemis Test Studio (ソロ実機検証＆モック注入)",
-		width   = 520,
-		height  = 356,
-		x       = 260,
-		y       = 160,
-		visible = false,
-		closable = true,
+		name       = win,
+		width      = 560,
+		height     = 520,
+		x          = 180,
+		y          = 80,
+		savePos    = false,
+		ignoreLock = true,
+		visible    = false,
+		movable    = true,
 	})
+
+	-- Header Title & [X] Close Button
+	UI.CreateLabel(win, win .. "TitleLbl", {
+		text      = "🧪 Artemis Test Studio  /  ソロ実機検証＆診断スタジオ",
+		x         = 14,
+		y         = 8,
+		width     = 480,
+		height    = 22,
+		fontScale = 0.80,
+		color     = { r = 240, g = 246, b = 252 },
+	})
+	UI.CreateButton(win, win .. "CloseBtn", {
+		text      = "✕",
+		x         = 526,
+		y         = 5,
+		width     = 26,
+		height    = 22,
+		style     = "ghost",
+		fontScale = 0.72,
+		onClick   = function()
+			WindowSetShowing(win, false)
+		end,
+	})
+	UI.CreateDivider(win, win .. "HdrDiv", { x = 12, y = 32, width = 536 })
 
 	-- Section 1: Party (PT) Simulator
 	UI.CreateLabel(win, win .. "Sec1Lbl", {
@@ -677,36 +1226,164 @@ function TS.BuildWindow()
 		onClick   = function() TS.DumpCurrentTargetData() end,
 	})
 
-	-- Bottom Status Bar
+	UI.CreateButton(win, win .. "BtnVendorSearchMock", {
+		text      = "◆ スマート・ベンダー検索＆相場ビューア模擬起動 (単価・オークション・地雷警告)",
+		x         = 14,
+		y         = 256,
+		width     = 490,
+		height    = 28,
+		fontScale = 0.68,
+		style     = "primary",
+		onClick   = function() TS.SimulateVendorSearchMocks() end,
+	})
+
+	UI.CreateButton(win, win .. "BtnMockTargetSet", {
+		text      = "🎯 模擬ターゲットを表示",
+		x         = 14,
+		y         = 290,
+		width     = 200,
+		height    = 28,
+		fontScale = 0.68,
+		style     = "default",
+		onClick   = function() TS.InjectMockTarget() end,
+	})
+	UI.CreateButton(win, win .. "BtnClearTargetTest", {
+		text      = "✖ 現在タゲ解除 (5208) 自動テスト実行",
+		x         = 220,
+		y         = 290,
+		width     = 284,
+		height    = 28,
+		fontScale = 0.68,
+		style     = "danger",
+		onClick   = function() TS.RunClearTargetSelfTest() end,
+	})
+
+	UI.CreateButton(win, win .. "BtnAttackAllSelfTest", {
+		text        = "⚔ AttackAll 7体検証",
+		x           = 14,
+		y           = 324,
+		width       = 176,
+		height      = 28,
+		fontScale   = 0.66,
+		style       = "primary",
+		onMouseDown = function() TS.RunTargetAndAttackAllSelfTest() end,
+		onClick     = function() end,
+	})
+	UI.CreateButton(win, win .. "BtnShopkeeperSelfTest", {
+		text        = "🛒 ベンダー売買検証",
+		x           = 196,
+		y           = 324,
+		width       = 172,
+		height      = 28,
+		fontScale   = 0.66,
+		style       = "success",
+		onMouseDown = function() TS.RunShopkeeperSelfTest() end,
+		onClick     = function() end,
+	})
+	UI.CreateButton(win, win .. "BtnLiveScreenDiag", {
+		text        = "🔍 周囲のモブ診断",
+		x           = 374,
+		y           = 324,
+		width       = 170,
+		height      = 28,
+		fontScale   = 0.66,
+		style       = "warning",
+		onMouseDown = function() TS.RunLiveScreenDiagnose() end,
+		onClick     = function() end,
+	})
+
+	-- Bottom Status Bar & Detailed Result Viewer Card
 	UI.CreateLabel(win, win .. "StatusLbl", {
 		text      = "▶ " .. TS.StatusMessage,
 		x         = 14,
-		y         = 268,
-		width     = 490,
-		height    = 44,
-		wordWrap  = true,
-		fontScale = 0.68,
-		color     = { r = 215, g = 228, b = 245 },
+		y         = 358,
+		width     = 532,
+		height    = 22,
+		wordWrap  = false,
+		fontScale = 0.70,
+		color     = { r = 110, g = 231, b = 183 },
 	})
+
+	UI.CreateCard(win, win .. "ResultCard", {
+		x      = 14,
+		y      = 382,
+		width  = 532,
+		height = 126,
+	})
+	UI.CreateLabel(win, win .. "ResultBoxLbl", {
+		text      = "ここにテスト結果・周囲のモブ診断の内訳が表示されます。\n・[⚔ ターゲット＆AttackAll 7体同時検証テスト] ➔ プログラム自動検証\n・[🔍 今いる周囲のモブ診断] ➔ 今画面内にいる動物・モンスターの合否一覧",
+		x         = 22,
+		y         = 388,
+		width     = 516,
+		height    = 114,
+		wordWrap  = true,
+		fontScale = 0.62,
+		color     = { r = 226, g = 232, b = 240 },
+	})
+end
+
+function TS.RunLiveScreenDiagnose()
+	local ST = (Artemis and Artemis.SmartTarget) or SmartTarget
+	if not ST or not ST.Diagnose then
+		SetStatus("SmartTarget.Diagnose が見つかりません")
+		return
+	end
+	local diagList, passCnt = ST.Diagnose()
+	local lines = {}
+	lines[#lines + 1] = string.format("【画面内モブ診断】 攻撃対象 %d体 / 画面内全 %d体", tonumber(passCnt) or 0, type(diagList) == "table" and #diagList or 0)
+	if type(diagList) == "table" then
+		if #diagList == 0 then
+			lines[#lines + 1] = "  ※ 現在画面内にモブ（動物・モンスター・NPC）がいません。"
+		else
+			for i = 1, math.min(6, #diagList) do
+				local d = diagList[i]
+				lines[#lines + 1] = string.format("  [%02d] %s (ID:%d) -> %s (%s)", i, tostring(d.name), tonumber(d.id) or 0, d.allowed and "✅対象" or "⏭除外", tostring(d.reason))
+			end
+		end
+	end
+	SetStatus(string.format("周囲のモブ診断完了: 攻撃対象 %d体 / 全 %d体 (チャット欄にも全件出力)", tonumber(passCnt) or 0, type(diagList) == "table" and #diagList or 0), lines)
 end
 
 function TS.Toggle()
 	TS.BuildWindow()
 	if not DoesWindowNameExist(TS.WIN_NAME) then return end
+	if DoesWindowNameExist("ChatWindowContainerTextInput") and WindowAssignFocus then
+		pcall(WindowAssignFocus, "ChatWindowContainerTextInput", false)
+	end
 	local nextVis = not WindowGetShowing(TS.WIN_NAME)
 	WindowSetShowing(TS.WIN_NAME, nextVis)
+	if nextVis then
+		-- Automatically run live screen diagnosis upon opening so the result box is immediately populated!
+		pcall(TS.RunLiveScreenDiagnose)
+	end
+end
+
+function TS.RegisterActionData()
+	if not ActionsWindow or type(ActionsWindow.ActionData) ~= "table" then
+		return
+	end
+	local uType = (SystemData and SystemData.UserAction and SystemData.UserAction.TYPE_SPEECH_USER_COMMAND) or 56
+	local nameStr   = "テスト＆診断スタジオ (TestStudio)"
+	local detailStr = "画面内モブのターゲット合否診断、AttackAll 7体同時検証、6人PT編成、トレハン地図、ベンダー検索、トレード窓、WindowDataダンプをワンクリックでテスト・診断します。"
+	local kwStr     = "teststudio test studio diagnose diag debug target テストスタジオ テスト 診断 モブ診断 ターゲット診断 検証 デバッグ 5765"
+
+	-- BUG-512: Hide developer-only TestStudio (5765) from user action catalog (/script TestStudio.Toggle() still works)
+	ActionsWindow.ActionData[TS.ACTION_ID] = {
+		type           = uType,
+		inActionWindow = false,
+		iconId         = TS.ICON_ID,
+		nameTid        = nil,
+		detailTid      = nil,
+		nameString     = W(nameStr),
+		detailString   = W(detailStr),
+		searchKeywords = kwStr,
+		callback       = L"script TestStudio.Toggle()",
+	}
 end
 
 function TS.Initialize()
-	if ActionsWindow and type(ActionsWindow.ActionData) == "table" then
-		local uType = SystemData and SystemData.UserAction and SystemData.UserAction.TYPE_SPEECH_USER_COMMAND or 52
-		ActionsWindow.ActionData[TS.ACTION_ID] = {
-			type           = uType,
-			inActionWindow = true,
-			iconId         = TS.ICON_ID,
-			nameString     = W("テストスタジオ (TestStudio)"),
-			detailString   = W("ソロ状態で6人PT編成・目標共有・トレハン地図・トレード窓・WindowDataダンプを即座にテストします。"),
-			callback       = L"script TestStudio.Toggle()",
-		}
+	TS.RegisterActionData()
+	if ActionsWindow and ActionsWindow.DataInitialized and ActionsWindow.RebuildLookupCache then
+		pcall(ActionsWindow.RebuildLookupCache)
 	end
 end

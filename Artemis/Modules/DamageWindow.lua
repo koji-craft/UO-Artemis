@@ -66,15 +66,35 @@ local function EnsurePoolAllocated()
 	DamageWindow.PoolInitialized = true
 end
 
+local function ForceLabelColor(lbl, r, g, b)
+	local dummyR = (r == 1) and 2 or 1
+	LabelSetTextColor(lbl, dummyR, g, b)
+	LabelSetTextColor(lbl, r, g, b)
+end
+
 local function ReleaseSlot(slotIdx)
 	local slot = DamageWindow.ActiveSlots[slotIdx]
 	if not slot then return end
 
 	local winName = slot.winName
-	if slot.mobileId and slot.mobileId ~= 0 and DoesWindowNameExist(winName) then
-		pcall(DetachWindowFromWorldObject, slot.mobileId, winName)
+	if DoesWindowNameExist(winName) then
+		if slot.isSelfRoot then
+			if SelfHead and SelfHead.ClearWindowAnchorCache then
+				SelfHead.ClearWindowAnchorCache(winName)
+			end
+			WindowClearAnchors(winName)
+		elseif slot.mobileId and slot.mobileId ~= 0 then
+			pcall(DetachWindowFromWorldObject, slot.mobileId, winName)
+		end
 	end
 	if DoesWindowNameExist(winName) then
+		-- [BUG-049] Restore font alpha before hiding so reused slots never enter WindowSetScale with stale ~0.0 alpha
+		if slot.lblName and DoesWindowNameExist(slot.lblName) then
+			WindowSetFontAlpha(slot.lblName, 1.0)
+		end
+		if slot.shdName and DoesWindowNameExist(slot.shdName) then
+			WindowSetFontAlpha(slot.shdName, 0.92)
+		end
 		WindowSetShowing(winName, false)
 	end
 
@@ -183,33 +203,64 @@ local function SpawnFloatingEntry(mobileId, wtext, col, scaleMult)
 	DamageWindow.SpawnSeq = DamageWindow.SpawnSeq + 1
 	local anchorY = DamageWindow.DefaultAnchorY
 
-	WindowSetScale(winName, finalScale)
-	AttachWindowToWorldObject(mobileId, winName)
-
+	-- [BUG-049] Step A: Restore font alpha before WindowSetScale so TextRenderer is never recreated with stale alpha
+	if DoesWindowNameExist(lblName) then
+		WindowSetFontAlpha(lblName, 1.0)
+	end
 	if DoesWindowNameExist(shdName) then
+		WindowSetFontAlpha(shdName, 0.92)
+	end
+
+	-- Step B: Apply scale and attach (Self uses zoom-linked Artemis.SelfAnchor template; others keep world attach)
+	WindowSetScale(winName, finalScale)
+	local playerId   = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
+	local isSelfRoot = (playerId > 0 and mobileId == playerId and SelfHead and SelfHead.IsValid and SelfHead.IsValid() and SelfHead.AnchorWindow ~= nil)
+	local selfOffY   = 0
+	if isSelfRoot then
+		if DetachWindowFromWorldObject then
+			pcall(DetachWindowFromWorldObject, mobileId, winName)
+		end
+		-- Cancel +DefaultAnchorY*finalScale and start 18px above hat top at every zoom level & text scale
+		selfOffY = -(DamageWindow.DefaultAnchorY * finalScale) - 18.0
+		SelfHead.AnchorWindow(winName, "head", 0, selfOffY, "bottom", true)
+	else
+		WindowClearAnchors(winName)
+		AttachWindowToWorldObject(mobileId, winName)
+	end
+
+	-- Step C: Force-commit RGB color and nudge FontAlpha to flush C++ TextRenderer vertex buffer
+	if DoesWindowNameExist(shdName) then
+		ForceLabelColor(shdName, 0, 0, 0)
 		LabelSetText(shdName, wtext)
-		LabelSetTextColor(shdName, 0, 0, 0)
+		WindowSetFontAlpha(shdName, 0.91)
 		WindowSetFontAlpha(shdName, 0.92)
 	end
 	if DoesWindowNameExist(lblName) then
+		local r = (col and col.r) or 255
+		local g = (col and col.g) or 232
+		local b = (col and col.b) or 70
+		ForceLabelColor(lblName, r, g, b)
 		LabelSetText(lblName, wtext)
-		LabelSetTextColor(lblName, col.r or 255, col.g or 232, col.b or 70)
+		WindowSetFontAlpha(lblName, 0.99)
 		WindowSetFontAlpha(lblName, 1.0)
 		WindowClearAnchors(lblName)
 		WindowAddAnchor(lblName, "bottom", winName, "bottom", 0, anchorY)
 	end
 
+	-- Step D: Show window
 	WindowSetShowing(winName, true)
 
 	DamageWindow.ActiveSlots[slotIdx] = {
-		seq      = DamageWindow.SpawnSeq,
-		mobileId = mobileId,
-		winName  = winName,
-		lblName  = lblName,
-		shdName  = shdName,
-		anchorY  = anchorY,
-		elapsed  = 0,
-		alpha    = 1.0,
+		seq        = DamageWindow.SpawnSeq,
+		mobileId   = mobileId,
+		winName    = winName,
+		lblName    = lblName,
+		shdName    = shdName,
+		anchorY    = anchorY,
+		elapsed    = 0,
+		alpha      = 1.0,
+		isSelfRoot = isSelfRoot,
+		selfOffY   = selfOffY,
 	}
 	DamageWindow.AttachedId[slotIdx] = mobileId
 	DamageWindow.AnchorY[slotIdx]    = anchorY
@@ -302,18 +353,32 @@ function DamageWindow.UpdateTime(timePassed)
 		if slot.elapsed >= DamageWindow.TotalLifetime then
 			ReleaseSlot(slotIdx)
 		else
+			-- Keep self damage numbers locked to head across live zoom changes (diff-cached, 0 calls when static)
+			if slot.isSelfRoot and SelfHead and SelfHead.IsValid and SelfHead.IsValid() then
+				SelfHead.AnchorWindow(slot.winName, "head", 0, slot.selfOffY, "bottom", false)
+			end
 			slot.anchorY = slot.anchorY - (DamageWindow.FloatSpeed * dt)
 			DamageWindow.AnchorY[slotIdx] = slot.anchorY
 
 			if DoesWindowNameExist(slot.lblName) then
-				WindowClearAnchors(slot.lblName)
-				WindowAddAnchor(slot.lblName, "bottom", slot.winName, "bottom", 0, math.floor(slot.anchorY + 0.5))
+				-- [BUG-092] Re-anchor only when integer Y changes & quantize alpha to 0.04 steps (preserves BUG-049 color/scale safety)
+				local intY = math.floor(slot.anchorY + 0.5)
+				if slot.lastAnchorY ~= intY then
+					slot.lastAnchorY = intY
+					WindowClearAnchors(slot.lblName)
+					WindowAddAnchor(slot.lblName, "bottom", slot.winName, "bottom", 0, intY)
+				end
 
 				if slot.elapsed > DamageWindow.FadeStartSec then
 					local alpha = math.max(0.0, 1.0 - ((slot.elapsed - DamageWindow.FadeStartSec) / fadeSpan))
-					WindowSetFontAlpha(slot.lblName, alpha)
-					if DoesWindowNameExist(slot.shdName) then
-						WindowSetFontAlpha(slot.shdName, alpha * 0.92)
+					local alphaStep = math.floor(alpha * 25 + 0.5)
+					if slot.lastAlphaStep ~= alphaStep then
+						slot.lastAlphaStep = alphaStep
+						local qAlpha = alphaStep / 25.0
+						WindowSetFontAlpha(slot.lblName, qAlpha)
+						if DoesWindowNameExist(slot.shdName) then
+							WindowSetFontAlpha(slot.shdName, qAlpha * 0.92)
+						end
 					end
 				end
 			else

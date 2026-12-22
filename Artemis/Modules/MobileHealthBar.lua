@@ -60,7 +60,9 @@ function HealthBarManager.Initialize()
 	if WindowData and WindowData.PartyMember and WindowData.PartyMember.Event then
 		WindowRegisterEventHandler("Root", WindowData.PartyMember.Event, "HealthBarManager.HandlePartyMemberUpdate")
 	end
-	if WindowData and WindowData.SkillDynamicData and WindowData.SkillDynamicData.Event then
+	-- [BUG-342] Avoid colliding with SkillsWindow's Root handler for SkillDynamicData.Event;
+	-- SkillsWindow.UpdateSkill() dispatches Magery/Chivalry updates to HealthBarManager.SkillUpdate().
+	if (not SkillsWindow or not SkillsWindow.UpdateSkill) and WindowData and WindowData.SkillDynamicData and WindowData.SkillDynamicData.Event then
 		WindowRegisterEventHandler("Root", WindowData.SkillDynamicData.Event, "HealthBarManager.SkillUpdate")
 	end
 
@@ -177,6 +179,8 @@ Artemis.MobileHealthBar = MobileHealthBar
 MobileHealthBar.hasWindow = MobileHealthBar.hasWindow or {}
 MobileHealthBar.windowDisabled = MobileHealthBar.windowDisabled or {}
 MobileHealthBar.Handled = MobileHealthBar.Handled or {}
+MobileHealthBar._WindowGen = MobileHealthBar._WindowGen or {}
+MobileHealthBar._NextWindowGen = MobileHealthBar._NextWindowGen or 0
 MobileHealthBar.CreateTime = MobileHealthBar.CreateTime or {}
 MobileHealthBar.RegisterTime = MobileHealthBar.RegisterTime or {}
 MobileHealthBar.CheckStatus = MobileHealthBar.CheckStatus or {}
@@ -191,41 +195,92 @@ MobileHealthBar.BAR_WIDTH = 180
 MobileHealthBar.BAR_HEIGHT = 40
 MobileHealthBar.BAR_HEIGHT_TRAIN = 50
 
--- Vivid NameColor Outer Frame Palette (1..8 = C++ Notoriety + 1)
--- [2]=Blue (Innocent), [3]=Green (Friend/Guild/Ally), [4]/[5]=Grey (CanAttack/Criminal),
+-- BUG-145 Plan A: Modern Notoriety Outer 1px Frame & Name Text Palette unified with PlayerHUD / TargetWindow
+-- [2]=Blue (Innocent), [3]=Green (Friend/Pet), [4]/[5]=Grey (CanAttack/Criminal),
 -- [6]=Orange (Enemy), [7]=Red (Murderer), [8]=Yellow (Invulnerable)
 MobileHealthBar.NOTO_FRAME_COLORS = {
-	[1] = { r = 136, g = 148, b = 166, a = 0.96 }, -- NONE
-	[2] = { r = 42,  g = 168, b = 255, a = 1.00 }, -- INNOCENT (青)
-	[3] = { r = 36,  g = 224, b = 68,  a = 1.00 }, -- FRIEND (緑)
-	[4] = { r = 168, g = 180, b = 196, a = 0.98 }, -- CANATTACK (灰)
-	[5] = { r = 168, g = 180, b = 196, a = 0.98 }, -- CRIMINAL (灰)
-	[6] = { r = 255, g = 142, b = 24,  a = 1.00 }, -- ENEMY (オレンジ)
-	[7] = { r = 246, g = 46,  b = 46,  a = 1.00 }, -- MURDERER (赤)
-	[8] = { r = 250, g = 204, b = 21,  a = 1.00 }, -- INVULNERABLE (黄)
+	[1] = { r = 156, g = 163, b = 175, a = 0.96 }, -- NONE (#9CA3AF)
+	[2] = { r = 0,   g = 130, b = 255, a = 1.00 }, -- INNOCENT (Default UI Official Aura Blue #0082FF — BUG-149)
+	[3] = { r = 34,  g = 197, b = 94,  a = 1.00 }, -- FRIEND / Pet (#22C55E)
+	[4] = { r = 156, g = 163, b = 175, a = 0.98 }, -- CANATTACK (#9CA3AF)
+	[5] = { r = 156, g = 163, b = 175, a = 0.98 }, -- CRIMINAL (#9CA3AF)
+	[6] = { r = 245, g = 158, b = 11,  a = 1.00 }, -- ENEMY (#F59E0B)
+	[7] = { r = 239, g = 68,  b = 68,  a = 1.00 }, -- MURDERER (#EF4444)
+	[8] = { r = 250, g = 204, b = 21,  a = 1.00 }, -- INVULNERABLE (#FACC15)
 }
-MobileHealthBar.HONOR_FRAME_COLOR = { r = 196, g = 88, b = 248, a = 1.00 } -- Honor (紫)
-MobileHealthBar.FLAGGED_NAME_COLOR = { r = 255, g = 64, b = 224 } -- AttackAll Flagged Test Highlight (ネオンマゼンタ)
+MobileHealthBar.NOTO_NAME_COLORS = {
+	[1] = { r = 225, g = 225, b = 225 }, -- NONE (#E1E1E1)
+	[2] = { r = 128, g = 200, b = 255 }, -- INNOCENT (NameColor.TextColors[2] #80C8FF — BUG-201)
+	[3] = { r = 74,  g = 222, b = 128 }, -- FRIEND / Pet (#4ADE80)
+	[4] = { r = 216, g = 220, b = 228 }, -- CANATTACK (#D8DCE4)
+	[5] = { r = 216, g = 220, b = 228 }, -- CRIMINAL (#D8DCE4)
+	[6] = { r = 248, g = 166, b = 68  }, -- ENEMY (Vivid Orange #F8A644 — BUG-201)
+	[7] = { r = 255, g = 88,  b = 88  }, -- MURDERER (Vivid Red #FF5858 — BUG-201)
+	[8] = { r = 255, g = 236, b = 56  }, -- INVULNERABLE (Vivid Yellow #FFEC38 — BUG-201)
+}
+MobileHealthBar.HONOR_FRAME_COLOR  = { r = 192, g = 132, b = 252, a = 1.00 } -- Honor (#C084FC)
+MobileHealthBar.HONOR_NAME_COLOR   = { r = 233, g = 213, b = 255 }           -- Honor Name (#E9D5FF)
+MobileHealthBar.FLAGGED_NAME_COLOR = { r = 255, g = 64,  b = 224 }           -- AttackAll Flagged Highlight
 
--- Default UI Dark Pitch-Black / Charcoal Palette (Excluded from Gump Color Presets)
+-- Unified HP Bar Palettes (matching PlayerHUD.BAR_PALETTES & TargetWindow)
+MobileHealthBar.HP_BAR_PALETTES = {
+	NORMAL = {
+		border = { r = 62,  g = 22,  b = 26,  a = 1.00 }, -- #3E161A
+		track  = { r = 28,  g = 12,  b = 16,  a = 0.98 }, -- #1C0C10
+		fill   = { r = 206, g = 36,  b = 46,  a = 1.00 }, -- #CE242E
+		gloss  = { r = 255, g = 195, b = 200, a = 0.20 },
+		spark  = { r = 255, g = 226, b = 226, a = 0.90 },
+	},
+	POISON = {
+		border = { r = 26,  g = 76,  b = 38,  a = 1.00 }, -- #1A4C26
+		track  = { r = 12,  g = 32,  b = 18,  a = 0.98 }, -- #0C2012
+		fill   = { r = 44,  g = 178, b = 72,  a = 1.00 }, -- #2CB248
+		gloss  = { r = 200, g = 255, b = 210, a = 0.22 },
+		spark  = { r = 220, g = 255, b = 225, a = 0.92 },
+	},
+	CURSED = {
+		border = { r = 84,  g = 62,  b = 18,  a = 1.00 }, -- #543E12
+		track  = { r = 34,  g = 24,  b = 9,   a = 0.98 }, -- #221809
+		fill   = { r = 216, g = 162, b = 24,  a = 1.00 }, -- #D8A218
+		gloss  = { r = 255, g = 240, b = 180, a = 0.22 },
+		spark  = { r = 255, g = 246, b = 195, a = 0.92 },
+	},
+	DEAD = {
+		border = { r = 42,  g = 22,  b = 26,  a = 0.90 },
+		track  = { r = 18,  g = 12,  b = 14,  a = 0.95 },
+		fill   = { r = 90,  g = 24,  b = 28,  a = 0.75 },
+		gloss  = { r = 180, g = 120, b = 125, a = 0.10 },
+		spark  = { r = 200, g = 160, b = 160, a = 0.40 },
+	},
+	DISABLED = {
+		border = { r = 36,  g = 42,  b = 52,  a = 0.85 },
+		track  = { r = 16,  g = 20,  b = 28,  a = 0.90 },
+		fill   = { r = 64,  g = 70,  b = 78,  a = 0.65 },
+		gloss  = { r = 180, g = 190, b = 205, a = 0.10 },
+		spark  = { r = 200, g = 210, b = 225, a = 0.40 },
+	},
+}
+
+-- Fixed Modern Dark Card Palette (Excluded from 7-Theme Light/Dark Presets)
 MobileHealthBar.FIXED_STYLE = {
-	WindowBG       = { r = 6,   g = 8,   b = 10,  a = 0.90 },
-	WindowBorder   = { r = 100, g = 114, b = 132, a = 0.95 },
-	WindowAccent   = { r = 148, g = 163, b = 184, a = 0.95 },
-	TextPrimary    = { r = 244, g = 247, b = 250 },
-	TextSecondary  = { r = 240, g = 244, b = 248 },
-	ActionBtnBG    = { r = 28,  g = 34,  b = 42,  a = 0.92 },
-	ActionBtnBdr   = { r = 148, g = 163, b = 184, a = 0.92 },
-	ActionHoverBG  = { r = 64,  g = 82,  b = 108, a = 0.96 },
-	ActionHoverBdr = { r = 226, g = 232, b = 240, a = 1.00 },
-	CloseHoverBG   = { r = 136, g = 26,  b = 34,  a = 0.96 },
+	WindowBG       = { r = 12,  g = 16,  b = 23,  a = 0.93 }, -- #0C1017 unified with TargetWindow / PlayerHUD
+	WindowBGTarget = { r = 22,  g = 28,  b = 42,  a = 0.96 }, -- subtle lift when actively targeted
+	WindowBorder   = { r = 78,  g = 88,  b = 104, a = 0.96 }, -- #4E5868 fallback
+	WindowAccent   = { r = 78,  g = 88,  b = 104, a = 0.00 }, -- hidden (no double top accent line)
+	TextPrimary    = { r = 229, g = 231, b = 235 },
+	TextSecondary  = { r = 203, g = 213, b = 225 },
+	ActionBtnBG    = { r = 20,  g = 28,  b = 41,  a = 0.94 }, -- #141C29 subtle dark slate
+	ActionBtnBdr   = { r = 58,  g = 71,  b = 92,  a = 0.92 }, -- #3A475C subtle border
+	ActionHoverBG  = { r = 34,  g = 58,  b = 92,  a = 0.96 }, -- blue-slate hover for [▶]
+	ActionHoverBdr = { r = 96,  g = 165, b = 250, a = 1.00 },
+	CloseHoverBG   = { r = 128, g = 28,  b = 38,  a = 0.96 }, -- crimson hover for [X]
 	CloseHoverBdr  = { r = 248, g = 113, b = 113, a = 1.00 },
-	CloseText      = { r = 244, g = 247, b = 250 },
-	GaugeBG        = { r = 18,  g = 12,  b = 12,  a = 0.96 },
-	GaugeBorder    = { r = 52,  g = 42,  b = 42,  a = 0.92 },
-	HPNormal       = { r = 188, g = 20,  b = 20,  a = 0.96 }, -- Default UI Crimson Red
-	HPPoison       = { r = 28,  g = 178, b = 64,  a = 0.96 }, -- Default UI Poison Green
-	HPCursed       = { r = 220, g = 168, b = 18,  a = 0.96 }, -- Default UI Amber Gold
+	CloseText      = { r = 159, g = 176, b = 200 },           -- #9FB0C8 understated text
+	GaugeBG        = { r = 28,  g = 12,  b = 16,  a = 0.98 }, -- #1C0C10
+	GaugeBorder    = { r = 62,  g = 22,  b = 26,  a = 1.00 }, -- #3E161A
+	HPNormal       = { r = 206, g = 36,  b = 46,  a = 1.00 }, -- #CE242E
+	HPPoison       = { r = 44,  g = 178, b = 72,  a = 1.00 }, -- #2CB248
+	HPCursed       = { r = 216, g = 162, b = 24,  a = 1.00 }, -- #D8A218
 	-- 3 Left Quick-Cast Buttons (Red / Green / Blue)
 	QuickBtns = {
 		[1] = {
@@ -311,11 +366,27 @@ function MobileHealthBar.GetQuickSpellName(spellId)
 	return "Spell #" .. tostring(spellId)
 end
 
+-- [BUG-052] Bring the entire host dock (header + all docked sibling bars) to the front as one unified Z-order group
+function MobileHealthBar.BringHostDockToFront(mobileId)
+	mobileId = tonumber(mobileId) or 0
+	if mobileId <= 0 or MobileHealthBar.Handled[mobileId] ~= false then
+		return
+	end
+	if PetWindow and PetWindow.IsDockedPet and PetWindow.IsDockedPet(mobileId) and PetWindow.BringDockGroupToFront then
+		PetWindow.BringDockGroupToFront()
+		return
+	end
+	if MobilesOnScreen and MobilesOnScreen.BringDockForMobileToFront then
+		MobilesOnScreen.BringDockForMobileToFront(mobileId)
+	end
+end
+
 function MobileHealthBar.OnQuickSpellCast(mobileId, btnIndex)
 	mobileId = tonumber(mobileId) or 0
 	if mobileId <= 0 or MobileHealthBar.windowDisabled[mobileId] then
 		return
 	end
+	MobileHealthBar.BringHostDockToFront(mobileId)
 	local spellId = MobileHealthBar.ResolveQuickSpellId(btnIndex)
 	if spellId and spellId > 0 and UserActionCastSpellOnId then
 		UserActionCastSpellOnId(spellId, mobileId)
@@ -482,6 +553,17 @@ function MobileHealthBar.ExtractBar(mobileId, startDragAtCursor)
 	end
 
 	MobileHealthBar.Handled[mobileId] = true
+	if SnapUtils and SnapUtils.SnappableWindows then
+		if MobileHealthBar.Handled[mobileId] == true then
+			SnapUtils.SnappableWindows[windowName] = true
+		else
+			SnapUtils.SnappableWindows[windowName] = nil
+		end
+	end
+	if PetWindow and PetWindow.IsDockedPet and PetWindow.IsDockedPet(mobileId) then
+		PetWindow._UserExtractedPets = PetWindow._UserExtractedPets or {}
+		PetWindow._UserExtractedPets[mobileId] = true
+	end
 	if PetWindow and PetWindow.RemoveFromDock then
 		PetWindow.RemoveFromDock(mobileId)
 	end
@@ -496,6 +578,13 @@ function MobileHealthBar.ExtractBar(mobileId, startDragAtCursor)
 	end
 
 	MobileHealthBar.UpdateActionButtonVisual(mobileId)
+	-- [BUG-052] Extracted standalone bar becomes popable and rises to top of DEFAULT layer
+	if WindowSetPopable then
+		pcall(WindowSetPopable, windowName, true)
+	end
+	if Artemis and Artemis.UI and Artemis.UI.RaiseWindowInDefaultLayer then
+		Artemis.UI.RaiseWindowInDefaultLayer(windowName)
+	end
 	WindowSetShowing(windowName, true)
 
 	local baseScale = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
@@ -515,6 +604,7 @@ function MobileHealthBar.ExtractBar(mobileId, startDragAtCursor)
 		local py = (prevScreenY and prevScreenY > 0) and ((prevScreenY / baseScale) + 12) or 220
 		WindowAddAnchor(windowName, "topleft", "Root", "topleft", math.max(10, px), math.max(10, py))
 	end
+	MobileHealthBar.UpdateName(mobileId)
 end
 
 function MobileHealthBar.OnCloseOrRedockButton(mobileId)
@@ -573,8 +663,9 @@ function MobileHealthBar.CreateHealthBar(mobileId, createMode)
 			point     = "topleft",
 			x         = 200,
 			y         = 200,
-			visible   = true,
+			visible   = not isDockMode, -- BUG-428: Keep docked bars hidden until HandleAnchors/PetWindow anchors them
 			movable   = false,
+			popable   = not isDockMode,
 			savePos   = false,
 			bg        = style.WindowBG,
 			border    = style.WindowBorder,
@@ -597,21 +688,48 @@ function MobileHealthBar.CreateHealthBar(mobileId, createMode)
 			onMouseOverEnd = function(wnd)
 				MobileHealthBar.OnMouseOverEnd()
 			end,
+			isScaleLocked = function()
+				if MobileHealthBar.Handled[mobileId] == false then
+					if PetWindow and PetWindow.IsDockedPet and PetWindow.IsDockedPet(mobileId) and PetWindow.Locked == true then
+						return true
+					end
+				end
+				return false
+			end,
+			onCtrlWheel = function(_, delta)
+				local steps = { 65, 70, 80, 90, 100, 110, 120, 130, 140, 150 }
+				if MobileHealthBar.Handled[mobileId] == false then
+					if PetWindow and PetWindow.IsDockedPet and PetWindow.IsDockedPet(mobileId) and PetWindow.ApplyScale then
+						local nextPct = UI.StepChoiceValue(PetWindow.GetScalePct and PetWindow.GetScalePct() or 100, steps, delta)
+						if nextPct then PetWindow.ApplyScale(nextPct, true) end
+						return
+					elseif MobilesOnScreen and MobilesOnScreen.SetDockScaleForMobile then
+						local curPct = MobileHealthBar.GetEffectiveScalePctForMobile(mobileId)
+						local nextPct = UI.StepChoiceValue(curPct, steps, delta)
+						if nextPct then MobilesOnScreen.SetDockScaleForMobile(mobileId, nextPct) end
+						return
+					end
+				end
+				local nextPct = UI.StepChoiceValue(MobileHealthBar.GetScalePct(), steps, delta)
+				if nextPct then
+					MobileHealthBar.SetAllScalePct(nextPct)
+				end
+			end,
 		})
 
 		WindowSetId(windowName, mobileId)
 
-		-- Inset inner background by 2px so $parentBorder forms a crisp, vivid 2px NameColor outer frame
+		-- BUG-145 Plan A: Crisp 1px NameColor outer border + #0C1017 dark card (no 2px double top accent line)
 		if DoesWindowNameExist(windowName .. "BG") then
 			WindowClearAnchors(windowName .. "BG")
-			WindowAddAnchor(windowName .. "BG", "topleft", windowName, "topleft", 2, 2)
-			WindowAddAnchor(windowName .. "BG", "bottomright", windowName, "bottomright", -2, -2)
+			WindowAddAnchor(windowName .. "BG", "topleft", windowName, "topleft", 1, 1)
+			WindowAddAnchor(windowName .. "BG", "bottomright", windowName, "bottomright", -1, -1)
+		end
+		if DoesWindowNameExist(windowName .. "BGStripe") then
+			WindowSetShowing(windowName .. "BGStripe", false)
 		end
 		if DoesWindowNameExist(windowName .. "Accent") then
-			WindowClearAnchors(windowName .. "Accent")
-			WindowAddAnchor(windowName .. "Accent", "topleft", windowName, "topleft", 2, 2)
-			WindowAddAnchor(windowName .. "Accent", "topright", windowName, "topright", -2, 2)
-			WindowSetDimensions(windowName .. "Accent", 10, 2)
+			WindowSetShowing(windowName .. "Accent", false)
 		end
 
 		-- Left 3 Quick-Cast Spell Buttons (Red / Green / Blue, 11x11 at x=3, y=3/15/27)
@@ -624,6 +742,7 @@ function MobileHealthBar.CreateHealthBar(mobileId, createMode)
 				y           = qb.y,
 				width       = 11,
 				height      = 11,
+				noStripe    = true,
 				bg          = qb.bg,
 				border      = qb.border,
 				hoverBg     = qb.hover,
@@ -656,7 +775,7 @@ function MobileHealthBar.CreateHealthBar(mobileId, createMode)
 			fontScale = 0.74,
 		})
 
-		-- Top-Right Extract [▶] / Close [X] Button (x=161, y=3, w=16, h=15)
+		-- Top-Right Subtle Dark Extract [▶] / Close [X] Button (x=161, y=3, w=16, h=15)
 		UI.CreateButton(windowName, windowName .. "CloseBtn", {
 			text        = isDockMode and "▶" or "X",
 			x           = MobileHealthBar.BAR_WIDTH - 19,
@@ -664,6 +783,7 @@ function MobileHealthBar.CreateHealthBar(mobileId, createMode)
 			width       = 16,
 			height      = 15,
 			style       = "ghost",
+			noStripe    = true,
 			bg          = style.ActionBtnBG,
 			border      = style.ActionBtnBdr,
 			hoverBg     = style.ActionHoverBG,
@@ -681,8 +801,9 @@ function MobileHealthBar.CreateHealthBar(mobileId, createMode)
 			end,
 		})
 
-		-- Center-Bottom Red HP Bar (x=20, y=20, w=136, h=14)
-		UI.CreateGauge(windowName, windowName .. "HPGauge", {
+		-- Center-Bottom Modern Gloss + Spark HP Bar (x=20, y=20, w=136, h=14)
+		local hpGaugeName = windowName .. "HPGauge"
+		UI.CreateGauge(windowName, hpGaugeName, {
 			x         = 20,
 			y         = 20,
 			width     = 136,
@@ -692,6 +813,35 @@ function MobileHealthBar.CreateHealthBar(mobileId, createMode)
 			fillColor = style.HPNormal,
 			fontScale = 0.68,
 		})
+		-- Top 44% gloss highlight strip + 2px right-edge leading spark (both DEFAULT layer, below OVERLAY HPPercentLabel)
+		local glossName = hpGaugeName .. "Gloss"
+		if not DoesWindowNameExist(glossName) then
+			CreateWindowFromTemplate(glossName, "ArtemisOverlayRectTemplate", hpGaugeName)
+			if DoesWindowNameExist(glossName) then
+				WindowSetLayer(glossName, Window.Layers.DEFAULT)
+				WindowSetHandleInput(glossName, false)
+				WindowClearAnchors(glossName)
+				WindowAddAnchor(glossName, "topleft", hpGaugeName .. "Fill", "topleft", 0, 0)
+				WindowAddAnchor(glossName, "topright", hpGaugeName .. "Fill", "topright", 0, 0)
+				WindowSetDimensions(glossName, 134, 5)
+				WindowSetTintColor(glossName, 255, 195, 200)
+				WindowSetAlpha(glossName, 0.20)
+			end
+		end
+		local sparkName = hpGaugeName .. "Spark"
+		if not DoesWindowNameExist(sparkName) then
+			CreateWindowFromTemplate(sparkName, "ArtemisOverlayRectTemplate", hpGaugeName)
+			if DoesWindowNameExist(sparkName) then
+				WindowSetLayer(sparkName, Window.Layers.DEFAULT)
+				WindowSetHandleInput(sparkName, false)
+				WindowClearAnchors(sparkName)
+				WindowAddAnchor(sparkName, "topright", hpGaugeName .. "Fill", "topright", 0, 0)
+				WindowSetDimensions(sparkName, 2, 12)
+				WindowSetTintColor(sparkName, 255, 226, 226)
+				WindowSetAlpha(sparkName, 0.90)
+				WindowSetShowing(sparkName, false)
+			end
+		end
 
 		-- Centered Percentage Text inside HP Bar (Default UI "100%")
 		UI.CreateLabel(windowName, windowName .. "HPPercentLabel", {
@@ -752,9 +902,15 @@ function MobileHealthBar.CreateHealthBar(mobileId, createMode)
 		if MobileHealthBar.Handled[mobileId] == nil then
 			MobileHealthBar.Handled[mobileId] = false
 		end
+		if MobileHealthBar.Handled[mobileId] == false and SnapUtils and SnapUtils.SnappableWindows then
+			SnapUtils.SnappableWindows[windowName] = nil
+		end
 	else
 		local wasDocked = (MobileHealthBar.Handled[mobileId] == false)
 		MobileHealthBar.Handled[mobileId] = true
+		if SnapUtils and SnapUtils.SnappableWindows then
+			SnapUtils.SnappableWindows[windowName] = true
+		end
 		if MobilesOnScreen and MobilesOnScreen.RemoveFromDockLists then
 			MobilesOnScreen.RemoveFromDockLists(mobileId)
 		end
@@ -777,6 +933,19 @@ function MobileHealthBar.CreateHealthBar(mobileId, createMode)
 			if SnapUtils and SnapUtils.StartWindowSnap and SnapUtils.CurWindow ~= windowName then
 				pcall(SnapUtils.StartWindowSnap, windowName)
 			end
+		end
+	end
+
+	-- [BUG-052] Ensure popable matches current docked vs extracted state (covers reused windows too)
+	if WindowSetPopable and DoesWindowNameExist(windowName) then
+		pcall(WindowSetPopable, windowName, MobileHealthBar.Handled[mobileId] == true)
+	end
+	if MobileHealthBar.Handled[mobileId] == true then
+		if DoesWindowNameExist(windowName) and not WindowGetShowing(windowName) then
+			WindowSetShowing(windowName, true)
+		end
+		if Artemis and Artemis.UI and Artemis.UI.RaiseWindowInDefaultLayer then
+			Artemis.UI.RaiseWindowInDefaultLayer(windowName)
 		end
 	end
 
@@ -808,15 +977,25 @@ function MobileHealthBar.RegisterHealthBar(windowName, mobileId)
 
 	pcall(RegisterWindowData, WindowData.MobileStatus.Type, mobileId)
 	pcall(RegisterWindowData, WindowData.MobileName.Type, mobileId)
+	if WindowData and WindowData.MobileName and WindowData.MobileName[mobileId] == nil
+		and Artemis and Artemis.DataStore and Artemis.DataStore.EnsureMobileNamePopulated then
+		Artemis.DataStore.EnsureMobileNamePopulated(mobileId)
+	end
 	pcall(RegisterWindowData, WindowData.HealthBarColor.Type, mobileId)
 
 	MobileHealthBar.hasWindow[mobileId] = true
+	MobileHealthBar._NextWindowGen = (MobileHealthBar._NextWindowGen or 0) + 1
+	MobileHealthBar._WindowGen[mobileId] = MobileHealthBar._NextWindowGen
 	MobileHealthBar.windowDisabled[mobileId] = false
 	MobileHealthBar.CreateTime[mobileId] = (Interface and Interface.TimeSinceLogin) or 0
 	MobileHealthBar.RegisterTime[mobileId] = MobileHealthBar.CreateTime[mobileId]
 
 	if SnapUtils and SnapUtils.SnappableWindows then
-		SnapUtils.SnappableWindows[windowName] = true
+		if MobileHealthBar.Handled[mobileId] == true then
+			SnapUtils.SnappableWindows[windowName] = true
+		else
+			SnapUtils.SnappableWindows[windowName] = nil
+		end
 	end
 end
 
@@ -836,23 +1015,8 @@ function MobileHealthBar.UnregisterHealthBar(windowName, mobileId)
 		WindowUnregisterEventHandler(windowName, SystemData.Events.DISABLE_HEALTHBAR_WINDOW)
 	end
 
-	local playerId = (WindowData and WindowData.PlayerStatus and WindowData.PlayerStatus.PlayerId) or 0
-	local targetId = (TargetWindow and TargetWindow.TargetId) or 0
-	local isParty = (PartyHealthBar and PartyHealthBar.HasWindow and PartyHealthBar.HasWindow(mobileId)) or false
-
-	if playerId ~= mobileId and targetId ~= mobileId and not isParty then
-		local needStatus = (OverheadText and OverheadText.NeedsMobileStatus and OverheadText.NeedsMobileStatus(mobileId)) or false
-		local needName   = (OverheadText and OverheadText.ActiveIdList and OverheadText.ActiveIdList[mobileId]) or DoesWindowNameExist("OverheadTextWindow_" .. tostring(mobileId))
-		if not needStatus then
-			pcall(UnregisterWindowData, WindowData.MobileStatus.Type, mobileId)
-			pcall(UnregisterWindowData, WindowData.HealthBarColor.Type, mobileId)
-		end
-		if not needName then
-			pcall(UnregisterWindowData, WindowData.MobileName.Type, mobileId)
-		end
-	end
-
 	MobileHealthBar.hasWindow[mobileId] = nil
+	MobileHealthBar._WindowGen[mobileId] = nil
 	MobileHealthBar.windowDisabled[mobileId] = nil
 	MobileHealthBar.Handled[mobileId] = nil
 	MobileHealthBar.CheckStatus[mobileId] = nil
@@ -863,6 +1027,30 @@ function MobileHealthBar.UnregisterHealthBar(windowName, mobileId)
 	MobileHealthBar.TrainExpanded[mobileId] = nil
 	MobileHealthBar.TrainFlashing[mobileId] = nil
 	MobileHealthBar.LastTrainSig[mobileId] = nil
+
+	local playerId = (WindowData and WindowData.PlayerStatus and WindowData.PlayerStatus.PlayerId) or 0
+	local targetId = (TargetWindow and TargetWindow.TargetId) or 0
+	local isParty = (PartyHealthBar and PartyHealthBar.HasWindow and PartyHealthBar.HasWindow(mobileId)) or false
+
+	if playerId ~= mobileId and targetId ~= mobileId and not isParty then
+		local needStatus = (OverheadText and OverheadText.NeedsMobileStatus and OverheadText.NeedsMobileStatus(mobileId)) or false
+		local needName   = (OverheadText and OverheadText.ActiveIdList and OverheadText.ActiveIdList[mobileId]) or DoesWindowNameExist("OverheadTextWindow_" .. tostring(mobileId))
+		if not needStatus then
+			if Artemis and Artemis.DataStore and Artemis.DataStore.HandOffMobileStatusToGC then
+				Artemis.DataStore.HandOffMobileStatusToGC(mobileId, true)
+			else
+				pcall(UnregisterWindowData, WindowData.MobileStatus.Type, mobileId)
+			end
+			pcall(UnregisterWindowData, WindowData.HealthBarColor.Type, mobileId)
+		end
+		if not needName then
+			if Artemis and Artemis.DataStore and Artemis.DataStore.HandOffMobileNameToGC then
+				Artemis.DataStore.HandOffMobileNameToGC(mobileId, true)
+			else
+				pcall(UnregisterWindowData, WindowData.MobileName.Type, mobileId)
+			end
+		end
+	end
 
 	if SnapUtils and SnapUtils.SnappableWindows then
 		SnapUtils.SnappableWindows[windowName] = nil
@@ -886,6 +1074,11 @@ function MobileHealthBar.UnregisterHealthBar(windowName, mobileId)
 			Artemis.UI.Labels[windowName .. "Distance"] = nil
 			Artemis.UI.Labels[windowName .. "TrainLabel"] = nil
 		end
+		if Artemis.UI._LabelColorKey then
+			Artemis.UI._LabelColorKey[windowName .. "Name"] = nil
+			Artemis.UI._LabelColorKey[windowName .. "HPPercentLabel"] = nil
+			Artemis.UI._LabelColorKey[windowName .. "TrainLabel"] = nil
+		end
 		if Artemis.UI.Gauges then
 			Artemis.UI.Gauges[windowName .. "HPGauge"] = nil
 			Artemis.UI.Gauges[windowName .. "TrainGauge"] = nil
@@ -903,11 +1096,17 @@ function MobileHealthBar.CloseWindowByMobileId(mobileId, skipIgnore, skipReancho
 	mobileId = tonumber(mobileId) or 0
 	if mobileId <= 0 then return false end
 	local windowName = MobileHealthBar.GetWindowName(mobileId)
+	if PetWindow and PetWindow._UserExtractedPets then
+		PetWindow._UserExtractedPets[mobileId] = nil
+	end
 	if PetWindow and PetWindow.RemoveFromDock then
 		PetWindow.RemoveFromDock(mobileId)
 	end
 	if MobilesOnScreen and MobilesOnScreen.RemoveFromDockLists then
 		MobilesOnScreen.RemoveFromDockLists(mobileId, not skipIgnore)
+	end
+	if MobileHealthBar._StatusCache then
+		MobileHealthBar._StatusCache[mobileId] = nil
 	end
 	MobileHealthBar.UnregisterHealthBar(windowName, mobileId)
 	if DoesWindowNameExist(windowName) then
@@ -948,7 +1147,13 @@ function MobileHealthBar.CloseAllHealthbars(onlyDisabledOrDead, includePets)
 				else
 					local isDisabled = MobileHealthBar.windowDisabled[mobId] == true
 					local mData = WindowData and WindowData.MobileStatus and WindowData.MobileStatus[mobId]
-					local isDead = mData and mData.IsDead == true
+					local TF = Artemis and Artemis.TargetFilter
+					local isDead
+					if TF and TF.IsMobileTrulyDead then
+						isDead = TF.IsMobileTrulyDead(mobId, mData)
+					else
+						isDead = (mData and mData.IsDead == true) or false
+					end
 					local notMobile = (IsMobile and not IsMobile(mobId)) or false
 					if isDisabled or isDead or notMobile then
 						table.insert(toClose, mobId)
@@ -997,16 +1202,22 @@ function MobileHealthBar.HandleHealthBarStateUpdate()
 end
 
 function MobileHealthBar.GetNotorietyIndex(mobileId)
+	local rawNoto = nil
+	if WindowData and WindowData.MobileName and WindowData.MobileName[mobileId] and WindowData.MobileName[mobileId].Notoriety ~= nil then
+		rawNoto = (tonumber(WindowData.MobileName[mobileId].Notoriety) or 0) + 1
+	elseif WindowData and WindowData.MobileStatus and WindowData.MobileStatus[mobileId] and WindowData.MobileStatus[mobileId].Notoriety ~= nil then
+		rawNoto = (tonumber(WindowData.MobileStatus[mobileId].Notoriety) or 0) + 1
+	end
+	local ms = WindowData and WindowData.MobileStatus and WindowData.MobileStatus[mobileId]
+	local isDead = ms and (ms.IsDead == true or ((tonumber(ms.MaxHealth) or 0) > 0 and (tonumber(ms.CurrentHealth) or 0) <= 0))
+	local invulIdx = (NameColor and NameColor.Notoriety and NameColor.Notoriety.INVULNERABLE) or 8
+	if rawNoto == invulIdx and not (isDead and IsOwnPetMobile(mobileId)) then
+		return rawNoto
+	end
 	if IsOwnPetMobile(mobileId) and PetWindow and PetWindow.GetPlayerNotorietyIndex then
 		return PetWindow.GetPlayerNotorietyIndex()
 	end
-	if WindowData and WindowData.MobileName and WindowData.MobileName[mobileId] and WindowData.MobileName[mobileId].Notoriety ~= nil then
-		return (tonumber(WindowData.MobileName[mobileId].Notoriety) or 0) + 1
-	end
-	if WindowData and WindowData.MobileStatus and WindowData.MobileStatus[mobileId] and WindowData.MobileStatus[mobileId].Notoriety ~= nil then
-		return (tonumber(WindowData.MobileStatus[mobileId].Notoriety) or 0) + 1
-	end
-	return 1
+	return rawNoto or 1
 end
 
 function MobileHealthBar.ResolveNameTextColor(mobileId, notoIdx)
@@ -1014,9 +1225,31 @@ function MobileHealthBar.ResolveNameTextColor(mobileId, notoIdx)
 		return MobileHealthBar.FLAGGED_NAME_COLOR
 	end
 	if Interface and Interface.CurrentHonor == mobileId then
-		return { r = 163, g = 73, b = 164 }
+		return MobileHealthBar.HONOR_NAME_COLOR
 	end
-	return (NameColor and NameColor.TextColors and NameColor.TextColors[notoIdx]) or { r = 215, g = 222, b = 232 }
+	return MobileHealthBar.NOTO_NAME_COLORS[notoIdx] or MobileHealthBar.NOTO_NAME_COLORS[1]
+end
+
+-- BUG-201 / BUG-057: Force UOSA C++ TextRenderer glyph vertex cache rebuild on label color change
+local function ApplyLabelColorForced(lblName, r, g, b, forceRebuild)
+	if not lblName or not DoesWindowNameExist(lblName) then return end
+	local cr = tonumber(r) or 225
+	local cg = tonumber(g) or 225
+	local cb = tonumber(b) or 225
+	if Artemis and Artemis.UI and Artemis.UI.ForceLabelColor then
+		Artemis.UI.ForceLabelColor(lblName, cr, cg, cb, forceRebuild == true)
+		return
+	end
+	local nudgeR = (cr < 255) and (cr + 1) or (cr - 1)
+	LabelSetTextColor(lblName, nudgeR, cg, cb)
+	LabelSetTextColor(lblName, cr, cg, cb)
+	if LabelGetText and LabelSetText then
+		local curW = LabelGetText(lblName)
+		if curW and curW ~= L"" then
+			LabelSetText(lblName, L"")
+			LabelSetText(lblName, curW)
+		end
+	end
 end
 
 function MobileHealthBar.RefreshNameColor(mobileId)
@@ -1025,7 +1258,7 @@ function MobileHealthBar.RefreshNameColor(mobileId)
 	if not DoesWindowNameExist(windowName) or not DoesWindowNameExist(windowName .. "Name") then return end
 	local notoIdx = MobileHealthBar.GetNotorietyIndex(mobileId)
 	local textCol = MobileHealthBar.ResolveNameTextColor(mobileId, notoIdx)
-	LabelSetTextColor(windowName .. "Name", textCol.r, textCol.g, textCol.b)
+	ApplyLabelColorForced(windowName .. "Name", textCol.r, textCol.g, textCol.b, true)
 end
 
 function MobileHealthBar.UpdateName(mobileId)
@@ -1035,6 +1268,13 @@ function MobileHealthBar.UpdateName(mobileId)
 
 	local notoIdx = MobileHealthBar.GetNotorietyIndex(mobileId)
 	local textCol = MobileHealthBar.ResolveNameTextColor(mobileId, notoIdx)
+	local nameLbl = windowName .. "Name"
+	local hasNameLbl = DoesWindowNameExist(nameLbl)
+
+	-- BUG-201: Set default text color BEFORE FitTextToLabel/LabelSetText so newly generated glyphs use the target color
+	if hasNameLbl then
+		LabelSetTextColor(nameLbl, textCol.r, textCol.g, textCol.b)
+	end
 
 	local mobNameW = nil
 	if WindowData and WindowData.MobileName and WindowData.MobileName[mobileId] and WindowData.MobileName[mobileId].MobName then
@@ -1043,14 +1283,22 @@ function MobileHealthBar.UpdateName(mobileId)
 		mobNameW = WindowData.MobileStatus[mobileId].MobName
 	end
 
+	local isPet = IsOwnPetMobile(mobileId)
+		or (PetWindow and PetWindow.IsActivePet and PetWindow.IsActivePet[mobileId] == true)
+		or (PetWindow and PetWindow.IsDockedPet and PetWindow.IsDockedPet(mobileId) == true)
+		or (Artemis and Artemis.MonsterNameReplacer and Artemis.MonsterNameReplacer.IsPetMobile and Artemis.MonsterNameReplacer.IsPetMobile(mobileId, nil, false) == true)
+	local mnrScope = (MobileHealthBar.Handled[mobileId] == false) and "dock" or "healthbar"
 	if mobNameW and wstring.len(mobNameW) > 0 then
 		if Artemis and Artemis.ResolvePlayerStreamerAlias then
 			mobNameW = Artemis.ResolvePlayerStreamerAlias(mobNameW, mobileId)
 		end
+		if not isPet and Artemis and Artemis.MonsterNameReplacer and Artemis.MonsterNameReplacer.Resolve then
+			mobNameW = Artemis.MonsterNameReplacer.Resolve(mobNameW, mobileId, mnrScope, false)
+		end
 		if WindowUtils and WindowUtils.FitTextToLabel then
-			WindowUtils.FitTextToLabel(windowName .. "Name", mobNameW)
+			WindowUtils.FitTextToLabel(nameLbl, mobNameW)
 		else
-			LabelSetText(windowName .. "Name", mobNameW)
+			LabelSetText(nameLbl, mobNameW)
 		end
 	elseif ItemProperties and ItemProperties.GetObjectProperties then
 		local propName = ItemProperties.GetObjectProperties(mobileId, 1, "MobileHealthBar.UpdateName")
@@ -1059,21 +1307,25 @@ function MobileHealthBar.UpdateName(mobileId)
 			if Artemis and Artemis.ResolvePlayerStreamerAlias then
 				wProp = Artemis.ResolvePlayerStreamerAlias(wProp, mobileId)
 			end
+			if not isPet and Artemis and Artemis.MonsterNameReplacer and Artemis.MonsterNameReplacer.Resolve then
+				wProp = Artemis.MonsterNameReplacer.Resolve(wProp, mobileId, mnrScope, false)
+			end
 			if WindowUtils and WindowUtils.FitTextToLabel then
-				WindowUtils.FitTextToLabel(windowName .. "Name", wProp)
+				WindowUtils.FitTextToLabel(nameLbl, wProp)
 			else
-				LabelSetText(windowName .. "Name", wProp)
+				LabelSetText(nameLbl, wProp)
 			end
 		end
 	end
 
-	if DoesWindowNameExist(windowName .. "Name") then
-		LabelSetTextColor(windowName .. "Name", textCol.r, textCol.g, textCol.b)
+	-- BUG-201: Guarantee glyph vertex color rebuild even if FitTextToLabel early-returned on identical text
+	if hasNameLbl then
+		ApplyLabelColorForced(nameLbl, textCol.r, textCol.g, textCol.b, true)
 	end
 
-	-- Hide 3 Quick-Cast Buttons on Invulnerable NPCs (Default UI behavior; always keep visible on own pets)
+	-- Hide 3 Quick-Cast Buttons on Invulnerable NPCs/decorative pets (Default UI behavior; keep visible on normal own pets)
 	local invulNoto = (NameColor and NameColor.Notoriety and NameColor.Notoriety.INVULNERABLE) or 8
-	local showQuickBtns = (notoIdx ~= invulNoto) or IsOwnPetMobile(mobileId)
+	local showQuickBtns = (notoIdx ~= invulNoto)
 	for bIdx = 1, 3 do
 		local qb = MobileHealthBar.FIXED_STYLE.QuickBtns[bIdx]
 		if qb and DoesWindowNameExist(windowName .. qb.name) then
@@ -1123,51 +1375,56 @@ function MobileHealthBar.RefreshTargetHighlight(mobileId)
 	if not DoesWindowNameExist(windowName) then return end
 
 	local notoIdx = MobileHealthBar.GetNotorietyIndex(mobileId)
+	local notoChanged = (MobileHealthBar.LastNoto[mobileId] ~= notoIdx)
 	MobileHealthBar.LastNoto[mobileId] = notoIdx
 	local frameCol = MobileHealthBar.ResolveNotoFrameColor(mobileId, notoIdx)
 	local isCurrentTarget = (mobileId > 0 and MobileHealthBar.GetActiveTargetId() == mobileId)
+	local style = MobileHealthBar.FIXED_STYLE
 
-	-- Subtle notoriety-tinted dark card background; slightly brighter when actively targeted
-	local tintWeight = isCurrentTarget and 0.115 or 0.060
-	local baseOffset = isCurrentTarget and 12 or 6
-	local tintedBg = {
-		r = math.min(255, math.floor(baseOffset + (tonumber(frameCol.r) or 180) * tintWeight)),
-		g = math.min(255, math.floor((baseOffset + 2) + (tonumber(frameCol.g) or 180) * tintWeight)),
-		b = math.min(255, math.floor((baseOffset + 4) + (tonumber(frameCol.b) or 180) * tintWeight)),
-		a = isCurrentTarget and 0.94 or 0.90,
-	}
-	Artemis.UI.ApplyStyle(windowName .. "BG", tintedBg)
+	-- BUG-145 Plan A: Unified #0C1017 modern dark card background (subtle slate lift when actively targeted)
+	Artemis.UI.ApplyStyle(windowName .. "BG", isCurrentTarget and style.WindowBGTarget or style.WindowBG)
 
-	-- Always keep the 2px outer border in the mobile's vivid NameColor (Blue / Red / Orange / Green / Grey / Yellow)
+	-- Always keep the crisp 1px outer border in the mobile's modern Notoriety color (or Honor purple)
 	Artemis.UI.ApplyStyle(windowName .. "Border", frameCol)
 
-	-- Show an inner bright gold-white top highlight strip when this mobile is the active target
+	-- BUG-201: Keep name text color in sync whenever notoriety changed before UpdateStatus runs
+	if notoChanged and DoesWindowNameExist(windowName .. "Name") then
+		local textCol = MobileHealthBar.ResolveNameTextColor(mobileId, notoIdx)
+		ApplyLabelColorForced(windowName .. "Name", textCol.r, textCol.g, textCol.b, true)
+	end
+
+	-- Keep legacy 2px double top accent line hidden for clean 1px TargetWindow parity
 	if DoesWindowNameExist(windowName .. "Accent") then
-		if isCurrentTarget then
-			WindowSetShowing(windowName .. "Accent", true)
-			Artemis.UI.ApplyStyle(windowName .. "Accent", { r = 255, g = 246, b = 168, a = 1.0 })
-		else
-			WindowSetShowing(windowName .. "Accent", false)
-		end
+		WindowSetShowing(windowName .. "Accent", false)
 	end
 end
 
-function MobileHealthBar.ResolveBarColorAndTag(mobileId, curHealth, maxHealth, notoIdx)
-	local style = MobileHealthBar.FIXED_STYLE
+function MobileHealthBar.ResolveBarPalette(mobileId, curHealth, maxHealth, notoIdx, isDisabled, isDead)
+	local P = MobileHealthBar.HP_BAR_PALETTES
+	if isDisabled then
+		return P.DISABLED, "DISABLED"
+	elseif isDead then
+		return P.DEAD, "DEAD"
+	end
 	local visualState = 0
-	if WindowData and WindowData.HealthBarColor and WindowData.HealthBarColor[mobileId] then
+	if Artemis and Artemis.DataStore and Artemis.DataStore.GetMobileVisualState then
+		visualState = Artemis.DataStore.GetMobileVisualState(mobileId)
+	elseif WindowData and WindowData.HealthBarColor and WindowData.HealthBarColor[mobileId] then
 		visualState = tonumber(WindowData.HealthBarColor[mobileId].VisualStateId) or 0
 	end
-
 	local invulNoto = (NameColor and NameColor.Notoriety and NameColor.Notoriety.INVULNERABLE) or 8
 	local isInvul = (notoIdx == invulNoto)
 	if visualState == 1 then
-		return style.HPPoison, "POISON"
+		return P.POISON, "POISON"
 	elseif visualState == 2 or isInvul then
-		return style.HPCursed, isInvul and "INVUL" or "PARA"
+		return P.CURSED, isInvul and "INVUL" or "MORTAL"
 	end
+	return P.NORMAL, "HP"
+end
 
-	return style.HPNormal, "HP"
+function MobileHealthBar.ResolveBarColorAndTag(mobileId, curHealth, maxHealth, notoIdx)
+	local pal, tag = MobileHealthBar.ResolveBarPalette(mobileId, curHealth, maxHealth, notoIdx, false, false)
+	return pal.fill, tag
 end
 
 function MobileHealthBar.UpdateStatus(mobileId)
@@ -1183,20 +1440,51 @@ function MobileHealthBar.UpdateStatus(mobileId)
 	local mData = WindowData and WindowData.MobileStatus and WindowData.MobileStatus[mobileId]
 	local curHealth = (mData and tonumber(mData.CurrentHealth)) or 0
 	local maxHealth = (mData and tonumber(mData.MaxHealth)) or 0
-	local isDead = (mData and mData.IsDead == true) or false
+	local TF = Artemis and Artemis.TargetFilter
+	local isDead
+	if TF and TF.IsMobileTrulyDead then
+		isDead = TF.IsMobileTrulyDead(mobileId, mData)
+	else
+		isDead = (mData and mData.IsDead == true) or false
+	end
 	local notoIdx = MobileHealthBar.GetNotorietyIndex(mobileId)
 	if MobileHealthBar.LastNoto[mobileId] ~= notoIdx then
 		local textCol = MobileHealthBar.ResolveNameTextColor(mobileId, notoIdx)
 		if DoesWindowNameExist(windowName .. "Name") then
-			LabelSetTextColor(windowName .. "Name", textCol.r, textCol.g, textCol.b)
+			ApplyLabelColorForced(windowName .. "Name", textCol.r, textCol.g, textCol.b, true)
 		end
 		MobileHealthBar.RefreshTargetHighlight(mobileId)
 	end
 
 	if isDead and (GetHUDSetting("AutoCloseDeadBars", false) or MobileHealthBar.Handled[mobileId] == false) and not IsOwnPetMobile(mobileId) then
+		if TargetWindow and not TargetWindow._InUpdateMobile and TargetWindow.UpdateMobile
+			and tonumber(TargetWindow.TargetId) == tonumber(mobileId)
+		then
+			pcall(TargetWindow.UpdateMobile)
+		end
 		MobileHealthBar.CloseWindowByMobileId(mobileId, true)
 		return
 	end
+
+	-- [BUG-092] Dirty-check (curHealth, maxHealth, visState, disabled, isDead, notoIdx) to skip redundant gauge/label writes
+	local visState = (Artemis and Artemis.DataStore and Artemis.DataStore.GetMobileVisualState and Artemis.DataStore.GetMobileVisualState(mobileId))
+		or (WindowData and WindowData.HealthBarColor and WindowData.HealthBarColor[mobileId] and tonumber(WindowData.HealthBarColor[mobileId].VisualStateId)) or 0
+	local isDis = (MobileHealthBar.windowDisabled[mobileId] == true)
+	MobileHealthBar._StatusCache = MobileHealthBar._StatusCache or {}
+	local sc = MobileHealthBar._StatusCache[mobileId]
+	if sc and sc.cur == curHealth and sc.max == maxHealth and sc.vis == visState
+		and sc.dis == isDis and sc.dead == isDead and sc.noto == notoIdx
+	then
+		return
+	end
+	MobileHealthBar._StatusCache[mobileId] = {
+		cur  = curHealth,
+		max  = maxHealth,
+		vis  = visState,
+		dis  = isDis,
+		dead = isDead,
+		noto = notoIdx,
+	}
 
 	local pct = 100
 	if maxHealth > 0 then
@@ -1205,27 +1493,64 @@ function MobileHealthBar.UpdateStatus(mobileId)
 		pct = 0
 	end
 
-	local fillCol = MobileHealthBar.ResolveBarColorAndTag(mobileId, curHealth, maxHealth, notoIdx)
+	local barPal = MobileHealthBar.ResolveBarPalette(mobileId, curHealth, maxHealth, notoIdx, isDis, isDead)
+	local isSubPctAlive = (not isDis) and (not isDead) and (maxHealth > 0) and (curHealth <= 0)
 	local centerText = tostring(pct) .. "%"
-
-	if MobileHealthBar.windowDisabled[mobileId] then
+	if isDis then
 		centerText = "--"
-		fillCol = { r = 64, g = 70, b = 78, a = 0.65 }
 	elseif isDead then
 		centerText = "0%"
-		fillCol = { r = 90, g = 24, b = 28, a = 0.75 }
+	elseif isSubPctAlive then
+		centerText = (maxHealth == 25) and "<4%" or "<1%"
 	end
 
-	Artemis.UI.UpdateGauge(windowName .. "HPGauge", curHealth, math.max(1, maxHealth), nil, fillCol)
+	local hpGaugeName = windowName .. "HPGauge"
+	local safeMax = math.max(1, maxHealth)
+	local displayCur = isSubPctAlive and math.max(0.5, safeMax * 0.025) or curHealth
+	-- BUG-421: Unreceived HP placeholder (maxHealth <= 0) while alive & enabled -> full 100% bar
+	if not isDis and not isDead and maxHealth <= 0 then
+		displayCur = 1
+		safeMax = 1
+	end
+	Artemis.UI.UpdateGauge(hpGaugeName, displayCur, safeMax, nil, barPal.fill)
+	if DoesWindowNameExist(hpGaugeName .. "Border") then
+		Artemis.UI.ApplyStyle(hpGaugeName .. "Border", barPal.border)
+	end
+	if DoesWindowNameExist(hpGaugeName .. "BG") then
+		Artemis.UI.ApplyStyle(hpGaugeName .. "BG", barPal.track)
+	end
+	local ratio = math.max(0.0, math.min(1.0, (tonumber(displayCur) or 0) / safeMax))
+	local fillW = math.floor(134 * ratio + 0.5)
+	if DoesWindowNameExist(hpGaugeName .. "Gloss") then
+		WindowSetShowing(hpGaugeName .. "Gloss", fillW > 0)
+		if fillW > 0 then
+			WindowSetDimensions(hpGaugeName .. "Gloss", fillW, 5)
+			Artemis.UI.ApplyStyle(hpGaugeName .. "Gloss", barPal.gloss)
+		end
+	end
+	if DoesWindowNameExist(hpGaugeName .. "Spark") then
+		local showSpark = (not isDis and not isDead and ratio > 0.01 and ratio < 0.995 and fillW >= 4)
+		WindowSetShowing(hpGaugeName .. "Spark", showSpark)
+		if showSpark then
+			Artemis.UI.ApplyStyle(hpGaugeName .. "Spark", barPal.spark)
+		end
+	end
 
 	local pctLbl = windowName .. "HPPercentLabel"
 	if DoesWindowNameExist(pctLbl) then
-		LabelSetText(pctLbl, Artemis.W(centerText))
 		local gb = math.max(120, math.min(255, math.floor(255 * (pct / 100))))
 		LabelSetTextColor(pctLbl, 255, gb, gb)
+		LabelSetText(pctLbl, Artemis.W(centerText))
+		ApplyLabelColorForced(pctLbl, 255, gb, gb, false)
 	end
 
 	MobileHealthBar.UpdateDistance(mobileId)
+	-- BUG-449: Keep TargetWindow HP/state in 0ms lockstep whenever MobileHealthBar updates
+	if TargetWindow and not TargetWindow._InUpdateMobile and TargetWindow.UpdateMobile
+		and tonumber(TargetWindow.TargetId) == tonumber(mobileId)
+	then
+		pcall(TargetWindow.UpdateMobile)
+	end
 end
 
 function MobileHealthBar.UpdateHealthBarColor(mobileId)
@@ -1245,9 +1570,23 @@ function MobileHealthBar.UpdateHealthBarState(mobileId)
 
 	-- Hide / close own pet HP bar immediately when mounted or out of screen range (never show faded "--" bar)
 	if IsOwnPetMobile(mobileId) then
+		-- [BUG-055] Immediately evict docked invulnerable decorative pets (e.g. A Pet Parrot) once Notoriety == 7 arrives
+		if PetWindow and PetWindow.IsInvulnerablePet and PetWindow.IsInvulnerablePet(mobileId, false) then
+			if MobileHealthBar.Handled[mobileId] == false then
+				MobileHealthBar.CloseWindowByMobileId(mobileId, true)
+				return
+			end
+		end
 		local petVisible = enabled
-		if petVisible and PetWindow and PetWindow.IsPetVisibleOnScreen then
+		if PetWindow and PetWindow.IsPetVisibleOnScreen then
 			petVisible = PetWindow.IsPetVisibleOnScreen(mobileId)
+		end
+		if not petVisible and IsMobile and IsMobile(mobileId) == true then
+			local curTgt = WindowData and WindowData.CurrentTarget and tonumber(WindowData.CurrentTarget.TargetId) or 0
+			local dist = GetDistanceFromPlayer and GetDistanceFromPlayer(mobileId) or 99
+			if curTgt == mobileId and dist >= 0 and dist < 22 then
+				petVisible = true
+			end
 		end
 		if not petVisible then
 			if MobileHealthBar.Handled[mobileId] == false then
@@ -1348,8 +1687,9 @@ function MobileHealthBar.UpdatePetTrainingBar(mobileId)
 	MobileHealthBar.TrainFlashing[mobileId] = (info.isFlashing == true) or nil
 
 	local pctNum = tonumber(info.pct)
-	local gCur = pctNum and math.max(0, math.min(1000, math.floor(pctNum * 10 + 0.5))) or 500
+	local gCur = pctNum and math.max(0, math.min(1000, math.floor(pctNum * 10 + 0.5))) or 0
 	local fillCol, lblTxt, lblCol
+	local burstPrefix = (info.isBurst == true) and "★" or ""
 
 	if info.isMax then
 		gCur = 1000
@@ -1361,9 +1701,13 @@ function MobileHealthBar.UpdatePetTrainingBar(mobileId)
 		lblTxt  = (pctNum ~= nil) and string.format("!%.1f%%", pctNum) or "!上限注意"
 		lblCol  = { r = 251, g = 146, b = 60 }
 	elseif info.isFlashing then
-		fillCol = { r = 56, g = 232, b = 255, a = 0.98 }
-		lblTxt  = (pctNum ~= nil) and (info.rankArrows .. string.format("%.1f%%", pctNum)) or (info.rankArrows .. "訓練UP")
-		lblCol  = { r = 125, g = 242, b = 255 }
+		fillCol = (info.isBurst == true) and { r = 250, g = 214, b = 72, a = 0.98 } or { r = 56, g = 232, b = 255, a = 0.98 }
+		lblTxt  = (pctNum ~= nil) and (burstPrefix .. info.rankArrows .. string.format("%.1f%%", pctNum)) or (burstPrefix .. info.rankArrows .. "訓練UP")
+		lblCol  = (info.isBurst == true) and { r = 253, g = 224, b = 71 } or { r = 125, g = 242, b = 255 }
+	elseif info.isBurst then
+		fillCol = { r = 234, g = 179, b = 28, a = 0.95 }
+		lblTxt  = (pctNum ~= nil) and string.format("★%.1f%%", pctNum) or "★バースト中"
+		lblCol  = { r = 253, g = 224, b = 71 }
 	else
 		fillCol = { r = 38, g = 186, b = 232, a = 0.94 }
 		lblTxt  = (pctNum ~= nil) and string.format("%.1f%%", pctNum) or "訓練中"
@@ -1388,8 +1732,9 @@ function MobileHealthBar.UpdatePetTrainingBar(mobileId)
 	if heightChanged or MobileHealthBar.LastTrainSig[mobileId] ~= sig then
 		MobileHealthBar.LastTrainSig[mobileId] = sig
 		Artemis.UI.UpdateGauge(gWin, gCur, 1000, nil, fillCol)
-		LabelSetText(lWin, Artemis.W(lblTxt))
 		LabelSetTextColor(lWin, lblCol.r, lblCol.g, lblCol.b)
+		LabelSetText(lWin, Artemis.W(lblTxt))
+		ApplyLabelColorForced(lWin, lblCol.r, lblCol.g, lblCol.b, false)
 	end
 
 	if heightChanged and PetWindow and PetWindow.IsDockedPet and PetWindow.IsDockedPet(mobileId) and PetWindow.UpdateAnchors then
@@ -1405,6 +1750,9 @@ function MobileHealthBar.OnBarLButtonDown(mobileId, wnd, flags, x, y)
 	if flags == SystemData.ButtonFlags.CONTROL and MobileHealthBar.Handled[mobileId] == false then
 		MobileHealthBar.ExtractBar(mobileId, true)
 		return
+	end
+	if MobileHealthBar.Handled[mobileId] == false then
+		MobileHealthBar.BringHostDockToFront(mobileId)
 	end
 	if not MobileHealthBar.windowDisabled[mobileId] and HandleSingleLeftClkTarget then
 		HandleSingleLeftClkTarget(mobileId)
@@ -1479,6 +1827,12 @@ function MobileHealthBar.BuildBarSettingsSubMenuItems(mobileId)
 		})
 	end
 	table.insert(items, {
+		str = W("✎ モンスター名を日本語登録..."),
+		flags = 0,
+		returnCode = 4115,
+		param = mobileId,
+	})
+	table.insert(items, {
 		str = W("このHPバーを閉じる"),
 		flags = 0,
 		returnCode = 4105,
@@ -1521,6 +1875,9 @@ function MobileHealthBar.OnBarRButtonUp(mobileId, wnd, flags, x, y)
 	local isShift = (flags == SystemData.ButtonFlags.SHIFT) or (flags == SystemData.ButtonFlags.CONTROL)
 	local playerId = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
 	local isDocked = (MobileHealthBar.Handled[mobileId] == false)
+	if isDocked then
+		MobileHealthBar.BringHostDockToFront(mobileId)
+	end
 	if mobileId == playerId or isShift or isDocked or not GetHUDSetting("RightClickCloseBar", true) then
 		if not MobileHealthBar.windowDisabled[mobileId] and ContextMenu and ContextMenu.RequestServerContextMenu then
 			local W = (Artemis and Artemis.W) or StringToWString
@@ -1575,6 +1932,11 @@ function MobileHealthBar.OpenBarContextMenu(mobileId)
 			0, 4107, mobileId, false
 		)
 	end
+
+	ContextMenu.CreateLuaContextMenuItemWithString(
+		W("✎ モンスター名を日本語登録..."),
+		0, 4115, mobileId, false
+	)
 
 	local scaleSub = {}
 	local presets = (CombatHUD and CombatHUD.SCALE_PRESETS) or { 70, 80, 90, 100, 115, 130, 145 }
@@ -1692,6 +2054,10 @@ function MobileHealthBar.OnBarContextMenuSelection(returnCode, param)
 				Artemis.SettingsMenu.SelectCategory("PetLore")
 			end
 		end
+	elseif code == 4115 then
+		if Artemis and Artemis.MonsterNameReplacer and Artemis.MonsterNameReplacer.OpenRegisterDialogForObject then
+			Artemis.MonsterNameReplacer.OpenRegisterDialogForObject(mobileId)
+		end
 	end
 end
 
@@ -1726,14 +2092,20 @@ function MobileHealthBar.FastTick()
 				MobileHealthBar.RefreshTargetHighlight(curTargetId)
 			end
 		end
-		for mobId, active in pairs(MobileHealthBar.hasWindow) do
-			if active then
-				if MobileHealthBar.Handled[mobId] == true and IsOwnPetMobile(mobId) then
-					MobileHealthBar.UpdateHealthBarState(mobId)
-				end
-				MobileHealthBar.UpdateDistance(mobId)
-				if MobileHealthBar.TrainFlashing[mobId] then
-					MobileHealthBar.UpdatePetTrainingBar(mobId)
+		-- [BUG-092] Throttle per-bar distance/state polling from 20Hz to 5Hz (0.20s) while keeping target highlight instant at 20Hz
+		MobileHealthBar._DistAccum = (MobileHealthBar._DistAccum or 0) + 1
+		if MobileHealthBar._DistAccum >= 4 then
+			MobileHealthBar._DistAccum = 0
+			for mobId, active in pairs(MobileHealthBar.hasWindow) do
+				if active then
+					if (MobileHealthBar.Handled[mobId] == true and IsOwnPetMobile(mobId))
+						or MobileHealthBar.windowDisabled[mobId] == true then
+						MobileHealthBar.UpdateHealthBarState(mobId)
+					end
+					MobileHealthBar.UpdateDistance(mobId)
+					if MobileHealthBar.TrainFlashing[mobId] then
+						MobileHealthBar.UpdatePetTrainingBar(mobId)
+					end
 				end
 			end
 		end

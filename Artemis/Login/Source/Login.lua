@@ -6,10 +6,268 @@ Login = {}
 Login.FavoriteShards = {}
 Login.FAV_MAGIC_OFFSET = 1000
 
+-- BUG-364: Pre-Game Login Screen EN Localization (self-contained before Core/UTF8.lua loads)
+Login.ExactMap = {
+    ["現地時間"] = "Local",
+    ["★ お気に入り解除 (クリックで解除)"] = "* Remove Favorite (Click to unpin)",
+    ["☆ お気に入り登録 (一覧の最上部に固定)"] = "+ Add Favorite (Pin to top of list)",
+    ["(未記録)"] = "(None)",
+    ["配信ログイン設定"] = "Streamer Setup",
+    ["エイリアス未入力時はプリセット名 (Account 1〜8 / Character 1〜7) を表示"] = "Blank alias defaults to preset name (Account 1-8 / Character 1-7)",
+    ["アカウント枠:"] = "Account Slot:",
+    ["表示エイリアス:"] = "Display Alias:",
+    ["実アカウントID:"] = "Real Account ID:",
+    ["パスワード:"] = "Password:",
+    ["キャラ設定シャード:"] = "Char Alias Shard:",
+    ["保存・適用"] = "Save & Apply",
+    ["マッピング確認"] = "View Mapping",
+    ["枠消去"] = "Clear Slot",
+    ["エイリアス ⇔ 実名 マッピング確認"] = "Alias <-> Real Name Mapping",
+    ["枠をクリックすると下のキャラ対応一覧が切り替わります（PWは非表示）"] = "Click a slot to inspect character aliases below (PW hidden)",
+    ["【アカウント対応一覧 (枠1〜枠8)】"] = "[Account Mapping (Slots 1-8)]",
+    ["【キャラ対応 (Slot 1〜7)】"] = "[Character Mapping (Slots 1-7)]",
+    ["配信モード: ON"] = "Streamer: ON",
+    ["配信モード: OFF"] = "Streamer: OFF",
+    ["● 配信モード: ON"] = "* Streamer: ON",
+    ["状態: ID・PW 登録済"] = "Status: ID & PW Saved",
+    ["状態: IDのみ登録済"] = "Status: ID Saved",
+    ["状態: 未設定"] = "Status: Empty",
+    ["★登録済 (変更時のみ上書き)"] = "*Saved (Enter only to change)",
+    ["未登録 (伏字で入力)"] = "Not set (Masked input)",
+    ["★保持済 (変更時のみ上書き)"] = "*Stored (Enter only to change)",
+    ["(空き枠・非表示)"] = "(Empty Slot - Hidden)",
+    ["(空き枠・キャラ不在)"] = "(Empty Slot - No Char)",
+    ["実名表示: 全表示中"] = "Real Names: Visible",
+    ["実名表示: マスク中"] = "Real Names: Masked",
+    ["● 実名表示: 全表示中"] = "* Real Names: Visible",
+    [" (プリセット)"] = " (Preset)",
+    [" [PW:保持済]"] = " [PW:Saved]",
+    [" [PW:未設定]"] = " [PW:None]",
+    ["(空き枠 / キャラ不在)"] = "(Empty Slot / No Char)",
+    ["配信ログインモードのON/OFF切替（ID・PW・キャラ名をエイリアス保護）"] = "Toggle Streamer Login Mode (masks Account ID, PW & Character names)",
+    ["アカウント(最大8枠)とキャラのエイリアス・PW設定画面を開く"] = "Open Account (up to 8 slots) & Character Alias / PW settings",
+    ["ログインするアカウント枠（エイリアス）を切り替え"] = "Switch active Account Slot (Alias) to log in",
+    ["設定するアカウント枠（1〜8）を切り替え"] = "Switch Account Slot (1-8) to configure",
+    ["画面に表示する仮のアカウント名（未入力時は Account 1〜8）"] = "Display alias shown on screen (defaults to Account 1-8)",
+    ["実際のUOアカウントID（伏字入力・暗号化保存）"] = "Real UO Account ID (masked input, stored encrypted)",
+    ["ログイン用パスワード（伏字入力・暗号化保存）"] = "Login password (masked input, stored encrypted)",
+    ["キャラエイリアスを設定する対象シャードを切り替え"] = "Switch shard for configuring character aliases",
+    ["キャラ選択画面の表示名（未入力時は Character 1〜7）"] = "Display name on Character Select (defaults to Character 1-7)",
+    ["現在の枠の設定を暗号化して保存・即時反映"] = "Encrypt, save & immediately apply current slot",
+    ["エイリアスと実ID・実キャラ名のマッピング対応表を表示"] = "Show alias-to-real Account ID & Character mapping table",
+    ["現在選択している枠の登録データを消去"] = "Clear saved data for the selected slot",
+    ["設定画面を閉じる"] = "Close settings window",
+    ["実アカウントID・実キャラ名の伏字解除とマスク表示を切り替え"] = "Toggle masking / revealing real Account IDs & Character names",
+    -- SmartRelogin
+    ["メモ未設定（右の [メモ編集] から用途メモを登録できます）"] = "No memo set (Click [Edit Memo] to add a note)",
+    ["ログイン成功時、または [＋登録] ボタンでアカウントとメモを保存します"] = "Accounts & memos save on login or via [+ Save]",
+    ["あり"] = "Yes",
+    ["読込OK"] = "Loaded OK",
+    ["登録済みアカウント一覧（プルダウン）を開閉します"] = "Open / close saved accounts dropdown",
+    ["＋登録"] = "+ Add",
+    ["現在入力中のアカウントID・パスワード・表示メモを保存します"] = "Save current Account ID, password & display memo",
+    ["現在選択中のアカウントID・メモ・保存パスワードを削除して切り替えます"] = "Delete selected Account ID, memo & saved password",
+    ["● PW保存済"] = "* PW Saved",
+    ["メモ未設定"] = "No Memo",
+    ["ログインで自動保存"] = "Auto-saves on login",
+    ["[▼]選択 / 新規ID入力"] = "[v] Pick / Enter ID",
+    ["ID・PW入力で自動保存"] = "Auto-saves on login",
+    ["メモ編集"] = "Memo",
+    ["登録されたアカウントはありません。"] = "No saved accounts yet.",
+    ["IDとPWを入力してログインすると自動保存されます。"] = "Enter ID & PW and log in to auto-save.",
+    ["クリックして選択（PW保存済み: そのままログイン可能）"] = "Click to select (PW saved: ready to log in)",
+    ["クリックしてIDを自動入力し、パスワード欄へフォーカスします"] = "Click to fill ID and focus password field",
+    ["先にID欄を入力"] = "Enter ID first",
+    ["登録アカウントのメモ編集"] = "Edit Account Memo",
+    ["現在のIDをリストに登録"] = "Save Current ID to List",
+    ["表示メモ（任意: Main / Vendor / 生産用 など）:"] = "Display Memo (Optional: Main / Vendor / Crafter):",
+    ["※ID・パスワード・メモは暗号化して次回起動時も保持されます"] = "* ID, password & memo are encrypted and retained across restarts",
+    ["✓ メモを保存しました"] = "+ Memo saved",
+    ["✓ IDを保存しました"] = "+ ID saved",
+    ["✓ 削除して別IDへ切替済"] = "+ Deleted & switched ID",
+    ["✓ アカウントを削除しました"] = "+ Account deleted",
+    ["認証情報を自動照合しています..."] = "Verifying credentials...",
+    ["キャラクター選択画面へ移動中..."] = "Opening Character Select...",
+    ["シャード選択画面へ移動中..."] = "Opening Shard Select...",
+    ["ログインサーバーへ自動接続しています..."] = "Connecting to Login Server...",
+    ["前のキャラクターの退避完了を待機中..."] = "Waiting for previous character to log out...",
+    ["前のキャラクターがまだワールドに残留しています（野外ログアウト時は最大5分）。元のキャラで入り直すか、しばらく待ってから選択してください。"] = "Previous character is still in the world (up to 5 min outside inn). Re-enter that character or wait.",
+    ["自動入場待機を中止しました。元のキャラで入り直すか、しばらく待ってから選択してください。"] = "Canceled auto-retry. Re-enter your previous character or wait a moment.",
+    ["⚠ ネットワークエラー"] = "! Network Error",
+    ["［OK］を押すと最初のID入力画面へ戻ります。"] = "Press [OK] to return to the Account Login screen.",
+    ["OK （ID入力画面へ戻る）"] = "OK (Back to Login)",
+    ["ダイアログを閉じて続行します（Enter / Esc でも確定）"] = "Close dialog and continue (Enter / Esc)",
+    ["取り込み可能な通常登録アカウントが見つかりません（先に通常画面で＋登録してください）。"] = "No normal saved accounts found to import (save an account first).",
+    ["配信ログインモード（ID・キャラ名のエイリアス保護）の ON / OFF を切り替えます"] = "Toggle Streamer Login Mode (ID & Character alias masking) ON / OFF",
+    ["配信ログイン用のエイリアス・アカウント枠設定を開閉します"] = "Open / close Streamer Login alias & slot configuration",
+    ["通常登録から一括取込"] = "Import Saved Accts",
+    ["通常モード（SmartRelogin）に登録済みのID・PW・メモを配信枠1〜8へ一括で取り込みます"] = "Bulk-import saved SmartRelogin accounts (ID/PW/Memo) into Streamer Slots 1-8",
+    ["現在の枠の設定を暗号化保存し、配信モード(ON)として即時反映します"] = "Encrypt, save current slot & immediately enable Streamer Mode",
+    ["エイリアスと実名・実IDの対応一覧を確認します"] = "Inspect alias-to-real Account ID & Character name mapping",
+    ["選択中のアカウント枠の登録内容を消去します"] = "Clear saved data for the currently selected slot",
+    ["実アカウントID・実キャラ名のマスク表示／全表示を切り替えます"] = "Toggle masking / revealing real Account IDs & Character names",
+    ["マッピング確認ウィンドウを閉じます"] = "Close Mapping window",
+    ["＋ 新しいアカウントを手入力..."] = "+ New Account...",
+    ["入力欄をクリアして新しいアカウントIDを直接手入力します"] = "Clear fields to type a new Account ID manually",
+    ["登録・保存"] = "Save",
+    ["アカウントIDと表示メモを保存します（Enterキーでも確定）"] = "Save Account ID and memo (Enter confirms)",
+    ["登録せずに閉じます"] = "Close without saving",
+    ["◀ ID選択へ戻る"] = "< Back to Login",
+    ["アカウントID選択画面へ戻ります"] = "Return to Account Login screen",
+    ["◀ シャード選択"] = "< Shards",
+    ["ID・PWの再入力なしでシャード（サーバー）選択画面へ戻ります"] = "Return to Shard Select without re-entering ID/PW",
+    ["◀ ID切替"] = "< Switch ID",
+    ["この案内メッセージを閉じます"] = "Close this notice",
+    ["中止してID選択へ戻る"] = "Cancel & Back to Login",
+    ["自動遷移を中止してアカウントID選択画面へ戻ります"] = "Cancel auto-login and return to Account Login",
+    ["待機を中止してキャラ選択へ戻る"] = "Cancel Wait & Back to Chars",
+    ["自動再試行を中止し、ID・PW再入力なしでキャラ選択画面へ戻ります"] = "Stop auto-retry and return to Character Select",
+    ["ダイアログを閉じてID入力画面へ戻ります（Enter / Esc でも確定）"] = "Close dialog and return to Login screen (Enter / Esc)",
+    ["⚠ 接続タイムアウト（自動切断）"] = "! Connection Timed Out",
+    ["一定時間操作がなかったため、サーバーとの接続がタイムアウト（切断）しました。"] = "Disconnected due to inactivity timeout.",
+    ["［OK］を押すと最初のID入力画面からすぐに再ログインできます。"] = "Press [OK] to return to Login and reconnect immediately.",
+    ["⚠ アイドルタイムアウト予告"] = "! Idle Timeout Warning",
+    ["一定時間操作がない状態が続いています。このまま放置すると約1分後にサーバーとの接続が切断されます。"] = "You have been idle. Your session will disconnect in about 1 minute unless you act.",
+    ["［OK］を押して操作を続けてください。"] = "Press [OK] to keep your session active.",
+    ["OK （閉じる）"] = "OK (Close)",
+    ["⚠ ログイン認証エラー"] = "! Login Authentication Error",
+    ["⚠ ネットワーク・接続エラー"] = "! Network / Connection Error",
+    ["アカウントIDまたはパスワードをご確認の上、もう一度ログインしてください。"] = "Please verify your Account ID and Password and try again.",
+    ["［OK］を押すと最初のID入力画面から再試行できます。"] = "Press [OK] to return to Login and try again.",
+    ["閉じる"] = "Close",
+    ["なし"] = "None",
+    ["削除"] = "Del",
+    ["●PW済"] = "*PW OK",
+    ["登録メモ: "] = "Memo: ",
+    ["対象ID: "] = "Account: ",
+    [" エイリアス:"] = " Alias:",
+    [" (配信モード保護中)"] = " (Streamer Protected)",
+    ["実名: "] = "Real: ",
+    ["   ⇔   実ID: "] = "  <->  Real ID: ",
+    ["   ⇔   実キャラ名: "] = "  <->  Real Char: ",
+    ["◀ 前へ"] = "< Prev",
+    ["次へ ▶"] = "Next >",
+    ["設定ウィンドウを閉じます"] = "Close settings window",
+    ["キャンセル"] = "Cancel",
+    ["メモ: "] = "Memo: ",
+    -- E2E test sample aliases
+    ["配信メイン枠"] = "Stream Main",
+    ["バード専用枠"] = "Bard Slot",
+    ["トレハン調査枠"] = "T-Hunt Slot",
+    ["トレハン調査員"] = "T-Hunter",
+    ["開錠メイジ"] = "Lockpick Mage",
+}
+
+Login.PatternRules = {
+    { "^枠 (%d+) / (%d+)$", "Slot %1 / %2" },
+    { "^空欄時: Account (.+)$", "If blank: Account %1" },
+    { "^未同期 %(空欄時: Character (.+)%)$", "Unsynced (If blank: Character %1)" },
+    { "^枠 (%d+) の設定を暗号化保存し、適用しました。$", "Encrypted, saved & applied Slot %1." },
+    { "^枠 (%d+) の登録データを消去しました。$", "Cleared saved data for Slot %1." },
+    { "^メモ: (.+)$", "Memo: %1" },
+    { "^・登録アカウント: (%d+)件 / PW保持: (%d+)件 %(現在IDメモ: (.+)%)$", "- Saved Accounts: %1 / Saved PW: %2 (Memo: %3)" },
+    { "^・accounts%.dat: Primary (%d+)行 / Fallback (%d+)行$", "- accounts.dat: Primary %1 lines / Fallback %2 lines" },
+    { "^・session%.dat: Primary (%d+)行 / Fallback (%d+)行$", "- session.dat: Primary %1 lines / Fallback %2 lines" },
+    { "^・診断ログ: (.+)$", "- Diag Log: %1" },
+    { "^登録 (%d+)件$", "%1 Saved" },
+    { "^(%d+) / (%d+) ページ$", "Page %1 / %2" },
+    { "^対象シャード: (.+) へ自動接続しています%.%.%.$", "Auto-connecting to shard: %1..." },
+    { "^自動再試行 (%d+) / (%d+) 回目 （次回確認まで (%d+) 秒）$", "Auto-Retry %1 / %2 (Next check in %3s)" },
+    { "^自動再試行 (%d+) / (%d+) 回目 （サーバーへ接続確認中%.%.%.）$", "Auto-Retry %1 / %2 (Checking server...)" },
+    { "^対象シャード: (.+) ／ 最大待機残り 約 (%d+) 秒$", "Target Shard: %1 / Max wait ~%2s left" },
+    { "^アカウント枠 %((%d+)/(%d+)登録%):$", "Account Slots (%1/%2 saved):" },
+    { "^通常登録アカウント (%d+) 件を配信枠へ取り込み、配信モード%(ON%)に反映しました。$", "Imported %1 saved account(s) into Streamer Slots & enabled Streamer Mode." },
+    { "^アカウント枠 (%d+) を直接開きます（●＝ID登録済）$", "Open Account Slot %1 directly (* = ID saved)" },
+    { "^枠 (%d+) の設定を暗号化保存し、配信モード%(ON%)として即時反映しました。$", "Encrypted & saved Slot %1, and enabled Streamer Mode (ON)." },
+    { "^【削除対象: Slot (.+) / $", "[Delete Target: Slot %1 / " },
+    { "^ %(枠(%d+)%)$", " (Slot %1)" },
+    { "^ %(空欄: Char (.+)%)$", " (Blank: Char %1)" },
+    { "^枠(%d+): (.+)$", "Slot %1: %2" },
+    { "^枠(%d+): $", "Slot %1: " },
+    { "^対象ID: (.+)$", "Account: %1" },
+    { "^登録メモ: (.+)$", "Memo: %1" },
+}
+
+local LOGIN_EN_ASCII_MAP = {
+    { "〜", "-" }, { "—", "-" }, { "・", "-" }, { "｜", "|" }, { "／", "/" },
+    { "⇔", "<->" }, { "（", "(" }, { "）", ")" }, { "【", "[" }, { "】", "]" },
+    { "［", "[" }, { "］", "]" }, { "「", "'" }, { "」", "'" }, { "、", ", " },
+    { "。", "." }, { "：", ": " }, { "　", " " }, { "★", "*" }, { "☆", "+" },
+    { "●", "*" }, { "✓", "+" }, { "⚠", "!" }, { "◀", "<" }, { "▼", "v" },
+    { "▶", ">" },
+    { "＋", "+" }, { "＝", "=" },
+}
+
+function Login.IsEnglish()
+    local langTbl = SystemData and SystemData.Settings and SystemData.Settings.Language
+    if langTbl and langTbl.type ~= nil then
+        local jpnId = langTbl.LANGUAGE_JPN
+        return not (jpnId ~= nil and langTbl.type == jpnId)
+    end
+    return false
+end
+
+function Login.SanitizeEnglishText(str)
+    if type(str) ~= "string" or str == "" or not string.find(str, "[\128-\255]") then
+        return str
+    end
+    local out = str
+    for i = 1, #LOGIN_EN_ASCII_MAP do
+        local a, b = LOGIN_EN_ASCII_MAP[i][1], LOGIN_EN_ASCII_MAP[i][2]
+        if string.find(out, a, 1, true) then
+            out = string.gsub(out, a, b)
+        end
+    end
+    return out
+end
+
+function Login.TranslateSingle(line)
+    if type(line) ~= "string" or line == "" then return line end
+    local ex = Login.ExactMap[line]
+    if ex then return ex end
+    for i = 1, #Login.PatternRules do
+        local pat, repl = Login.PatternRules[i][1], Login.PatternRules[i][2]
+        if string.find(line, pat) then
+            return string.gsub(line, pat, repl)
+        end
+    end
+    return line
+end
+
+function Login.Translate(str)
+    if type(str) ~= "string" or str == "" or not Login.IsEnglish() then
+        return str
+    end
+    local res = Login.ExactMap[str]
+    if not res then
+        if string.find(str, "\n", 1, true) then
+            local parts = {}
+            local pos = 1
+            while true do
+                local nl = string.find(str, "\n", pos, true)
+                if nl then
+                    table.insert(parts, Login.TranslateSingle(string.sub(str, pos, nl - 1)))
+                    pos = nl + 1
+                else
+                    table.insert(parts, Login.TranslateSingle(string.sub(str, pos)))
+                    break
+                end
+            end
+            res = table.concat(parts, "\n")
+        else
+            res = Login.TranslateSingle(str)
+        end
+    end
+    return Login.SanitizeEnglishText(res)
+end
+
 -- UTF-8 string to UTF-16 wstring converter (avoids UO Lua parser Latin-1 garbling)
 function Login.W(str)
     if type(str) == "wstring" then return str end
     if type(str) ~= "string" or str == "" then return L"" end
+    if Login.IsEnglish() then
+        str = Login.Translate(str)
+    end
     local codes = {}
     local i = 1
     local len = string.len(str)
@@ -143,7 +401,7 @@ Login.LoginStages[Login.STAGE_ACCOUNTPASSWORD].SortedShardList = {}
 
 -- SERVER SELECT STAGE VALUES
 Login.LoginStages[Login.STAGE_SERVERSELECT] = {}
-Login.LoginStages[Login.STAGE_SERVERSELECT].VisibleWindows = { "Login", "ServerSelectWindow" }
+Login.LoginStages[Login.STAGE_SERVERSELECT].VisibleWindows = { "Login", "ServerSelectWindow", "LoginBuild" }
 if (SystemData.Settings.Language.type == SystemData.Settings.Language.LANGUAGE_JPN) then
     Login.LoginStages[Login.STAGE_SERVERSELECT].LoginBG = "login_background1_jp"   
 else
@@ -162,7 +420,7 @@ Login.LoginStages[Login.STAGE_EULA].Accepted = false
 
 -- CHARACTER SELECT STAGE VALUES
 Login.LoginStages[Login.STAGE_CHARACTERSELECT] = {}
-Login.LoginStages[Login.STAGE_CHARACTERSELECT].VisibleWindows = { "Login", "CharacterSelectWindow" }
+Login.LoginStages[Login.STAGE_CHARACTERSELECT].VisibleWindows = { "Login", "CharacterSelectWindow", "LoginBuild" }
 if (SystemData.Settings.Language.type == SystemData.Settings.Language.LANGUAGE_JPN) then
     Login.LoginStages[Login.STAGE_CHARACTERSELECT].LoginBG = "login_background1_jp"    
 else
@@ -175,7 +433,7 @@ Login.MaxPossibleChars = 7
 
 -- CHARACTER CREATION STAGE VALUES
 Login.LoginStages[Login.STAGE_CHARACTERCREATION] = {}
-Login.LoginStages[Login.STAGE_CHARACTERCREATION].VisibleWindows = { "CharacterCreation" }
+Login.LoginStages[Login.STAGE_CHARACTERCREATION].VisibleWindows = { "CharacterCreation", "LoginBuild" }
 if (SystemData.Settings.Language.type == SystemData.Settings.Language.LANGUAGE_JPN) then
     Login.LoginStages[Login.STAGE_CHARACTERCREATION].LoginBG = "login_background1_jp"  
 else
@@ -189,7 +447,7 @@ Login.LoginStages[Login.STAGE_CREDITS].LastStage = nil
 
 -- AUTO SELECT SHARD STAGE VALUES
 Login.LoginStages[Login.STAGE_AUTOSELECTSHARD] = {}
-Login.LoginStages[Login.STAGE_AUTOSELECTSHARD].VisibleWindows = { "AutoSelectShardWindow" }
+Login.LoginStages[Login.STAGE_AUTOSELECTSHARD].VisibleWindows = { "AutoSelectShardWindow", "LoginBuild" }
 Login.LoginStages[Login.STAGE_AUTOSELECTSHARD].SelectedLocation = 1
 Login.LoginStages[Login.STAGE_AUTOSELECTSHARD].ShardLocations = { "US East", "US West", "Japan", "Europe", "Korea", "Taiwan", "Australia" }
 
@@ -303,7 +561,8 @@ function Login.Initialize()
     if UserSettingsChanged and not Login.org_UserSettingsChanged then
         Login.org_UserSettingsChanged = UserSettingsChanged
         UserSettingsChanged = function(...)
-            if SystemData and SystemData.PlayState and SystemData.PlayState.isConnected then
+            if (SystemData and SystemData.PlayState and SystemData.PlayState.isConnected)
+                or (InterfaceCore and InterfaceCore.IsInGame) then
                 return Login.org_UserSettingsChanged(...)
             end
             return false
@@ -323,7 +582,12 @@ function Login.Initialize()
     ButtonSetText("CustomUiButton",GetStringFromTid(Login.TID.LABEL_CUSTOMUI))
     
     local  verMajor, verMinor, verSub, verBuild = GetBuildVersion()
-    LabelSetText("LoginBuildVersion", L"Build Version: "..verMajor..L"."..verMinor..L"."..verSub..L"."..verBuild)
+    if DoesWindowNameExist("LoginBuildArtemisVersion") then
+        LabelSetText("LoginBuildArtemisVersion", L"Artemis v1.0.0 (Build 2026.12.24)")
+        LabelSetTextColor("LoginBuildArtemisVersion", 96, 196, 255)
+    end
+    LabelSetText("LoginBuildVersion", L"UOSA Client Build: " .. verMajor .. L"." .. verMinor .. L"." .. verSub .. L"." .. verBuild)
+    LabelSetTextColor("LoginBuildVersion", 205, 214, 226)
     
     UOBuildTableFromCSV("Data/GameData/tipoftheday.csv", "TipoftheDayCSV")
     Login.TipoftheDayIndex = GetRandomNumber( table.getn( WindowData.TipoftheDayCSV ) ) + 1
@@ -1574,6 +1838,17 @@ end
 
 function Login.StartGameWithSelectedCharacter()
     if( Login.CurStageData.CurCharNum ~= nil ) then
+        -- BUG-207: Record 1-based selected character slot into SLM|STATE before entering world
+        local cNum = tonumber(Login.CurStageData.CurCharNum)
+        if cNum ~= nil and cNum >= 0 and cNum <= 6 then
+            Login.StreamerActiveCharSlot = cNum + 1
+            if Login.StreamerMode then
+                if Login.SaveStreamerConfig then pcall(Login.SaveStreamerConfig) end
+                if SmartRelogin and SmartRelogin.MirrorStreamerDataToPrimary then
+                    pcall(SmartRelogin.MirrorStreamerDataToPrimary)
+                end
+            end
+        end
         SelectCharacter(Login.CurStageData.CurCharNum)
         WindowSetShowing ( "CharacterSelectWindow", false)
     else
@@ -1799,30 +2074,34 @@ Login.LearnedShards           = {}
 Login.KnownShardList = {
     { id = 16, name = "Sakura" },
     { id = 20, name = "Yamato" },
-    { id = 22, name = "Asuka" },
-    { id = 23, name = "Wakoku" },
-    { id = 21, name = "Mizuho" },
+    { id = 21, name = "Asuka" },
+    { id = 22, name = "Wakoku" },
+    { id = 23, name = "Hokuto" },
     { id = 27, name = "Izumo" },
-    { id = 18, name = "Hokuto" },
-    { id = 31, name = "Mugen" },
+    { id = 31, name = "Mizuho" },
+    { id = 18, name = "Mugen" },
     { id = 0,  name = "Atlantic" },
-    { id = 7,  name = "Pacific" },
+    { id = 1,  name = "Lake Superior" },
+    { id = 2,  name = "Pacific" },
+    { id = 3,  name = "Great Lakes" },
     { id = 5,  name = "Baja" },
-    { id = 2,  name = "Great Lakes" },
-    { id = 3,  name = "Lake Superior" },
-    { id = 1,  name = "Lake Austin" },
     { id = 6,  name = "Chesapeake" },
+    { id = 7,  name = "Napa Valley" },
     { id = 8,  name = "Catskills" },
-    { id = 9,  name = "Napa Valley" },
-    { id = 10, name = "Sonoma" },
+    { id = 9,  name = "Sonoma" },
+    { id = 10, name = "Lake Austin" },
+    { id = 12, name = "Siege Perilous" },
     { id = 14, name = "Legends" },
-    { id = 12, name = "Origin" },
+    { id = 45, name = "Origin" },
     { id = 24, name = "Europa" },
     { id = 25, name = "Drachenfels" },
     { id = 19, name = "Oceania" },
     { id = 26, name = "Formosa" },
     { id = 28, name = "Arirang" },
     { id = 29, name = "Balhae" },
+    { id = 47, name = "New Legacy S2" },
+    { id = 54, name = "Test Center 1" },
+    { id = 61, name = "JPN New Legacy S2" },
 }
 
 local STREAMER_CIPHER_KEY = { 0xA7, 0x5C, 0xE3, 0x91, 0x3D, 0x7A, 0xC4, 0x6E }
@@ -2199,6 +2478,10 @@ function Login.LoadStreamerData()
                             if shId and shId >= 0 then
                                 Login.StreamerCfgEditShardId = shId
                             end
+                            local charSlot = tonumber(fields[5])
+                            if charSlot and charSlot >= 1 and charSlot <= 7 then
+                                Login.StreamerActiveCharSlot = charSlot
+                            end
                         elseif recType == "SHARD" then
                             local shId = tonumber(fields[2])
                             local shName = fields[3]
@@ -2284,10 +2567,11 @@ function Login.SaveStreamerData()
 
         pcall(TextLogAddEntry, logName, 1, StringToWString("SLM|RESET|1"))
 
-        local stateLine = string.format("SLM|STATE|%d|%d|%d",
+        local stateLine = string.format("SLM|STATE|%d|%d|%d|%d",
             Login.StreamerMode and 1 or 0,
             Login.StreamerActiveAcctSlot or 1,
-            Login.StreamerCfgEditShardId or 16)
+            Login.StreamerCfgEditShardId or 16,
+            tonumber(Login.StreamerActiveCharSlot) or 0)
         pcall(TextLogAddEntry, logName, 1, StringToWString(stateLine))
 
         if Login.LearnedShards then
@@ -2763,16 +3047,38 @@ function Login.RefreshStreamerConfigWindowUI()
     local shardName = Login.GetShardNameById(shardId)
     LabelSetText("StreamerCfgShardValue", StringToWString(shardName))
 
+    local shardSynced = false
+    for checkSlot = 1, Login.MAX_STREAMER_CHARS do
+        local chkRec = Login.GetCharacterSlotRecord(slot, shardId, checkSlot, false)
+        if chkRec and type(chkRec.realName) == "wstring" and chkRec.realName ~= L"" then
+            shardSynced = true
+            break
+        end
+    end
+
     for cSlot = 1, Login.MAX_STREAMER_CHARS do
         local rec = Login.GetCharacterSlotRecord(slot, shardId, cSlot, false)
         local cAlias = (rec and type(rec.alias) == "wstring" and rec.alias) or L""
+        local hasAlias = (cAlias ~= L"")
         TextEditBoxSetText("StreamerCfgCharSlot" .. cSlot .. "FieldEdit", cAlias)
         local hasReal = (rec and type(rec.realName) == "wstring" and rec.realName ~= L"")
-        local hintStr = "空欄時: Character " .. tostring(cSlot)
+        local hintWin = "StreamerCfgCharSlot" .. cSlot .. "Hint"
         if hasReal then
-            hintStr = hintStr .. " [記録済]"
+            local maskedW = Login.MaskSensitiveWString(rec.realName, false)
+            LabelSetText(hintWin, Login.W("実名: ") .. maskedW .. Login.W(" (空欄: Char " .. tostring(cSlot) .. ")"))
+            LabelSetTextColor(hintWin, 140, 235, 210)
+        elseif shardSynced then
+            if hasAlias then
+                LabelSetText(hintWin, Login.W("(空き枠・非表示)"))
+                LabelSetTextColor(hintWin, 235, 185, 100)
+            else
+                LabelSetText(hintWin, Login.W("(空き枠・キャラ不在)"))
+                LabelSetTextColor(hintWin, 135, 135, 145)
+            end
+        else
+            LabelSetText(hintWin, Login.W("未同期 (空欄時: Character " .. tostring(cSlot) .. ")"))
+            LabelSetTextColor(hintWin, 170, 190, 210)
         end
-        LabelSetText("StreamerCfgCharSlot" .. cSlot .. "Hint", Login.W(hintStr))
     end
 end
 
@@ -2962,6 +3268,15 @@ function Login.RefreshStreamerMappingWindowUI()
     LabelSetText("StreamerMapSlotValue", Login.W(string.format("枠 %d / %d", selectedSlot, Login.MAX_STREAMER_ACCOUNTS)))
     LabelSetText("StreamerMapShardValue", StringToWString(Login.GetShardNameById(shardId)))
 
+    local mapShardSynced = false
+    for checkSlot = 1, Login.MAX_STREAMER_CHARS do
+        local chkRec = Login.GetCharacterSlotRecord(selectedSlot, shardId, checkSlot, false)
+        if chkRec and type(chkRec.realName) == "wstring" and chkRec.realName ~= L"" then
+            mapShardSynced = true
+            break
+        end
+    end
+
     for cSlot = 1, Login.MAX_STREAMER_CHARS do
         local rowWin = "StreamerMapCharRow" .. cSlot
         if DoesWindowNameExist(rowWin) then
@@ -2970,13 +3285,22 @@ function Login.RefreshStreamerMappingWindowUI()
             local isPreset = (not rec or not rec.alias or rec.alias == L"")
             local presetTag = isPreset and Login.W(" (プリセット)") or L""
             local realNameW = (rec and rec.realName) or L""
-            local maskedChar = Login.MaskSensitiveWString(realNameW, Login.StreamerMapRevealReal)
+            local maskedChar
+            if realNameW == L"" and mapShardSynced then
+                maskedChar = Login.W("(空き枠 / キャラ不在)")
+            else
+                maskedChar = Login.MaskSensitiveWString(realNameW, Login.StreamerMapRevealReal)
+            end
 
             local lineText = Login.W(string.format("   Slot %d: ", cSlot)) .. dispAlias .. presetTag
                 .. Login.W("   ⇔   実キャラ名: ") .. maskedChar
             LabelSetText(rowWin, lineText)
 
-            if realNameW ~= L"" or not isPreset then
+            if realNameW ~= L"" then
+                LabelSetTextColor(rowWin, 255, 240, 180)
+            elseif mapShardSynced and not isPreset then
+                LabelSetTextColor(rowWin, 235, 185, 100)
+            elseif not isPreset then
                 LabelSetTextColor(rowWin, 255, 240, 180)
             else
                 LabelSetTextColor(rowWin, 150, 150, 150)

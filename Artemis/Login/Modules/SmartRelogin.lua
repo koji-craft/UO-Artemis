@@ -473,6 +473,10 @@ function SR.ApplyStreamerLinesToLogin(rawLines)
 				if shId and shId >= 0 then
 					Login.StreamerCfgEditShardId = shId
 				end
+				local charSlot = tonumber(fields[5])
+				if charSlot and charSlot >= 1 and charSlot <= 7 then
+					Login.StreamerActiveCharSlot = charSlot
+				end
 			elseif recType == "SHARD" then
 				local shId = tonumber(fields[2])
 				local shName = fields[3]
@@ -532,10 +536,11 @@ function SR.BuildStreamerSlmLinesFromMemory()
 	local lines = {
 		"SLM|RESET|1",
 		string.format(
-			"SLM|STATE|%d|%d|%d",
+			"SLM|STATE|%d|%d|%d|%d",
 			(Login and Login.StreamerMode == true) and 1 or 0,
 			tonumber(Login and Login.StreamerActiveAcctSlot) or 1,
-			tonumber(Login and Login.StreamerCfgEditShardId) or 16
+			tonumber(Login and Login.StreamerCfgEditShardId) or 16,
+			tonumber(Login and Login.StreamerActiveCharSlot) or 0
 		),
 	}
 	if not Login then return lines end
@@ -1474,7 +1479,7 @@ function SR.RequestSafeExitGame()
 		return false
 	end
 
-	SR._SafeExitTimer = 0.85
+	SR._SafeExitTimer = 1.50
 	return true
 end
 
@@ -1623,8 +1628,13 @@ function SR.SetupFramedButton(btnName, labelText, opts)
 	opts = opts or {}
 
 	local bw, bh = WindowGetDimensions(btnName)
+	local lblScale = tonumber(opts.labelScale) or 1.0
 	if bw and bh and bw > 0 and bh > 0 and DoesWindowNameExist(btnName .. "Label") then
-		WindowSetDimensions(btnName .. "Label", math.max(16, bw - 6), math.max(16, bh - 4))
+		WindowSetScale(btnName .. "Label", lblScale)
+		local inv = (lblScale > 0) and (1.0 / lblScale) or 1.0
+		WindowSetDimensions(btnName .. "Label", math.max(16, math.floor((bw - 6) * inv)), math.max(16, math.floor((bh - 4) * inv)))
+		WindowClearAnchors(btnName .. "Label")
+		WindowAddAnchor(btnName .. "Label", "center", btnName, "center", 0, -1)
 	end
 
 	local normalColor = opts.color or { r = 235, g = 242, b = 255 }
@@ -1636,18 +1646,36 @@ function SR.SetupFramedButton(btnName, labelText, opts)
 		tooltip     = opts.tooltip,
 		onClick     = opts.onClick,
 		disabled    = (opts.disabled == true),
+		iconOnly    = (opts.iconTex ~= nil),
 	}
 
 	if DoesWindowNameExist(btnName .. "BG") then
 		WindowSetAlpha(btnName .. "BG", opts.bgAlpha or 0.92)
 	end
 
-	if DoesWindowNameExist(btnName .. "Label") then
-		LabelSetText(btnName .. "Label", SR.W(labelText or ""))
-		if opts.disabled then
-			LabelSetTextColor(btnName .. "Label", 115, 122, 135)
+	if DoesWindowNameExist(btnName .. "Icon") then
+		if opts.iconTex then
+			WindowSetShowing(btnName .. "Icon", true)
+			DynamicImageSetTexture(btnName .. "Icon", opts.iconTex, 0, 0)
+			DynamicImageSetTextureDimensions(btnName .. "Icon", 32, 32)
+			WindowSetTintColor(btnName .. "Icon", normalColor.r, normalColor.g, normalColor.b)
 		else
-			LabelSetTextColor(btnName .. "Label", normalColor.r, normalColor.g, normalColor.b)
+			WindowSetShowing(btnName .. "Icon", false)
+		end
+	end
+
+	if DoesWindowNameExist(btnName .. "Label") then
+		if opts.iconTex then
+			LabelSetText(btnName .. "Label", L"")
+			WindowSetShowing(btnName .. "Label", false)
+		else
+			WindowSetShowing(btnName .. "Label", true)
+			LabelSetText(btnName .. "Label", SR.W(labelText or ""))
+			if opts.disabled then
+				LabelSetTextColor(btnName .. "Label", 115, 122, 135)
+			else
+				LabelSetTextColor(btnName .. "Label", normalColor.r, normalColor.g, normalColor.b)
+			end
 		end
 	end
 end
@@ -1823,9 +1851,13 @@ function SR.OnFramedBtnHover()
 	local meta = SR.FramedButtons[btnName]
 	if not meta then return end
 
-	if not meta.disabled and DoesWindowNameExist(btnName .. "Label") then
+	if not meta.disabled then
 		local hc = meta.hoverColor
-		LabelSetTextColor(btnName .. "Label", hc.r, hc.g, hc.b)
+		if meta.iconOnly and DoesWindowNameExist(btnName .. "Icon") then
+			WindowSetTintColor(btnName .. "Icon", hc.r, hc.g, hc.b)
+		elseif DoesWindowNameExist(btnName .. "Label") then
+			LabelSetTextColor(btnName .. "Label", hc.r, hc.g, hc.b)
+		end
 	end
 
 	if meta.tooltip and meta.tooltip ~= "" and Tooltips and Tooltips.CreateTextOnlyTooltip then
@@ -1842,7 +1874,14 @@ function SR.OnFramedBtnHoverEnd()
 	local meta = SR.FramedButtons[btnName]
 	if not meta then return end
 
-	if DoesWindowNameExist(btnName .. "Label") then
+	if meta.iconOnly and DoesWindowNameExist(btnName .. "Icon") then
+		if meta.disabled then
+			WindowSetTintColor(btnName .. "Icon", 115, 122, 135)
+		else
+			local nc = meta.normalColor
+			WindowSetTintColor(btnName .. "Icon", nc.r, nc.g, nc.b)
+		end
+	elseif DoesWindowNameExist(btnName .. "Label") then
 		if meta.disabled then
 			LabelSetTextColor(btnName .. "Label", 115, 122, 135)
 		else
@@ -1927,32 +1966,12 @@ function SR.BuildComboDiagTooltip()
 end
 
 function SR.UpdateBuildVersionStamp()
-	if not (DoesWindowNameExist and DoesWindowNameExist("LoginBuildVersion")) then
-		return
-	end
-	if DoesWindowNameExist("LoginBuild") then
-		pcall(WindowSetDimensions, "LoginBuild", 560, 32)
-	end
-	pcall(WindowSetDimensions, "LoginBuildVersion", 560, 32)
-
-	local pwCnt = SR.CountSavedPasswords()
-	local acctCnt = #(SR.RegisteredAccounts or {})
-
-	if SR.DiagStats.lastErr and SR.DiagStats.lastErr ~= "" then
-		local shortErr = SR.TruncateAscii(SR.DiagStats.lastErr, 42)
-		LabelSetText("LoginBuildVersion", SR.W(string.format("[%s ERR] %s", SR.BUILD_VERSION, shortErr)))
-		LabelSetTextColor("LoginBuildVersion", 255, 115, 115)
-	else
-		local verStr = ""
-		if GetBuildVersion then
-			local ok, v1, v2, v3, v4 = pcall(GetBuildVersion)
-			if ok and v1 ~= nil then
-				verStr = string.format("%s.%s.%s.%s | ", tostring(v1), tostring(v2), tostring(v3), tostring(v4))
-			end
+	if DoesWindowNameExist and DoesWindowNameExist("LoginBuildVersion") then
+		if SR.DiagStats and SR.DiagStats.lastErr and SR.DiagStats.lastErr ~= "" then
+			local shortErr = SR.TruncateAscii(SR.DiagStats.lastErr, 42)
+			LabelSetText("LoginBuildVersion", SR.W(string.format("[%s ERR] %s", SR.BUILD_VERSION, shortErr)))
+			LabelSetTextColor("LoginBuildVersion", 255, 115, 115)
 		end
-		local labelStr = string.format("%sArtemis %s [登録:%d/PW:%d]", verStr, SR.BUILD_VERSION, acctCnt, pwCnt)
-		LabelSetText("LoginBuildVersion", SR.W(labelStr))
-		LabelSetTextColor("LoginBuildVersion", 215, 235, 255)
 	end
 
 	if SR.FramedButtons and SR.FramedButtons["SmartReloginComboBtn"] then
@@ -2031,6 +2050,7 @@ function SR.ApplyAccountToLoginFields(accountId, focusTarget, persistSelection)
 		SR._LastObservedPassText = Login.STREAMER_DUMMY_PASS
 		SR.SetEditBoxTextSync("Password", StringToWString(Login.STREAMER_DUMMY_PASS))
 		if focusTarget ~= false and DoesWindowNameExist("LoginWindow") then
+			if SR.BlurLoginEditBoxes then SR.BlurLoginEditBoxes() end
 			WindowAssignFocus("LoginWindow", true)
 		end
 	else
@@ -2091,6 +2111,7 @@ function SR.RestoreSavedCredentialsToLoginUI(assignFocus, forcePreferredAccount)
 				SR._LastObservedPassText = curPass
 			end
 			if assignFocus and Login.CurLoginStage == Login.STAGE_ACCOUNTPASSWORD and DoesWindowNameExist("LoginWindow") then
+				if SR.BlurLoginEditBoxes then SR.BlurLoginEditBoxes() end
 				WindowAssignFocus("LoginWindow", true)
 			end
 		else
@@ -2151,51 +2172,62 @@ function SR.EnsureInlineComboWidgets()
 		return false
 	end
 
-	-- 1. Right-aligned Saved Credential / Count Badge on the アカウント名 prompt row
+	-- 1. Right-aligned Saved Credential / Count Badge on the パスワード prompt row (flush right x=370)
 	if not DoesWindowNameExist("SmartReloginSessionHint") then
 		pcall(CreateWindowFromTemplate, "SmartReloginSessionHint", "SmartReloginRightBadgeTemplate", "LoginWindow")
 		if DoesWindowNameExist("SmartReloginSessionHint") then
-			WindowSetDimensions("SmartReloginSessionHint", 124, 20)
+			WindowSetDimensions("SmartReloginSessionHint", 134, 20)
 			WindowClearAnchors("SmartReloginSessionHint")
-			WindowAddAnchor("SmartReloginSessionHint", "topleft", "LoginWindow", "topleft", 288, 186)
+			WindowAddAnchor("SmartReloginSessionHint", "topleft", "LoginWindow", "topleft", 236, 285)
+			if DoesWindowNameExist("SmartReloginSessionHintText") then
+				WindowSetDimensions("SmartReloginSessionHintText", 148, 20)
+				WindowSetScale("SmartReloginSessionHintText", 0.88)
+			end
 		end
 	end
 
-	-- 2. Editable ComboBox [▼] Trigger Button flush to the right of UsernameBG (320 + 2 + 36 = 358px)
+	-- 2. Editable ComboBox [▼] Trigger Button flush to the right of UsernameBG (238 + 2 + 34 = 274px, right=370)
 	if not DoesWindowNameExist("SmartReloginComboBtn") then
 		pcall(CreateWindowFromTemplate, "SmartReloginComboBtn", "SmartReloginFramedBtnTemplate", "LoginWindow")
 		if DoesWindowNameExist("SmartReloginComboBtn") then
-			WindowSetDimensions("SmartReloginComboBtn", 36, 30)
+			WindowSetDimensions("SmartReloginComboBtn", 34, 30)
 			WindowClearAnchors("SmartReloginComboBtn")
-			WindowAddAnchor("SmartReloginComboBtn", "topleft", "LoginWindow", "topleft", 376, 209)
-			SR.SetupFramedButton("SmartReloginComboBtn", "▼", {
+			WindowAddAnchor("SmartReloginComboBtn", "topleft", "LoginWindow", "topleft", 336, 212)
+			SR.SetupFramedButton("SmartReloginComboBtn", "", {
+				iconTex = "login_sym_arrow_down",
+				color   = { r = 218, g = 186, b = 112 },
 				tooltip = "登録済みアカウント一覧（プルダウン）を開閉します",
 				onClick = function() SR.ToggleDropdown() end,
 			})
 		end
 	end
 
-	-- 3. Inline Memo / Status Display directly below the Account ComboBox
+	-- 3. Inline Memo / Status Display directly below the Account ComboBox (subtle smaller scale)
 	if not DoesWindowNameExist("SmartReloginInlineMemo") then
 		pcall(CreateWindowFromTemplate, "SmartReloginInlineMemo", "SmartReloginInlineMemoTemplate", "LoginWindow")
 		if DoesWindowNameExist("SmartReloginInlineMemo") then
-			WindowSetDimensions("SmartReloginInlineMemo", 200, 22)
+			WindowSetDimensions("SmartReloginInlineMemo", 132, 20)
 			WindowClearAnchors("SmartReloginInlineMemo")
-			WindowAddAnchor("SmartReloginInlineMemo", "topleft", "LoginWindow", "topleft", 56, 245)
+			WindowAddAnchor("SmartReloginInlineMemo", "topleft", "LoginWindow", "topleft", 98, 249)
+			if DoesWindowNameExist("SmartReloginInlineMemoText") then
+				WindowSetDimensions("SmartReloginInlineMemoText", 154, 20)
+				WindowSetScale("SmartReloginInlineMemoText", 0.84)
+			end
 		end
 	end
 
-	-- 4. Inline [メモ編集] / [＋登録] & [削除] Buttons next to the inline memo
+	-- 4. Inline [メモ編集] / [＋登録] & [削除] Buttons next to the inline memo (compact 24px height, right=370)
 	if not DoesWindowNameExist("SmartReloginBtnAddAcct") then
 		pcall(CreateWindowFromTemplate, "SmartReloginBtnAddAcct", "SmartReloginFramedBtnTemplate", "LoginWindow")
 		if DoesWindowNameExist("SmartReloginBtnAddAcct") then
-			WindowSetDimensions("SmartReloginBtnAddAcct", 88, 26)
+			WindowSetDimensions("SmartReloginBtnAddAcct", 78, 24)
 			WindowClearAnchors("SmartReloginBtnAddAcct")
-			WindowAddAnchor("SmartReloginBtnAddAcct", "topleft", "LoginWindow", "topleft", 260, 243)
+			WindowAddAnchor("SmartReloginBtnAddAcct", "topleft", "LoginWindow", "topleft", 236, 247)
 			SR.SetupFramedButton("SmartReloginBtnAddAcct", "＋登録", {
-				color   = { r = 135, g = 255, b = 175 },
-				tooltip = "現在入力中のアカウントID・パスワード・表示メモを保存します",
-				onClick = function() SR.OpenAddOrEditMemoModal() end,
+				labelScale = 0.84,
+				color      = { r = 135, g = 255, b = 175 },
+				tooltip    = "現在入力中のアカウントID・パスワード・表示メモを保存します",
+				onClick    = function() SR.OpenAddOrEditMemoModal() end,
 			})
 		end
 	end
@@ -2203,13 +2235,14 @@ function SR.EnsureInlineComboWidgets()
 	if not DoesWindowNameExist("SmartReloginBtnDelAcct") then
 		pcall(CreateWindowFromTemplate, "SmartReloginBtnDelAcct", "SmartReloginFramedBtnTemplate", "LoginWindow")
 		if DoesWindowNameExist("SmartReloginBtnDelAcct") then
-			WindowSetDimensions("SmartReloginBtnDelAcct", 60, 26)
+			WindowSetDimensions("SmartReloginBtnDelAcct", 52, 24)
 			WindowClearAnchors("SmartReloginBtnDelAcct")
-			WindowAddAnchor("SmartReloginBtnDelAcct", "topleft", "LoginWindow", "topleft", 352, 243)
+			WindowAddAnchor("SmartReloginBtnDelAcct", "topleft", "LoginWindow", "topleft", 318, 247)
 			SR.SetupFramedButton("SmartReloginBtnDelAcct", "削除", {
-				color   = { r = 255, g = 148, b = 148 },
-				tooltip = "現在選択中のアカウントID・メモ・保存パスワードを削除して切り替えます",
-				onClick = function() SR.DeleteCurrentAccountFromList() end,
+				labelScale = 0.84,
+				color      = { r = 255, g = 148, b = 148 },
+				tooltip    = "現在選択中のアカウントID・メモ・保存パスワードを削除して切り替えます",
+				onClick    = function() SR.DeleteCurrentAccountFromList() end,
 			})
 		end
 	end
@@ -2233,7 +2266,7 @@ function SR.ApplyLoginWindowLayout(isStreamerMode)
 	SR._AppliedLoginLayoutMode = targetMode
 
 	if isStreamerMode then
-		-- Restore compact vanilla/streamer LoginWindow geometry while StreamerMode is ON
+		-- Compact Left-Aligned Modern Form geometry for StreamerMode (306x150 inner card, 274px uniform fields)
 		if DoesWindowNameExist("LoginWindowInnerBG") then
 			WindowClearAnchors("LoginWindowInnerBG")
 			WindowAddAnchor("LoginWindowInnerBG", "topleft", "LoginWindow", "topleft", 80, 180)
@@ -2245,30 +2278,48 @@ function SR.ApplyLoginWindowLayout(isStreamerMode)
 			WindowAddAnchor("LoginWindowInnerFrame", "bottomright", "LoginWindow", "bottomright", -80, -220)
 		end
 		if DoesWindowNameExist("LoginWindowUsernamePrompt") then
+			WindowSetDimensions("LoginWindowUsernamePrompt", 180, 22)
 			WindowClearAnchors("LoginWindowUsernamePrompt")
-			WindowAddAnchor("LoginWindowUsernamePrompt", "top", "LoginWindowInnerBG", "top", 0, 16)
+			WindowAddAnchor("LoginWindowUsernamePrompt", "topleft", "LoginWindow", "topleft", 96, 195)
+			LabelSetTextAlign("LoginWindowUsernamePrompt", "left")
+		end
+		if DoesWindowNameExist("LoginWindowStreamerAccountBar") then
+			WindowSetDimensions("LoginWindowStreamerAccountBar", 274, 30)
+			WindowClearAnchors("LoginWindowStreamerAccountBar")
+			WindowAddAnchor("LoginWindowStreamerAccountBar", "topleft", "LoginWindow", "topleft", 96, 220)
+		end
+		if DoesWindowNameExist("LoginWindowStreamerSlotLabel") then
+			WindowSetDimensions("LoginWindowStreamerSlotLabel", 202, 20)
+			WindowClearAnchors("LoginWindowStreamerSlotLabel")
+			WindowAddAnchor("LoginWindowStreamerSlotLabel", "center", "LoginWindowStreamerAccountBar", "center", 0, -1)
+		end
+		if DoesWindowNameExist("LoginWindowStreamerNextBtn") then
+			WindowClearAnchors("LoginWindowStreamerNextBtn")
+			WindowAddAnchor("LoginWindowStreamerNextBtn", "topright", "LoginWindowStreamerAccountBar", "topright", -4, 3)
 		end
 		if DoesWindowNameExist("UsernameBG") then
-			WindowSetDimensions("UsernameBG", 200, 30)
+			WindowSetDimensions("UsernameBG", 274, 30)
 			WindowClearAnchors("UsernameBG")
-			WindowAddAnchor("UsernameBG", "bottom", "LoginWindowUsernamePrompt", "top", 0, 6)
+			WindowAddAnchor("UsernameBG", "topleft", "LoginWindow", "topleft", 96, 220)
 		end
 		if DoesWindowNameExist("Username") then
-			WindowSetDimensions("Username", 200, 20)
+			WindowSetDimensions("Username", 254, 20)
 			WindowClearAnchors("Username")
 			WindowAddAnchor("Username", "topleft", "UsernameBG", "topleft", 10, 5)
 		end
 		if DoesWindowNameExist("LoginWindowPasswordPrompt") then
+			WindowSetDimensions("LoginWindowPasswordPrompt", 180, 22)
 			WindowClearAnchors("LoginWindowPasswordPrompt")
-			WindowAddAnchor("LoginWindowPasswordPrompt", "bottomleft", "LoginWindowUsernamePrompt", "topleft", 0, 40)
+			WindowAddAnchor("LoginWindowPasswordPrompt", "topleft", "LoginWindow", "topleft", 96, 264)
+			LabelSetTextAlign("LoginWindowPasswordPrompt", "left")
 		end
 		if DoesWindowNameExist("PasswordBG") then
-			WindowSetDimensions("PasswordBG", 200, 30)
+			WindowSetDimensions("PasswordBG", 274, 30)
 			WindowClearAnchors("PasswordBG")
-			WindowAddAnchor("PasswordBG", "bottomleft", "LoginWindowPasswordPrompt", "topleft", 0, 6)
+			WindowAddAnchor("PasswordBG", "topleft", "LoginWindow", "topleft", 96, 289)
 		end
 		if DoesWindowNameExist("Password") then
-			WindowSetDimensions("Password", 200, 20)
+			WindowSetDimensions("Password", 254, 20)
 			WindowClearAnchors("Password")
 			WindowAddAnchor("Password", "topleft", "PasswordBG", "topleft", 10, 5)
 		end
@@ -2282,42 +2333,46 @@ function SR.ApplyLoginWindowLayout(isStreamerMode)
 		end
 		SR.SetInlineComboWidgetsShowing(false)
 	else
-		-- Unified LoginWindow Editable ComboBox geometry (390x170 inner card, 358px wide fields)
+		-- Compact Left-Aligned Modern Form geometry (306x178 inner card, 274px wide fields for ~15-20 chars)
 		if DoesWindowNameExist("LoginWindowInnerBG") then
 			WindowClearAnchors("LoginWindowInnerBG")
-			WindowAddAnchor("LoginWindowInnerBG", "topleft", "LoginWindow", "topleft", 38, 176)
-			WindowAddAnchor("LoginWindowInnerBG", "bottomright", "LoginWindow", "bottomright", -38, -204)
+			WindowAddAnchor("LoginWindowInnerBG", "topleft", "LoginWindow", "topleft", 80, 172)
+			WindowAddAnchor("LoginWindowInnerBG", "bottomright", "LoginWindow", "bottomright", -80, -200)
 		end
 		if DoesWindowNameExist("LoginWindowInnerFrame") then
 			WindowClearAnchors("LoginWindowInnerFrame")
-			WindowAddAnchor("LoginWindowInnerFrame", "topleft", "LoginWindow", "topleft", 38, 176)
-			WindowAddAnchor("LoginWindowInnerFrame", "bottomright", "LoginWindow", "bottomright", -38, -204)
+			WindowAddAnchor("LoginWindowInnerFrame", "topleft", "LoginWindow", "topleft", 80, 172)
+			WindowAddAnchor("LoginWindowInnerFrame", "bottomright", "LoginWindow", "bottomright", -80, -200)
 		end
 		if DoesWindowNameExist("LoginWindowUsernamePrompt") then
+			WindowSetDimensions("LoginWindowUsernamePrompt", 180, 22)
 			WindowClearAnchors("LoginWindowUsernamePrompt")
-			WindowAddAnchor("LoginWindowUsernamePrompt", "top", "LoginWindowInnerBG", "top", 0, 10)
+			WindowAddAnchor("LoginWindowUsernamePrompt", "topleft", "LoginWindow", "topleft", 96, 187)
+			LabelSetTextAlign("LoginWindowUsernamePrompt", "left")
 		end
 		if DoesWindowNameExist("UsernameBG") then
-			WindowSetDimensions("UsernameBG", 320, 30)
+			WindowSetDimensions("UsernameBG", 238, 30)
 			WindowClearAnchors("UsernameBG")
-			WindowAddAnchor("UsernameBG", "topleft", "LoginWindow", "topleft", 54, 209)
+			WindowAddAnchor("UsernameBG", "topleft", "LoginWindow", "topleft", 96, 212)
 		end
 		if DoesWindowNameExist("Username") then
-			WindowSetDimensions("Username", 300, 20)
+			WindowSetDimensions("Username", 218, 20)
 			WindowClearAnchors("Username")
 			WindowAddAnchor("Username", "topleft", "UsernameBG", "topleft", 10, 5)
 		end
 		if DoesWindowNameExist("LoginWindowPasswordPrompt") then
+			WindowSetDimensions("LoginWindowPasswordPrompt", 140, 22)
 			WindowClearAnchors("LoginWindowPasswordPrompt")
-			WindowAddAnchor("LoginWindowPasswordPrompt", "top", "LoginWindowInnerBG", "top", 0, 99)
+			WindowAddAnchor("LoginWindowPasswordPrompt", "topleft", "LoginWindow", "topleft", 96, 283)
+			LabelSetTextAlign("LoginWindowPasswordPrompt", "left")
 		end
 		if DoesWindowNameExist("PasswordBG") then
-			WindowSetDimensions("PasswordBG", 358, 30)
+			WindowSetDimensions("PasswordBG", 274, 30)
 			WindowClearAnchors("PasswordBG")
-			WindowAddAnchor("PasswordBG", "topleft", "LoginWindow", "topleft", 54, 298)
+			WindowAddAnchor("PasswordBG", "topleft", "LoginWindow", "topleft", 96, 308)
 		end
 		if DoesWindowNameExist("Password") then
-			WindowSetDimensions("Password", 338, 20)
+			WindowSetDimensions("Password", 254, 20)
 			WindowClearAnchors("Password")
 			WindowAddAnchor("Password", "topleft", "PasswordBG", "topleft", 10, 5)
 		end
@@ -2345,10 +2400,22 @@ end
 
 function SR.SyncComboArrowUI()
 	if not DoesWindowNameExist("SmartReloginComboBtn") then return end
-	if SR.DropdownOpen then
-		SR.SetFramedButtonLabel("SmartReloginComboBtn", "▲", { r = 255, g = 232, b = 105 }, false)
+	local meta = SR.FramedButtons["SmartReloginComboBtn"]
+	local col = SR.DropdownOpen and { r = 255, g = 232, b = 120 } or { r = 218, g = 186, b = 112 }
+	if meta then
+		meta.normalColor = col
+	end
+	if DoesWindowNameExist("SmartReloginComboBtnIcon") then
+		WindowSetShowing("SmartReloginComboBtnIcon", true)
+		DynamicImageSetTexture("SmartReloginComboBtnIcon", SR.DropdownOpen and "login_sym_arrow_up" or "login_sym_arrow_down", 0, 0)
+		DynamicImageSetTextureDimensions("SmartReloginComboBtnIcon", 32, 32)
+		WindowSetTintColor("SmartReloginComboBtnIcon", col.r, col.g, col.b)
+		if DoesWindowNameExist("SmartReloginComboBtnLabel") then
+			LabelSetText("SmartReloginComboBtnLabel", L"")
+			WindowSetShowing("SmartReloginComboBtnLabel", false)
+		end
 	else
-		SR.SetFramedButtonLabel("SmartReloginComboBtn", "▼", { r = 235, g = 242, b = 255 }, false)
+		SR.SetFramedButtonLabel("SmartReloginComboBtn", SR.DropdownOpen and "▲" or "▼", col, false)
 	end
 end
 
@@ -2403,7 +2470,7 @@ function SR.RefreshAccountStageUI()
 				SR.TransientSubHint.b
 			)
 		elseif regItem and regItem.memoW and regItem.memoW ~= L"" then
-			SR.ApplyFittedSubHintMemo(regItem.memoW, 196)
+			SR.ApplyFittedSubHintMemo(regItem.memoW, 146)
 			LabelSetTextColor("SmartReloginInlineMemoText", 195, 228, 255)
 		elseif regItem then
 			LabelSetText("SmartReloginInlineMemoText", SR.W("メモ未設定"))
@@ -2509,7 +2576,7 @@ function SR.RefreshDropdownRows()
 		WindowSetShowing("SmartReloginDropdownPrevBtn", false)
 		WindowSetShowing("SmartReloginDropdownNextBtn", false)
 		WindowSetShowing("SmartReloginDropdownPageLabel", false)
-		WindowSetDimensions("SmartReloginAccountDropdown", 358, 90)
+		WindowSetDimensions("SmartReloginAccountDropdown", 274, 90)
 		if WindowForceProcessAnchors then
 			pcall(WindowForceProcessAnchors, "SmartReloginAccountDropdown")
 		end
@@ -2577,7 +2644,7 @@ function SR.RefreshDropdownRows()
 	end
 
 	local panelH = newBtnY + 26 + (showPaging and 34 or 6)
-	WindowSetDimensions("SmartReloginAccountDropdown", 358, panelH)
+	WindowSetDimensions("SmartReloginAccountDropdown", 274, panelH)
 	if WindowForceProcessAnchors then
 		pcall(WindowForceProcessAnchors, "SmartReloginAccountDropdown")
 	end
@@ -2673,8 +2740,24 @@ function SR.OpenAddOrEditMemoModal()
 	WindowAssignFocus("SmartReloginMemoEdit", true)
 end
 
+-- BUG-354: Explicitly blur login EditBoxes so CEditBox::OnSetFocus(false) triggers DisableIME
+-- before hiding modals, moving masked focus to LoginWindow, or leaving STAGE_ACCOUNTPASSWORD.
+function SR.BlurLoginEditBoxes()
+	if not WindowAssignFocus then
+		return
+	end
+	local edits = { "Username", "Password", "SmartReloginMemoEdit" }
+	for i = 1, #edits do
+		local eb = edits[i]
+		if DoesWindowNameExist(eb) then
+			pcall(WindowAssignFocus, eb, false)
+		end
+	end
+end
+
 function SR.CloseMemoModal()
 	SR._EditingAccountId = nil
+	SR.BlurLoginEditBoxes()
 	if DoesWindowNameExist("SmartReloginMemoModal") then
 		WindowSetShowing("SmartReloginMemoModal", false)
 	end
@@ -2831,6 +2914,7 @@ function SR.HideAllStageAuxWidgets()
 	SR.HideCharNoticeBanner()
 	SR.CloseDropdown()
 	SR.CloseMemoModal()
+	SR.BlurLoginEditBoxes()
 end
 
 function SR.StartAutoNavigation(targetMode, realAccount, password, uiKey, shardId, bannerAfter)
@@ -3080,9 +3164,18 @@ function SR.Update(timePassed)
 	end
 
 	if SR._SafeExitPending then
-		SR._SafeExitTimer = (tonumber(SR._SafeExitTimer) or 0) - dt
+		if SR.CheckSafeExitAcked() then
+			SR._SafeExitPending = false
+			SR._SafeExitTimer = nil
+			return
+		end
+		local stepDt = dt
+		if stepDt < 0.01 then stepDt = 0.01 end
+		if stepDt > 0.10 then stepDt = 0.10 end
+		SR._SafeExitTimer = (tonumber(SR._SafeExitTimer) or 1.50) - stepDt
 		if SR._SafeExitTimer <= 0 then
 			SR._SafeExitPending = false
+			SR._SafeExitTimer = nil
 			if not SR.CheckSafeExitAcked() then
 				pcall(SR.ClearExitSignalFiles)
 				if SR._OrigBroadcastEvent and SystemData and SystemData.Events and SystemData.Events.EXIT_GAME then
@@ -3266,7 +3359,139 @@ SR.DYNAMIC_WINDOWS = {
 	"SmartReloginCharNoticeBanner",
 	"SmartReloginStatusOverlay",
 	"SmartReloginRetryOverlay",
+	"SmartReloginErrorModal",
 }
+
+function SR.SweepLegacyLoginDialogs()
+	if UO_Login_StandardDialog and UO_Login_StandardDialog.DialogData then
+		for dlgName in pairs(UO_Login_StandardDialog.DialogData) do
+			UO_Login_StandardDialog.DialogData[dlgName] = nil
+			if DoesWindowNameExist(dlgName) then
+				pcall(DestroyWindow, dlgName)
+			end
+		end
+	end
+	if DoesWindowNameExist("LoginDialog") then
+		pcall(DestroyWindow, "LoginDialog")
+	end
+	for i = 0, 16 do
+		local rDlg = "Root" .. tostring(i) .. "Dialog"
+		if DoesWindowNameExist(rDlg) then
+			pcall(DestroyWindow, rDlg)
+		end
+		if UO_StandardDialog and UO_StandardDialog.DialogData then
+			UO_StandardDialog.DialogData[rDlg] = nil
+		end
+	end
+end
+
+function SR.ResetToAccountStageCleanly(preserveMaskedPass)
+	if UndoLogin then
+		pcall(UndoLogin)
+	end
+	if DoesWindowNameExist("LoginWindowLoginButton") then
+		ButtonSetDisabledFlag("LoginWindowLoginButton", false)
+	end
+	SR.CancelAllAutomatedFlows(false)
+	SR.SweepLegacyLoginDialogs()
+	if Login and Login.SetStage and Login.CurLoginStage ~= Login.STAGE_ACCOUNTPASSWORD then
+		Login.SetStage(Login.STAGE_ACCOUNTPASSWORD)
+	end
+	if DoesWindowNameExist("ServerSelectWindow") then
+		WindowSetShowing("ServerSelectWindow", false)
+	end
+	if DoesWindowNameExist("CharacterSelectWindow") then
+		WindowSetShowing("CharacterSelectWindow", false)
+	end
+	if DoesWindowNameExist("Login") then
+		WindowSetShowing("Login", true)
+	end
+	if DoesWindowNameExist("LoginWindow") then
+		WindowSetShowing("LoginWindow", true)
+	end
+	if preserveMaskedPass ~= false and Login and not Login.StreamerMode then
+		local curId = SR.GetTypedUsername()
+		if curId == "" then
+			curId = SR.ResolvePreferredStartupAccountId()
+			if curId ~= "" then
+				SR.SetEditBoxTextSync("Username", SR.ToWString(curId))
+			end
+		end
+		if curId ~= "" then
+			local _, sessPass = SR.GetSessionCredentialsForKey(curId)
+			if sessPass and sessPass ~= "" then
+				SR._UserClearedMaskedPassFor = nil
+				SR.ActiveMaskedAccount = curId
+				SR._LastObservedPassText = Login.STREAMER_DUMMY_PASS
+				SR.SetEditBoxTextSync("Password", StringToWString(Login.STREAMER_DUMMY_PASS))
+			end
+		end
+		SR.RefreshAccountStageUI()
+	end
+end
+
+function SR.CloseErrorModal()
+	if DoesWindowNameExist("SmartReloginErrorModal") then
+		WindowSetShowing("SmartReloginErrorModal", false)
+	end
+	SR.SweepLegacyLoginDialogs()
+end
+
+function SR.OnErrorModalConfirm()
+	local cb = SR._ErrorModalCallback
+	local focusTarget = SR._ErrorModalFocusTarget
+	SR._ErrorModalCallback = nil
+	SR._ErrorModalFocusTarget = nil
+	SR.CloseErrorModal()
+	if type(cb) == "function" then
+		pcall(cb)
+	end
+	SR.SweepLegacyLoginDialogs()
+	if focusTarget and DoesWindowNameExist(focusTarget) and WindowGetShowing(focusTarget) then
+		WindowAssignFocus(focusTarget, true)
+	elseif DoesWindowNameExist("LoginWindow") and WindowGetShowing("LoginWindow") then
+		WindowAssignFocus("LoginWindow", true)
+	end
+end
+
+function SR.ShowLoginErrorModal(titleUtf8, bodyWOrUtf8, subUtf8, onConfirm, btnLabelUtf8, focusOnClose)
+	SR.SweepLegacyLoginDialogs()
+	if not DoesWindowNameExist("SmartReloginErrorModal") and CreateWindow then
+		pcall(CreateWindow, "SmartReloginErrorModal", false)
+	end
+	if not DoesWindowNameExist("SmartReloginErrorModal") then
+		if type(onConfirm) == "function" then
+			pcall(onConfirm)
+		end
+		return
+	end
+	if DoesWindowNameExist("SmartReloginErrorModalBackground") then
+		WindowSetAlpha("SmartReloginErrorModalBackground", 0.96)
+	end
+	if DoesWindowNameExist("SmartReloginErrorModalTitle") then
+		local titleW = (type(titleUtf8) == "wstring") and titleUtf8 or SR.W(titleUtf8 or "⚠ ネットワーク・接続エラー")
+		LabelSetText("SmartReloginErrorModalTitle", titleW)
+	end
+	if DoesWindowNameExist("SmartReloginErrorModalBody") then
+		local bodyW = (type(bodyWOrUtf8) == "wstring") and bodyWOrUtf8 or SR.W(tostring(bodyWOrUtf8 or ""))
+		LabelSetText("SmartReloginErrorModalBody", bodyW)
+	end
+	if DoesWindowNameExist("SmartReloginErrorModalSub") then
+		LabelSetText("SmartReloginErrorModalSub", SR.W(subUtf8 or "［OK］を押すと最初のID入力画面へ戻ります。"))
+	end
+	SR.SetupFramedButton("SmartReloginErrorModalOkBtn", btnLabelUtf8 or "OK （ID入力画面へ戻る）", {
+		color   = { r = 255, g = 225, b = 130 },
+		tooltip = "ダイアログを閉じて続行します（Enter / Esc でも確定）",
+		onClick = function() SR.OnErrorModalConfirm() end,
+	})
+	SR._ErrorModalCallback = onConfirm
+	SR._ErrorModalFocusTarget = focusOnClose or "LoginWindow"
+	if WindowSetLayer and Window and Window.Layers and Window.Layers.POPUP then
+		pcall(WindowSetLayer, "SmartReloginErrorModal", Window.Layers.POPUP)
+	end
+	WindowSetShowing("SmartReloginErrorModal", true)
+	WindowAssignFocus("SmartReloginErrorModal", true)
+end
 
 function SR.ForceSyncAnchors()
 	if ForceProcessAllWindowAnchors then
@@ -3607,8 +3832,8 @@ function SR.UpgradeStreamerUI()
 			"SmartReloginStreamerCfgImportBtn_Dummy",
 			"SmartReloginStreamerCfgImportBtn",
 			"StreamerLoginConfigWindow",
-			184, 28,
-			"topleft", "topleft", 436, 8,
+			214, 28,
+			"topleft", "topleft", 464, 8,
 			"通常登録から一括取込",
 			{
 				color   = { r = 135, g = 235, b = 255 },
@@ -3633,12 +3858,12 @@ function SR.UpgradeStreamerUI()
 		for s = 1, (Login and Login.MAX_STREAMER_ACCOUNTS or 8) do
 			local slotIdx = s
 			local tabBtn = "SmartReloginStreamerSlotTab" .. tostring(slotIdx)
-			local tabX = 172 + (slotIdx - 1) * 30
+			local tabX = 190 + (slotIdx - 1) * 29
 			SR.ReplaceLegacyStreamerButton(
 				tabBtn .. "_Dummy",
 				tabBtn,
 				"StreamerLoginConfigWindow",
-				28, 24,
+				27, 24,
 				"topleft", "topleft", tabX, 60,
 				tostring(slotIdx),
 				{
@@ -3656,8 +3881,8 @@ function SR.UpgradeStreamerUI()
 			"StreamerCfgSaveBtn",
 			"SmartReloginStreamerCfgSaveBtn",
 			"StreamerLoginConfigWindow",
-			166, 34,
-			"topleft", "topleft", 24, 495,
+			174, 34,
+			"topleft", "topleft", 26, 495,
 			"保存・適用",
 			{
 				color   = { r = 135, g = 255, b = 175 },
@@ -3671,8 +3896,8 @@ function SR.UpgradeStreamerUI()
 			"StreamerCfgMapBtn",
 			"SmartReloginStreamerCfgMapBtn",
 			"StreamerLoginConfigWindow",
-			166, 34,
-			"topleft", "topleft", 202, 495,
+			174, 34,
+			"topleft", "topleft", 212, 495,
 			"マッピング確認",
 			{
 				color   = { r = 145, g = 228, b = 255 },
@@ -3686,8 +3911,8 @@ function SR.UpgradeStreamerUI()
 			"StreamerCfgClearBtn",
 			"SmartReloginStreamerCfgClearBtn",
 			"StreamerLoginConfigWindow",
-			114, 34,
-			"topleft", "topleft", 380, 495,
+			132, 34,
+			"topleft", "topleft", 398, 495,
 			"枠消去",
 			{
 				color   = { r = 255, g = 150, b = 150 },
@@ -3701,8 +3926,8 @@ function SR.UpgradeStreamerUI()
 			"StreamerCfgCloseBtn",
 			"SmartReloginStreamerCfgCloseBtn",
 			"StreamerLoginConfigWindow",
-			112, 34,
-			"topleft", "topleft", 504, 495,
+			132, 34,
+			"topleft", "topleft", 542, 495,
 			"閉じる",
 			{
 				color   = { r = 230, g = 238, b = 252 },
@@ -3845,6 +4070,14 @@ function SR.InitWindowsAndButtons()
 		tooltip = "自動再試行を中止し、ID・PW再入力なしでキャラ選択画面へ戻ります",
 		onClick = function() SR.AbortRetryToCharacterSelect("cancel") end,
 	})
+	if DoesWindowNameExist("SmartReloginErrorModalBackground") then
+		WindowSetAlpha("SmartReloginErrorModalBackground", 0.96)
+	end
+	SR.SetupFramedButton("SmartReloginErrorModalOkBtn", "OK （ID入力画面へ戻る）", {
+		color   = { r = 255, g = 225, b = 130 },
+		tooltip = "ダイアログを閉じてID入力画面へ戻ります（Enter / Esc でも確定）",
+		onClick = function() SR.OnErrorModalConfirm() end,
+	})
 
 	-- Runtime Streamer Login Bar & Modal Button Visual Upgrade
 	SR.UpgradeStreamerUI()
@@ -3855,6 +4088,10 @@ end
 function SR.PostCreateWindowSetSync()
 	if not SR._WindowsInitialized then
 		SR.InitWindowsAndButtons()
+	end
+	-- BUG-429: Re-bind "Root" and "Login" network handlers after Login.Initialize() completes
+	if SR.RebindLoginNetworkEventHandlers then
+		SR.RebindLoginNetworkEventHandlers()
 	end
 	SR.ForceSyncAnchors()
 	if SR.AutoNav.active then
@@ -3900,6 +4137,7 @@ function SR.SyncStageAuxiliaryWidgets(curStage)
 		SR.SetInlineComboWidgetsShowing(false)
 		SR.CloseDropdown()
 		SR.CloseMemoModal()
+		SR.BlurLoginEditBoxes()
 	end
 end
 
@@ -4052,9 +4290,23 @@ function SR.InstallHooks()
 	end
 
 	-- 3. Hook Login.Initialize
+	local function AppendLogoutTraceFromLogin(tag)
+		local existing = SR.ReadLinesFromSingleFile("ArtemisLogoutTraceRead", "logs/artemis_logout_trace.txt")
+		if #existing == 0 then
+			existing = SR.ReadLinesFromSingleFile("ArtemisLogoutTraceReadU", "UserInterface/Artemis/artemis_logout_trace.txt")
+		end
+		existing[#existing + 1] = "[" .. tostring(tag) .. "]"
+		SR.WriteLinesToSingleFile("ArtemisLogoutTraceWriteL", "logs/artemis_logout_trace.txt", existing)
+		SR.WriteLinesToSingleFile("ArtemisLogoutTraceWriteU", "UserInterface/Artemis/artemis_logout_trace.txt", existing)
+	end
+
 	local origLoginInitialize = Login.Initialize
 	Login.Initialize = function(...)
-		SR.LogDiag("INIT_BEGIN", "isLoginBefore=" .. tostring(IsLoginBefore and IsLoginBefore() or false))
+		local isAfterLogout = (IsLoginBefore and IsLoginBefore()) == true
+		SR.LogDiag("INIT_BEGIN", "isLoginBefore=" .. tostring(isAfterLogout))
+		if isAfterLogout then
+			pcall(AppendLogoutTraceFromLogin, "LOGIN_INIT_BEGIN|CPP_ROOT_DESTROY_SUCCEEDED")
+		end
 		-- Load registered accounts FIRST so SR.RegisteredAccounts is populated in RAM
 		-- before SanitizeColdBootSessionTargets / LoadSessionStore runs.
 		local okLoad, errLoad = pcall(SR.LoadRegisteredAccounts)
@@ -4109,6 +4361,9 @@ function SR.InstallHooks()
 		end
 		SR.UpdateBuildVersionStamp()
 		SR.LogDiag("INIT_DONE", "stage=" .. tostring(Login.CurLoginStage) .. " pref=" .. tostring(prefStartupId))
+		if isAfterLogout then
+			pcall(AppendLogoutTraceFromLogin, "LOGIN_INIT_DONE|stage=" .. tostring(Login.CurLoginStage))
+		end
 	end
 
 	-- 4. Hook Login.SetStage
@@ -4438,8 +4693,300 @@ function SR.InstallHooks()
 			end
 		end
 
+		-- Idle timeout on Shard Select or Character Select (statusCode == 7):
+		-- Prevent Root0Dialog + LoginDialog ("wrong password") double-overlap and return cleanly to ID stage!
+		if code == 7 then
+			SR.ResetToAccountStageCleanly(true)
+			SR.ShowLoginErrorModal(
+				"⚠ 接続タイムアウト（自動切断）",
+				"一定時間操作がなかったため、サーバーとの接続がタイムアウト（切断）しました。",
+				"［OK］を押すと最初のID入力画面からすぐに再ログインできます。",
+				function()
+					SR.ResetToAccountStageCleanly(true)
+				end,
+				"OK （ID入力画面へ戻る）",
+				"LoginWindow"
+			)
+			return
+		end
+
 		SR.CancelAllAutomatedFlows(false)
 		return origHandleLoginRejected(...)
+	end
+
+	-- BUG-429: Login-screen active guard, InterfaceCore network hooks, "Root"/"Login" event rebinding, and clean shutdown restore
+	function SR.IsLoginUiActive()
+		if SystemData and SystemData.PlayState and SystemData.PlayState.isConnected then
+			return false
+		end
+		if not DoesWindowNameExist then return false end
+		return DoesWindowNameExist("Login")
+			or DoesWindowNameExist("LoginWindow")
+			or DoesWindowNameExist("CharacterSelectWindow")
+			or DoesWindowNameExist("ServerSelectWindow")
+	end
+
+	function SR.RebindLoginNetworkEventHandlers()
+		if not (DoesWindowNameExist and SystemData and SystemData.Events) then
+			return
+		end
+		if DoesWindowNameExist("Root") then
+			local rootBindings = {
+				{ ev = SystemData.Events.GAMESERVER_CONNECT_LOST,   fn = "InterfaceCore.HandleGameserverConnectLost" },
+				{ ev = SystemData.Events.GAMESERVER_CONNECT_FAILED, fn = "InterfaceCore.HandleGameserverConnectFailed" },
+				{ ev = SystemData.Events.LOGIN_REJECT,              fn = "InterfaceCore.HandleLoginRejected" },
+			}
+			for i = 1, #rootBindings do
+				local b = rootBindings[i]
+				if b.ev then
+					if WindowUnregisterEventHandler then
+						pcall(WindowUnregisterEventHandler, "Root", b.ev)
+					end
+					if WindowRegisterEventHandler then
+						pcall(WindowRegisterEventHandler, "Root", b.ev, b.fn)
+					end
+				end
+			end
+		end
+		if DoesWindowNameExist("Login") then
+			local loginBindings = {
+				{ ev = SystemData.Events.LOGIN_REJECT,         fn = "Login.HandleLoginRejected" },
+				{ ev = SystemData.Events.LOGIN_FAILED,         fn = "Login.HandleLoginFailed" },
+				{ ev = SystemData.Events.LOGIN_CONNECT_FAILED, fn = "Login.HandleLoginConnectFailed" },
+				{ ev = SystemData.Events.LOGIN_CONNECT_LOST,   fn = "Login.HandleLoginConnectLost" },
+			}
+			for i = 1, #loginBindings do
+				local b = loginBindings[i]
+				if b.ev then
+					if WindowUnregisterEventHandler then
+						pcall(WindowUnregisterEventHandler, "Login", b.ev)
+					end
+					if WindowRegisterEventHandler then
+						pcall(WindowRegisterEventHandler, "Login", b.ev, b.fn)
+					end
+				end
+			end
+		end
+	end
+
+	function SR.RestoreCoreHooks()
+		if not InterfaceCore then return end
+		if SR._OrigCoreLoginReject then
+			InterfaceCore.HandleLoginRejected = SR._OrigCoreLoginReject
+			SR._OrigCoreLoginReject = nil
+			InterfaceCore._ArtemisLoginRejectWrapped = nil
+		end
+		if SR._OrigCoreConnectLost then
+			InterfaceCore.HandleGameserverConnectLost = SR._OrigCoreConnectLost
+			SR._OrigCoreConnectLost = nil
+			InterfaceCore._ArtemisConnectLostWrapped = nil
+		end
+		if SR._OrigCoreConnectFailed then
+			InterfaceCore.HandleGameserverConnectFailed = SR._OrigCoreConnectFailed
+			SR._OrigCoreConnectFailed = nil
+			InterfaceCore._ArtemisConnectFailedWrapped = nil
+		end
+		if SR._OrigCoreShowPopupMessage then
+			InterfaceCore.ShowPopupMessage = SR._OrigCoreShowPopupMessage
+			SR._OrigCoreShowPopupMessage = nil
+			InterfaceCore._ArtemisShowPopupWrapped = nil
+		end
+		if SR._OrigCoreIdleWarn then
+			InterfaceCore.HandleIdleWarning = SR._OrigCoreIdleWarn
+			SR._OrigCoreIdleWarn = nil
+			InterfaceCore._ArtemisIdleWarnWrapped = nil
+		end
+		if DoesWindowNameExist and DoesWindowNameExist("Root") and SystemData and SystemData.Events then
+			local rootBindings = {
+				{ ev = SystemData.Events.GAMESERVER_CONNECT_LOST,   fn = "InterfaceCore.HandleGameserverConnectLost" },
+				{ ev = SystemData.Events.GAMESERVER_CONNECT_FAILED, fn = "InterfaceCore.HandleGameserverConnectFailed" },
+				{ ev = SystemData.Events.LOGIN_REJECT,              fn = "InterfaceCore.HandleLoginRejected" },
+			}
+			for i = 1, #rootBindings do
+				local b = rootBindings[i]
+				if b.ev then
+					if WindowUnregisterEventHandler then pcall(WindowUnregisterEventHandler, "Root", b.ev) end
+					if WindowRegisterEventHandler then pcall(WindowRegisterEventHandler, "Root", b.ev, b.fn) end
+				end
+			end
+		end
+	end
+
+	function SR.Shutdown()
+		SR.RestoreCoreHooks()
+	end
+
+	-- Intercept InterfaceCore Root-level login/gameserver error dialogs while in the Login UI
+	-- so default blue "Root0Dialog" (UO_StandardDialog) never appears on shard/character select disconnect.
+	if InterfaceCore then
+		if InterfaceCore.HandleLoginRejected and not InterfaceCore._ArtemisLoginRejectWrapped then
+			InterfaceCore._ArtemisLoginRejectWrapped = true
+			SR._OrigCoreLoginReject = InterfaceCore.HandleLoginRejected
+			InterfaceCore.HandleLoginRejected = function(...)
+				if SR.IsLoginUiActive() then
+					SR.SweepLegacyLoginDialogs()
+					return
+				end
+				if SR._OrigCoreLoginReject then
+					return SR._OrigCoreLoginReject(...)
+				end
+			end
+		end
+		if InterfaceCore.HandleGameserverConnectLost and not InterfaceCore._ArtemisConnectLostWrapped then
+			InterfaceCore._ArtemisConnectLostWrapped = true
+			SR._OrigCoreConnectLost = InterfaceCore.HandleGameserverConnectLost
+			InterfaceCore.HandleGameserverConnectLost = function(...)
+				if SR.IsLoginUiActive() then
+					if UndoLogin then pcall(UndoLogin) end
+					if DoesWindowNameExist("LoginWindowLoginButton") then
+						pcall(ButtonSetDisabledFlag, "LoginWindowLoginButton", false)
+					end
+					if SR.RetryState.active and SR.BeginOrContinueAutoRetry() then
+						return
+					end
+					SR.CancelAllAutomatedFlows(false)
+					SR.SweepLegacyLoginDialogs()
+					local tidLost = (InterfaceCore.TID and InterfaceCore.TID.LABEL_CONNECTION_LOST) or 3000004
+					local bodyW = (GetStringFromTid and GetStringFromTid(tidLost)) or L""
+					if bodyW == nil or bodyW == L"" then
+						bodyW = "Connection lost."
+					end
+					SR.ShowLoginErrorModal(
+						"⚠ ネットワーク・接続エラー",
+						bodyW,
+						"［OK］を押すと最初のID入力画面からすぐに再ログインできます。",
+						function() SR.ResetToAccountStageCleanly(true) end,
+						"OK （ID入力画面へ戻る）",
+						"LoginWindow"
+					)
+					return
+				end
+				if SR._OrigCoreConnectLost then
+					return SR._OrigCoreConnectLost(...)
+				end
+			end
+		end
+		if InterfaceCore.HandleGameserverConnectFailed and not InterfaceCore._ArtemisConnectFailedWrapped then
+			InterfaceCore._ArtemisConnectFailedWrapped = true
+			SR._OrigCoreConnectFailed = InterfaceCore.HandleGameserverConnectFailed
+			InterfaceCore.HandleGameserverConnectFailed = function(...)
+				if SR.IsLoginUiActive() then
+					if UndoLogin then pcall(UndoLogin) end
+					if DoesWindowNameExist("LoginWindowLoginButton") then
+						pcall(ButtonSetDisabledFlag, "LoginWindowLoginButton", false)
+					end
+					if SR.RetryState.active and SR.BeginOrContinueAutoRetry() then
+						return
+					end
+					SR.CancelAllAutomatedFlows(false)
+					SR.SweepLegacyLoginDialogs()
+					local tidFail = (InterfaceCore.TID and InterfaceCore.TID.LABEL_CONNECTION_FAILED) or 3000016
+					local bodyW = (GetStringFromTid and GetStringFromTid(tidFail)) or L""
+					if bodyW == nil or bodyW == L"" then
+						bodyW = "Connection failed."
+					end
+					SR.ShowLoginErrorModal(
+						"⚠ ネットワーク・接続エラー",
+						bodyW,
+						"［OK］を押すと最初のID入力画面からすぐに再ログインできます。",
+						function() SR.ResetToAccountStageCleanly(true) end,
+						"OK （ID入力画面へ戻る）",
+						"LoginWindow"
+					)
+					return
+				end
+				if SR._OrigCoreConnectFailed then
+					return SR._OrigCoreConnectFailed(...)
+				end
+			end
+		end
+		if InterfaceCore.ShowPopupMessage and not InterfaceCore._ArtemisShowPopupWrapped then
+			InterfaceCore._ArtemisShowPopupWrapped = true
+			SR._OrigCoreShowPopupMessage = InterfaceCore.ShowPopupMessage
+			InterfaceCore.ShowPopupMessage = function(titleTextTid, bodyText, focusOnClose, callback)
+				if SR.IsLoginUiActive() then
+					SR.SweepLegacyLoginDialogs()
+					local titleVal = nil
+					if titleTextTid and GetStringFromTid then
+						local okT, tW = pcall(GetStringFromTid, titleTextTid)
+						if okT and tW and tW ~= L"" then
+							titleVal = tW
+						end
+					end
+					SR.ShowLoginErrorModal(
+						titleVal or "⚠ ネットワーク・接続エラー",
+						bodyText,
+						"［OK］を押すと最初のID入力画面から再試行できます。",
+						function()
+							if type(callback) == "function" then
+								pcall(callback)
+							end
+						end,
+						"OK （閉じる）",
+						focusOnClose or "LoginWindow"
+					)
+					return
+				end
+				if SR._OrigCoreShowPopupMessage then
+					return SR._OrigCoreShowPopupMessage(titleTextTid, bodyText, focusOnClose, callback)
+				end
+			end
+		end
+		if InterfaceCore.HandleIdleWarning and not InterfaceCore._ArtemisIdleWarnWrapped then
+			InterfaceCore._ArtemisIdleWarnWrapped = true
+			SR._OrigCoreIdleWarn = InterfaceCore.HandleIdleWarning
+			InterfaceCore.HandleIdleWarning = function(...)
+				if SR.IsLoginUiActive() then
+					SR.SweepLegacyLoginDialogs()
+					SR.ShowLoginErrorModal(
+						"⚠ アイドルタイムアウト予告",
+						"一定時間操作がない状態が続いています。このまま放置すると約1分後にサーバーとの接続が切断されます。",
+						"［OK］を押して操作を続けてください。",
+						nil,
+						"OK （閉じる）",
+						nil
+					)
+					return
+				end
+				if SR._OrigCoreIdleWarn then
+					return SR._OrigCoreIdleWarn(...)
+				end
+			end
+		end
+		if InterfaceCore.ShutdownLoginInterface and not InterfaceCore._ArtemisShutdownLoginWrapped then
+			InterfaceCore._ArtemisShutdownLoginWrapped = true
+			local origShutdownLogin = InterfaceCore.ShutdownLoginInterface
+			InterfaceCore.ShutdownLoginInterface = function(...)
+				SR.RestoreCoreHooks()
+				return origShutdownLogin(...)
+			end
+		end
+	end
+
+	-- Replace legacy UO_Login_StandardDialog error popup with opaque Artemis SmartReloginErrorModal
+	if Login.ShowErrorMessage and not Login._ArtemisShowErrorWrapped then
+		Login._ArtemisShowErrorWrapped = true
+		Login.ShowErrorMessage = function(bodyText, focusOnClose, callback)
+			local isBadCreds = (focusOnClose == "Password")
+			SR.ResetToAccountStageCleanly(not isBadCreds)
+			local titleStr = isBadCreds and "⚠ ログイン認証エラー" or "⚠ ネットワーク・接続エラー"
+			local subStr   = isBadCreds
+				and "アカウントIDまたはパスワードをご確認の上、もう一度ログインしてください。"
+				or "［OK］を押すと最初のID入力画面から再試行できます。"
+			SR.ShowLoginErrorModal(
+				titleStr,
+				bodyText,
+				subStr,
+				function()
+					if type(callback) == "function" then
+						pcall(callback)
+					end
+					SR.ResetToAccountStageCleanly(not isBadCreds)
+				end,
+				"OK （ID入力画面へ戻る）",
+				focusOnClose or "LoginWindow"
+			)
+		end
 	end
 
 	-- 11. Hook Login.HandleLoginFailed / ResetLoginStateAfterError / ConnectFailed / ConnectLost
@@ -4548,6 +5095,9 @@ function SR.InstallHooks()
 	Login.GoBackToLogin = function()
 		SR.NavigateBackToAccountSelect()
 	end
+
+	-- BUG-429: Re-bind "Root" and "Login" network event handlers AFTER all InterfaceCore.* and Login.* wraps are installed
+	SR.RebindLoginNetworkEventHandlers()
 
 	return true
 end
@@ -4749,6 +5299,51 @@ function SR.UpdateLiveE2ETest(dt)
 			st.data.afterOffLayout = tostring(SR._AppliedLoginLayoutMode or "")
 			st.data.afterOffUser   = SR.NormalizeString(SR.GetLiveEditBoxWString("Username"))
 
+			-- Run In-Engine VendorSearchManager & PartyWindow Self-Test Suites inside UOSA.exe C++ Lua VM
+			local vsRes = { passed = false, checks = 0, clickedBtns = 0, overflowCount = -1, batchSteps = 0, auctionPrice = 0, bestUnitPrice = 0, failures = { "NOT_RUN" } }
+			local okVsLoad, errVsLoad = pcall(function()
+				if LoadResources then
+					LoadResources("Data/Interface/Default", "UserInterface/Artemis", "Core/VendorSearchE2ELoader.xml")
+				end
+				if Artemis and Artemis.VendorSearch and Artemis.VendorSearch.RunSelfTestSuite then
+					vsRes = Artemis.VendorSearch.RunSelfTestSuite()
+				end
+			end)
+			if not okVsLoad then
+				vsRes.failures = { "LOAD_ERR:" .. tostring(errVsLoad) }
+			end
+
+			local ptRes = { passed = false, checks = 0, overflowCount = -1, failures = { "NOT_RUN" } }
+			local okPtLoad, errPtLoad = pcall(function()
+				if LoadResources then
+					LoadResources("Data/Interface/Default", "UserInterface/Artemis", "Core/PartyE2ELoader.xml")
+				end
+				if PartyWindow and PartyWindow.RunSelfTestSuite then
+					ptRes = PartyWindow.RunSelfTestSuite()
+				end
+			end)
+			if not okPtLoad then
+				ptRes.failures = { "LOAD_ERR:" .. tostring(errPtLoad) }
+			end
+
+			local csRes = { passed = false, checks = 0, overflowCount = -1, dxvkVer = "-", gpuName = "-", luaHeapKB = 0, failures = { "NOT_RUN" } }
+			local mnRes = { passed = false, checks = 0, buttons = 0, overflows = -1, failures = { "NOT_RUN" } }
+			local okCsLoad, errCsLoad = pcall(function()
+				if LoadResources then
+					LoadResources("Data/Interface/Default", "UserInterface/Artemis", "Core/ChronoSysInfoE2ELoader.xml")
+				end
+				if Artemis and Artemis.SystemInfo and Artemis.SystemInfo.RunSelfTestSuite then
+					csRes = Artemis.SystemInfo.RunSelfTestSuite()
+				end
+				if Artemis and Artemis.MonsterNameReplacer and Artemis.MonsterNameReplacer.RunSelfTestSuite then
+					mnRes = Artemis.MonsterNameReplacer.RunSelfTestSuite()
+				end
+			end)
+			if not okCsLoad then
+				csRes.failures = { "LOAD_ERR:" .. tostring(errCsLoad) }
+				mnRes.failures = { "LOAD_ERR:" .. tostring(errCsLoad) }
+			end
+
 			local allOk = (st.data.step1Layout == "COMBO")
 				and (st.data.importedCount == 2)
 				and (st.data.autoModeOnAfterSave == true)
@@ -4766,7 +5361,6 @@ function SR.UpdateLiveE2ETest(dt)
 				and (st.data.afterOffUser == "koji_main_acct01")
 
 			SR.WriteE2EResultLines({
-				"E2E_STATUS|COMPLETED",
 				"E2E_ALL_PASSED|" .. (allOk and "1" or "0"),
 				"STEP1_LAYOUT|" .. st.data.step1Layout,
 				"STEP1_USER|" .. st.data.step1User,
@@ -4782,6 +5376,32 @@ function SR.UpdateLiveE2ETest(dt)
 				"STEP3_UI_MASKED|" .. tostring(st.data.uiRemainsAlias),
 				"STEP4_OFF_LAYOUT|" .. st.data.afterOffLayout,
 				"STEP4_OFF_USER|" .. st.data.afterOffUser,
+				"VS_E2E_PASSED|" .. ((vsRes.passed and vsRes.overflowCount == 0 and (vsRes.untranslatedEN or 0) == 0) and "1" or "0"),
+				"VS_CHECKS|" .. tostring(vsRes.checks or 0),
+				"VS_BTNS|" .. tostring(vsRes.clickedBtns or 0),
+				"VS_OVERFLOWS|" .. tostring(vsRes.overflowCount or 0),
+				"VS_UNTRANSLATED_EN|" .. tostring(vsRes.untranslatedEN or 0),
+				"VS_BATCH_STEPS|" .. tostring(vsRes.batchSteps or 0),
+				"VS_AUCTION_PRICE|" .. tostring(vsRes.auctionPrice or 0),
+				"VS_BEST_UNIT|" .. tostring(vsRes.bestUnitPrice or 0),
+				"VS_FAILURES|" .. table.concat(vsRes.failures or {}, ";"),
+				"PT_E2E_PASSED|" .. (ptRes.passed and "1" or "0"),
+				"PT_CHECKS|" .. tostring(ptRes.checks or 0),
+				"PT_OVERFLOWS|" .. tostring(ptRes.overflowCount or 0),
+				"PT_FAILURES|" .. table.concat(ptRes.failures or {}, ";"),
+				"CS_E2E_PASSED|" .. ((csRes.passed and csRes.overflowCount == 0) and "1" or "0"),
+				"CS_CHECKS|" .. tostring(csRes.checks or 0),
+				"CS_OVERFLOWS|" .. tostring(csRes.overflowCount or 0),
+				"CS_DXVK_VER|" .. tostring(csRes.dxvkVer or "-"),
+				"CS_GPU_NAME|" .. tostring(csRes.gpuName or "-"),
+				"CS_LUA_HEAP_KB|" .. tostring(csRes.luaHeapKB or 0),
+				"CS_FAILURES|" .. table.concat(csRes.failures or {}, ";"),
+				"MN_E2E_PASSED|" .. ((mnRes.passed and mnRes.overflows == 0) and "1" or "0"),
+				"MN_CHECKS|" .. tostring(mnRes.checks or 0),
+				"MN_BTNS|" .. tostring(mnRes.buttons or 0),
+				"MN_OVERFLOWS|" .. tostring(mnRes.overflows or 0),
+				"MN_FAILURES|" .. table.concat(mnRes.failures or {}, ";"),
+				"E2E_STATUS|COMPLETED",
 			})
 			st.active = false
 			return

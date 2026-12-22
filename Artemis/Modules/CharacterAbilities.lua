@@ -55,7 +55,7 @@ local RACIAL_PROPERTY_GUIDE = {
 	[3001] = {
 		race     = "人間",
 		effect   = "最大所持重量 +60 ストーン",
-		propNote = "キャラクタープロパティ画面の「重量 (最大値)」に常時自動合算されています。",
+		propNote = "ステータス画面の「重量 (最大値)」に常時自動合算されています。",
 	},
 	[3002] = {
 		race     = "人間",
@@ -81,7 +81,7 @@ local RACIAL_PROPERTY_GUIDE = {
 	[3012] = {
 		race     = "エルフ",
 		effect   = "エネルギー属性抵抗の最大上限 +5 (基本上限 70 → 75)",
-		propNote = "キャラクタープロパティ画面の「エネ抵抗」上限値に常時反映されています。",
+		propNote = "ステータス画面の「エネ抵抗」上限値に常時反映されています。",
 	},
 	[3013] = {
 		race     = "エルフ",
@@ -101,7 +101,7 @@ local RACIAL_PROPERTY_GUIDE = {
 	[3016] = {
 		race     = "エルフ",
 		effect   = "最大マナ (Max Mana) +20 ボーナス",
-		propNote = "キャラクタープロパティ画面の「マナ (最大値)」に常時自動合算されています。",
+		propNote = "ステータス画面の「マナ (最大値)」に常時自動合算されています。",
 	},
 	-- Gargoyle (3021..3025)
 	[3021] = {
@@ -678,6 +678,7 @@ function CharacterAbilities.Initialize()
 end
 
 function CharacterAbilities.Shutdown()
+	if Interface and Interface.IsShuttingDown then return end
 	if DoesWindowNameExist("CharacterAbilities") and WindowUtils and WindowUtils.SaveWindowPosition then
 		pcall(WindowUtils.SaveWindowPosition, "CharacterAbilities")
 	end
@@ -1535,6 +1536,10 @@ end
 function CharacterAbilities.UpdateWeaponAbilities()
 	if CharacterAbilities.ActiveArmedIndex ~= 0 then
 		CharacterAbilities.ActiveArmedIndex = 0
+		CharacterAbilities.ManaBefore       = 0
+		if Interface then
+			Interface.LastSpecialMove = 0
+		end
 	end
 	CharacterAbilities.Refresh()
 end
@@ -1591,19 +1596,41 @@ function CharacterAbilities.ActivateWeaponAbility()
 end
 
 function CharacterAbilities.ResetWeaponAbility()
-	local lastMove = Interface and tonumber(Interface.LastSpecialMove) or 0
-	if lastMove > 0 and AbilitiesInfo and AbilitiesInfo.GetManaCost and WindowData and WindowData.PlayerStatus then
-		local lmcMana = AbilitiesInfo.GetManaCost(lastMove) or 0
-		local curMana = tonumber(WindowData.PlayerStatus.CurrentMana) or 0
-		if (CharacterAbilities.ManaBefore - curMana) >= math.max(1, lmcMana - 2) then
-			if Interface.OnSpecialMoveUsedSuccessfully then
-				pcall(Interface.OnSpecialMoveUsedSuccessfully, lastMove)
+	local wasArmed   = (tonumber(CharacterAbilities.ActiveArmedIndex) or 0) > 0
+	local lastMove   = Interface and tonumber(Interface.LastSpecialMove) or 0
+	local manaBefore = tonumber(CharacterAbilities.ManaBefore) or 0
+
+	CharacterAbilities.ActiveArmedIndex = 0
+	CharacterAbilities.ManaBefore       = 0
+	if Interface then
+		Interface.LastSpecialMove = 0
+	end
+
+	if wasArmed and lastMove > 0 and manaBefore > 0 and AbilitiesInfo and AbilitiesInfo.GetManaCost and WindowData and WindowData.PlayerStatus then
+		local now           = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+		local lastSpellTime = (OverheadText and OverheadText.LastRequestedSpell and tonumber(OverheadText.LastRequestedSpell.time)) or -999
+		local playerId      = tonumber(WindowData.PlayerStatus.PlayerId) or 0
+		local isCastingSpell = (playerId > 0 and OverheadText and OverheadText.ActiveCasts and OverheadText.ActiveCasts[playerId] ~= nil)
+			or ((now - lastSpellTime) >= 0 and (now - lastSpellTime) <= 2.5)
+		local feState = Artemis and Artemis.FieldEffect and Artemis.FieldEffect.State
+		local recentTeleport = feState and (
+			((feState.clock or 0) < (feState.moveLockUntilTime or -999))
+			or (((feState.clock or 0) - (feState.lastTeleportTime or -999)) <= 2.5)
+			or (((feState.clock or 0) - (feState.lastSpellRequestTime or -999)) <= 2.5)
+		)
+
+		if not isCastingSpell and not recentTeleport then
+			local lmcMana = AbilitiesInfo.GetManaCost(lastMove) or 0
+			local curMana = tonumber(WindowData.PlayerStatus.CurrentMana) or 0
+			if (manaBefore - curMana) >= math.max(1, lmcMana - 2) then
+				if Interface.OnSpecialMoveUsedSuccessfully then
+					pcall(Interface.OnSpecialMoveUsedSuccessfully, lastMove)
+				end
+				Interface.LastSpecialMoveTime = 3.0
+				CharacterAbilities.LastCooldownTenth = -1
 			end
-			Interface.LastSpecialMoveTime = 3.0
-			CharacterAbilities.LastCooldownTenth = -1
 		end
 	end
-	CharacterAbilities.ActiveArmedIndex = 0
 	CharacterAbilities.Refresh()
 end
 
@@ -1643,6 +1670,9 @@ end
 function CharacterAbilities.ItemLButtonDown(flags)
 	local btnName = SystemData and SystemData.ActiveWindow and SystemData.ActiveWindow.name
 	local meta    = btnName and CharacterAbilities.SlotMeta[btnName] or nil
+	if DoesWindowNameExist("CharacterAbilities") then
+		WindowSetMoving("CharacterAbilities", false)
+	end
 	if flags == SystemData.ButtonFlags.CONTROL then
 		return
 	end
@@ -1674,6 +1704,9 @@ function CharacterAbilities.ItemLButtonDown(flags)
 end
 
 function CharacterAbilities.ItemLButtonUp(flags)
+	if SystemData and SystemData.DragItem and SystemData.DragItem.DragType ~= SystemData.DragItem.TYPE_NONE then
+		return
+	end
 	local btnName = SystemData and SystemData.ActiveWindow and SystemData.ActiveWindow.name
 	local meta    = btnName and CharacterAbilities.SlotMeta[btnName] or nil
 
@@ -1761,9 +1794,12 @@ function CharacterAbilities.ItemRButtonUp()
 			local slotTitle = (meta.weaponSlot == 1) and "プライマリ特技を発動" or "セカンダリ特技を発動"
 			ContextMenu.CreateLuaContextMenuItemWithString(W(slotTitle), 0, "use_wpn", meta, false)
 			ContextMenu.CreateLuaContextMenuItemWithString(W("単発ホットバースロットを作成"), 0, "spawn_wpn", meta, false)
+			ContextMenu.CreateLuaContextMenuItemWithString(W("★ SPM フィールドエフェクト設定を開く..."), 0, "open_fx_studio", meta, false)
 		elseif meta.kind == "racial" and meta.serverId and meta.serverId ~= 0 then
 			ContextMenu.CreateLuaContextMenuItemWithString(W("種族特性を発動"), 0, "use_racial", meta, false)
 			ContextMenu.CreateLuaContextMenuItemWithString(W("単発ホットバースロットを作成"), 0, "spawn_racial", meta, false)
+		else
+			ContextMenu.CreateLuaContextMenuItemWithString(W("★ SPM フィールドエフェクト設定を開く..."), 0, "open_fx_studio", meta, false)
 		end
 		ContextMenu.CreateLuaContextMenuItemWithString(W("ウィンドウを閉じる"), 0, "close_win", nil, false)
 		ContextMenu.ActivateLuaContextMenu(function(code, p)
@@ -1778,6 +1814,10 @@ function CharacterAbilities.ItemRButtonUp()
 				UserActionUseWeaponAbility(p.weaponSlot)
 			elseif code == "spawn_wpn" and p and p.weaponSlot then
 				SpawnSingleSlotAbilityBar(SystemData.UserAction.TYPE_WEAPON_ABILITY, p.weaponSlot, p.abilityId)
+			elseif code == "open_fx_studio" then
+				if Artemis and Artemis.FieldEffect and Artemis.FieldEffect.OpenStudio then
+					Artemis.FieldEffect.OpenStudio(3)
+				end
 			elseif code == "use_racial" and p and p.serverId then
 				UserActionUseRacialAbility(p.serverId)
 			elseif code == "spawn_racial" and p and p.serverId then

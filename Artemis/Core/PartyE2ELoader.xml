@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Interface xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../Interface.xsd">
+	<Include file="Source/CoreWindowTemplates.xml" />
+	<Include file="Textures/Textures.xml" />
+	<Include file="Fonts/Fonts.xml" />
+	<Include file="Icons/Icons.xml" />
+	<Include file="Core/Primitives.xml" />
+	<Include file="Modules/OverheadText.xml" />
+	<Include file="Modules/PartyWindow.xml" />
+	<Scripts>
+		<Script file="Core/UTF8.lua" />
+		<Script file="Core/SafeCall.lua" />
+		<Script file="Core/ThemeManager.lua" />
+		<Script file="Core/UIBuilder.lua" />
+		<Script file="Core/DataStore.lua" />
+		<Script file="Modules/PartyWindow.lua" />
+		<Script file="Modules/TestStudio.lua" />
+	</Scripts>
+</Interface>

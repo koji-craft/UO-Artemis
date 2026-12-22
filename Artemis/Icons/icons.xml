@@ -929,14 +929,14 @@
 		<Icon id="00787" texture="Icons/actions/targetnearestobject.dds" name="Target Nearest Object" />
 		<Icon id="00788" texture="Icons/actions/targetnearest.dds" name="Target Nearest" />
 		<Icon id="865000" texture="Icons/Actions/PrevTarget.dds" name="" />
-		<Icon id="865001" texture="Icons/actions/targetseverelyinjuredfollower.dds" name="Target Severely Injured Follower" />
-		<Icon id="865002" texture="Icons/actions/targetseverelyinjuredenemy.dds" name="Target Severely Injured Enemy" />
-		<Icon id="865003" texture="Icons/actions/targetseverelyinjuredparty.dds" name="Target Severely Injured Party" />
+		<Icon id="865001" texture="Icons/SmartTarget/st_own_pet.dds" name="Target Own Pet" />
+		<Icon id="865002" texture="Icons/SmartTarget/st_injured_mobile.dds" name="Target Severely Injured Mobile" />
+		<Icon id="865003" texture="Icons/SmartTarget/st_injured_party.dds" name="Target Severely Injured Party" />
 		<Icon id="865004" texture="Icons/actions/targetfirstitem.dds" name="target first item" />
 		<Icon id="865005" texture="Icons/actions/target_by_type.dds" name="target_by_type" />
-		<Icon id="865006" texture="Icons/actions/targetprevioussmart.dds" name="Smart Previous Target" />
-		<Icon id="865007" texture="Icons/actions/targetnextsmart.dds" name="Smart Next Target" />
-		<Icon id="865008" texture="Icons/actions/targetnearestsmart.dds" name="Smart Nearest Target" />
+		<Icon id="865006" texture="Icons/SmartTarget/st_prev_target.dds" name="Smart Previous Target" />
+		<Icon id="865007" texture="Icons/SmartTarget/st_next_target.dds" name="Smart Next Target" />
+		<Icon id="865008" texture="Icons/SmartTarget/st_near_target.dds" name="Smart Nearest Target" />
 
 		<!-- Pet Targeting Actions -->
 		<Icon id="870000" texture="Icons/actions/storePet1.dds" name="StorePet1" />
@@ -1059,7 +1059,7 @@
 		<Icon id="00730" texture="Icons/actions/music.dds" name="Music On Off" />
 		<Icon id="00731" texture="Icons/actions/SoundEffects.dds" name="Sound Effects On Off" />
 		<Icon id="00732" texture="Icons/actions/Footsteps.dds" name="Footsteps On Off" />
-		<Icon id="00789" texture="Icons/actions/togglealwaysrun.dds" name="Toggle Always Run" />
+		<Icon id="00789" texture="Icons/Actions/act_toggle_run_walk.dds" name="Toggle Always Run" />
 		<Icon id="00790" texture="Icons/actions/command.dds" name="Command" />
 		<Icon id="00791" texture="Icons/actions/togglecircletrans.dds" name="Toggle Circle of Transparency" />
 		<Icon id="875100" texture="Icons/actions/ignoreplayer.dds" name="Ignore Player" />
@@ -1362,9 +1362,9 @@
     <Icon id="857428" texture="Icons/Macro Icons/Numbers/28.dds" name="28" />
     <Icon id="857429" texture="Icons/Macro Icons/Numbers/29.dds" name="29" />
     <!-- TEST_UI Custom Action Icons (890001 - 890034) -->
-    <Icon id="890001" texture="Icons/TestUI/testui_01_clear_target.dds" name="TEST_UI Clear Target" />
-    <Icon id="890002" texture="Icons/TestUI/testui_02_attack_all.dds" name="TEST_UI Attack All" />
-    <Icon id="890003" texture="Icons/TestUI/testui_03_auto_target.dds" name="TEST_UI Auto Target" />
+    <Icon id="890001" texture="Icons/SmartTarget/st_clear_target.dds" name="Artemis Clear Target" />
+    <Icon id="890002" texture="Icons/SmartTarget/st_attack_multi.dds" name="Artemis Multi Target Attack" />
+    <Icon id="890003" texture="Icons/SmartTarget/st_auto_target.dds" name="Artemis AutoTarget" />
     <Icon id="890004" texture="Icons/TestUI/testui_04_overhead_hp.dds" name="TEST_UI Overhead HP Bars" />
     <Icon id="890005" texture="Icons/TestUI/testui_05_afk_mode.dds" name="TEST_UI Hide-Safe AFK" />
     <Icon id="890006" texture="Icons/TestUI/testui_06_event_perf.dds" name="TEST_UI Event &amp; Performance" />
@@ -1395,26 +1395,67 @@
     <Icon id="890031" texture="Icons/TestUI/testui_31_st_single.dds" name="TEST_UI Spell Timing Single" />
     <Icon id="890032" texture="Icons/TestUI/testui_32_st_fccr.dds" name="TEST_UI Spell Timing FC/CR" />
     <Icon id="890033" texture="Icons/TestUI/testui_33_range_radar.dds" name="TEST_UI Range Radar" />
+    <Icon id="890034" texture="Icons/TestUI/testui_34_radar_ring.dds" name="TEST_UI Range Radar Ring" />
     <Icon id="890035" texture="Icons/TestUI/testui_35_radar_cfg.dds" name="TEST_UI Range Radar Config" />
     <Icon id="890036" texture="Icons/TestUI/testui_36_field_grid.dds" name="TEST_UI Field Grid Toggle" />
     <Icon id="890037" texture="Icons/TestUI/testui_37_field_grid_cfg.dds" name="TEST_UI Field Grid Config" />
     <Icon id="890038" texture="Icons/TestUI/testui_38_field_grid_clr.dds" name="TEST_UI Field Grid Clear" />
+    <Icon id="890039" texture="Icons/TestUI/testui_39_iso_grid_tile.dds" name="TEST_UI Field Grid Tile Sheet" />
     <Icon id="890040" texture="Icons/TestUI/testui_40_iso_marker.dds" name="TEST_UI Field Grid Spot Marker" />
     <Icon id="890041" texture="Icons/TestUI/testui_41_viewport_guide.dds" name="TEST_UI Viewport Guide Toggle" />
     <Icon id="890042" texture="Icons/TestUI/testui_42_viewport_cfg.dds" name="TEST_UI Viewport Guide Config" />
-    <Icon id="890045" texture="Icons/TestUI/testui_45_all_kill_near.dds" name="TEST_UI All Kill Near Target" />
+    <Icon id="890043" texture="Icons/TestUI/testui_43_viewport_diamond.dds" name="TEST_UI Viewport Diamond" />
+    <Icon id="890044" texture="Icons/TestUI/testui_44_viewport_deadspace.dds" name="TEST_UI Viewport Deadspace" />
+    <Icon id="890045" texture="Icons/SmartTarget/st_allkill_near.dds" name="Artemis All Kill Near Target" />
     <Icon id="890046" texture="Icons/TestUI/testui_46_all_kill_range.dds" name="TEST_UI All Kill Range Target" />
     <Icon id="890047" texture="Icons/TestUI/testui_47_obj_inspect.dds" name="TEST_UI Object Inspect Target" />
     <Icon id="890048" texture="Icons/TestUI/testui_48_obj_inspect_win.dds" name="TEST_UI Object Inspect Window" />
     <Icon id="890049" texture="Icons/TestUI/testui_49_char_fx.dds" name="TEST_UI Character Effect Toggle" />
     <Icon id="890050" texture="Icons/TestUI/testui_50_char_fx_cfg.dds" name="TEST_UI Character Effect Config" />
+    <Icon id="890051" texture="Icons/TestUI/testui_51_evasion_dome.dds" name="TEST_UI Evasion 3D Hemisphere Sheet" />
+    <Icon id="890052" texture="Icons/TestUI/testui_52_area_outer.dds" name="TEST_UI WWA Outer Whirlwind Sheet" />
+    <Icon id="890053" texture="Icons/TestUI/testui_53_area_core.dds" name="TEST_UI WWA Inner Core Sheet" />
+    <Icon id="890054" texture="Icons/TestUI/testui_54_area_linear.dds" name="TEST_UI Area Linear Rays Outer Sheet" />
+    <Icon id="890055" texture="Icons/TestUI/testui_55_area_linear_core.dds" name="TEST_UI Area Linear Rays Core Sheet" />
+    <Icon id="890056" texture="Icons/TestUI/testui_56_dstrike_outer.dds" name="TEST_UI Double Strike Cross Slash Outer Sheet" />
+    <Icon id="890057" texture="Icons/TestUI/testui_57_dstrike_core.dds" name="TEST_UI Double Strike Cross Slash Core Sheet" />
     <Icon id="890058" texture="Icons/TestUI/testui_58_pet_mimi_icon.dds" name="TEST_UI Screen Pet Mimi Toggle" />
     <Icon id="890059" texture="Icons/TestUI/testui_59_pet_mimi_menu.dds" name="TEST_UI Screen Pet Mimi Menu" />
+    <Icon id="890062" texture="Icons/TestUI/testui_62_bubble_heal.dds" name="TEST_UI PvP Cast Bubble Heal" />
+    <Icon id="890063" texture="Icons/TestUI/testui_63_bubble_fire.dds" name="TEST_UI PvP Cast Bubble Fire" />
+    <Icon id="890064" texture="Icons/TestUI/testui_64_bubble_elec.dds" name="TEST_UI PvP Cast Bubble Elec" />
     <Icon id="890066" texture="Icons/TestUI/testui_66_pvp_winner.dds" name="TEST_UI PvP Winner Cracker" />
     <Icon id="890067" texture="Icons/TestUI/testui_67_combat_ai.dds" name="TEST_UI Combat AI Toggle" />
     <Icon id="890068" texture="Icons/TestUI/testui_68_combat_ai_cfg.dds" name="TEST_UI Combat AI Config" />
     <Icon id="890069" texture="Icons/TestUI/testui_69_combat_ai_ana.dds" name="TEST_UI Combat AI Analysis" />
     <Icon id="890070" texture="Icons/TestUI/testui_70_treasure_hunt_navi.dds" name="Artemis Treasure Hunt Navi" />
     <Icon id="890071" texture="Icons/TestUI/testui_71_oneon_referee.dds" name="Artemis OneOn Referee" />
+    <Icon id="890072" texture="Icons/TestUI/testui_72_earthquake_wave.dds" name="Artemis Earthquake 3D Shockwave Sheet" />
+    <Icon id="890073" texture="Icons/TestUI/testui_73_magic_aura.dds" name="Artemis 3D Magic Aura Rune Sheet" />
+    <Icon id="890074" texture="Icons/TestUI/testui_74_test_studio.dds" name="Artemis Test Studio &amp; Diagnostic Tool" />
+    <Icon id="890075" texture="Icons/Actions/act_toggle_run_walk.dds" name="Artemis Toggle Always Run Walk" />
+    <Icon id="890076" texture="Icons/Actions/act_call_party_target.dds" name="Artemis Party Call Target" />
+    <Icon id="890077" texture="Icons/Actions/act_target_party_focus.dds" name="Artemis Target Party Focus" />
+    <Icon id="890078" texture="Icons/Actions/macro_pt_focus_attack.dds" name="Artemis Party Focus Attack Macro" />
+    <Icon id="890079" texture="Icons/TestUI/testui_79_wither_necro_rune.dds" name="Artemis Wither 3D Necro Frost Rune Sheet" />
+    <Icon id="890080" texture="Icons/TestUI/testui_80_evasion_tomoe.dds" name="Artemis Bushido Evasion 3D Tomoe Gyro Sheet" />
+    <Icon id="890081" texture="Icons/TestUI/testui_81_vendor_search.dds" name="Artemis Smart Vendor Search" />
+    <Icon id="890082" texture="Icons/TestUI/testui_82_dh_chest_halo.dds" name="Artemis DH Chest Spotlight Halo" />
+    <Icon id="890083" texture="Icons/TestUI/testui_83_dh_chest_stars.dds" name="Artemis DH Chest Spotlight Stars" />
+    <Icon id="890084" texture="Icons/TestUI/testui_84_equip_prop_copy.dds" name="Artemis Copy Equipment &amp; Item Properties" />
+    <Icon id="890085" texture="Icons/TestUI/testui_85_ninja_belt_crafter.dds" name="Artemis Ninja Belt Crafter" />
+    <Icon id="890086" texture="Icons/TestUI/testui_86_party_dock.dds" name="Artemis Toggle Party Dock" />
+    <Icon id="890087" texture="Icons/TestUI/testui_87_ninja_range_switch.dds" name="Artemis Ninja Fukiya/Shuriken Distance Auto-Switch" />
+    <Icon id="890088" texture="Icons/TestUI/testui_88_poison_fukiya.dds" name="Artemis Poison Fukiya" />
+    <Icon id="890089" texture="Icons/TestUI/testui_89_arcane_equip.dds" name="Artemis Arcane Equip (Auto Charge Select)" />
+    <Icon id="890090" texture="Icons/TestUI/testui_90_wwa_auto.dds" name="Artemis Auto Whirlwind Attack (Non-Toggle)" />
+    <Icon id="890091" texture="Icons/TestUI/testui_91_laptimer_toggle.dds" name="Artemis Lap Timer Toggle Window" />
+    <Icon id="890092" texture="Icons/TestUI/testui_92_laptimer_startstop.dds" name="Artemis Lap Timer Start / Stop" />
+    <Icon id="890093" texture="Icons/TestUI/testui_93_laptimer_lap.dds" name="Artemis Lap Timer Record Lap" />
+    <Icon id="890094" texture="Icons/TestUI/testui_94_artemis_tools.dds" name="Artemis Tools Hub" />
+    <Icon id="890095" texture="Icons/TestUI/testui_95_target_near_chest.dds" name="Artemis Target Nearest Chest/Object" />
+    <Icon id="890096" texture="Icons/TestUI/testui_96_target_next_chest.dds" name="Artemis Target Next Chest/Object" />
+    <Icon id="890097" texture="Icons/TestUI/testui_97_objhandle_pin.dds" name="Artemis Toggle Object Handle Pin" />
+    <Icon id="890098" texture="Icons/TestUI/testui_98_objhandle_filter.dds" name="Artemis Switch Object Handle Filter" />
 	</Assets>
 </Interface>

@@ -1,0 +1,470 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Interface xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../Interface.xsd">
+	<Windows>
+		<!-- Single Editable Line Template (BUG-282 / BUG-435 / BUG-439: Native 1:1 198x22 inside 200px parchment, 15pt clean monospace, active-line-only highlight) -->
+		<Window name="ArtemisBookEditLineTemplate" movable="false" layer="popup" handleinput="true">
+			<Size>
+				<AbsPoint x="198" y="22" />
+			</Size>
+			<EventHandlers>
+				<EventHandler event="OnLButtonUp" function="BookTemplate.OnLineRowClick" />
+				<EventHandler event="OnRButtonUp" function="BookTemplate.CloseBook" />
+			</EventHandlers>
+			<Windows>
+				<FullResizeImage name="$parentBG" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+					<Size><AbsPoint x="198" y="22" /></Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" />
+						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent" />
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentRule" inherits="ArtemisOverlayRectTemplate" layer="default" handleinput="false">
+					<Size><AbsPoint x="198" y="1" /></Size>
+					<Anchors><Anchor point="bottomleft" relativePoint="bottomleft" relativeTo="$parent" /></Anchors>
+				</FullResizeImage>
+				<EditBox name="$parentEdit" font="UO_Chat_UMEGOTHIC_15pt_Clean" maxchars="48" textalign="left" layer="popup" handleinput="true" taborder="1">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="0" y="1" />
+						</Anchor>
+						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+							<AbsPoint x="0" y="0" />
+						</Anchor>
+					</Anchors>
+					<Color r="115" g="29" b="21" a="255" />
+					<TextOffset x="0" y="0" />
+					<EventHandlers>
+						<EventHandler event="OnLButtonDown" function="BookTemplate.OnLineEditClick" />
+						<EventHandler event="OnLButtonUp" function="BookTemplate.OnLineEditClick" />
+						<EventHandler event="OnKeyEnter" function="BookTemplate.OnLineEnter" />
+						<EventHandler event="OnKeyTab" function="BookTemplate.OnLineTab" />
+						<EventHandler event="OnTextChanged" function="BookTemplate.OnLineChanged" />
+					</EventHandlers>
+				</EditBox>
+			</Windows>
+		</Window>
+
+		<!-- Single Read-Only Line Template (BUG-282 / BUG-435 / BUG-439: Native 1:1 198x22 inside 200px parchment, clean unlined antique parchment) -->
+		<Window name="ArtemisBookReadLineTemplate" movable="false" layer="default" handleinput="false">
+			<Size>
+				<AbsPoint x="198" y="22" />
+			</Size>
+			<Windows>
+				<Label name="$parentLabel" font="UO_Chat_UMEGOTHIC_15pt_Clean" maxchars="64" textalign="left" wordwrap="false" handleinput="false">
+					<Size>
+						<AbsPoint x="198" y="22" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="0" y="1" />
+						</Anchor>
+					</Anchors>
+					<Color r="115" g="29" b="21" a="255" />
+				</Label>
+			</Windows>
+		</Window>
+
+		<!-- C++ Native Entry Point: BookTemplate (BUG-279: Plan A-1 Native 1:1 452 x 312 @ scale 1.00, 1.449:1) -->
+		<Window name="BookTemplate" movable="true" layer="default" popable="true" handleinput="true" savesettings="false">
+			<Size>
+				<AbsPoint x="452" y="312" />
+			</Size>
+			<Anchors>
+				<Anchor point="center" relativePoint="center" />
+			</Anchors>
+			<EventHandlers>
+				<EventHandler event="OnInitialize" function="BookTemplate.Initialize" />
+				<EventHandler event="OnShutdown" function="BookTemplate.Shutdown" />
+				<EventHandler event="OnRButtonUp" function="BookTemplate.CloseBook" />
+			</EventHandlers>
+			<Windows>
+				<!-- Plan A-1: Warm Antique Parchment & Embossed Leather Open Book Texture (452x312 Native 1:1) -->
+				<DynamicImage name="$parentLegacyBook" texture="artemis_book_classic" filtering="true" texturescale="1.0" layer="background" handleinput="false" popable="false">
+					<Size>
+						<AbsPoint x="452" y="312" />
+					</Size>
+					<TexCoords x="0" y="0" />
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="0" y="0" />
+						</Anchor>
+					</Anchors>
+				</DynamicImage>
+
+				<!-- Dynamic Top-Left 24x24 Curled Page Corner (1px-flush at parchment corner 18,10; ends at y=34 -> 0px overlap with Line 1) -->
+				<Button name="$parentPageDownButton" layer="overlay" handleinput="true">
+					<Size>
+						<AbsPoint x="24" y="24" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="18" y="10" />
+						</Anchor>
+					</Anchors>
+					<Windows>
+						<DynamicImage name="$parentImg" texture="artemis_book_curl_l" filtering="true" texturescale="1.0" layer="overlay" handleinput="false" popable="false">
+							<Size><AbsPoint x="24" y="24" /></Size>
+							<TexCoords x="0" y="0" />
+							<Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" /></Anchors>
+						</DynamicImage>
+					</Windows>
+					<EventHandlers>
+						<EventHandler event="OnLButtonUp" function="BookTemplate.PageDown" />
+						<EventHandler event="OnLButtonDblClk" function="BookTemplate.JumpToFirstPage" />
+						<EventHandler event="OnRButtonUp" function="BookTemplate.CloseBook" />
+						<EventHandler event="OnMouseOver" function="BookTemplate.OnCurlMouseOver" />
+						<EventHandler event="OnMouseOverEnd" function="BookTemplate.OnCurlMouseOverEnd" />
+					</EventHandlers>
+				</Button>
+
+				<!-- Dynamic Top-Right 24x24 Curled Page Corner (1px-flush at parchment corner 410..434,10; ends at y=34 -> 0px overlap with Line 1) -->
+				<Button name="$parentPageUpButton" layer="overlay" handleinput="true">
+					<Size>
+						<AbsPoint x="24" y="24" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="410" y="10" />
+						</Anchor>
+					</Anchors>
+					<Windows>
+						<DynamicImage name="$parentImg" texture="artemis_book_curl_r" filtering="true" texturescale="1.0" layer="overlay" handleinput="false" popable="false">
+							<Size><AbsPoint x="24" y="24" /></Size>
+							<TexCoords x="0" y="0" />
+							<Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" /></Anchors>
+						</DynamicImage>
+					</Windows>
+					<EventHandlers>
+						<EventHandler event="OnLButtonUp" function="BookTemplate.PageUp" />
+						<EventHandler event="OnLButtonDblClk" function="BookTemplate.JumpToLastPage" />
+						<EventHandler event="OnRButtonUp" function="BookTemplate.CloseBook" />
+						<EventHandler event="OnMouseOver" function="BookTemplate.OnCurlMouseOver" />
+						<EventHandler event="OnMouseOverEnd" function="BookTemplate.OnCurlMouseOverEnd" />
+					</EventHandlers>
+				</Button>
+
+				<!-- Left Page Container (BUG-439: x = 19..219, w = 200 strictly inside measured parchment bright span) -->
+				<Window name="$parentPage1" movable="false" layer="default" handleinput="true">
+					<Size>
+						<AbsPoint x="200" y="290" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="19" y="10" />
+						</Anchor>
+					</Anchors>
+					<EventHandlers>
+						<EventHandler event="OnRButtonUp" function="BookTemplate.CloseBook" />
+					</EventHandlers>
+					<Windows>
+						<!-- 10 Fixed Lines Container (BUG-282 / BUG-439: book x=21..219, y=38..258, 198px full interior width) -->
+						<Window name="$parentLines" movable="false" layer="default" handleinput="true">
+							<Size><AbsPoint x="198" y="220" /></Size>
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+									<AbsPoint x="2" y="28" />
+								</Anchor>
+							</Anchors>
+							<EventHandlers>
+								<EventHandler event="OnRButtonUp" function="BookTemplate.CloseBook" />
+							</EventHandlers>
+						</Window>
+
+						<!-- Title Page Overlay (Shown when Left Page == 0; centered classic book gravity, book x=33..205) -->
+						<Window name="$parentTitlePage" movable="false" layer="default" handleinput="true">
+							<Size><AbsPoint x="200" y="256" /></Size>
+							<Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" /></Anchors>
+							<EventHandlers>
+								<EventHandler event="OnRButtonUp" function="BookTemplate.CloseBook" />
+							</EventHandlers>
+							<Windows>
+								<!-- Placeholder caption: shown ONLY when editable AND title is empty -->
+								<Label name="$parentTitleCap" font="UO_Chat_UMEGOTHIC_10pt_Clean" maxchars="48" textalign="left" wordwrap="false" handleinput="false">
+									<Size><AbsPoint x="172" y="16" /></Size>
+									<Anchors>
+										<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+											<AbsPoint x="14" y="50" />
+										</Anchor>
+									</Anchors>
+									<Color r="108" g="80" b="48" a="255" />
+								</Label>
+								<FullResizeImage name="$parentTitleEditBG" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+									<Size><AbsPoint x="172" y="26" /></Size>
+									<Anchors>
+										<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+											<AbsPoint x="14" y="68" />
+										</Anchor>
+									</Anchors>
+								</FullResizeImage>
+								<EditBox name="$parentEditTitle" font="UO_Chat_UMEGOTHIC_15pt_Clean" maxchars="64" textalign="left" layer="popup" handleinput="true" taborder="1">
+									<Size><AbsPoint x="172" y="26" /></Size>
+									<Anchors>
+										<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+											<AbsPoint x="14" y="68" />
+										</Anchor>
+									</Anchors>
+									<Color r="20" g="14" b="9" a="255" />
+									<TextOffset x="2" y="2" />
+									<EventHandlers>
+										<EventHandler event="OnKeyEnter" function="BookTemplate.EnterTitle" />
+										<EventHandler event="OnTextChanged" function="BookTemplate.OnCoverMetaChanged" />
+										<EventHandler event="OnLButtonDown" function="BookTemplate.OnCoverFieldFocus" />
+										<EventHandler event="OnMouseOver" function="BookTemplate.OnCoverFieldMouseOver" />
+										<EventHandler event="OnMouseOverEnd" function="BookTemplate.OnCoverFieldMouseOverEnd" />
+									</EventHandlers>
+								</EditBox>
+								<!-- CC-Matched Bold Title (1px faux-bold pair, 2-line wrap safe at 15pt) -->
+								<Label name="$parentTitleLabelBold" font="UO_Chat_UMEGOTHIC_15pt_Clean" maxchars="64" textalign="left" wordwrap="true" handleinput="false">
+									<Size><AbsPoint x="172" y="52" /></Size>
+									<Anchors>
+										<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+											<AbsPoint x="15" y="68" />
+										</Anchor>
+									</Anchors>
+									<Color r="20" g="14" b="9" a="255" />
+								</Label>
+								<Label name="$parentTitleLabel" font="UO_Chat_UMEGOTHIC_15pt_Clean" maxchars="64" textalign="left" wordwrap="true" handleinput="false">
+									<Size><AbsPoint x="172" y="52" /></Size>
+									<Anchors>
+										<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+											<AbsPoint x="14" y="68" />
+										</Anchor>
+									</Anchors>
+									<Color r="20" g="14" b="9" a="255" />
+								</Label>
+
+								<Label name="$parentByLabel" font="UO_Chat_UMEGOTHIC_13pt_Clean" maxchars="16" textalign="left" wordwrap="false" handleinput="false">
+									<Size><AbsPoint x="172" y="20" /></Size>
+									<Anchors>
+										<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+											<AbsPoint x="14" y="136" />
+										</Anchor>
+									</Anchors>
+									<Color r="44" g="31" b="20" a="255" />
+								</Label>
+
+								<FullResizeImage name="$parentAuthorEditBG" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+									<Size><AbsPoint x="172" y="26" /></Size>
+									<Anchors>
+										<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+											<AbsPoint x="14" y="158" />
+										</Anchor>
+									</Anchors>
+								</FullResizeImage>
+								<EditBox name="$parentEditAuthor" font="UO_Chat_UMEGOTHIC_15pt_Clean" maxchars="48" textalign="left" layer="popup" handleinput="true" taborder="2">
+									<Size><AbsPoint x="172" y="26" /></Size>
+									<Anchors>
+										<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+											<AbsPoint x="14" y="158" />
+										</Anchor>
+									</Anchors>
+									<Color r="20" g="14" b="9" a="255" />
+									<TextOffset x="2" y="2" />
+									<EventHandlers>
+										<EventHandler event="OnKeyEnter" function="BookTemplate.EnterTitle" />
+										<EventHandler event="OnTextChanged" function="BookTemplate.OnCoverMetaChanged" />
+										<EventHandler event="OnLButtonDown" function="BookTemplate.OnCoverFieldFocus" />
+										<EventHandler event="OnMouseOver" function="BookTemplate.OnCoverFieldMouseOver" />
+										<EventHandler event="OnMouseOverEnd" function="BookTemplate.OnCoverFieldMouseOverEnd" />
+									</EventHandlers>
+								</EditBox>
+								<!-- CC-Matched Bold Author (1px faux-bold pair) -->
+								<Label name="$parentAuthorLabelBold" font="UO_Chat_UMEGOTHIC_15pt_Clean" maxchars="64" textalign="left" wordwrap="false" handleinput="false">
+									<Size><AbsPoint x="172" y="26" /></Size>
+									<Anchors>
+										<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+											<AbsPoint x="15" y="158" />
+										</Anchor>
+									</Anchors>
+									<Color r="20" g="14" b="9" a="255" />
+								</Label>
+								<Label name="$parentAuthorLabel" font="UO_Chat_UMEGOTHIC_15pt_Clean" maxchars="64" textalign="left" wordwrap="false" handleinput="false">
+									<Size><AbsPoint x="172" y="26" /></Size>
+									<Anchors>
+										<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+											<AbsPoint x="14" y="158" />
+										</Anchor>
+									</Anchors>
+									<Color r="20" g="14" b="9" a="255" />
+								</Label>
+							</Windows>
+						</Window>
+
+						<!-- Subtle Borderless Footer Action Links: Out / Paste / Save (BUG-439: +6px inner margin inside 200px Page1) -->
+						<Button name="$parentCopyBtn" layer="popup" handleinput="true">
+							<Size><AbsPoint x="24" y="16" /></Size>
+							<Anchors>
+								<Anchor point="bottomleft" relativePoint="bottomleft" relativeTo="$parent">
+									<AbsPoint x="6" y="-7" />
+								</Anchor>
+							</Anchors>
+							<Windows>
+								<Label name="$parentLabel" font="UO_Chat_UMEGOTHIC_10pt_Clean" maxchars="16" textalign="left" wordwrap="false" handleinput="false">
+									<Size><AbsPoint x="24" y="16" /></Size>
+									<Anchors><Anchor point="topleft" relativePoint="topleft" /></Anchors>
+									<Color r="110" g="82" b="50" a="255" />
+								</Label>
+							</Windows>
+							<EventHandlers>
+								<EventHandler event="OnLButtonUp" function="BookTemplate.OnCopyClick" />
+								<EventHandler event="OnRButtonUp" function="BookTemplate.CloseBook" />
+								<EventHandler event="OnMouseOver" function="BookTemplate.OnCopyMouseOver" />
+								<EventHandler event="OnMouseOverEnd" function="BookTemplate.OnCopyMouseOverEnd" />
+							</EventHandlers>
+						</Button>
+
+						<!-- BUG-275: Subtle Borderless Bulk Paste Link (Shown ONLY on editable books) -->
+						<Button name="$parentPasteBtn" layer="popup" handleinput="true">
+							<Size><AbsPoint x="30" y="16" /></Size>
+							<Anchors>
+								<Anchor point="bottomleft" relativePoint="bottomleft" relativeTo="$parent">
+									<AbsPoint x="30" y="-7" />
+								</Anchor>
+							</Anchors>
+							<Windows>
+								<Label name="$parentLabel" font="UO_Chat_UMEGOTHIC_10pt_Clean" maxchars="16" textalign="left" wordwrap="false" handleinput="false">
+									<Size><AbsPoint x="30" y="16" /></Size>
+									<Anchors><Anchor point="topleft" relativePoint="topleft" /></Anchors>
+									<Color r="110" g="82" b="50" a="255" />
+								</Label>
+							</Windows>
+							<EventHandlers>
+								<EventHandler event="OnLButtonUp" function="BookTemplate.OnPasteBtnClick" />
+								<EventHandler event="OnRButtonUp" function="BookTemplate.CloseBook" />
+								<EventHandler event="OnMouseOver" function="BookTemplate.OnPasteMouseOver" />
+								<EventHandler event="OnMouseOverEnd" function="BookTemplate.OnPasteMouseOverEnd" />
+							</EventHandlers>
+						</Button>
+
+						<!-- BUG-279: Subtle Borderless Save Link (Shown ONLY on editable books; usable from any spread) -->
+						<Button name="$parentSaveBtn" layer="popup" handleinput="true">
+							<Size><AbsPoint x="26" y="16" /></Size>
+							<Anchors>
+								<Anchor point="bottomleft" relativePoint="bottomleft" relativeTo="$parent">
+									<AbsPoint x="54" y="-7" />
+								</Anchor>
+							</Anchors>
+							<Windows>
+								<Label name="$parentLabel" font="UO_Chat_UMEGOTHIC_10pt_Clean" maxchars="16" textalign="left" wordwrap="false" handleinput="false">
+									<Size><AbsPoint x="26" y="16" /></Size>
+									<Anchors><Anchor point="topleft" relativePoint="topleft" /></Anchors>
+									<Color r="110" g="82" b="50" a="255" />
+								</Label>
+							</Windows>
+							<EventHandlers>
+								<EventHandler event="OnLButtonUp" function="BookTemplate.OnSaveClick" />
+								<EventHandler event="OnRButtonUp" function="BookTemplate.CloseBook" />
+								<EventHandler event="OnMouseOver" function="BookTemplate.OnSaveMouseOver" />
+								<EventHandler event="OnMouseOverEnd" function="BookTemplate.OnSaveMouseOverEnd" />
+							</EventHandlers>
+						</Button>
+
+						<!-- Left Page Footer (Clean CC Page Number Only; x=82..118 clear of SaveBtn) -->
+						<Label name="$parentNumber" font="UO_Chat_UMEGOTHIC_13pt_Clean" maxchars="16" textalign="center" wordwrap="false" handleinput="true">
+							<Size><AbsPoint x="36" y="18" /></Size>
+							<Anchors>
+								<Anchor point="bottom" relativePoint="bottom" relativeTo="$parent">
+									<AbsPoint x="0" y="-7" />
+								</Anchor>
+							</Anchors>
+							<Color r="28" g="20" b="12" a="255" />
+							<EventHandlers>
+								<EventHandler event="OnLButtonUp" function="BookTemplate.OnPageNumberClick" />
+								<EventHandler event="OnMouseOver" function="BookTemplate.OnPageNumberTooltip" />
+								<EventHandler event="OnMouseOverEnd" function="BookTemplate.OnPageNumberMouseOverEnd" />
+								<EventHandler event="OnRButtonUp" function="BookTemplate.CloseBook" />
+							</EventHandlers>
+						</Label>
+						<Label name="$parentTotalInfo" font="UO_Chat_UMEGOTHIC_10pt_Clean" maxchars="24" textalign="right" wordwrap="false" handleinput="false">
+							<Size><AbsPoint x="42" y="16" /></Size>
+							<Anchors>
+								<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+									<AbsPoint x="0" y="-7" />
+								</Anchor>
+							</Anchors>
+							<Color r="102" g="76" b="46" a="255" />
+						</Label>
+					</Windows>
+				</Window>
+
+				<!-- Right Page Container (BUG-439: x = 233..433, w = 200 strictly inside measured parchment bright span, exact mirror of Page1) -->
+				<Window name="$parentPage2" movable="false" layer="default" handleinput="true">
+					<Size>
+						<AbsPoint x="200" y="290" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="233" y="10" />
+						</Anchor>
+					</Anchors>
+					<EventHandlers>
+						<EventHandler event="OnRButtonUp" function="BookTemplate.CloseBook" />
+					</EventHandlers>
+					<Windows>
+						<!-- 10 Fixed Lines Container (BUG-282 / BUG-439: book x=235..433, y=38..258, 198px full interior width) -->
+						<Window name="$parentLines" movable="false" layer="default" handleinput="true">
+							<Size><AbsPoint x="198" y="220" /></Size>
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+									<AbsPoint x="2" y="28" />
+								</Anchor>
+							</Anchors>
+							<EventHandlers>
+								<EventHandler event="OnRButtonUp" function="BookTemplate.CloseBook" />
+							</EventHandlers>
+						</Window>
+
+						<!-- BUG-430 / BUG-431 / BUG-439: Subtle Borderless Export All Pages Link (Read-only & Editable books; bottom-left x=6..78, 4px clear of Page2Number 82..118) -->
+						<Button name="$parentExportAllBtn" layer="popup" handleinput="true">
+							<Size><AbsPoint x="72" y="16" /></Size>
+							<Anchors>
+								<Anchor point="bottomleft" relativePoint="bottomleft" relativeTo="$parent">
+									<AbsPoint x="6" y="-7" />
+								</Anchor>
+							</Anchors>
+							<Windows>
+								<Label name="$parentLabel" font="UO_Chat_UMEGOTHIC_10pt_Clean" maxchars="24" textalign="left" wordwrap="false" handleinput="false">
+									<Size><AbsPoint x="72" y="16" /></Size>
+									<Anchors><Anchor point="topleft" relativePoint="topleft" /></Anchors>
+									<Color r="110" g="82" b="50" a="255" />
+								</Label>
+							</Windows>
+							<EventHandlers>
+								<EventHandler event="OnLButtonUp" function="BookTemplate.OnExportAllClick" />
+								<EventHandler event="OnRButtonUp" function="BookTemplate.CloseBook" />
+								<EventHandler event="OnMouseOver" function="BookTemplate.OnExportAllMouseOver" />
+								<EventHandler event="OnMouseOverEnd" function="BookTemplate.OnExportAllMouseOverEnd" />
+							</EventHandlers>
+						</Button>
+
+						<!-- Right Page Footer (Clean CC Page Number Only; x=74..110 keeps >=2px clear gap from ExportAllBtn) -->
+						<Label name="$parentNumber" font="UO_Chat_UMEGOTHIC_13pt_Clean" maxchars="16" textalign="center" wordwrap="false" handleinput="true">
+							<Size><AbsPoint x="36" y="18" /></Size>
+							<Anchors>
+								<Anchor point="bottom" relativePoint="bottom" relativeTo="$parent">
+									<AbsPoint x="0" y="-7" />
+								</Anchor>
+							</Anchors>
+							<Color r="28" g="20" b="12" a="255" />
+							<EventHandlers>
+								<EventHandler event="OnLButtonUp" function="BookTemplate.OnPageNumberClick" />
+								<EventHandler event="OnMouseOver" function="BookTemplate.OnPageNumberTooltip" />
+								<EventHandler event="OnMouseOverEnd" function="BookTemplate.OnPageNumberMouseOverEnd" />
+								<EventHandler event="OnRButtonUp" function="BookTemplate.CloseBook" />
+							</EventHandlers>
+						</Label>
+						<Label name="$parentTotalInfo" font="UO_Chat_UMEGOTHIC_10pt_Clean" maxchars="24" textalign="right" wordwrap="false" handleinput="false">
+							<Size><AbsPoint x="42" y="16" /></Size>
+							<Anchors>
+								<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
+									<AbsPoint x="0" y="-7" />
+								</Anchor>
+							</Anchors>
+							<Color r="102" g="76" b="46" a="255" />
+						</Label>
+					</Windows>
+				</Window>
+			</Windows>
+		</Window>
+	</Windows>
+</Interface>

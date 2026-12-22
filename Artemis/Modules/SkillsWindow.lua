@@ -35,6 +35,8 @@ SkillsWindow.SkillTargetVals   = {}
 SkillsWindow.LockAll           = false
 SkillsWindow.DownAll           = false
 SkillsWindow.CurrentIndex      = -1
+SkillsWindow.EnableChatSkillNotifications = true
+SkillsWindow.EnableChatStatNotifications  = true
 
 local oldSkillValues     = {}
 local hasSkillValues     = false
@@ -42,6 +44,32 @@ local serverToCsvIndex   = {}
 local titleCacheByTier   = {}
 local titleCacheLangType = nil
 local initialized        = false
+local initTimestamp      = nil
+local charSettingsSynced = false
+local INIT_SYNC_GRACE_SEC = 5.0
+
+-- [BUG-395] Event-driven STR/DEX/INT change chat notification (0.00ms/frame, isolated listener window)
+local STAT_LISTENER_WIN   = "ArtemisStatChangeListener"
+local STAT_INIT_GRACE_SEC = 3.0
+local STAT_WATCH_LIST     = {
+	{ field = "Strength",     code = "STR" },
+	{ field = "Dexterity",    code = "DEX" },
+	{ field = "Intelligence", code = "INT" },
+}
+local oldStatValues     = {}
+local hasStatValues     = false
+local statLastPlayerId  = nil
+local statInitTimestamp = nil
+
+local function W(text)
+	if Artemis and Artemis.W then
+		return Artemis.W(text)
+	end
+	if type(text) == "wstring" then
+		return text
+	end
+	return StringToWString(tostring(text or ""))
+end
 
 local TITLE_TIDS = {
 	[3]  = 1077474, -- Neophyte
@@ -86,7 +114,8 @@ local function AcquireSkillData()
 	end
 end
 
-local function NotifyChatSkillChange(tid, skillServerId, csvIdx, diffTenths, newTenths)
+local function NotifyChatSkillChange(tid, skillServerId, csvIdx, diffTenths, newTenths, isIncrease)
+	if SkillsWindow.EnableChatSkillNotifications == false then return end
 	if not GetStringFromTid or not ReplaceTokens then return end
 	local skillName = nil
 	if WindowData and WindowData.SkillList and WindowData.SkillList[skillServerId] then
@@ -101,8 +130,141 @@ local function NotifyChatSkillChange(tid, skillServerId, csvIdx, diffTenths, new
 	local diffStr = SkillsWindow.FormatSkillValue(diffTenths) .. L"%"
 	local newStr  = SkillsWindow.FormatSkillValue(newTenths) .. L"%"
 	local text    = ReplaceTokens(GetStringFromTid(tid), { skillName, diffStr, newStr })
-	if PrintWStringToChatWindow and SystemData and SystemData.ChatLogFilters then
-		PrintWStringToChatWindow(text, SystemData.ChatLogFilters.SYSTEM)
+	local prefix  = isIncrease and W("▲ ") or W("▼ ")
+	local msgW    = prefix .. text
+	if ChatWindow and ChatWindow.AddSkillChangeMessage then
+		ChatWindow.AddSkillChangeMessage(msgW, isIncrease == true)
+	elseif PrintWStringToChatWindow and SystemData and SystemData.ChatLogFilters then
+		PrintWStringToChatWindow(msgW, SystemData.ChatLogFilters.SYSTEM)
+	end
+end
+
+local function IsStatLogEnglish()
+	return (Artemis and Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
+end
+
+local function NotifyChatStatChange(statCode, prevVal, curVal)
+	if SkillsWindow.EnableChatStatNotifications == false then return end
+	if not prevVal or not curVal or prevVal == curVal then return end
+	local delta = curVal - prevVal
+	local isIncrease = (delta > 0)
+	local en = IsStatLogEnglish()
+	local msg
+	if isIncrease and delta >= 2 and prevVal > 0 then
+		local pct = (delta / prevVal) * 100.0
+		msg = en
+			and string.format("▲ Stat Increased: %s %d -> %d (+%d / +%.1f%%)", statCode, prevVal, curVal, delta, pct)
+			or  string.format("▲ ステータス上昇: %s %d → %d (+%d / +%.1f%%)", statCode, prevVal, curVal, delta, pct)
+	elseif isIncrease then
+		msg = en
+			and string.format("▲ Stat Increased: %s %d -> %d (+%d)", statCode, prevVal, curVal, delta)
+			or  string.format("▲ ステータス上昇: %s %d → %d (+%d)", statCode, prevVal, curVal, delta)
+	else
+		msg = en
+			and string.format("▼ Stat Decreased: %s %d -> %d (%d)", statCode, prevVal, curVal, delta)
+			or  string.format("▼ ステータス下降: %s %d → %d (%d)", statCode, prevVal, curVal, delta)
+	end
+	local msgW = W(msg)
+	if ChatWindow and ChatWindow.AddStatChangeMessage then
+		ChatWindow.AddStatChangeMessage(msgW, isIncrease)
+	elseif ChatWindow and ChatWindow.AddSkillChangeMessage then
+		ChatWindow.AddSkillChangeMessage(msgW, isIncrease)
+	elseif PrintWStringToChatWindow and SystemData and SystemData.ChatLogFilters then
+		PrintWStringToChatWindow(msgW, SystemData.ChatLogFilters.SYSTEM)
+	end
+end
+
+local function SampleCurrentStatBaselines()
+	local ps = WindowData and WindowData.PlayerStatus
+	if not ps then return false end
+	local pid = tonumber(ps.PlayerId) or 0
+	if pid <= 0 then return false end
+	local recordedAny = false
+	for i = 1, #STAT_WATCH_LIST do
+		local field = STAT_WATCH_LIST[i].field
+		local val = tonumber(ps[field]) or 0
+		if val > 0 then
+			oldStatValues[field] = val
+			recordedAny = true
+		end
+	end
+	if recordedAny then
+		statLastPlayerId = pid
+		hasStatValues = true
+	end
+	return recordedAny
+end
+
+local function EnsureStatChangeListener()
+	if not (WindowData and WindowData.PlayerStatus and WindowData.PlayerStatus.Event) then
+		return
+	end
+	if not DoesWindowNameExist(STAT_LISTENER_WIN) then
+		pcall(CreateWindowFromTemplate, STAT_LISTENER_WIN, "ArtemisSolidRectTemplate", "Root")
+	end
+	if DoesWindowNameExist(STAT_LISTENER_WIN) then
+		WindowSetDimensions(STAT_LISTENER_WIN, 1, 1)
+		WindowSetShowing(STAT_LISTENER_WIN, false)
+		WindowSetHandleInput(STAT_LISTENER_WIN, false)
+		pcall(WindowUnregisterEventHandler, STAT_LISTENER_WIN, WindowData.PlayerStatus.Event)
+		pcall(WindowRegisterEventHandler, STAT_LISTENER_WIN, WindowData.PlayerStatus.Event, "SkillsWindow.UpdatePlayerStats")
+	end
+end
+
+local function ResetStatTracker(destroyWin)
+	oldStatValues     = {}
+	hasStatValues     = false
+	statLastPlayerId  = nil
+	statInitTimestamp = nil
+	if DoesWindowNameExist(STAT_LISTENER_WIN) then
+		if WindowData and WindowData.PlayerStatus and WindowData.PlayerStatus.Event then
+			pcall(WindowUnregisterEventHandler, STAT_LISTENER_WIN, WindowData.PlayerStatus.Event)
+		end
+		if destroyWin then
+			pcall(DestroyWindow, STAT_LISTENER_WIN)
+		end
+	end
+end
+
+function SkillsWindow.UpdatePlayerStats()
+	if not initialized then return end
+	local ps = WindowData and WindowData.PlayerStatus
+	if not ps then return end
+	local pid = tonumber(ps.PlayerId) or 0
+	if pid <= 0 then return end
+
+	local nowT = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+	-- Layer 3: Detect character switch and re-baseline cleanly
+	if statLastPlayerId ~= nil and statLastPlayerId ~= pid then
+		oldStatValues     = {}
+		hasStatValues     = false
+		statLastPlayerId  = pid
+		statInitTimestamp = nowT
+		SampleCurrentStatBaselines()
+		return
+	end
+
+	-- Layer 2: First valid reading only records baseline (no notification)
+	if not hasStatValues then
+		SampleCurrentStatBaselines()
+		return
+	end
+
+	-- Layer 4: Grace window after Initialize / first OnCharacterSettingsUpdated absorbs delayed equipment bonuses
+	local inGrace = (statInitTimestamp ~= nil) and ((nowT - statInitTimestamp) <= STAT_INIT_GRACE_SEC)
+	for i = 1, #STAT_WATCH_LIST do
+		local entry = STAT_WATCH_LIST[i]
+		local field = entry.field
+		local curVal = tonumber(ps[field]) or 0
+		if curVal > 0 then
+			local prevVal = oldStatValues[field]
+			if prevVal == nil or prevVal <= 0 or inGrace then
+				oldStatValues[field] = curVal
+			elseif curVal ~= prevVal then
+				oldStatValues[field] = curVal
+				NotifyChatStatChange(entry.code, prevVal, curVal)
+			end
+		end
 	end
 end
 
@@ -154,7 +316,7 @@ end
 ----------------------------------------------------------------
 -- Initialization & Saved Settings Restoration
 ----------------------------------------------------------------
-function SkillsWindow.LoadSavedSettings()
+function SkillsWindow.LoadSavedSettings(skipTrackerRestore)
 	if SystemData and SystemData.Settings and SystemData.Settings.Interface then
 		SkillsWindow.SkillCapMode  = SystemData.Settings.Interface.SkillsWindowShowCaps and 1 or 0
 		SkillsWindow.SkillDataMode = SystemData.Settings.Interface.SkillsWindowShowModified and 1 or 0
@@ -168,7 +330,33 @@ function SkillsWindow.LoadSavedSettings()
 		end
 	end
 
-	-- Restore SkillsTracker open state
+	-- Restore SkillsTracker open state (delegated to playerId-gated, idempotent TryRestoreTracker)
+	if not skipTrackerRestore and not SkillsWindow._UserToggledTracker and SkillsWindow.TryRestoreTracker then
+		SkillsWindow.TryRestoreTracker("load_saved")
+	end
+end
+
+local function GetUptimeSec()
+	return (Artemis and Artemis.Scheduler and tonumber(Artemis.Scheduler.TotalTime))
+		or (Interface and tonumber(Interface.TimeSinceLogin))
+		or 0
+end
+
+local function WriteTrackerTrace(line)
+	if Artemis and Artemis.WriteLogoutTrace then
+		pcall(Artemis.WriteLogoutTrace, line)
+	elseif Artemis and Artemis.Log then
+		pcall(Artemis.Log, line)
+	end
+end
+
+-- [BUG-466 / BUG-473] Idempotent, playerId-gated tracker restore (unified with PaperdollManager BUG-388)
+function SkillsWindow.TryRestoreTracker(reason)
+	if Interface and Interface.IsShuttingDown then return false end
+	if SkillsWindow._UserToggledTracker then return true end
+	local pid = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
+	if pid <= 0 then return false end
+
 	local showTrk = false
 	if Artemis and Artemis.DataStore and Artemis.DataStore.LoadBoolean then
 		showTrk = Artemis.DataStore.LoadBoolean("ShowTracker", false)
@@ -176,21 +364,109 @@ function SkillsWindow.LoadSavedSettings()
 		showTrk = Interface.LoadBoolean("ShowTracker", false)
 	end
 	SkillsWindow.SkillsTrackerMode = showTrk and 1 or 0
-	if showTrk and not DoesWindowNameExist("SkillsTrackerWindow") then
-		pcall(CreateWindow, "SkillsTrackerWindow", true)
+
+	local alreadyVis = DoesWindowNameExist("SkillsTrackerWindow") and (WindowGetShowing("SkillsTrackerWindow") == true)
+	if showTrk == true and not alreadyVis then
+		local ok, err = true, nil
+		if not DoesWindowNameExist("SkillsTrackerWindow") then
+			ok, err = pcall(CreateWindow, "SkillsTrackerWindow", true)
+		else
+			WindowSetShowing("SkillsTrackerWindow", true)
+			if SkillsTracker and SkillsTracker.Update then
+				pcall(SkillsTracker.Update)
+			end
+		end
+		local nowVis = DoesWindowNameExist("SkillsTrackerWindow") and (WindowGetShowing("SkillsTrackerWindow") == true)
+		if nowVis then
+			SkillsWindow._AutoRestoredAt = GetUptimeSec()
+		end
+		if (not SkillsWindow._TrkRestoreLoggedOk and nowVis) or (not ok) or (not nowVis) then
+			if nowVis then SkillsWindow._TrkRestoreLoggedOk = true end
+			local line = string.format("TRK_RESTORE|reason=%s|pid=%d|show=true|ok=%s|vis=%s|err=%s",
+				tostring(reason or "unknown"), pid, tostring(ok), tostring(nowVis), tostring(err or ""))
+			WriteTrackerTrace(line)
+		end
+		return nowVis
+	end
+	return (showTrk ~= true) or alreadyVis
+end
+
+function SkillsWindow.ResetSessionGains(refreshUi, resampleBaselines)
+	SkillsWindow.SessionGains = {}
+	if resampleBaselines then
+		oldSkillValues = {}
+		hasSkillValues = false
+		SkillsWindow.SaveCurrentSkillValues()
+	end
+	if refreshUi then
+		if DoesWindowNameExist("SkillsTrackerWindow") and SkillsTracker and SkillsTracker.Update then
+			pcall(SkillsTracker.Update)
+		end
+		if PaperdollWindow and PaperdollWindow.RefreshSkillsWindow then
+			pcall(PaperdollWindow.RefreshSkillsWindow)
+		end
 	end
 end
 
 function SkillsWindow.Initialize()
 	if initialized then return end
-	initialized = true
+	initialized                      = true
+	charSettingsSynced               = false
+	SkillsWindow._CharSettingsSynced = false
+	SkillsWindow._UserToggledTracker = false
+	SkillsWindow._FlushTrackerSeq       = nil
+	SkillsWindow._FlushTrackerTimerId   = nil
+	SkillsWindow._RestoreTrackerTimerId = nil
+	SkillsWindow._TrkRestoreLoggedOk    = false
+	SkillsWindow._AutoRestoredAt        = nil
+	SkillsWindow.SessionGains = {}
+	oldSkillValues     = {}
+	hasSkillValues     = false
+	initTimestamp      = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+	oldStatValues      = {}
+	hasStatValues      = false
+	statLastPlayerId   = nil
+	statInitTimestamp  = initTimestamp
 
 	AcquireSkillData()
 	SkillsWindow.SaveCurrentSkillValues()
 	SkillsWindow.LoadSavedSettings()
+	-- [BUG-466] Wait for playerId > 0 and run lightweight fallback retries (0.5s interval, up to 10x / >=1.2s after pid)
+	if Artemis and Artemis.Scheduler and Artemis.Scheduler.After then
+		local attempts = 0
+		local pidSeenAt = nil
+		local function PollRestoreTracker()
+			SkillsWindow._RestoreTrackerTimerId = nil
+			if not initialized or (Interface and Interface.IsShuttingDown) or SkillsWindow._UserToggledTracker then
+				return
+			end
+			if DoesWindowNameExist("SkillsTrackerWindow") and (WindowGetShowing("SkillsTrackerWindow") == true) then
+				return
+			end
+			attempts = attempts + 1
+			local pid = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
+			local nowT = (Artemis.Scheduler and tonumber(Artemis.Scheduler.TotalTime)) or (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+			if pid > 0 then
+				pidSeenAt = pidSeenAt or nowT
+				SkillsWindow.TryRestoreTracker("fallback")
+				if DoesWindowNameExist("SkillsTrackerWindow") and (WindowGetShowing("SkillsTrackerWindow") == true) then
+					return
+				end
+				if (nowT - pidSeenAt) >= 1.2 then
+					return
+				end
+			end
+			if attempts < 10 and Artemis and Artemis.Scheduler and Artemis.Scheduler.After then
+				SkillsWindow._RestoreTrackerTimerId = Artemis.Scheduler.After(0.5, PollRestoreTracker)
+			end
+		end
+		SkillsWindow._RestoreTrackerTimerId = Artemis.Scheduler.After(0.5, PollRestoreTracker)
+	end
+	SampleCurrentStatBaselines()
+	EnsureStatChangeListener()
 
 	if SystemData and SystemData.Events and SystemData.Events.TOGGLE_SKILLS_TRACKER_WINDOW then
-		WindowRegisterEventHandler("Root", SystemData.Events.TOGGLE_SKILLS_TRACKER_WINDOW, "SkillsWindow.SkillsTrackerToggleLButtonUp")
+		WindowRegisterEventHandler("Root", SystemData.Events.TOGGLE_SKILLS_TRACKER_WINDOW, "SkillsWindow.OnToggleSkillsTrackerEvent")
 	end
 	if WindowData and WindowData.SkillDynamicData and WindowData.SkillDynamicData.Event then
 		WindowRegisterEventHandler("Root", WindowData.SkillDynamicData.Event, "SkillsWindow.UpdateSkill")
@@ -217,10 +493,27 @@ end
 
 function SkillsWindow.OnCharacterSettingsUpdated()
 	AcquireSkillData()
-	if not hasSkillValues then
-		SkillsWindow.SaveCurrentSkillValues()
+	local pid = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
+	if pid > 0 then
+		if not charSettingsSynced then
+			-- [BUG-361 / BUG-466] First character-settings sync after playerId is confirmed:
+			-- guarantee clean session gains (0.0) and refresh baselines from this character's live values.
+			charSettingsSynced               = true
+			SkillsWindow._CharSettingsSynced = true
+			initTimestamp = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+			statInitTimestamp = initTimestamp
+			oldStatValues = {}
+			hasStatValues = false
+			SampleCurrentStatBaselines()
+			EnsureStatChangeListener()
+			SkillsWindow.ResetSessionGains(true, true)
+		elseif not hasSkillValues then
+			SkillsWindow.SaveCurrentSkillValues()
+		end
 	end
-	SkillsWindow.LoadSavedSettings()
+	SkillsWindow.LoadSavedSettings(true)
+	-- [BUG-466] Always attempt tracker restore on every CHARACTER_SETTINGS_UPDATED (guarded by _UserToggledTracker & pid > 0)
+	SkillsWindow.TryRestoreTracker("char_settings")
 end
 
 ----------------------------------------------------------------
@@ -281,11 +574,20 @@ function SkillsWindow.CheckSkillForUpdate(serverId)
 		return 0
 	end
 
+	-- [BUG-342 / BUG-361] Suppress false gain notifications during initial login / character switch / /reloadui sync
+	-- (within 5.0s grace: any 0 -> >0 late arrival OR >=1.0% jump from stale previous-character C++ cache).
+	local nowT = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+	local inInitGrace = (initTimestamp ~= nil) and ((nowT - initTimestamp) <= INIT_SYNC_GRACE_SEC)
+	if inInitGrace and ((oldVal == 0 and newVal > 0) or math.abs(newVal - oldVal) >= 10) then
+		oldSkillValues[serverId] = newVal
+		return 0
+	end
+
 	SkillsWindow.SessionGains[serverId] = (SkillsWindow.SessionGains[serverId] or 0) + (newVal - oldVal)
 	if newVal < oldVal then
-		NotifyChatSkillChange(TID_SKILLDECREASE_TOK, serverId, csvIdx, oldVal - newVal, newVal)
+		NotifyChatSkillChange(TID_SKILLDECREASE_TOK, serverId, csvIdx, oldVal - newVal, newVal, false)
 	else
-		NotifyChatSkillChange(TID_SKILLINCREASE_TOK, serverId, csvIdx, newVal - oldVal, newVal)
+		NotifyChatSkillChange(TID_SKILLINCREASE_TOK, serverId, csvIdx, newVal - oldVal, newVal, true)
 	end
 
 	if DoesWindowNameExist("SkillsTrackerWindow") and SkillsTracker then
@@ -304,6 +606,14 @@ end
 function SkillsWindow.UpdateSkill()
 	local skillId = WindowData and WindowData.UpdateInstanceId
 	if skillId == nil then return end
+	-- [BUG-342] Dispatch Magery/Chivalry updates to HealthBarManager so Root SkillDynamicData handler does not collide
+	if HealthBarManager and HealthBarManager.SkillUpdate then
+		local magId = (HealthBarManager.SpellSchools and HealthBarManager.SpellSchools.MAGERY) or 25
+		local chvId = (HealthBarManager.SpellSchools and HealthBarManager.SpellSchools.CHIVALRY) or 51
+		if skillId == magId or skillId == chvId then
+			pcall(HealthBarManager.SkillUpdate)
+		end
+	end
 	if SkillsWindow.CheckSkillForUpdate(skillId) == 1 then
 		SkillsWindow.SaveCurrentSkillValue(skillId)
 	end
@@ -362,22 +672,114 @@ function SkillsWindow.SkillCapToggleLButtonUp()
 	end
 end
 
-function SkillsWindow.SkillsTrackerToggleLButtonUp()
-	if SkillsWindow.SkillsTrackerMode == 0 and not DoesWindowNameExist("SkillsTrackerWindow") then
-		SkillsWindow.SkillsTrackerMode = 1
-		CreateWindow("SkillsTrackerWindow", true)
-	else
-		SkillsWindow.SkillsTrackerMode = 0
-		if DoesWindowNameExist("SkillsTrackerWindow") then
-			DestroyWindow("SkillsTrackerWindow")
+-- [BUG-460 / BUG-463] Persist ShowTracker open state with optional 1.0s debounced UserSettingsChanged() flush (unified with BUG-388)
+function SkillsWindow.MarkTrackerOpenState(isOpen, scheduleFlush)
+	local bVal = (isOpen == true)
+	if Artemis and Artemis.DataStore and Artemis.DataStore.SaveBoolean then
+		Artemis.DataStore.SaveBoolean("ShowTracker", bVal)
+	end
+	if Interface and Interface.SaveBoolean and (not Artemis or not Artemis.DataStore or Interface.SaveBoolean ~= Artemis.DataStore.SaveBoolean) then
+		Interface.SaveBoolean("ShowTracker", bVal)
+	end
+	if scheduleFlush == true and not (Interface and Interface.IsShuttingDown) then
+		local now = GetUptimeSec()
+		local delay = math.max(1.0, 3.1 - now)
+		local seq = (tonumber(SkillsWindow._FlushTrackerSeq) or 0) + 1
+		SkillsWindow._FlushTrackerSeq = seq
+		if SkillsWindow._FlushTrackerTimerId and Artemis and Artemis.Scheduler and Artemis.Scheduler.CancelAfter then
+			Artemis.Scheduler.CancelAfter(SkillsWindow._FlushTrackerTimerId)
+			SkillsWindow._FlushTrackerTimerId = nil
+		end
+		if Artemis and Artemis.Scheduler and Artemis.Scheduler.After then
+			local retries = 0
+			local function TryFlush()
+				if SkillsWindow._FlushTrackerSeq ~= seq then return end
+				SkillsWindow._FlushTrackerTimerId = nil
+				if Interface and Interface.IsShuttingDown then
+					SkillsWindow._FlushTrackerSeq = nil
+					return
+				end
+				local now2 = GetUptimeSec()
+				if now2 < 3.0 and retries < 20 then
+					retries = retries + 1
+					SkillsWindow._FlushTrackerTimerId = Artemis.Scheduler.After(math.max(0.2, 3.1 - now2), TryFlush)
+					return
+				end
+				SkillsWindow._FlushTrackerSeq = nil
+				if now2 < 3.0 then return end
+				local pidFlush = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
+				if pidFlush > 0 then
+					if Login and type(Login.org_UserSettingsChanged) == "function" then
+						pcall(Login.org_UserSettingsChanged)
+					elseif type(UserSettingsChanged) == "function" then
+						pcall(UserSettingsChanged)
+					end
+				end
+			end
+			SkillsWindow._FlushTrackerTimerId = Artemis.Scheduler.After(delay, TryFlush)
 		end
 	end
-	if Interface and Interface.SaveBoolean then
-		Interface.SaveBoolean("ShowTracker", SkillsWindow.SkillsTrackerMode == 1)
+end
+
+function SkillsWindow.SkillsTrackerToggleLButtonUp()
+	SkillsWindow._UserToggledTracker = true
+	local exists = DoesWindowNameExist("SkillsTrackerWindow") == true
+	local isCurrentlyOpen = exists and (WindowGetShowing("SkillsTrackerWindow") == true)
+	if not isCurrentlyOpen then
+		SkillsWindow.SkillsTrackerMode = 1
+		if not exists then
+			CreateWindow("SkillsTrackerWindow", true)
+		else
+			WindowSetShowing("SkillsTrackerWindow", true)
+			if SkillsTracker and SkillsTracker.Update then
+				pcall(SkillsTracker.Update)
+			end
+		end
+	else
+		SkillsWindow.SkillsTrackerMode = 0
+		DestroyWindow("SkillsTrackerWindow")
+	end
+	SkillsWindow.MarkTrackerOpenState(SkillsWindow.SkillsTrackerMode == 1, true)
+	local nowUptime = GetUptimeSec()
+	if nowUptime < 15.0 then
+		WriteTrackerTrace(string.format("TRK_USER_TOGGLE|open=%s|uptime=%.2f", tostring(SkillsWindow.SkillsTrackerMode == 1), nowUptime))
 	end
 	if PaperdollWindow and PaperdollWindow.RefreshSkillsWindow then
 		PaperdollWindow.RefreshSkillsWindow()
 	end
+end
+
+-- [BUG-473] Dedicated handler for SystemData.Events.TOGGLE_SKILLS_TRACKER_WINDOW:
+-- Prevents UOSA.exe's <OpenWindows> restore toggle (fired 2-3s after login) from closing
+-- an already-restored SkillsTrackerWindow and overwriting ShowTracker=false.
+function SkillsWindow.OnToggleSkillsTrackerEvent()
+	if Interface and Interface.IsShuttingDown then return end
+	local now = GetUptimeSec()
+	local inBootGuard = (now < 6.0)
+		or (not charSettingsSynced)
+		or (SkillsWindow._AutoRestoredAt ~= nil and (now - SkillsWindow._AutoRestoredAt) < 6.0)
+
+	if inBootGuard then
+		local isVis = DoesWindowNameExist("SkillsTrackerWindow") and (WindowGetShowing("SkillsTrackerWindow") == true)
+		if isVis then
+			WriteTrackerTrace(string.format("TRK_TOGGLE_IGNORED|reason=boot_dup|uptime=%.2f", now))
+			return
+		end
+		local showTrk = false
+		if Artemis and Artemis.DataStore and Artemis.DataStore.LoadBoolean then
+			showTrk = Artemis.DataStore.LoadBoolean("ShowTracker", false)
+		elseif Interface and Interface.LoadBoolean then
+			showTrk = Interface.LoadBoolean("ShowTracker", false)
+		end
+		if showTrk == true and not SkillsWindow._UserToggledTracker then
+			SkillsWindow.TryRestoreTracker("engine_toggle")
+		else
+			WriteTrackerTrace(string.format("TRK_TOGGLE_IGNORED|reason=boot_saved_false|uptime=%.2f", now))
+		end
+		return
+	end
+
+	SkillsWindow.SkillsTrackerToggleLButtonUp()
 end
 
 function SkillsWindow.SkillsLockLButtonUp()
@@ -542,6 +944,26 @@ function SkillsWindow.Shutdown()
 	SkillsWindow.LockAll = false
 	SkillsWindow.DownAll = false
 	SkillsWindow.CurrentIndex = -1
+	SkillsWindow.SessionGains = {}
+	oldSkillValues     = {}
+	hasSkillValues     = false
+	initialized        = false
+	initTimestamp                    = nil
+	charSettingsSynced               = false
+	SkillsWindow._CharSettingsSynced = false
+	SkillsWindow._UserToggledTracker = false
+	if SkillsWindow._FlushTrackerTimerId and Artemis and Artemis.Scheduler and Artemis.Scheduler.CancelAfter then
+		Artemis.Scheduler.CancelAfter(SkillsWindow._FlushTrackerTimerId)
+	end
+	if SkillsWindow._RestoreTrackerTimerId and Artemis and Artemis.Scheduler and Artemis.Scheduler.CancelAfter then
+		Artemis.Scheduler.CancelAfter(SkillsWindow._RestoreTrackerTimerId)
+	end
+	SkillsWindow._FlushTrackerSeq       = nil
+	SkillsWindow._FlushTrackerTimerId   = nil
+	SkillsWindow._RestoreTrackerTimerId = nil
+	SkillsWindow._TrkRestoreLoggedOk    = false
+	SkillsWindow._AutoRestoredAt        = nil
+	ResetStatTracker(true)
 	if SystemData and SystemData.Events and SystemData.Events.TOGGLE_SKILLS_TRACKER_WINDOW then
 		pcall(WindowUnregisterEventHandler, "Root", SystemData.Events.TOGGLE_SKILLS_TRACKER_WINDOW)
 	end

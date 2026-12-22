@@ -25,18 +25,24 @@ OverheadText.BAR_OUTER_W       = 86
 OverheadText.BAR_INNER_W       = 84
 OverheadText.BAR_ROW_H         = 5
 OverheadText.BAR_POOL_MAX       = 64
-OverheadText.BAR_BASE_SCREEN_Y  = 44   -- Calibrated for Max Zoom-Out so 0 ("頭上標準") sits cleanly above head without body overlap
-OverheadText.BAR_OFFSET_MIN     = -100 -- Feet ("足元", +144px downward on screen)
-OverheadText.BAR_OFFSET_MAX     = 40   -- Above Head ("頭の上", +4px upward on screen)
+OverheadText.BASE_SCREEN_Y       = 44   -- SelfHeadTracker Root-mode baseline (paired with AnchorSelfHostToRoot; do NOT change)
+OverheadText.OTHER_BASE_SCREEN_Y = 0    -- BUG-256: Standard world-attached baseline for NPCs / Other PCs / non-Root fallback (matches Default UI y=0)
+OverheadText.BASE_OFFSET_MIN    = -80  -- Down toward torso/feet (+124px)
+OverheadText.BASE_OFFSET_MAX    = 40   -- Above head (+4px)
+OverheadText.BaseOffsetY        = 0    -- Unified offset shared across Self / Other Players / Monsters & NPCs
+OverheadText.BAR_BASE_SCREEN_Y  = 44   -- Legacy alias kept in sync with BASE_SCREEN_Y
+OverheadText.BAR_OFFSET_MIN     = -80
+OverheadText.BAR_OFFSET_MAX     = 40
 OverheadText.NAME_POOL_MAX      = 80
-OverheadText.NAME_BASE_SCREEN_Y = 22   -- Calibrated for Max Zoom-Out so 0 sits cleanly above 3-row status bar (+25..+44px)
-OverheadText.NAME_OFFSET_MIN    = -100 -- Feet ("足元", +146px downward on screen)
-OverheadText.NAME_OFFSET_MAX    = 40   -- Above Head ("頭の上", -28px upward on screen)
-OverheadText.NameOffsetY       = 0    -- Shared across Self / Other Players / Monsters & NPCs
-OverheadText.NameScalePct      = 100  -- Shared Name Font Scale % (80..130)
-OverheadText.CAST_OUTER_W      = 120
-OverheadText.CAST_INNER_W      = 118
-OverheadText.CAST_INNER_H      = 14
+OverheadText.NAME_BASE_SCREEN_Y = 44   -- Legacy alias kept in sync with BASE_SCREEN_Y
+OverheadText.NAME_OFFSET_MIN    = -80
+OverheadText.NAME_OFFSET_MAX    = 40
+OverheadText.NameOffsetY        = 0    -- Legacy mirror of BaseOffsetY
+OverheadText.NameScalePct       = 100  -- Shared Name Font Scale % (80..130)
+OverheadText.CAST_OUTER_W       = 86   -- BUG-127: Unified slim width matching HP bar (BAR_OUTER_W)
+OverheadText.CAST_OUTER_H       = 7    -- BUG-127: Unified slim height matching 1-row HP bar (7px)
+OverheadText.CAST_INNER_W       = 84
+OverheadText.CAST_INNER_H       = 5
 
 OverheadText.QuestMarkers         = {}
 OverheadText.PendingQuestCheckIds = {}
@@ -47,8 +53,21 @@ OverheadText.ActiveCasts          = {}
 OverheadText.RegisteredStatusIds  = {}
 OverheadText.GroupCache           = {}
 OverheadText.GroupFinal           = {}
+OverheadText.OtherPlayerPets      = {}
 OverheadText.PropsChecked         = {}
 OverheadText.PendingPropsIds      = {}
+OverheadText.OplQueue             = {}   -- [BUG-090] Rate-limited OPL registration queue
+OverheadText.OplQueueLookup       = {}
+OverheadText.OplQueueHead         = 1
+OverheadText.OplQueueTail         = 0
+OverheadText.OPL_QUEUE_MAX        = 24
+OverheadText.OPL_TICK_BUDGET      = 4
+OverheadText.LastTeleportAt       = -999 -- [BUG-090] Timestamp of latest teleport / gate / facet transition
+OverheadText.LastSeenNameAt       = {}   -- [BUG-090] [mobileId] = timestamp when approach fade completed
+OverheadText.NameRenderCache      = {}   -- [BUG-090] [mobileId] = last rendered name state (dedup 3x rebuild)
+OverheadText.TELEPORT_BURST_SEC   = 2.5
+OverheadText.CROWD_FADE_CAP       = 12
+OverheadText.NAME_RESEEN_CD_SEC   = 20.0
 OverheadText.BarCache             = {}
 OverheadText.FreeBarSlots         = {}
 OverheadText.AllocatedBarCount    = 0
@@ -87,6 +106,7 @@ OverheadText.SelfCenterDelta    = 0
 OverheadText.SelfReattachDelta  = 99
 OverheadText.LastKnownPlayerId  = 0
 OverheadText.SelfAutoDx         = 0
+OverheadText.SelfAutoDy         = 0
 OverheadText.SelfLastWx         = nil
 OverheadText.SelfLastWy         = nil
 OverheadText.SelfCalibrated     = false
@@ -106,17 +126,17 @@ OverheadText.FilterPoisonSpam   = false
 OverheadText.mouseOverId        = 0
 OverheadText.EventsInitialized  = false
 
--- Per-Target Group Configuration:
---   spellMode : 0 = Hidden, 1 = Powerword Only, 2 = Powerword + [SpellName]
+-- Per-Target Group Configuration (BUG-125):
+--   spellMode : 0 = Hidden, 1 = Show Chant, 3 = Show Spell Name (no brackets), 2 = Show Both
 --   nameMode  : 0 = Hidden, 1 = Approaching (fade), 2 = Always
---   statusMode: 0 = OFF,    1 = HP Only,            2 = HP + Mana + Stamina (Self only)
---   barOffsetY: -100 (Feet / 足元) .. 0 (Head / 標準) .. +40 (Above Head / 頭の上)
+--   statusMode: 0 = OFF,    1 = HP Only (7px 1-row; legacy 2 auto-migrates to 1)
+--   barOffsetY: Legacy mirror of OverheadText.BaseOffsetY (-80 .. +40)
 OverheadText.GroupSettings = {
 	self = {
 		chat       = true,
 		spellMode  = 2,
 		nameMode   = 0,
-		statusMode = 2,
+		statusMode = 0,
 		barOffsetY = 0,
 		castBar    = true,
 	},
@@ -124,7 +144,7 @@ OverheadText.GroupSettings = {
 		chat       = true,
 		spellMode  = 2,
 		nameMode   = 1,
-		hpBar      = true,
+		hpBar      = false,
 		barOffsetY = 0,
 		castBar    = true,
 	},
@@ -132,7 +152,7 @@ OverheadText.GroupSettings = {
 		chat      = true,
 		spellMode = 2,
 		nameMode  = 1,
-		hpBar     = true,
+		hpBar     = false,
 	},
 }
 
@@ -185,6 +205,25 @@ local function GetPlayerId()
 	return 0
 end
 
+-- BUG-346: Distinguish non-mobile world objects (chests, doors, signs, traps, etc.)
+-- from mobiles. In UO, item serials are >= 0x40000000 and IsMobile(id) is always false
+-- for them even while directly on screen, whereas off-screen mobiles (< 0x40000000)
+-- had isWorldObject == false recorded at creation so they still sweep immediately.
+local function IsNonMobileWorldObject(id)
+	local numId = tonumber(id) or 0
+	if numId <= 0 or numId == GetPlayerId() then
+		return false
+	end
+	if numId >= 0x40000000 then
+		return true
+	end
+	local cData = OverheadText.ChatData and OverheadText.ChatData[numId]
+	if cData and cData.isWorldObject ~= nil then
+		return cData.isWorldObject == true
+	end
+	return (IsMobile ~= nil and not IsMobile(numId))
+end
+
 local function NowTime()
 	return (Interface and tonumber(Interface.TimeSinceLogin)) or 0
 end
@@ -194,9 +233,9 @@ end
 -- ProcessAnchors 0x008e9373 double-scaling bug when scale ~= 1.0).
 local function FitCenteredLabel(lbl, wText, maxW, minW, minH, padX)
 	maxW = maxW or 420
-	minW = minW or 64
-	minH = minH or 26
-	padX = padX or 36
+	minW = minW or 24
+	minH = minH or 18
+	padX = padX or 6
 	if not lbl or not DoesWindowNameExist(lbl) then
 		return minW, minH
 	end
@@ -217,17 +256,17 @@ local function FitCenteredLabel(lbl, wText, maxW, minW, minH, padX)
 	local rawY = tonumber(y) or 0
 	if rawX <= 2 then
 		local charLen = (wstring and wstring.len and wstring.len(wText)) or 8
-		rawX = math.min(maxW - padX, math.max(72, charLen * 11))
+		rawX = math.min(maxW - padX, math.max(36, charLen * 10))
 	end
 	if rawY <= 2 then
-		rawY = 22
+		rawY = 18
 	end
 
 	local finalW = math.min(maxW, math.max(math.ceil(rawX) + padX, minW))
 	if (finalW % 2) ~= 0 then
 		finalW = finalW + 1
 	end
-	local finalH = math.max(math.ceil(rawY) + 8, minH)
+	local finalH = math.max(math.ceil(rawY) + 2, minH)
 	WindowSetDimensions(lbl, finalW, finalH)
 	LabelSetText(lbl, L"")
 	LabelSetText(lbl, wText)
@@ -253,15 +292,15 @@ end
 
 local function ResolveNameColorRGB(mobileId, notoIdx)
 	if Interface and mobileId == Interface.CurrentHonor then
-		return 192, 108, 255
+		return 163, 73, 164
 	end
 	if NameColor and NameColor.TextColors then
 		local c = NameColor.TextColors[notoIdx] or NameColor.TextColors[1]
 		if c then
-			return tonumber(c.r) or 215, tonumber(c.g) or 222, tonumber(c.b) or 232
+			return tonumber(c.r) or 225, tonumber(c.g) or 225, tonumber(c.b) or 225
 		end
 	end
-	return 215, 222, 232
+	return 225, 225, 225
 end
 
 local function RefitExistingNameLabel(mobileId, nameSlot)
@@ -276,7 +315,7 @@ local function RefitExistingNameLabel(mobileId, nameSlot)
 	if cr and cg and cb then
 		ApplyLabelColorGuaranteed(nameSlot, cr, cg, cb)
 	end
-	local _, nameH = FitCenteredLabel(nameSlot, txt, 420, 64, 26, 36)
+	local _, nameH = FitCenteredLabel(nameSlot, txt, 420, 24, 18, 6)
 	if cr and cg and cb then
 		ApplyLabelColorGuaranteed(nameSlot, cr, cg, cb)
 	end
@@ -286,31 +325,53 @@ local function RefitExistingNameLabel(mobileId, nameSlot)
 	end
 end
 
--- Exact physical X pixel center of the 3D game viewport where Self stands (ndcX == 0.0).
--- Compensates UOSA MobilePos (0x0043a510) sticky mount bounding-box X offset after riding
--- asymmetric mounts (e.g., Swamp Dragon tail shifting cachedBBoxMid +15..18px right).
-local function GetViewportCenterScreenX()
-	local sw = 0
+-- Exact physical X & Y pixel center of the 3D game viewport where Self stands (ndc == 0.0).
+-- Compensates both UOSA MobilePos (0x0043a510) sticky mount bounding-box X offset and
+-- UOSA Mobile::GetOverheadWorldPos (0x0043a460) High-Water Mark [esi+0xcc] Z inflation!
+local function GetViewportCenterScreenXY()
+	local sw, sh = 0, 0
 	if SystemData and SystemData.screenResolution then
 		sw = tonumber(SystemData.screenResolution.x) or 0
+		sh = tonumber(SystemData.screenResolution.y) or 0
 	end
-	if sw <= 0 and DoesWindowNameExist("Root") then
-		local rw = WindowGetDimensions("Root")
+	if (sw <= 0 or sh <= 0) and DoesWindowNameExist("Root") then
+		local rw, rh = WindowGetDimensions("Root")
 		local rs = (WindowGetScale and tonumber(WindowGetScale("Root"))) or (InterfaceCore and tonumber(InterfaceCore.scale)) or 1.0
 		sw = (tonumber(rw) or 0) * rs
+		sh = (tonumber(rh) or 0) * rs
 	end
-	if sw <= 0 then
-		return 0
+	if sw <= 0 or sh <= 0 then
+		return 0, 0, 1080
 	end
 
-	local vpPosX  = 0.0
-	local vpSizeX = 1.0
-	local res     = SystemData and SystemData.Settings and SystemData.Settings.Resolution
+	local vpEnabled = not (SystemData and SystemData.Settings and SystemData.Settings.Resolution and SystemData.Settings.Resolution.viewportEnabled == false)
+	if vpEnabled and DoesWindowNameExist("ResizeWindow") and WindowGetScreenPosition and WindowGetDimensions then
+		local okP, rwX, rwY = pcall(WindowGetScreenPosition, "ResizeWindow")
+		local okD, rwW, rwH = pcall(WindowGetDimensions, "ResizeWindow")
+		local rwScale = (WindowGetScale and tonumber(WindowGetScale("ResizeWindow"))) or (InterfaceCore and tonumber(InterfaceCore.scale)) or 1.0
+		if rwScale <= 0 then rwScale = 1.0 end
+		if okP and okD and rwW and rwW > 100 and rwH and rwH > 100 then
+			local physW = rwW * rwScale
+			local physH = rwH * rwScale
+			return (rwX or 0) + physW * 0.5, (rwY or 0) + physH * 0.5, sh
+		end
+	end
+
+	local vpPosX, vpPosY   = 0.0, 0.0
+	local vpSizeX, vpSizeY = 1.0, 1.0
+	local res              = SystemData and SystemData.Settings and SystemData.Settings.Resolution
 	if res and res.viewportEnabled == true and res.viewportSize and res.viewportPos then
 		vpSizeX = math.max(0.1, math.min(1.0, tonumber(res.viewportSize.x) or 1.0))
+		vpSizeY = math.max(0.1, math.min(1.0, tonumber(res.viewportSize.y) or 1.0))
 		vpPosX  = math.max(0.0, math.min(1.0 - vpSizeX, tonumber(res.viewportPos.x) or 0.0))
+		vpPosY  = math.max(0.0, math.min(1.0 - vpSizeY, tonumber(res.viewportPos.y) or 0.0))
 	end
-	return sw * (vpPosX + 0.5 * vpSizeX)
+	return sw * (vpPosX + 0.5 * vpSizeX), sh * (vpPosY + 0.5 * vpSizeY), sh
+end
+
+local function GetViewportCenterScreenX()
+	local cx = GetViewportCenterScreenXY()
+	return cx
 end
 
 local function IsSelfReadyInWorld(playerId)
@@ -345,6 +406,273 @@ local function IsSelfHostProjected(playerId, hostWin)
 	return IsWindowProjectedFromOrigin(hostWin)
 end
 
+----------------------------------------------------------------
+-- Self overhead stack: Root-anchored placement (High-Water-Mark immune)
+-- The self host window (OverheadTextWindow_<pid>) and the self bar holder are NOT
+-- attached to the player world object. Instead they are anchored on Root at the
+-- position where an UNLATCHED world attachment would be, as computed every frame
+-- by Modules/SelfHeadTracker.lua (zoom-linked, immune to the UOSA bounding-box
+-- High-Water Mark that jumps +30..+66% after riding / casting).
+-- Other players / NPCs keep the native AttachWindowToWorldObject behaviour.
+----------------------------------------------------------------
+OverheadText.SELF_ROOT_ANCHOR = true
+OverheadText.SELF_ROOT_HOST   = "ArtemisSelfOverheadHost"
+OverheadText.SELF_BAR_HOLDER  = "ArtemisSelfOverheadBarHolder" -- [BUG-474] Dedicated non-world-attached bar holder for Self
+OverheadText.SelfRootWins     = {}   -- [winName] = true while the window is Root-anchored for self
+OverheadText.SelfAnchorCache  = {}   -- [winName] = { x, y, rs } last applied physical target
+OverheadText._SelfHostPid     = 0
+OverheadText._SelfHostWin     = nil
+OverheadText._SelfRootSynced  = false
+
+local function EnsureSelfRootHost()
+	local win = OverheadText.SELF_ROOT_HOST
+	if not DoesWindowNameExist(win) then
+		pcall(CreateWindowFromTemplate, win, "ArtemisFieldOverlayHostTemplate", "Root")
+		if not DoesWindowNameExist(win) then
+			return nil
+		end
+		WindowSetAlpha(win, 0.0)
+		if WindowSetHandleInput then pcall(WindowSetHandleInput, win, false) end
+	end
+	local hSc = tonumber(OverheadText.OverhedTextSize) or 1.0
+	if hSc <= 0 then hSc = 1.0 end
+	local curSc = (WindowGetScale and tonumber(WindowGetScale(win))) or 0
+	if math.abs(curSc - hSc) > 0.001 then
+		WindowSetScale(win, hSc)
+	end
+	local cw, ch = WindowGetDimensions(win)
+	if cw ~= OverheadText.HOST_WIN_W or ch ~= OverheadText.HOST_WIN_H then
+		WindowSetDimensions(win, OverheadText.HOST_WIN_W, OverheadText.HOST_WIN_H)
+	end
+	if not WindowGetShowing(win) then
+		WindowSetShowing(win, true)
+	end
+	return win
+end
+
+local function SelfRootScale()
+	local rs = nil
+	if WindowGetScale and DoesWindowNameExist and DoesWindowNameExist("Root") then
+		rs = tonumber(WindowGetScale("Root"))
+	end
+	if not rs or rs <= 0 then
+		rs = (InterfaceCore and tonumber(InterfaceCore.scale)) or 1.0
+	end
+	if not rs or rs <= 0 then
+		rs = 1.0
+	end
+	return rs
+end
+
+local function IsSelfRootMode(mobileId)
+	if not OverheadText.SELF_ROOT_ANCHOR then
+		return false
+	end
+	-- Requires a valid tracker sample; until then (login, loading, unprojected) the native
+	-- world attachment is used, and PositionSelfStack converts the windows once valid.
+	if not (SelfHead and SelfHead.ENABLED == true and SelfHead.IsValid and SelfHead.IsValid()) then
+		return false
+	end
+	local pid = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
+	return pid > 0 and mobileId == pid
+end
+OverheadText.IsSelfRootMode = IsSelfRootMode
+
+local function AnchorSelfHostToRoot(win, force)
+	if not win or not DoesWindowNameExist(win) then
+		return false
+	end
+	if not SelfHead.IsValid() then
+		return false
+	end
+	-- Always use the unified OverheadText.OverhedTextSize for both hostWin and holderWin
+	-- so they ALWAYS receive the exact same (px, py) and never drift relative to each other!
+	local hSc = tonumber(OverheadText.OverhedTextSize) or 1.0
+	if hSc <= 0 then hSc = 1.0 end
+	local baseY = tonumber(OverheadText.BASE_SCREEN_Y) or 44
+	local px, py = SelfHead.GetHostBottomCenterPhys(hSc, baseY)
+	px = math.floor(px + 0.5)
+	py = math.floor(py + 0.5)
+	local rs = SelfRootScale()
+	local c = OverheadText.SelfAnchorCache[win]
+	if not c then
+		c = { x = -99999, y = -99999, rs = -1 }
+		OverheadText.SelfAnchorCache[win] = c
+	end
+	if not force and c.x == px and c.y == py and c.rs == rs then
+		return true
+	end
+	c.x, c.y, c.rs = px, py, rs
+	WindowClearAnchors(win)
+	-- WAR/UOSA anchor semantics: (point on relativeTo = Root topleft) <- (point on win = bottom)
+	WindowAddAnchor(win, "topleft", "Root", "bottom", px / rs, py / rs)
+	return true
+end
+
+-- [BUG-474] Resolve the single canonical anchor host for ALL self overhead elements
+-- (selfHolder, nameSlot, castWin, chat1..3) so they can never split across two hosts.
+local function ResolveSelfAnchorTarget(playerId)
+	if IsSelfRootMode(playerId) then
+		local sh = EnsureSelfRootHost()
+		if sh then
+			return sh
+		end
+	end
+	local nativeWin = "OverheadTextWindow_" .. tostring(playerId)
+	if DoesWindowNameExist(nativeWin) then
+		return nativeWin
+	end
+	return nil
+end
+
+local function SyncSelfBarHolderAnchor(playerId, holderWin, force)
+	if not holderWin or not DoesWindowNameExist(holderWin) then
+		return false
+	end
+	local anchorTarget = ResolveSelfAnchorTarget(playerId)
+	if not anchorTarget then
+		return false
+	end
+	local cache = OverheadText.BarCache[playerId]
+	if not cache then
+		cache = {}
+		OverheadText.BarCache[playerId] = cache
+	end
+	if anchorTarget == OverheadText.SELF_ROOT_HOST then
+		AnchorSelfHostToRoot(anchorTarget, false)
+	end
+	if force or cache.anchorTarget ~= anchorTarget then
+		WindowClearAnchors(holderWin)
+		WindowAddAnchor(holderWin, "bottom", anchorTarget, "bottom", 0, 0)
+		cache.anchorTarget = anchorTarget
+		OverheadText.SelfRootWins[holderWin] = (anchorTarget == OverheadText.SELF_ROOT_HOST) or nil
+		return true
+	end
+	return false
+end
+
+-- [BUG-474] Called when SelfHeadTracker transitions Valid: true -> false (recall/gate/dungeon load).
+-- Resets _SelfRootSynced & anchor caches so all self overhead elements stay unified on fallback host
+-- and cleanly re-sync back to ArtemisSelfOverheadHost once SelfHead.Valid returns to true.
+function OverheadText.OnSelfHeadInvalidated()
+	OverheadText._SelfRootSynced = false
+	local pid = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
+	if pid <= 0 then
+		return
+	end
+	local holder = OverheadText.MobileBarSlot[pid]
+	if holder then
+		OverheadText.SelfRootWins[holder]    = nil
+		OverheadText.SelfAnchorCache[holder] = nil
+	end
+	if OverheadText.BarCache[pid] then
+		OverheadText.BarCache[pid].anchorTarget = nil
+		OverheadText.BarCache[pid].offsetY      = nil
+	end
+	if OverheadText.NameAnchorCache[pid] then
+		OverheadText.NameAnchorCache[pid].anchorTarget = nil
+		OverheadText.NameAnchorCache[pid].offsetY      = nil
+	end
+	local nativeWin = "OverheadTextWindow_" .. tostring(pid)
+	if DoesWindowNameExist(nativeWin) and OverheadText.UpdateOverheadAnchors then
+		OverheadText.UpdateOverheadAnchors(pid)
+	end
+end
+
+-- Single entry point for every host / bar-holder world attachment in this module.
+-- NOTE: UOSA C++ hard-drives OverheadTextWindow_<pid> back to the mobile's 3D world position
+-- every frame even after DetachWindowFromWorldObject. Therefore, for Self we leave
+-- OverheadTextWindow_<pid> attached and instead anchor the entire self stack (SELF_BAR_HOLDER,
+-- nameSlot, castWin, chat1..3) to our single canonical anchorTarget (ArtemisSelfOverheadHost
+-- when SelfHead is valid, or OverheadTextWindow_<pid> as fallback).
+local function AttachHostForMobile(mobileId, win)
+	if not win or not DoesWindowNameExist(win) then
+		return
+	end
+	-- [BUG-474] Structural guard: self dedicated bar holder MUST NEVER touch AttachWindowToWorldObject
+	if win == OverheadText.SELF_BAR_HOLDER then
+		SyncSelfBarHolderAnchor(mobileId, win, true)
+		return
+	end
+	local isNativeOhWin = (string.sub(win, 1, 19) == "OverheadTextWindow_")
+	if IsSelfRootMode(mobileId) and not isNativeOhWin then
+		if DetachWindowFromWorldObject then
+			pcall(DetachWindowFromWorldObject, mobileId, win)
+		end
+		local selfHost = EnsureSelfRootHost()
+		OverheadText.SelfRootWins[win] = true
+		if selfHost then
+			AnchorSelfHostToRoot(selfHost, false)
+			WindowClearAnchors(win)
+			WindowAddAnchor(win, "bottom", selfHost, "bottom", 0, 0)
+		else
+			AnchorSelfHostToRoot(win, true)
+		end
+		return
+	end
+	if OverheadText.SelfRootWins[win] then
+		OverheadText.SelfRootWins[win]    = nil
+		OverheadText.SelfAnchorCache[win] = nil
+		WindowClearAnchors(win)
+	end
+	AttachWindowToWorldObject(mobileId, win)
+end
+OverheadText.AttachHostForMobile = AttachHostForMobile
+
+-- Called every frame by SelfHeadTracker after it updated the zoom scale
+function OverheadText.PositionSelfStack()
+	if not OverheadText.SELF_ROOT_ANCHOR or OverheadText.IsShuttingDown then
+		return
+	end
+	local pid = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
+	if pid <= 0 or not SelfHead or not SelfHead.IsValid() then
+		if OverheadText._SelfRootSynced then
+			OverheadText.OnSelfHeadInvalidated()
+		end
+		return
+	end
+	if OverheadText._SelfHostPid ~= pid then
+		OverheadText._SelfHostPid    = pid
+		OverheadText._SelfHostWin    = "OverheadTextWindow_" .. tostring(pid)
+		OverheadText._SelfRootSynced = false
+	end
+
+	local selfHost = EnsureSelfRootHost()
+	if not selfHost then
+		return
+	end
+	AnchorSelfHostToRoot(selfHost, false)
+
+	local converted = not OverheadText._SelfRootSynced
+	local holder = OverheadText.MobileBarSlot[pid]
+	local bCache = OverheadText.BarCache[pid]
+	local nCache = OverheadText.NameAnchorCache[pid]
+	if holder and DoesWindowNameExist(holder) then
+		if (not OverheadText.SelfRootWins[holder]) or (not bCache) or (bCache.anchorTarget ~= selfHost) then
+			WindowSetScale(holder, OverheadText.OverhedTextSize)
+			WindowSetDimensions(holder, OverheadText.HOST_WIN_W, OverheadText.HOST_WIN_H)
+			SyncSelfBarHolderAnchor(pid, holder, true)
+			converted = true
+		end
+	end
+	if nCache and nCache.anchorTarget ~= selfHost then
+		converted = true
+	end
+	if converted and DoesWindowNameExist(OverheadText._SelfHostWin) then
+		OverheadText._SelfRootSynced = true
+		-- Force holderWin, barsWin, nameSlot, castWin, chat1..3 to unify on ArtemisSelfOverheadHost
+		if OverheadText.BarCache[pid] then
+			OverheadText.BarCache[pid].offsetY      = nil
+			OverheadText.BarCache[pid].anchorTarget = nil
+		end
+		if OverheadText.NameAnchorCache[pid] then
+			OverheadText.NameAnchorCache[pid].offsetY      = nil
+			OverheadText.NameAnchorCache[pid].anchorTarget = nil
+		end
+		OverheadText.UpdateOverheadAnchors(pid)
+	end
+end
+
 local function EnsureSelfHostAttached(playerId, hostWin)
 	if not IsSelfReadyInWorld(playerId) then
 		return false
@@ -353,9 +681,9 @@ local function EnsureSelfHostAttached(playerId, hostWin)
 	if not DoesWindowNameExist(hostWin) then
 		return false
 	end
-	AttachWindowToWorldObject(playerId, hostWin)
 	WindowSetScale(hostWin, OverheadText.OverhedTextSize)
 	WindowSetDimensions(hostWin, OverheadText.HOST_WIN_W, OverheadText.HOST_WIN_H)
+	AttachHostForMobile(playerId, hostWin)
 	if not WindowGetShowing(hostWin) then
 		WindowSetShowing(hostWin, true)
 	end
@@ -370,39 +698,99 @@ local function GetEffectiveMobileScreenDx(mobileId)
 	return 0
 end
 
+local function GetEffectiveMobileScreenDy(mobileId)
+	local playerId = GetPlayerId()
+	if playerId > 0 and mobileId == playerId then
+		return OverheadText.SelfAutoDy or 0
+	end
+	return 0
+end
+
+local function IsPlayerCurrentlyMounted()
+	if WindowData and WindowData.PlayerEquipmentSlot then
+		local ridingSlot = (EquipmentData and EquipmentData.EQPOS_RIDING) or 25
+		local slotData   = WindowData.PlayerEquipmentSlot[ridingSlot]
+		if slotData and (tonumber(slotData.objectId) or 0) > 0 then
+			return true
+		end
+	end
+	return false
+end
+
 local function RefreshSelfAutoCenterDx(dt)
 	local playerId = GetPlayerId()
 	if playerId <= 0 or not WindowGetScreenPosition then
 		return
 	end
 
+	-- Root-anchored self stack (SelfHeadTracker): no world attachment, no after-the-fact correction
+	if IsSelfRootMode(playerId) then
+		if (OverheadText.SelfAutoDx or 0) ~= 0 or (OverheadText.SelfAutoDy or 0) ~= 0 then
+			OverheadText.SelfAutoDx = 0
+			OverheadText.SelfAutoDy = 0
+			OverheadText.UpdateOverheadAnchors(playerId)
+		end
+		return
+	end
+
+	local nowClock  = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
 	local selfReady = IsSelfReadyInWorld(playerId) and not (IsPlayerDead and IsPlayerDead())
 	local gs        = OverheadText.GroupSettings.self
 	local hostWin   = "OverheadTextWindow_" .. tostring(playerId)
 
+	-- Track player world coordinates & mount state so we NEVER recalibrate or rewrite anchors while moving!
+	local pl = WindowData and WindowData.PlayerLocation
+	local px = (pl and tonumber(pl.x)) or 0
+	local py = (pl and tonumber(pl.y)) or 0
+	local pz = (pl and tonumber(pl.z)) or 0
+	local pf = (pl and tonumber(pl.facet)) or 0
+	local isMounted = IsPlayerCurrentlyMounted()
+
+	if OverheadText.SelfLastPx ~= nil then
+		local distMoved = math.max(math.abs(px - (OverheadText.SelfLastPx or px)), math.abs(py - (OverheadText.SelfLastPy or py)))
+		if distMoved > 0 or pz ~= OverheadText.SelfLastPz or pf ~= OverheadText.SelfLastPf then
+			OverheadText.SelfLastMoveAt = nowClock
+			if pf ~= OverheadText.SelfLastPf or distMoved >= 16 then
+				-- Teleport / Recall / Gate: allow fresh calibration once settled at destination
+				OverheadText.SelfCalibrated        = false
+				OverheadText.SelfLastWx            = nil
+				OverheadText.SelfLastWy            = nil
+				OverheadText.SelfLastCalibBottomY  = nil
+				OverheadText.SelfLastCalibCenterX  = nil
+				OverheadText.LastTeleportAt        = nowClock
+			end
+		end
+	end
+	OverheadText.SelfLastPx = px
+	OverheadText.SelfLastPy = py
+	OverheadText.SelfLastPz = pz
+	OverheadText.SelfLastPf = pf
+
+	local isMovingOrSettling = ((nowClock - (OverheadText.SelfLastMoveAt or -99)) < 0.40)
+
 	-- Self-heal detached / unprojected OverheadTextWindow_<playerId> (e.g. Login packet race, Recall, Gate)
 	if DoesWindowNameExist(hostWin) and selfReady then
 		local cData    = OverheadText.ChatData[playerId]
+		local selfCast = OverheadText.ActiveCasts[playerId]
 		local needHost = ((gs.nameMode or 0) >= 2)
 			or ((gs.statusMode or 0) > 0)
-			or (OverheadText.ActiveCasts[playerId] ~= nil)
+			or (selfCast ~= nil and selfCast.showBar == true)
 			or (cData ~= nil and (cData.numVisibleChat or 0) > 0)
 
 		if needHost then
 			if not IsWindowProjectedFromOrigin(hostWin) then
-				local selfNameSlot = OverheadText.MobileNameSlot[playerId]
-				if selfNameSlot and DoesWindowNameExist(selfNameSlot) and WindowGetShowing(selfNameSlot) then
-					WindowSetShowing(selfNameSlot, false)
-				end
-				OverheadText.SelfCalibrated    = false
-				OverheadText.SelfReattachDelta = (OverheadText.SelfReattachDelta or 0) + dt
-				if OverheadText.SelfReattachDelta >= 0.10 then
+				OverheadText.SelfUnprojectedTicks = (OverheadText.SelfUnprojectedTicks or 0) + 1
+				OverheadText.SelfReattachDelta    = (OverheadText.SelfReattachDelta or 0) + dt
+				-- Only hide or reattach if unprojected for >= 0.30s continuously (never blink on a single frame!)
+				if OverheadText.SelfUnprojectedTicks >= 6 and OverheadText.SelfReattachDelta >= 0.30 then
 					OverheadText.SelfReattachDelta = 0
+					OverheadText.SelfCalibrated    = false
 					EnsureSelfHostAttached(playerId, hostWin)
 				end
 				return
 			else
-				OverheadText.SelfReattachDelta = 0
+				OverheadText.SelfUnprojectedTicks = 0
+				OverheadText.SelfReattachDelta    = 0
 				if (gs.nameMode or 0) >= 2 then
 					local selfNameSlot = OverheadText.MobileNameSlot[playerId]
 					if not selfNameSlot or not DoesWindowNameExist(selfNameSlot) or (LabelGetText(selfNameSlot) or L"") == L"" then
@@ -416,20 +804,27 @@ local function RefreshSelfAutoCenterDx(dt)
 		end
 	end
 
-	if OverheadText.SelfCalibrated then
-		OverheadText.SelfCenterDelta = (OverheadText.SelfCenterDelta or 0) + dt
-		if OverheadText.SelfCenterDelta < 0.12 then
-			return
-		end
-		OverheadText.SelfCenterDelta = 0
+	-- BUG-200: Run calibration & High-Water Mark drift tracking at 20Hz (synced with FieldEffectManager cameraZoom!)
+	OverheadText.SelfCenterDelta = (OverheadText.SelfCenterDelta or 0) + dt
+	if OverheadText.SelfCenterDelta < 0.05 then
+		return
+	end
+	OverheadText.SelfCenterDelta = 0
+
+	-- Never recalibrate while walking/riding or immediately after Recall/Gate before mount slot & 3D scene settle
+	if isMovingOrSettling or ((nowClock - (OverheadText.LastTeleportAt or -999)) < 0.55) then
+		OverheadText.SelfLastWx = nil
+		OverheadText.SelfLastWy = nil
+		return
 	end
 
-	local selfWin = hostWin
-	if not IsWindowProjectedFromOrigin(selfWin) then
-		selfWin = OverheadText.MobileBarSlot[playerId]
-		if not IsWindowProjectedFromOrigin(selfWin) then
-			return
-		end
+	local vpCenterX, vpCenterY, scrH = GetViewportCenterScreenXY()
+	if vpCenterX <= 0 or vpCenterY <= 0 then
+		return
+	end
+	local selfWin  = IsWindowProjectedFromOrigin(hostWin) and hostWin or OverheadText.MobileBarSlot[playerId]
+	if not selfWin or not IsWindowProjectedFromOrigin(selfWin) then
+		return
 	end
 
 	local wx, wy = WindowGetScreenPosition(selfWin)
@@ -439,31 +834,73 @@ local function RefreshSelfAutoCenterDx(dt)
 		return
 	end
 
+	local winScale = (WindowGetScale and tonumber(WindowGetScale(selfWin))) or OverheadText.OverhedTextSize or 1.0
+	local feState  = Artemis and Artemis.FieldEffect and Artemis.FieldEffect.State
+	local rawZoom  = (Artemis and Artemis.Camera and tonumber(Artemis.Camera.CurrentZoom))
+		or (feState and tonumber(feState.cameraZoom))
+		or (ViewportGuide and ViewportGuide.State and tonumber(ViewportGuide.State.LiveCameraZoom))
+		or 16.0
+	local zoom     = math.max(9.0, math.min(26.0, rawZoom))
+	local zoomKey  = math.floor(zoom * 2 + 0.5)
+
+	local projK
+	if isMounted then
+		local mk = feState and tonumber(feState.mountCalibConst)
+		projK = (mk and mk >= 0.80 and mk <= 1.35) and mk or 1.21
+	else
+		projK = 0.945
+	end
+	local projKKey = math.floor(projK * 100 + 0.5)
+	local calibSig = string.format("%d:%d:%d:%s:%d:%.2f:%d", math.floor(vpCenterX), math.floor(vpCenterY), math.floor(scrH or 0), tostring(isMounted), projKKey, winScale, zoomKey)
+
+	local attachedCenterX = wx + (OverheadText.HOST_WIN_W * 0.5 * winScale)
+	local attachedBottomY = wy + (OverheadText.HOST_WIN_H * winScale)
+
+	-- BUG-200: Even when SelfCalibrated == true, detect UOSA 0x0043a510 High-Water Mark jump (+38px on spellcast)
+	-- or reset (-38px on Recall/mount) whenever the stationary host window shifts >= 4px vertically or horizontally!
+	local alreadyLocked = (OverheadText.SelfCalibrated == true and OverheadText.SelfCalibSig == calibSig)
+	if alreadyLocked then
+		local prevBottomY = OverheadText.SelfLastCalibBottomY
+		local prevCenterX = OverheadText.SelfLastCalibCenterX
+		if prevBottomY ~= nil and prevCenterX ~= nil
+			and math.abs(attachedBottomY - prevBottomY) < 4.0
+			and math.abs(attachedCenterX - prevCenterX) < 4.0 then
+			return
+		end
+	end
+
 	local wasStationary = (wx == OverheadText.SelfLastWx and wy == OverheadText.SelfLastWy)
 	OverheadText.SelfLastWx = wx
 	OverheadText.SelfLastWy = wy
 
-	if OverheadText.SelfCalibrated and not wasStationary then
+	-- Require 2 consecutive stationary 20Hz ticks (0.10s) so camera zoom / spell animation frames settle first
+	if not wasStationary then
 		return
 	end
 
-	local vpCenterX = GetViewportCenterScreenX()
-	if vpCenterX <= 0 then
-		return
-	end
+	-- BUG-200: Bidirectional invariant target height (attachedBottomY + SelfAutoDy == targetBottomY).
+	-- Pulls UP (< 0) when UOSA 0x0043a5d0 resets [esi+0xcc] low right after Recall, and pulls DOWN (> 0)
+	-- when UOSA 0x0043a510 latches [esi+0xcc] high after spellcast/combat, so screen Y NEVER changes!
+	-- Also cancels (44 * winScale) so changing overhead text scale keeps the exact same clearance above hat.
+	local headSpanPx     = projK * (tonumber(scrH) or 1080) / zoom
+	local expectedHeadPx = (headSpanPx * 1.42) + (44.0 * winScale) - 28.0
+	local targetBottomY  = vpCenterY - expectedHeadPx
+	local rawDx          = math.floor((vpCenterX - attachedCenterX) + 0.5)
+	local rawDy          = math.floor((targetBottomY - attachedBottomY) + 0.5)
+	if rawDy < -96 then rawDy = -96 end
+	if rawDy > 180 then rawDy = 180 end
 
-	local winScale        = (WindowGetScale and tonumber(WindowGetScale(selfWin))) or OverheadText.OverhedTextSize or 1.0
-	local attachedCenterX = wx + (OverheadText.HOST_WIN_W * 0.5 * winScale)
-	local rawDx           = math.floor((vpCenterX - attachedCenterX) + 0.5)
-
-	if math.abs(rawDx) <= 32 then
-		OverheadText.SelfCalibrated = true
-		if rawDx ~= OverheadText.SelfAutoDx then
-			OverheadText.SelfAutoDx = rawDx
-			OverheadText.UpdateOverheadAnchors(playerId)
-		end
-	elseif OverheadText.SelfAutoDx ~= 0 then
-		OverheadText.SelfAutoDx = 0
+	local nextDx = (math.abs(rawDx) <= 40) and rawDx or 0
+	local nextDy = rawDy
+	OverheadText.SelfCalibrated       = true
+	OverheadText.SelfCalibSig         = calibSig
+	OverheadText.SelfLastCalibBottomY = attachedBottomY
+	OverheadText.SelfLastCalibCenterX = attachedCenterX
+	if (not alreadyLocked and (nextDx ~= OverheadText.SelfAutoDx or nextDy ~= OverheadText.SelfAutoDy))
+		or math.abs(nextDx - (OverheadText.SelfAutoDx or 0)) >= 2
+		or math.abs(nextDy - (OverheadText.SelfAutoDy or 0)) >= 2 then
+		OverheadText.SelfAutoDx = nextDx
+		OverheadText.SelfAutoDy = nextDy
 		OverheadText.UpdateOverheadAnchors(playerId)
 	end
 end
@@ -509,6 +946,9 @@ local function GetEstimatedOtherPlayerSpellSpeed(spellId)
 		speed = 1.50
 	elseif spellId >= 41 and spellId <= 48 then
 		speed = 1.75
+	elseif spellId == 57 then
+		-- BUG-166 / BUG-175: Earthquake synced to real server impact timing (base 3.45s -> FC2 = 2.95s)
+		speed = 3.45
 	elseif spellId >= 49 and spellId <= 64 then
 		speed = 2.00
 	elseif spellId == 104 or spellId == 105 or spellId == 109 then
@@ -613,20 +1053,32 @@ local function ReleaseMobileStatusSubscription(mobileId)
 		or (MobileHealthBar and MobileHealthBar.hasWindow and MobileHealthBar.hasWindow[mobileId])
 		or (PartyHealthBar and PartyHealthBar.HasWindow and PartyHealthBar.HasWindow(mobileId))
 	if not inUse and WindowData then
+		local onScreen = (Artemis and Artemis.DataStore and Artemis.DataStore.IsMobileOnScreen and Artemis.DataStore.IsMobileOnScreen(mobileId)) or false
 		if WindowData.MobileStatus and WindowData.MobileStatus.Type then
-			pcall(UnregisterWindowData, WindowData.MobileStatus.Type, mobileId)
+			if Artemis and Artemis.DataStore and Artemis.DataStore.HandOffMobileStatusToGC then
+				Artemis.DataStore.HandOffMobileStatusToGC(mobileId, true)
+			elseif not onScreen then
+				pcall(UnregisterWindowData, WindowData.MobileStatus.Type, mobileId)
+			end
 		end
-		if WindowData.HealthBarColor and WindowData.HealthBarColor.Type then
+		if not onScreen and WindowData.HealthBarColor and WindowData.HealthBarColor.Type then
 			pcall(UnregisterWindowData, WindowData.HealthBarColor.Type, mobileId)
+			WindowData.HealthBarColor[mobileId] = nil
 		end
 	end
 end
 
-local NPC_PROP_TIDS = {
+local PET_PROP_TIDS = {
 	[502006]  = true, -- (tame)
 	[1049608] = true, -- (bonded)
 	[1049646] = true, -- (summoned)
 	[1062613] = true, -- pet/follower marker
+}
+
+local NPC_PROP_TIDS = {
+	[1007148] = true, -- Guard
+	[1030521] = true, -- Invulnerable
+	[1072269] = true, -- Quest Giver
 	[1062449] = true, -- Shop Name: ~1_val~ (Player Vendor)
 	[1062450] = true, -- Commission Vendor
 	[1062451] = true, -- Vendor rental/shop info
@@ -635,6 +1087,20 @@ local NPC_PROP_TIDS = {
 	[1151602] = true, -- Mannequin
 	[1153253] = true, -- Steward
 }
+
+local function IsMyPet(mobileId, mStat)
+	if not mobileId or mobileId <= 0 then return false end
+	if mStat and mStat.MyPet == true then return true end
+	if IsObjectIdPet and IsObjectIdPet(mobileId) == true then return true end
+	if WindowData and WindowData.Pets and WindowData.Pets.PetId then
+		for i = 1, #WindowData.Pets.PetId do
+			if tonumber(WindowData.Pets.PetId[i]) == mobileId then
+				return true
+			end
+		end
+	end
+	return false
+end
 
 local function ResolveMobileNotoriety(mobileId)
 	local nData = WindowData and WindowData.MobileName and WindowData.MobileName[mobileId]
@@ -666,6 +1132,7 @@ end
 local function CleanupPendingPropsCheck(mobileId)
 	if not mobileId then return end
 	OverheadText.PendingPropsIds[mobileId] = nil
+	OverheadText.OplQueueLookup[mobileId]  = nil
 	if ItemProperties and ItemProperties.PendingRegisteredProps and ItemProperties.PendingRegisteredProps[mobileId] then
 		local isHovered = (WindowData and WindowData.ItemProperties and WindowData.ItemProperties.CurrentHover == mobileId)
 		if not isHovered and WindowData and WindowData.ItemProperties and WindowData.ItemProperties.Type then
@@ -675,60 +1142,238 @@ local function CleanupPendingPropsCheck(mobileId)
 	end
 end
 
+-- [BUG-090] Enqueue an OPL check without firing RegisterWindowData synchronously during 80-mobile gate bursts.
+local function EnqueueOplCheck(mobileId)
+	mobileId = tonumber(mobileId) or 0
+	if mobileId <= 0 then return end
+	if OverheadText.PropsChecked[mobileId] ~= nil
+		or OverheadText.PendingPropsIds[mobileId] ~= nil
+		or OverheadText.OplQueueLookup[mobileId] then
+		return
+	end
+	local qSize = (OverheadText.OplQueueTail or 0) - (OverheadText.OplQueueHead or 1) + 1
+	if qSize >= (OverheadText.OPL_QUEUE_MAX or 24) then
+		return
+	end
+	local tail = (OverheadText.OplQueueTail or 0) + 1
+	OverheadText.OplQueueTail = tail
+	OverheadText.OplQueue[tail] = mobileId
+	OverheadText.OplQueueLookup[mobileId] = true
+end
+
+-- [BUG-090] Read already-populated ItemProperties from memory WITHOUT issuing RegisterWindowData.
+local function GetExistingMobilePropsData(mobileId)
+	if WindowData and WindowData.ItemProperties and WindowData.ItemProperties[mobileId] then
+		local d = WindowData.ItemProperties[mobileId]
+		if d.PropertiesTids and #d.PropertiesTids > 0 then
+			return d
+		end
+	end
+	if ItemProperties and ItemProperties.CachedObjectProps and ItemProperties.CachedObjectProps[mobileId] then
+		local c = ItemProperties.CachedObjectProps[mobileId]
+		if c.PropertiesTids and #c.PropertiesTids > 0 then
+			return c
+		end
+	end
+	return nil
+end
+
 local function IsVendorOrShopMobile(mobileId)
 	if not mobileId or mobileId <= 0 or not WindowData or not WindowData.ObjectInfo then
 		return false
 	end
-	local hadObj = (WindowData.ObjectInfo[mobileId] ~= nil)
-	if not hadObj and WindowData.ObjectInfo.Type then
-		pcall(RegisterWindowData, WindowData.ObjectInfo.Type, mobileId)
-	end
 	local obj = WindowData.ObjectInfo[mobileId]
-	local isVend = (obj ~= nil and (obj.sellContainerId ~= nil or (obj.shopName ~= nil and obj.shopName ~= L"")))
-	if not hadObj and WindowData.ObjectInfo.Type then
-		pcall(UnregisterWindowData, WindowData.ObjectInfo.Type, mobileId)
-	end
-	return isVend
+	return (obj ~= nil and (obj.sellContainerId ~= nil or (obj.shopName ~= nil and obj.shopName ~= L"")))
 end
 
-local function InspectMobilePropsForNPC(mobileId)
-	if OverheadText.PropsChecked[mobileId] ~= nil then
-		return true, (OverheadText.PropsChecked[mobileId] == "npc")
+-- [BUG-254 / BUG-255] Human NPC profession suffix detector (Title Case " The " & lowercase " the " aware).
+-- UOSA normalizes MobileName to Title Case ("Carlin The Guard", "Gareth The Beggar"), so match " the "
+-- case-insensitively against the known NPC profession dictionary while rejecting players via:
+--   1. Guild tags [ABC]
+--   2. Fame prefixes "Lord " / "Lady "
+--   3. Capitalized " The Bard" (known collision with player reward title "Migon The Bard")
+local AMBIGUOUS_CAP_PLAYER_TITLES = {
+	["the bard"] = true,
+}
+
+local FALLBACK_HUMAN_NPC_SUFFIXES = {
+	["the beggar"] = true, ["the wandering healer"] = true, ["the healer"] = true,
+	["the peasant"] = true, ["the townsfolk"] = true, ["the citizen"] = true,
+	["the guard"] = true, ["the brigand"] = true, ["the bandit"] = true,
+	["the evil mage"] = true, ["the executioner"] = true, ["the wanderer"] = true,
+	["the shepherd"] = true, ["the prisoner"] = true, ["the captive"] = true,
+	["the noble"] = true, ["the escort"] = true, ["the farmer"] = true,
+	["the thief"] = true, ["the rogue"] = true, ["the assassin"] = true,
+	["the gypsy"] = true, ["the seeker of adventure"] = true, ["the messenger"] = true,
+}
+
+local JP_HUMAN_NPC_TOKENS_RAW = {
+	"物乞い", "ヒーラー", "放浪のヒーラー", "貴族", "農民", "護衛",
+	"町人", "ガード", "山賊", "盗賊", "旅人",
+}
+local _jpHumanNpcTokensW = nil
+
+local function GetJpHumanNpcTokensW()
+	if _jpHumanNpcTokensW == nil then
+		_jpHumanNpcTokensW = {}
+		for i = 1, #JP_HUMAN_NPC_TOKENS_RAW do
+			_jpHumanNpcTokensW[i] = W(JP_HUMAN_NPC_TOKENS_RAW[i])
+		end
 	end
-	if not ItemProperties or not ItemProperties.GetObjectPropertiesArray then
-		return true, false
+	return _jpHumanNpcTokensW
+end
+
+local function IsHumanNpcProfessionName(trimmedStr, rawWName)
+	if not trimmedStr or trimmedStr == "" then return false end
+	local norm = string.gsub(trimmedStr, "[\r\n]+", " ")
+	norm = string.gsub(norm, "%s+", " ")
+	norm = string.gsub(norm, "^%s*(.-)%s*$", "%1")
+	if norm == "" then return false end
+
+	-- Guild tag [ABC] identifies a player character, never a town/field human NPC
+	if string.find(norm, "%[[%w%-%.%!]+%]") then
+		return false
 	end
 
-	local data = ItemProperties.GetObjectPropertiesArray(mobileId, "OverheadText classify")
-	if not data or not data.PropertiesTids or #data.PropertiesTids <= 0 then
-		if not OverheadText.PendingPropsIds[mobileId] then
-			OverheadText.PendingPropsIds[mobileId] = NowTime()
+	local normLow = string.lower(norm)
+	-- Fame prefixes ("Lord ...", "Lady ...") identify titled player characters
+	if string.find(normLow, "^lord%s+") or string.find(normLow, "^lady%s+") then
+		return false
+	end
+
+	-- 1. English " the <profession>" tail match (handles UOSA Title Case "Carlin The Guard" & lowercase "the guard")
+	local lastThe = nil
+	local searchFrom = 1
+	while true do
+		local p = string.find(normLow, " the ", searchFrom, true)
+		if not p then break end
+		lastThe = p
+		searchFrom = p + 5
+	end
+	if lastThe then
+		local tailLow = string.sub(normLow, lastThe + 1)
+		tailLow = string.gsub(tailLow, "[%s%.!]+$", "")
+		if tailLow ~= "" then
+			local isCapThe = (string.sub(norm, lastThe, lastThe + 4) == " The ")
+			if not (isCapThe and AMBIGUOUS_CAP_PLAYER_TITLES[tailLow]) then
+				if TargetFilter and TargetFilter.TownNpcSuffixSet and TargetFilter.TownNpcSuffixSet[tailLow] then
+					return true
+				end
+				if FALLBACK_HUMAN_NPC_SUFFIXES[tailLow] then
+					return true
+				end
+			end
 		end
-		return false, false
+	end
+
+	-- 2. Japanese client human NPC profession tokens (only when non-ASCII and no guild tag)
+	if rawWName and wstring and wstring.find and string.find(norm, "[\128-\255]") then
+		local jpList = GetJpHumanNpcTokensW()
+		for i = 1, #jpList do
+			if wstring.find(rawWName, jpList[i]) then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+-- Returns (arrived: boolean, kind: "pet" | "npc" | "other")
+-- [BUG-090] allowRegisterNow == true ONLY when invoked from the rate-limited 0.25s OPL queue drain (max 4/tick).
+local function InspectMobilePropsForNPC(mobileId, allowRegisterNow)
+	if OverheadText.PropsChecked[mobileId] ~= nil then
+		return true, OverheadText.PropsChecked[mobileId]
+	end
+	if not ItemProperties or not ItemProperties.GetObjectPropertiesArray then
+		return true, "other"
+	end
+
+	local data = GetExistingMobilePropsData(mobileId)
+	if not data then
+		if allowRegisterNow == true then
+			data = ItemProperties.GetObjectPropertiesArray(mobileId, "OverheadText classify")
+			if not data or not data.PropertiesTids or #data.PropertiesTids <= 0 then
+				if not OverheadText.PendingPropsIds[mobileId] then
+					OverheadText.PendingPropsIds[mobileId] = NowTime()
+				end
+				return false, "other"
+			end
+		else
+			EnqueueOplCheck(mobileId)
+			return false, "other"
+		end
 	end
 
 	OverheadText.PendingPropsIds[mobileId] = nil
+	OverheadText.OplQueueLookup[mobileId]  = nil
+
+	-- 1. Check PET / SUMMON signals FIRST (before species Cliloc / line-1 checks!)
+	--    so both English-named ("White Album"), Japanese-named ("悪魔"), and default species pets
+	--    ("クーシー" / "a cu sidhe") with (tame)/(bonded)/(summoned) are reliably detected as "pet".
+	for i = 1, #data.PropertiesTids do
+		local tid = tonumber(data.PropertiesTids[i])
+		if tid and PET_PROP_TIDS[tid] then
+			OverheadText.PropsChecked[mobileId] = "pet"
+			return true, "pet"
+		end
+	end
+	if data.PropertiesList then
+		local wTame1 = W("（ペット）") -- loc-skip:opl-match
+		local wTame2 = W("(ペット)") -- loc-skip:opl-match
+		local wBond1 = W("（親愛化）") -- loc-skip:opl-match
+		local wBond2 = W("(親愛化)") -- loc-skip:opl-match
+		local wSum1  = W("（召喚）") -- loc-skip:opl-match
+		local wSum2  = W("(召喚)") -- loc-skip:opl-match
+		for i = 1, #data.PropertiesList do
+			local wLine = data.PropertiesList[i]
+			if wLine then
+				if wstring and wstring.find and (
+					wstring.find(wLine, wTame1)
+					or wstring.find(wLine, wTame2)
+					or wstring.find(wLine, wBond1)
+					or wstring.find(wLine, wBond2)
+					or wstring.find(wLine, wSum1)
+					or wstring.find(wLine, wSum2)
+				) then
+					OverheadText.PropsChecked[mobileId] = "pet"
+					return true, "pet"
+				end
+				local rawLineStr = (Artemis and Artemis.S and Artemis.S(wLine)) or WStringToString(wLine) or ""
+				local sLow = string.lower(rawLineStr)
+				if string.find(sLow, "(tame)", 1, true)
+					or string.find(sLow, "(bonded)", 1, true)
+					or string.find(sLow, "(summoned)", 1, true) then
+					OverheadText.PropsChecked[mobileId] = "pet"
+					return true, "pet"
+				end
+			end
+		end
+	end
+
+	-- 2. Non-pet NPC / Monster / Vendor / QuestGiver signals
+	local firstPropTid = tonumber(data.PropertiesTids[1])
+	if firstPropTid and firstPropTid ~= 1050045 and firstPropTid ~= 1050044 and firstPropTid ~= 1061139 then
+		-- In UO OPL (Packet 0xD6), PlayerMobile line 1 is always Cliloc 1050045 or 1050044 (~1_PREFIX~~2_NAME~~3_SUFFIX~).
+		-- Any species / creature Cliloc TID on line 1 (e.g. 1018263 etc.) without pet markers is a wild Monster/NPC.
+		OverheadText.PropsChecked[mobileId] = "npc"
+		return true, "npc"
+	end
+
 	local qTids = ItemPropertiesInfo and ItemPropertiesInfo.QuestGiverTid
 	for i = 1, #data.PropertiesTids do
-		local tid = data.PropertiesTids[i]
-		if NPC_PROP_TIDS[tid] or (qTids and qTids[tid]) then
+		local tid = tonumber(data.PropertiesTids[i])
+		if tid and (NPC_PROP_TIDS[tid] or (qTids and qTids[tid])) then
 			OverheadText.PropsChecked[mobileId] = "npc"
-			return true, true
+			return true, "npc"
 		end
 	end
 
 	if data.PropertiesList then
-		local wShop    = W("店名")
-		local wVendor  = W("ベンダー")
-		local wBarkeep = W("バーテンダー")
-		local wSteward = W("執事")
-		local wManneq  = W("マネキン")
-		local wTame1   = W("（ペット）")
-		local wTame2   = W("(ペット)")
-		local wBond1   = W("（親愛化）")
-		local wBond2   = W("(親愛化)")
-		local wSum1    = W("（召喚）")
-		local wSum2    = W("(召喚)")
+		local wShop    = W("店名") -- loc-skip:opl-match
+		local wVendor  = W("ベンダー") -- loc-skip:opl-match
+		local wBarkeep = W("バーテンダー") -- loc-skip:opl-match
+		local wSteward = W("執事") -- loc-skip:opl-match
+		local wManneq  = W("マネキン") -- loc-skip:opl-match
 		for i = 1, #data.PropertiesList do
 			local wLine = data.PropertiesList[i]
 			if wLine then
@@ -738,36 +1383,58 @@ local function InspectMobilePropsForNPC(mobileId)
 					or wstring.find(wLine, wBarkeep)
 					or wstring.find(wLine, wSteward)
 					or wstring.find(wLine, wManneq)
-					or wstring.find(wLine, wTame1)
-					or wstring.find(wLine, wTame2)
-					or wstring.find(wLine, wBond1)
-					or wstring.find(wLine, wBond2)
-					or wstring.find(wLine, wSum1)
-					or wstring.find(wLine, wSum2)
 				) then
 					OverheadText.PropsChecked[mobileId] = "npc"
-					return true, true
+					return true, "npc"
 				end
-				local sLow = string.lower(WStringToString(wLine) or "")
+				local rawLineStr = (Artemis and Artemis.S and Artemis.S(wLine)) or WStringToString(wLine) or ""
+				local trimmedLine = string.gsub(rawLineStr, "^%s*(.-)%s*$", "%1")
+				local sLow = string.lower(trimmedLine)
+				if i == 1 and sLow ~= "" then
+					if IsHumanNpcProfessionName(trimmedLine, wLine) then
+						OverheadText.PropsChecked[mobileId] = "npc"
+						return true, "npc"
+					end
+					local cleanProp = string.gsub(sLow, "%s*%(paragon%)%s*", "")
+					cleanProp = string.gsub(cleanProp, "%s*%(renowned%)%s*", "")
+					cleanProp = string.gsub(cleanProp, "%s*%[renowned%]%s*", "")
+					cleanProp = string.gsub(cleanProp, "%s*%(パラゴン%)%s*", "")
+					cleanProp = string.gsub(cleanProp, "%s*（パラゴン）%s*", "")
+					cleanProp = string.gsub(cleanProp, "^%s*(.-)%s*$", "%1")
+					local strippedA = string.gsub(cleanProp, "^an?%s+", "")
+					strippedA = string.gsub(strippedA, "^the%s+", "")
+					local normType = (CreaturesDB and CreaturesDB.NameToType and CreaturesDB.NameToType(strippedA)) or strippedA
+					local isPlayerFormatTid = (firstPropTid == 1050045 or firstPropTid == 1050044)
+					if string.sub(sLow, 1, 2) == "a "
+						or string.sub(sLow, 1, 3) == "an "
+						or string.sub(sLow, 1, 4) == "the "
+						or (CreaturesDB and (CreaturesDB[sLow] ~= nil or CreaturesDB[cleanProp] ~= nil or CreaturesDB[strippedA] ~= nil or CreaturesDB[normType] ~= nil or (CreaturesDB.Birds and CreaturesDB.Birds[strippedA])))
+						or (TargetFilter and TargetFilter.WildAnimalNames and (TargetFilter.WildAnimalNames[sLow] or TargetFilter.WildAnimalNames[cleanProp] or TargetFilter.WildAnimalNames[strippedA]))
+						or (TargetFilter and TargetFilter.IsInMonsterDictionary and TargetFilter.IsInMonsterDictionary(sLow, cleanProp))
+						or (not isPlayerFormatTid and string.find(rawLineStr, "[\128-\255]") and not string.find(rawLineStr, "%[[%w%-%.%!]+%]"))
+					then
+						OverheadText.PropsChecked[mobileId] = "npc"
+						return true, "npc"
+					end
+				end
+				-- NOTE: Never match generic " the " substring here! Player Reward/Fame titles
+				-- ("Mini Go The Lightbringer", "Lord Nopopon The Slayer Of The Pumpkin King", "Migon The Bard")
+				-- contain " the "; NPC profession titles are already matched via Cliloc TID 1043301 & INVULNERABLE.
 				if string.find(sLow, "shop name:", 1, true)
-					or string.find(sLow, " the ", 1, true)
-					or string.find(sLow, "(tame)", 1, true)
-					or string.find(sLow, "(bonded)", 1, true)
-					or string.find(sLow, "(summoned)", 1, true)
 					or string.find(sLow, "vendor", 1, true)
 					or string.find(sLow, "barkeep", 1, true)
 					or string.find(sLow, "steward", 1, true)
 					or string.find(sLow, "mannequin", 1, true)
 					or string.find(sLow, "quest giver", 1, true) then
 					OverheadText.PropsChecked[mobileId] = "npc"
-					return true, true
+					return true, "npc"
 				end
 			end
 		end
 	end
 
 	OverheadText.PropsChecked[mobileId] = "other"
-	return true, false
+	return true, "other"
 end
 
 function OverheadText.GetMobileGroup(mobileId)
@@ -782,6 +1449,7 @@ function OverheadText.GetMobileGroup(mobileId)
 	local noto = ResolveMobileNotoriety(mobileId)
 	if NameColor and NameColor.Notoriety and noto == NameColor.Notoriety.INVULNERABLE then
 		CleanupPendingPropsCheck(mobileId)
+		OverheadText.OtherPlayerPets[mobileId] = nil
 		OverheadText.GroupCache[mobileId] = "npc"
 		OverheadText.GroupFinal[mobileId] = true
 		return "npc"
@@ -795,17 +1463,17 @@ function OverheadText.GetMobileGroup(mobileId)
 	if (IsPartyMember and IsPartyMember(mobileId))
 		or (TargetWindow and TargetWindow.KnownPlayers and TargetWindow.KnownPlayers[mobileId] == true) then
 		CleanupPendingPropsCheck(mobileId)
+		OverheadText.OtherPlayerPets[mobileId] = nil
 		OverheadText.GroupCache[mobileId] = "player"
 		OverheadText.GroupFinal[mobileId] = true
 		return "player"
 	end
 
-	-- 2. Definite Pet / Summon / Vendor signals (synchronous C++ checks)
+	-- 2. Definite Own Pet / Summon signals (synchronous C++ checks; NEVER treated as other player's pet!)
 	local mStat = WindowData and WindowData.MobileStatus and WindowData.MobileStatus[mobileId]
-	if (mStat and mStat.MyPet == true)
-		or (IsObjectIdPet and IsObjectIdPet(mobileId) == true)
-		or IsVendorOrShopMobile(mobileId) then
+	if IsMyPet(mobileId, mStat) then
 		CleanupPendingPropsCheck(mobileId)
+		OverheadText.OtherPlayerPets[mobileId] = nil
 		OverheadText.GroupCache[mobileId] = "npc"
 		OverheadText.GroupFinal[mobileId] = true
 		return "npc"
@@ -820,35 +1488,32 @@ function OverheadText.GetMobileGroup(mobileId)
 		or nil
 
 	if rawWName then
-		local rawStr  = WStringToString(rawWName) or ""
+		local rawStr  = (Artemis and Artemis.S and Artemis.S(rawWName)) or WStringToString(rawWName) or ""
 		local trimmed = string.gsub(rawStr, "^%s*(.-)%s*$", "%1")
 		local low     = string.lower(trimmed)
 
 		if low ~= "" then
-			local isKnownCreature = false
-			if CreaturesDB then
-				if CreaturesDB[low] ~= nil then
-					isKnownCreature = true
-				elseif CreaturesDB.Birds then
-					local strippedA = string.gsub(low, "^an? ", "")
-					if CreaturesDB.Birds[strippedA] then
-						isKnownCreature = true
-					end
-				end
-			end
-			if not isKnownCreature and TargetFilter and TargetFilter.WildAnimalNames and TargetFilter.WildAnimalNames[low] then
-				isKnownCreature = true
-			end
-
-			if isKnownCreature
-				or string.sub(low, 1, 2) == "a "
-				or string.sub(low, 1, 3) == "an "
-				or string.sub(low, 1, 4) == "the "
-				or string.find(low, " the ", 1, true)
-				or string.find(low, "(tame)", 1, true)
+			-- 2a. Explicit other-player pet/summon markers in MobName (own pets already returned above)
+			if string.find(low, "(tame)", 1, true)
 				or string.find(low, "(bonded)", 1, true)
 				or string.find(low, "(summoned)", 1, true)
-				or string.find(low, "(changeling)", 1, true)
+				or (wstring and wstring.find and (
+					wstring.find(rawWName, W("（ペット）"))
+					or wstring.find(rawWName, W("(ペット)"))
+					or wstring.find(rawWName, W("（親愛化）"))
+					or wstring.find(rawWName, W("(親愛化)"))
+					or wstring.find(rawWName, W("（召喚）"))
+					or wstring.find(rawWName, W("(召喚)"))
+				)) then
+				CleanupPendingPropsCheck(mobileId)
+				OverheadText.OtherPlayerPets[mobileId] = true
+				OverheadText.GroupCache[mobileId] = "npc"
+				OverheadText.GroupFinal[mobileId] = true
+				return "npc"
+			end
+
+			-- 2b. Explicit non-pet NPC/Vendor/Special-Monster keywords
+			if string.find(low, "(changeling)", 1, true)
 				or string.find(low, "mannequin", 1, true)
 				or string.find(low, "steward", 1, true)
 				or string.find(low, "barkeep", 1, true)
@@ -865,55 +1530,183 @@ function OverheadText.GetMobileGroup(mobileId)
 					wstring.find(rawWName, W("ベンダー"))
 					or wstring.find(rawWName, W("マネキン"))
 					or wstring.find(rawWName, W("執事"))
-					or wstring.find(rawWName, W("（ペット）"))
-					or wstring.find(rawWName, W("(ペット)"))
-					or wstring.find(rawWName, W("（親愛化）"))
-					or wstring.find(rawWName, W("(親愛化)"))
-					or wstring.find(rawWName, W("（召喚）"))
-					or wstring.find(rawWName, W("(召喚)"))
 				)) then
 				CleanupPendingPropsCheck(mobileId)
+				OverheadText.OtherPlayerPets[mobileId] = nil
 				OverheadText.GroupCache[mobileId] = "npc"
 				OverheadText.GroupFinal[mobileId] = true
 				return "npc"
 			end
 
-			-- Guild tag [ABC] on a non-invulnerable mobile with settled notoriety
+			-- 2c. Guild tag [ABC] on a non-invulnerable mobile with settled notoriety
 			if NameColor and NameColor.Notoriety and noto ~= NameColor.Notoriety.NONE
 				and string.find(trimmed, "%[[%w%-%.%!]+%]") then
 				CleanupPendingPropsCheck(mobileId)
+				OverheadText.OtherPlayerPets[mobileId] = nil
 				OverheadText.GroupCache[mobileId] = "player"
 				OverheadText.GroupFinal[mobileId] = true
 				return "player"
 			end
-		end
 
-		local propsArrived, isPropsNpc = InspectMobilePropsForNPC(mobileId)
-		if isPropsNpc then
-			OverheadText.GroupCache[mobileId] = "npc"
-			OverheadText.GroupFinal[mobileId] = true
-			return "npc"
-		end
-
-		if NameColor and NameColor.Notoriety and noto ~= NameColor.Notoriety.NONE then
-			-- In non-Felucca facets (facet ~= 0), Murderer (7) and CanAttack Grey (4) non-Race>0 mobiles are Monsters/NPCs
-			local facet   = (WindowData and WindowData.PlayerLocation and tonumber(WindowData.PlayerLocation.facet)) or 0
-			local raceVal = (mStat and tonumber(mStat.Race)) or 0
-			if facet ~= 0 and raceVal <= 0 and (noto == NameColor.Notoriety.MURDERER or noto == NameColor.Notoriety.CANATTACK) then
+			-- 2d. [BUG-254] Non-invulnerable human NPCs ("Gareth the beggar", "Sarah the wandering healer", etc.)
+			if IsHumanNpcProfessionName(trimmed, rawWName) then
 				CleanupPendingPropsCheck(mobileId)
+				OverheadText.OtherPlayerPets[mobileId] = nil
 				OverheadText.GroupCache[mobileId] = "npc"
 				OverheadText.GroupFinal[mobileId] = true
 				return "npc"
 			end
+
+			local isKnownCreature = false
+			local cleanLow = string.gsub(low, "%s*%(paragon%)%s*", "")
+			cleanLow = string.gsub(cleanLow, "%s*%(renowned%)%s*", "")
+			cleanLow = string.gsub(cleanLow, "%s*%[renowned%]%s*", "")
+			cleanLow = string.gsub(cleanLow, "%s*%(パラゴン%)%s*", "")
+			cleanLow = string.gsub(cleanLow, "%s*（パラゴン）%s*", "")
+			cleanLow = string.gsub(cleanLow, "^%s*(.-)%s*$", "%1")
+			local strippedA = string.gsub(cleanLow, "^an?%s+", "")
+			strippedA = string.gsub(strippedA, "^the%s+", "")
+			local normType = (CreaturesDB and CreaturesDB.NameToType and CreaturesDB.NameToType(strippedA)) or strippedA
+			if CreaturesDB then
+				if CreaturesDB[low] ~= nil or CreaturesDB[cleanLow] ~= nil or CreaturesDB[strippedA] ~= nil or CreaturesDB[normType] ~= nil then
+					isKnownCreature = true
+				elseif CreaturesDB.Birds and CreaturesDB.Birds[strippedA] then
+					isKnownCreature = true
+				end
+			end
+			if not isKnownCreature and TargetFilter then
+				if TargetFilter.WildAnimalNames and (TargetFilter.WildAnimalNames[low] or TargetFilter.WildAnimalNames[cleanLow] or TargetFilter.WildAnimalNames[strippedA]) then
+					isKnownCreature = true
+				elseif TargetFilter.AlwaysSummonNames and (TargetFilter.AlwaysSummonNames[low] or TargetFilter.AlwaysSummonNames[cleanLow] or TargetFilter.AlwaysSummonNames[strippedA]) then
+					isKnownCreature = true
+				elseif TargetFilter.IsInMonsterDictionary and TargetFilter.IsInMonsterDictionary(low, cleanLow) then
+					isKnownCreature = true
+				end
+			end
+			if not isKnownCreature and string.find(trimmed, "[\128-\255]") and not string.find(trimmed, "%[[%w%-%.%!]+%]") then
+				-- Localized non-ASCII MobName (e.g. Japanese "ヒグマ", "オーク", "悪魔") is an NPC/Monster/Animal or a Japanese-named Pet
+				isKnownCreature = true
+			end
+
+			if isKnownCreature
+				or string.sub(low, 1, 2) == "a "
+				or string.sub(low, 1, 3) == "an "
+				or string.sub(low, 1, 4) == "the " then
+				-- Creature/Japanese-named mobile: check OPL for (tame)/(bonded)/(summoned) when player vs NPC
+				-- name modes differ, so other players' pets ("悪魔", "クーシー", "a cu sidhe") follow player.nameMode!
+				local facet = (WindowData and WindowData.PlayerLocation and tonumber(WindowData.PlayerLocation.facet)) or 0
+				local isWildRedNonFel = (NameColor and NameColor.Notoriety and facet ~= 0 and noto == NameColor.Notoriety.MURDERER)
+				local modesDiffer = (OverheadText.GroupSettings.player.nameMode ~= OverheadText.GroupSettings.npc.nameMode)
+				if modesDiffer and not isWildRedNonFel and not IsVendorOrShopMobile(mobileId) then
+					local propsArrived, propKind = InspectMobilePropsForNPC(mobileId)
+					if propKind == "pet" then
+						OverheadText.OtherPlayerPets[mobileId] = true
+						OverheadText.GroupCache[mobileId] = "npc"
+						OverheadText.GroupFinal[mobileId] = true
+						return "npc"
+					elseif propsArrived then
+						OverheadText.OtherPlayerPets[mobileId] = nil
+						OverheadText.GroupCache[mobileId] = "npc"
+						OverheadText.GroupFinal[mobileId] = true
+						return "npc"
+					else
+						-- OPL still arriving (< 0.25s): provisionally treat Innocent/Friend creature as other player's pet to prevent flash
+						if NameColor and NameColor.Notoriety and (noto == NameColor.Notoriety.INNOCENT or noto == NameColor.Notoriety.FRIEND) then
+							OverheadText.OtherPlayerPets[mobileId] = true
+						else
+							OverheadText.OtherPlayerPets[mobileId] = nil
+						end
+						OverheadText.GroupCache[mobileId] = "npc"
+						return "npc"
+					end
+				end
+				CleanupPendingPropsCheck(mobileId)
+				OverheadText.OtherPlayerPets[mobileId] = nil
+				OverheadText.GroupCache[mobileId] = "npc"
+				OverheadText.GroupFinal[mobileId] = true
+				return "npc"
+			end
+		end
+
+		if NameColor and NameColor.Notoriety and noto ~= NameColor.Notoriety.NONE then
+			-- In non-Felucca facets (facet ~= 0), Murderer (7) mobiles are wild Monsters/NPCs.
+			-- NOTE: Do not shortcut CANATTACK (Grey) here because summoned/tamed pets can be Grey and must check OPL.
+			local facet = (WindowData and WindowData.PlayerLocation and tonumber(WindowData.PlayerLocation.facet)) or 0
+			if facet ~= 0 and noto == NameColor.Notoriety.MURDERER then
+				CleanupPendingPropsCheck(mobileId)
+				OverheadText.OtherPlayerPets[mobileId] = nil
+				OverheadText.GroupCache[mobileId] = "npc"
+				OverheadText.GroupFinal[mobileId] = true
+				return "npc"
+			end
+
+			if IsVendorOrShopMobile(mobileId) then
+				CleanupPendingPropsCheck(mobileId)
+				OverheadText.OtherPlayerPets[mobileId] = nil
+				OverheadText.GroupCache[mobileId] = "npc"
+				OverheadText.GroupFinal[mobileId] = true
+				return "npc"
+			end
+
+			local propsArrived, propKind = InspectMobilePropsForNPC(mobileId)
+			if propKind == "pet" then
+				OverheadText.OtherPlayerPets[mobileId] = true
+				OverheadText.GroupCache[mobileId] = "npc"
+				OverheadText.GroupFinal[mobileId] = true
+				return "npc"
+			elseif propKind == "npc" then
+				OverheadText.OtherPlayerPets[mobileId] = nil
+				OverheadText.GroupCache[mobileId] = "npc"
+				OverheadText.GroupFinal[mobileId] = true
+				return "npc"
+			end
+
+			if facet ~= 0 and noto == NameColor.Notoriety.CANATTACK and propsArrived then
+				OverheadText.OtherPlayerPets[mobileId] = nil
+				OverheadText.GroupCache[mobileId] = "npc"
+				OverheadText.GroupFinal[mobileId] = true
+				return "npc"
+			end
+
+			-- [BUG-299] Align with TargetFilter across ALL facets (including Felucca):
+			-- Criminal (5), CanAttack Grey (4), or Murderer (7) mobiles with a multi-word name (or known monster prefix)
+			-- and no definite PC signal (PT / KnownPlayers / [Guild] already returned above, plus exclude Lord/Lady fame titles)
+			-- are article-less dungeon monsters (e.g. "Skeletal Mare", "Skeletal Grimalkin"), never Player Characters.
+			local isHostileOrCrimNoto = (noto == NameColor.Notoriety.MURDERER
+				or noto == NameColor.Notoriety.CANATTACK
+				or noto == NameColor.Notoriety.CRIMINAL)
+			local isPlayerFameTitle = (string.find(low, "^lord%s+") ~= nil) or (string.find(low, "^lady%s+") ~= nil)
+			if isHostileOrCrimNoto and (not isPlayerFameTitle) and trimmed ~= ""
+				and (string.find(low, "%s") ~= nil
+					or (TargetFilter and TargetFilter.IsMonsterPrefixName and TargetFilter.IsMonsterPrefixName(low))) then
+				if propsArrived or noto == NameColor.Notoriety.MURDERER then
+					CleanupPendingPropsCheck(mobileId)
+					OverheadText.OtherPlayerPets[mobileId] = nil
+					OverheadText.GroupCache[mobileId] = "npc"
+					OverheadText.GroupFinal[mobileId] = true
+					return "npc"
+				else
+					-- Provisionally classify as "npc" (never "player") while waiting briefly for OPL pet check
+					OverheadText.OtherPlayerPets[mobileId] = nil
+					OverheadText.GroupCache[mobileId] = "npc"
+					return "npc"
+				end
+			end
+
+			OverheadText.OtherPlayerPets[mobileId] = nil
 			OverheadText.GroupCache[mobileId] = "player"
-			if propsArrived then
+			local stPopulated = (Artemis and Artemis.DataStore and Artemis.DataStore.IsMobileStatusPopulated)
+				and Artemis.DataStore.IsMobileStatusPopulated(mStat)
+				or (mStat ~= nil and ((tonumber(mStat.MaxHealth) or 0) > 0 or (tonumber(mStat.Notoriety) or 0) > 0))
+			if propsArrived and stPopulated and trimmed ~= "" then
 				OverheadText.GroupFinal[mobileId] = true
 			end
 			return "player"
 		end
 
 		-- Name has arrived and passed all monster/NPC checks, but Notoriety is still settling (NONE):
-		-- provisionally treat as "player" (without locking GroupFinal) so player names never fade out as NPCs.
+		-- provisionally treat as "player" (without locking GroupFinal or requesting OPL yet).
+		OverheadText.OtherPlayerPets[mobileId] = nil
 		OverheadText.GroupCache[mobileId] = "player"
 		return "player"
 	end
@@ -949,25 +1742,34 @@ function OverheadText.LoadSavedPreferences()
 		gs.self.castBar = Interface.LoadBoolean("Artemis_OH_self_castBar", true)
 
 		gs.player.chat    = Interface.LoadBoolean("Artemis_OH_player_chat", true)
-		gs.player.hpBar   = Interface.LoadBoolean("Artemis_OH_player_hpBar", true)
+		gs.player.hpBar   = Interface.LoadBoolean("Artemis_OH_player_hpBar", false)
 		gs.player.castBar = Interface.LoadBoolean("Artemis_OH_player_castBar", true)
 
 		gs.npc.chat  = Interface.LoadBoolean("Artemis_OH_npc_chat", true)
-		gs.npc.hpBar = Interface.LoadBoolean("Artemis_OH_npc_hpBar", true)
+		gs.npc.hpBar = Interface.LoadBoolean("Artemis_OH_npc_hpBar", false)
 
 		if Interface.LoadNumber then
-			gs.self.spellMode  = tonumber(Interface.LoadNumber("Artemis_OH_self_spellMode", defSelfSpell)) or defSelfSpell
-			gs.self.nameMode   = tonumber(Interface.LoadNumber("Artemis_OH_self_nameMode", 0)) or 0
-			gs.self.statusMode = tonumber(Interface.LoadNumber("Artemis_OH_self_statusMode", 2)) or 2
-			local sOff         = math.floor((tonumber(Interface.LoadNumber("Artemis_OH_self_barOffsetY", 0)) or 0) + 0.5)
-			gs.self.barOffsetY = math.max(OverheadText.BAR_OFFSET_MIN, math.min(OverheadText.BAR_OFFSET_MAX, sOff))
+			local function clampSpellMode(val, defVal)
+				local n = math.floor((tonumber(val) or defVal) + 0.5)
+				if n < 0 or n > 3 then return defVal end
+				return n
+			end
+			gs.self.spellMode   = clampSpellMode(Interface.LoadNumber("Artemis_OH_self_spellMode", defSelfSpell), defSelfSpell)
+			gs.self.nameMode    = tonumber(Interface.LoadNumber("Artemis_OH_self_nameMode", 0)) or 0
+			local rawSelfStatus = tonumber(Interface.LoadNumber("Artemis_OH_self_statusMode", 0)) or 0
+			-- BUG-125: Migrate legacy 3-row HP+MP+ST (statusMode == 2) safely to 1-row HP Only (1)
+			if rawSelfStatus >= 2 then
+				rawSelfStatus = 1
+				if Interface.SaveNumber then
+					Interface.SaveNumber("Artemis_OH_self_statusMode", 1)
+				end
+			end
+			gs.self.statusMode = (rawSelfStatus > 0) and 1 or 0
 
-			gs.player.spellMode  = tonumber(Interface.LoadNumber("Artemis_OH_player_spellMode", defOtherSpell)) or defOtherSpell
-			gs.player.nameMode   = tonumber(Interface.LoadNumber("Artemis_OH_player_nameMode", 1)) or 1
-			local pOff           = math.floor((tonumber(Interface.LoadNumber("Artemis_OH_player_barOffsetY", 0)) or 0) + 0.5)
-			gs.player.barOffsetY = math.max(OverheadText.BAR_OFFSET_MIN, math.min(OverheadText.BAR_OFFSET_MAX, pOff))
+			gs.player.spellMode = clampSpellMode(Interface.LoadNumber("Artemis_OH_player_spellMode", defOtherSpell), defOtherSpell)
+			gs.player.nameMode  = tonumber(Interface.LoadNumber("Artemis_OH_player_nameMode", 1)) or 1
 
-			gs.npc.spellMode = tonumber(Interface.LoadNumber("Artemis_OH_npc_spellMode", defOtherSpell)) or defOtherSpell
+			gs.npc.spellMode = clampSpellMode(Interface.LoadNumber("Artemis_OH_npc_spellMode", defOtherSpell), defOtherSpell)
 			gs.npc.nameMode  = tonumber(Interface.LoadNumber("Artemis_OH_npc_nameMode", 1)) or 1
 		end
 	end
@@ -977,47 +1779,88 @@ function OverheadText.LoadSavedPreferences()
 		if pct < 60 or pct > 160 then pct = 100 end
 		OverheadText.OverhedTextSize = pct / 100.0
 
-		local sMode = math.floor((tonumber(Interface.LoadNumber("Artemis_OH_SpellAliveMode", 0)) or 0) + 0.5)
-		if sMode < 0 or sMode > 2 then sMode = 0 end
-		OverheadText.SpellAliveMode = sMode
+		-- BUG-125: Spell overhead duration is always cast-duration dependent (independent from Say fade time)
+		OverheadText.SpellAliveMode = OverheadText.SPELL_ALIVE_CASTBAR
 
-		local sCenti = math.floor((tonumber(Interface.LoadNumber("Artemis_OH_SpellAliveCentisec", 150)) or 150) + 0.5)
-		sCenti = math.max(20, math.min(400, sCenti))
-		OverheadText.SpellAliveSec = tonumber(string.format("%.2f", sCenti / 100.0)) or 1.50
+		-- BUG-126: Unified overhead scale (NameScalePct locked to 100 to eliminate 90%x90%=81% double-scaling)
+		OverheadText.NameScalePct = 100
 
-		local nOff = math.floor((tonumber(Interface.LoadNumber("Artemis_OH_NameOffsetY", 0)) or 0) + 0.5)
-		OverheadText.NameOffsetY = math.max(OverheadText.NAME_OFFSET_MIN, math.min(OverheadText.NAME_OFFSET_MAX, nOff))
-
-		local nScale = math.floor((tonumber(Interface.LoadNumber("Artemis_OH_NameScalePct", 100)) or 100) + 0.5)
-		if nScale < 60 or nScale > 160 then nScale = 100 end
-		OverheadText.NameScalePct = nScale
-
-		-- One-time migration to Max-Zoom-Out calibrated 0 baseline so previously zoomed-in offsets do not overlap body
+		-- One-time migration to Max-Zoom-Out calibrated 0 baseline
 		if Interface.LoadBoolean and Interface.SaveBoolean and not Interface.LoadBoolean("Artemis_OH_ZoomOutBaseV2", false) then
 			Interface.SaveBoolean("Artemis_OH_ZoomOutBaseV2", true)
-			gs.self.barOffsetY       = 0
-			gs.player.barOffsetY     = 0
-			OverheadText.NameOffsetY = 0
 			if Interface.SaveNumber then
 				Interface.SaveNumber("Artemis_OH_self_barOffsetY", 0)
 				Interface.SaveNumber("Artemis_OH_player_barOffsetY", 0)
 				Interface.SaveNumber("Artemis_OH_NameOffsetY", 0)
 			end
 		end
+
+		-- One-time migration to default Overhead Status Bars OFF
+		if Interface.LoadBoolean and Interface.SaveBoolean and not Interface.LoadBoolean("Artemis_OH_DefaultBarsOffV1", false) then
+			Interface.SaveBoolean("Artemis_OH_DefaultBarsOffV1", true)
+			gs.self.statusMode = 0
+			gs.player.hpBar    = false
+			gs.npc.hpBar       = false
+			if Interface.SaveNumber then
+				Interface.SaveNumber("Artemis_OH_self_statusMode", 0)
+			end
+			Interface.SaveBoolean("Artemis_OH_player_hpBar", false)
+			Interface.SaveBoolean("Artemis_OH_npc_hpBar", false)
+		end
+
+		-- BUG-125: Unified single baseline offset (Artemis_OH_BaseOffsetY, -80..+40) with one-time legacy migration
+		local baseOff = 0
+		if Interface.LoadBoolean and Interface.SaveBoolean and not Interface.LoadBoolean("Artemis_OH_BaseOffsetV3", false) then
+			Interface.SaveBoolean("Artemis_OH_BaseOffsetV3", true)
+			local legSelf = math.floor((tonumber(Interface.LoadNumber("Artemis_OH_self_barOffsetY", 0)) or 0) + 0.5)
+			local legName = math.floor((tonumber(Interface.LoadNumber("Artemis_OH_NameOffsetY", 0)) or 0) + 0.5)
+			baseOff = (legSelf ~= 0) and legSelf or legName
+			baseOff = math.max(OverheadText.BASE_OFFSET_MIN, math.min(OverheadText.BASE_OFFSET_MAX, baseOff))
+			if Interface.SaveNumber then
+				Interface.SaveNumber("Artemis_OH_BaseOffsetY", baseOff)
+			end
+		else
+			baseOff = math.floor((tonumber(Interface.LoadNumber("Artemis_OH_BaseOffsetY", 0)) or 0) + 0.5)
+			baseOff = math.max(OverheadText.BASE_OFFSET_MIN, math.min(OverheadText.BASE_OFFSET_MAX, baseOff))
+		end
+		-- One-time migration for zoom-linked SelfHeadTracker baseline (clears obsolete negative offsets like -22)
+		if Interface.LoadBoolean and Interface.SaveBoolean and not Interface.LoadBoolean("Artemis_OH_SelfHeadBaseV4", false) then
+			Interface.SaveBoolean("Artemis_OH_SelfHeadBaseV4", true)
+			baseOff = 0
+			if Interface.SaveNumber then
+				Interface.SaveNumber("Artemis_OH_BaseOffsetY", 0)
+			end
+		end
+		OverheadText.BaseOffsetY = baseOff
+		OverheadText.NameOffsetY = baseOff
+		gs.self.barOffsetY       = baseOff
+		gs.player.barOffsetY     = baseOff
 	end
 
-	OverheadText.ShowSpellName      = (gs.self.spellMode == 2 or gs.player.spellMode == 2 or gs.npc.spellMode == 2)
+	OverheadText.ShowSpellName      = (gs.self.spellMode == 2 or gs.self.spellMode == 3 or gs.player.spellMode == 2 or gs.player.spellMode == 3 or gs.npc.spellMode == 2 or gs.npc.spellMode == 3)
 	OverheadText.DisableOtherSpells = (gs.player.spellMode == 0 and gs.npc.spellMode == 0)
 	Interface.ShowSpellName         = OverheadText.ShowSpellName
 	Interface.DisableSpells         = OverheadText.DisableOtherSpells
 	Interface.noPoisonOthers        = not OverheadText.FilterPoisonSpam
 end
 
+-- BUG-125: Visual cast progress gauge is shown ONLY when spellMode is 3 ("Show Spell Name") or 2 ("Show Both") AND castBar == true.
+-- Note: Internal ActiveCasts tracking & OnCastStarted/OnCastEnded hooks ALWAYS run regardless of visual visibility!
+local function IsGroupCastBarVisible(group)
+	if group ~= "self" and group ~= "player" then return false end
+	local cfg = OverheadText.GroupSettings and OverheadText.GroupSettings[group]
+	if not cfg then return false end
+	local sm = tonumber(cfg.spellMode) or 2
+	return (sm == 2 or sm == 3) and (cfg.castBar == true)
+end
+OverheadText.IsGroupCastBarVisible = IsGroupCastBarVisible
+OverheadText.IsGroupCastBarEnabled = IsGroupCastBarVisible
+
 function OverheadText.SyncEngineFlags()
 	local gs = OverheadText.GroupSettings
 	local anyOverheadChat = gs.self.chat or gs.player.chat or gs.npc.chat
 		or (gs.self.spellMode > 0) or (gs.player.spellMode > 0) or (gs.npc.spellMode > 0)
-		or gs.self.castBar or gs.player.castBar
+		or IsGroupCastBarVisible("self") or IsGroupCastBarVisible("player")
 
 	local changed = false
 	if SystemData and SystemData.Settings and SystemData.Settings.Interface then
@@ -1046,8 +1889,12 @@ function OverheadText.SyncEngineFlags()
 		end
 	end
 
-	if changed and UserSettingsChanged then
-		pcall(UserSettingsChanged)
+	if changed then
+		if Login and type(Login.org_UserSettingsChanged) == "function" then
+			pcall(Login.org_UserSettingsChanged)
+		elseif type(UserSettingsChanged) == "function" then
+			pcall(UserSettingsChanged)
+		end
 	end
 end
 
@@ -1068,14 +1915,22 @@ function OverheadText.SetGroupSetting(group, key, value)
 			Interface.SaveBoolean(saveKey, g[key])
 		end
 	else
-		g[key] = tonumber(value) or 0
+		local numVal = math.floor((tonumber(value) or 0) + 0.5)
+		if group == "self" and key == "statusMode" then
+			-- BUG-125: Self overhead bar is strictly 0 (OFF) or 1 (HP Only 7px)
+			numVal = (numVal > 0) and 1 or 0
+		elseif key == "spellMode" then
+			if numVal < 0 or numVal > 3 then numVal = 2 end
+		end
+		g[key] = numVal
 		if Interface and Interface.SaveNumber then
 			Interface.SaveNumber(saveKey, g[key])
 		end
 	end
 
-	OverheadText.ShowSpellName      = (OverheadText.GroupSettings.self.spellMode == 2 or OverheadText.GroupSettings.player.spellMode == 2 or OverheadText.GroupSettings.npc.spellMode == 2)
-	OverheadText.DisableOtherSpells = (OverheadText.GroupSettings.player.spellMode == 0 and OverheadText.GroupSettings.npc.spellMode == 0)
+	local gs = OverheadText.GroupSettings
+	OverheadText.ShowSpellName      = (gs.self.spellMode == 2 or gs.self.spellMode == 3 or gs.player.spellMode == 2 or gs.player.spellMode == 3 or gs.npc.spellMode == 2 or gs.npc.spellMode == 3)
+	OverheadText.DisableOtherSpells = (gs.player.spellMode == 0 and gs.npc.spellMode == 0)
 	Interface.ShowSpellName         = OverheadText.ShowSpellName
 	Interface.DisableSpells         = OverheadText.DisableOtherSpells
 
@@ -1092,36 +1947,21 @@ function OverheadText.SetFilterPoisonSpam(enabled)
 	end
 end
 
+-- BUG-125: Always cast-duration dependent (legacy getters/setters retained as safe compat stubs)
 function OverheadText.GetSpellAliveMode()
-	return OverheadText.SpellAliveMode or 0
+	return OverheadText.SPELL_ALIVE_CASTBAR
 end
 
-function OverheadText.SetSpellAliveMode(mode)
-	local m = math.floor((tonumber(mode) or 0) + 0.5)
-	if m < 0 or m > 2 then m = 0 end
-	OverheadText.SpellAliveMode = m
-	if Interface and Interface.SaveNumber then
-		Interface.SaveNumber("Artemis_OH_SpellAliveMode", m)
-	end
+function OverheadText.SetSpellAliveMode(_)
+	OverheadText.SpellAliveMode = OverheadText.SPELL_ALIVE_CASTBAR
 end
 
 function OverheadText.GetSpellAliveSec()
 	return tonumber(OverheadText.SpellAliveSec) or 1.50
 end
 
-function OverheadText.SetSpellAliveSec(sec, autoSwitchToSlider)
-	local raw   = tonumber(sec) or 1.50
-	local steps = math.floor(((math.max(OverheadText.SPELL_TIME_MIN, math.min(OverheadText.SPELL_TIME_MAX, raw)) - OverheadText.SPELL_TIME_MIN) / 0.05) + 0.5)
-	local clean = tonumber(string.format("%.2f", OverheadText.SPELL_TIME_MIN + steps * 0.05)) or 1.50
-	clean       = math.max(OverheadText.SPELL_TIME_MIN, math.min(OverheadText.SPELL_TIME_MAX, clean))
-
-	OverheadText.SpellAliveSec = clean
-	if Interface and Interface.SaveNumber then
-		Interface.SaveNumber("Artemis_OH_SpellAliveCentisec", math.floor(clean * 100 + 0.5))
-	end
-	if autoSwitchToSlider and OverheadText.SpellAliveMode ~= OverheadText.SPELL_ALIVE_SLIDER then
-		OverheadText.SetSpellAliveMode(OverheadText.SPELL_ALIVE_SLIDER)
-	end
+function OverheadText.SetSpellAliveSec(_, _)
+	OverheadText.SpellAliveMode = OverheadText.SPELL_ALIVE_CASTBAR
 end
 
 function OverheadText.SetScalePct(pct)
@@ -1162,46 +2002,50 @@ function OverheadText.GetScalePct()
 	return math.floor((tonumber(OverheadText.OverhedTextSize) or 1.0) * 100 + 0.5)
 end
 
-local function GetEffectiveNameScreenOffsetY()
-	local off  = tonumber(OverheadText.NameOffsetY) or 0
-	local base = tonumber(OverheadText.NAME_BASE_SCREEN_Y) or 22
-	return math.floor(base - (off * 1.24) + 0.5)
+local function GetRootScale()
+	local rs = nil
+	if WindowGetScale and DoesWindowNameExist and DoesWindowNameExist("Root") then
+		rs = tonumber(WindowGetScale("Root"))
+	end
+	if not rs or rs <= 0 then
+		rs = (InterfaceCore and tonumber(InterfaceCore.scale)) or 1.0
+	end
+	if not rs or rs <= 0 then
+		rs = 1.0
+	end
+	return rs
 end
 
 local function GetEffectiveNameScale()
-	return (tonumber(OverheadText.OverhedTextSize) or 1.0) * ((tonumber(OverheadText.NameScalePct) or 100) / 100.0)
+	-- BUG-126: Single unified scale across HP bar, Name, Cast gauge, Chat & Damage numbers
+	return tonumber(OverheadText.OverhedTextSize) or 1.0
 end
 
-function OverheadText.GetNameOffsetY()
-	return tonumber(OverheadText.NameOffsetY) or 0
+local function GetEffectiveBaseScreenY(mobileId, hostScale)
+	local dy = 0
+	if mobileId then
+		local screenDy = GetEffectiveMobileScreenDy(mobileId)
+		if screenDy ~= 0 then
+			local sc = math.max(0.1, tonumber(hostScale) or tonumber(OverheadText.OverhedTextSize) or 1.0)
+			dy = screenDy / sc
+		end
+	end
+	local baseY = (mobileId and IsSelfRootMode(mobileId))
+		and (OverheadText.BASE_SCREEN_Y or 44)
+		or (OverheadText.OTHER_BASE_SCREEN_Y or 0)
+	return math.floor((baseY - (OverheadText.BaseOffsetY or 0) + dy) + 0.5)
 end
 
-function OverheadText.RefreshAllNameAnchors()
-	local nameScreenY = GetEffectiveNameScreenOffsetY()
-	local effScale    = GetEffectiveNameScale()
-	local playerId    = GetPlayerId()
+function OverheadText.GetBaseOffsetY()
+	return tonumber(OverheadText.BaseOffsetY) or 0
+end
+
+function OverheadText.RefreshAllOverheadAnchors()
+	local playerId = GetPlayerId()
 	for mobileId, _ in pairs(OverheadText.ActiveIdList) do
 		local nameSlot   = OverheadText.MobileNameSlot[mobileId]
 		local windowName = "OverheadTextWindow_" .. tostring(mobileId)
 		if nameSlot and DoesWindowNameExist(nameSlot) and DoesWindowNameExist(windowName) then
-			local screenDx    = GetEffectiveMobileScreenDx(mobileId)
-			local nameAnchorX = screenDx / math.max(0.1, effScale)
-			local curScale    = (WindowGetScale and tonumber(WindowGetScale(nameSlot))) or 1.0
-			local nCache      = OverheadText.NameAnchorCache[mobileId]
-			if not nCache then
-				nCache = {}
-				OverheadText.NameAnchorCache[mobileId] = nCache
-			end
-			if math.abs(curScale - effScale) > 0.001 or nCache.effScale ~= effScale then
-				WindowSetScale(nameSlot, effScale)
-				RefitExistingNameLabel(mobileId, nameSlot)
-			end
-			WindowClearAnchors(nameSlot)
-			WindowAddAnchor(nameSlot, "bottom", windowName, "bottom", nameAnchorX, nameScreenY)
-			nCache.offsetY  = nameScreenY
-			nCache.effScale = effScale
-			nCache.screenDx = screenDx
-
 			local cData = OverheadText.ChatData[mobileId]
 			if cData and cData.showName then
 				local shouldShow
@@ -1222,125 +2066,68 @@ function OverheadText.RefreshAllNameAnchors()
 	end
 end
 
-function OverheadText.SetNameOffsetY(val)
+function OverheadText.SetBaseOffsetY(val, forceRefresh)
 	local cleanVal = math.floor((tonumber(val) or 0) + 0.5)
-	cleanVal = math.max(OverheadText.NAME_OFFSET_MIN, math.min(OverheadText.NAME_OFFSET_MAX, cleanVal))
-	if OverheadText.NameOffsetY == cleanVal then return end
+	cleanVal = math.max(OverheadText.BASE_OFFSET_MIN, math.min(OverheadText.BASE_OFFSET_MAX, cleanVal))
+	if OverheadText.BaseOffsetY == cleanVal and not forceRefresh then return end
 
+	OverheadText.BaseOffsetY = cleanVal
 	OverheadText.NameOffsetY = cleanVal
+	if OverheadText.GroupSettings then
+		if OverheadText.GroupSettings.self   then OverheadText.GroupSettings.self.barOffsetY   = cleanVal end
+		if OverheadText.GroupSettings.player then OverheadText.GroupSettings.player.barOffsetY = cleanVal end
+	end
 	if Interface and Interface.SaveNumber then
-		Interface.SaveNumber("Artemis_OH_NameOffsetY", cleanVal)
+		Interface.SaveNumber("Artemis_OH_BaseOffsetY", cleanVal)
 	end
 
 	OverheadText.EnsureSelfWindow()
-	OverheadText.RefreshAllNameAnchors()
+	OverheadText.RefreshAllOverheadAnchors()
+end
+
+-- Legacy compatibility wrappers (all delegate to unified BaseOffsetY)
+function OverheadText.GetNameOffsetY()
+	return OverheadText.GetBaseOffsetY()
+end
+
+function OverheadText.RefreshAllNameAnchors()
+	OverheadText.RefreshAllOverheadAnchors()
+end
+
+function OverheadText.SetNameOffsetY(val)
+	OverheadText.SetBaseOffsetY(val)
 end
 
 function OverheadText.GetNameScalePct()
-	return math.floor((tonumber(OverheadText.NameScalePct) or 100) + 0.5)
+	-- BUG-126: Unified with OverheadText.GetScalePct()
+	return OverheadText.GetScalePct()
 end
 
-function OverheadText.SetNameScalePct(pct)
-	local cleanPct = math.max(60, math.min(160, math.floor((tonumber(pct) or 100) + 0.5)))
-	if OverheadText.NameScalePct == cleanPct then return end
-
-	OverheadText.NameScalePct    = cleanPct
-	OverheadText.NameAnchorCache = {}
-	if Interface and Interface.SaveNumber then
-		Interface.SaveNumber("Artemis_OH_NameScalePct", cleanPct)
-	end
-
-	OverheadText.EnsureSelfWindow()
-	for mobileId, _ in pairs(OverheadText.ActiveIdList) do
-		if OverheadText.ChatData[mobileId] and OverheadText.ChatData[mobileId].showName then
-			OverheadText.UpdateName(mobileId)
-		end
-	end
+function OverheadText.SetNameScalePct(_)
+	-- BUG-126: Legacy compatibility stub (Name scale is unified with SetScalePct to prevent double-scaling)
+	OverheadText.NameScalePct = 100
 end
 
-local function GetEffectiveBarOffsetY(mobileId)
-	local group = OverheadText.GetMobileGroup(mobileId)
-	if group == "self" then
-		return OverheadText.GroupSettings.self.barOffsetY or 0
-	elseif group == "player" then
-		return OverheadText.GroupSettings.player.barOffsetY or 0
-	end
-	return 0
+function OverheadText.GetBarOffsetY(_)
+	return OverheadText.GetBaseOffsetY()
 end
 
-local function GetEffectiveBarScreenOffsetY(mobileId)
-	return (OverheadText.BAR_BASE_SCREEN_Y or 44) - GetEffectiveBarOffsetY(mobileId)
+function OverheadText.RefreshGroupBarAnchors(_)
+	OverheadText.RefreshAllOverheadAnchors()
 end
 
-function OverheadText.GetBarOffsetY(group)
-	local g = OverheadText.GroupSettings[group]
-	return (g and tonumber(g.barOffsetY)) or 0
-end
-
-function OverheadText.RefreshGroupBarAnchors(group)
-	local screenOffsetY = (OverheadText.BAR_BASE_SCREEN_Y or 44) - OverheadText.GetBarOffsetY(group)
-	for mobileId, _ in pairs(OverheadText.ActiveIdList) do
-		if OverheadText.GetMobileGroup(mobileId) == group then
-			local holderWin = OverheadText.MobileBarSlot[mobileId]
-			if holderWin and DoesWindowNameExist(holderWin) then
-				local screenDx    = GetEffectiveMobileScreenDx(mobileId)
-				local holderScale = (WindowGetScale and tonumber(WindowGetScale(holderWin))) or OverheadText.OverhedTextSize or 1.0
-				local barAnchorX  = screenDx / math.max(0.1, holderScale)
-				local barsWin     = holderWin .. "Bars"
-				if DoesWindowNameExist(barsWin) then
-					WindowClearAnchors(barsWin)
-					WindowAddAnchor(barsWin, "bottom", holderWin, "bottom", barAnchorX, screenOffsetY)
-				end
-				if OverheadText.BarCache[mobileId] then
-					OverheadText.BarCache[mobileId].offsetY  = screenOffsetY
-					OverheadText.BarCache[mobileId].screenDx = screenDx
-				end
-			end
-			OverheadText.UpdateOverheadAnchors(mobileId)
-		end
-	end
-end
-
-function OverheadText.SetBarOffsetY(group, val)
-	local g = OverheadText.GroupSettings[group]
-	if not g or (group ~= "self" and group ~= "player") then return end
-
-	local cleanVal = math.floor((tonumber(val) or 0) + 0.5)
-	cleanVal = math.max(OverheadText.BAR_OFFSET_MIN, math.min(OverheadText.BAR_OFFSET_MAX, cleanVal))
-	if g.barOffsetY == cleanVal then return end
-
-	g.barOffsetY = cleanVal
-	if Interface and Interface.SaveNumber then
-		Interface.SaveNumber("Artemis_OH_" .. tostring(group) .. "_barOffsetY", cleanVal)
-	end
-
-	if group == "self" then
-		OverheadText.EnsureSelfWindow()
-	end
-	OverheadText.RefreshGroupBarAnchors(group)
+function OverheadText.SetBarOffsetY(_, val)
+	OverheadText.SetBaseOffsetY(val)
 end
 
 function OverheadText.ResetAllOffsets()
-	local gs = OverheadText.GroupSettings
-	if gs and gs.self then gs.self.barOffsetY = 0 end
-	if gs and gs.player then gs.player.barOffsetY = 0 end
-	OverheadText.NameOffsetY     = 0
 	OverheadText.NameAnchorCache = {}
 	OverheadText.BarCache        = {}
-
-	if Interface and Interface.SaveNumber then
-		Interface.SaveNumber("Artemis_OH_self_barOffsetY", 0)
-		Interface.SaveNumber("Artemis_OH_player_barOffsetY", 0)
-		Interface.SaveNumber("Artemis_OH_NameOffsetY", 0)
-	end
 	if Interface and Interface.SaveBoolean then
 		Interface.SaveBoolean("Artemis_OH_ZoomOutBaseV2", true)
+		Interface.SaveBoolean("Artemis_OH_BaseOffsetV3", true)
 	end
-
-	OverheadText.EnsureSelfWindow()
-	OverheadText.RefreshAllNameAnchors()
-	OverheadText.RefreshGroupBarAnchors("self")
-	OverheadText.RefreshGroupBarAnchors("player")
+	OverheadText.SetBaseOffsetY(0, true)
 end
 
 function OverheadText.SetClickableNames(enabled)
@@ -1348,11 +2135,35 @@ function OverheadText.SetClickableNames(enabled)
 	if Interface and Interface.SaveBoolean then
 		Interface.SaveBoolean("Artemis_OverheadClickableNames", OverheadText.clickableNames)
 	end
+	if Artemis and Artemis.DataStore and Artemis.DataStore.SaveBoolean and (not Interface or Interface.SaveBoolean ~= Artemis.DataStore.SaveBoolean) then
+		Artemis.DataStore.SaveBoolean("Artemis_OverheadClickableNames", OverheadText.clickableNames)
+	end
+	if not WindowSetHandleInput then return end
 	local playerId = GetPlayerId()
+	local touched = {}
 	for mobileId, _ in pairs(OverheadText.ActiveIdList) do
 		local lbl = OverheadText.MobileNameSlot[mobileId] or ("OverheadTextWindow_" .. tostring(mobileId) .. "Name")
-		if DoesWindowNameExist(lbl) and WindowSetHandleInput then
+		if DoesWindowNameExist(lbl) then
 			WindowSetHandleInput(lbl, (mobileId ~= playerId) and OverheadText.clickableNames)
+			touched[lbl] = true
+		end
+	end
+	for mobileId, lbl in pairs(OverheadText.MobileNameSlot or {}) do
+		if lbl and not touched[lbl] and DoesWindowNameExist(lbl) then
+			WindowSetHandleInput(lbl, (mobileId ~= playerId) and OverheadText.clickableNames)
+			touched[lbl] = true
+		end
+	end
+	for lbl, ownerId in pairs(OverheadText.NameSlotOwner or {}) do
+		if lbl and not touched[lbl] and DoesWindowNameExist(lbl) then
+			WindowSetHandleInput(lbl, (ownerId ~= playerId) and OverheadText.clickableNames)
+			touched[lbl] = true
+		end
+	end
+	for i = 1, #(OverheadText.FreeNameSlots or {}) do
+		local lbl = OverheadText.FreeNameSlots[i]
+		if lbl and not touched[lbl] and DoesWindowNameExist(lbl) then
+			WindowSetHandleInput(lbl, false)
 		end
 	end
 end
@@ -1395,9 +2206,9 @@ local function StyleBarHolder(holderWin)
 		WindowSetAlpha(barsWin .. "MPTrack",     0.88)
 		WindowSetTintColor(barsWin .. "STTrack", 34, 28, 12)
 		WindowSetAlpha(barsWin .. "STTrack",     0.88)
-		WindowSetTintColor(barsWin .. "MPFill",  56, 189, 248)
+		WindowSetTintColor(barsWin .. "MPFill",  0, 124, 246)
 		WindowSetAlpha(barsWin .. "MPFill",      0.96)
-		WindowSetTintColor(barsWin .. "STFill",  250, 204, 21)
+		WindowSetTintColor(barsWin .. "STFill",  255, 255, 0)
 		WindowSetAlpha(barsWin .. "STFill",      0.96)
 	end
 end
@@ -1413,16 +2224,17 @@ local function StyleOverheadSubWindows(mobileId, windowName)
 
 	local castWin = windowName .. "Cast"
 	if DoesWindowNameExist(castWin) then
+		WindowSetDimensions(castWin, OverheadText.CAST_OUTER_W, OverheadText.CAST_OUTER_H)
 		WindowSetTintColor(castWin .. "Border", 12, 18, 28)
 		WindowSetAlpha(castWin .. "Border",     0.95)
 		WindowSetTintColor(castWin .. "BG",     16, 22, 34)
 		WindowSetAlpha(castWin .. "BG",         0.90)
-		local lblScale = baseScale * ohScale * 0.72
+		-- BUG-127: Pure progress bar (hide legacy label/shadow nodes if present)
 		if DoesWindowNameExist(castWin .. "Label") then
-			WindowSetScale(castWin .. "Label", lblScale)
+			WindowSetShowing(castWin .. "Label", false)
 		end
 		if DoesWindowNameExist(castWin .. "Shadow") then
-			WindowSetScale(castWin .. "Shadow", lblScale)
+			WindowSetShowing(castWin .. "Shadow", false)
 		end
 	end
 end
@@ -1443,8 +2255,14 @@ local function ReleaseBarHolder(mobileId)
 		if DoesWindowNameExist(barsWin) then
 			WindowSetShowing(barsWin, false)
 		end
-		pcall(DetachWindowFromWorldObject, mobileId, holderWin)
-		table.insert(OverheadText.FreeBarSlots, holderWin)
+		OverheadText.SelfRootWins[holderWin]    = nil
+		OverheadText.SelfAnchorCache[holderWin] = nil
+		WindowClearAnchors(holderWin)
+		-- [BUG-474] Dedicated self holder is never world-attached and must never enter shared FreeBarSlots
+		if holderWin ~= OverheadText.SELF_BAR_HOLDER then
+			pcall(DetachWindowFromWorldObject, mobileId, holderWin)
+			table.insert(OverheadText.FreeBarSlots, holderWin)
+		end
 	end
 	return true
 end
@@ -1453,6 +2271,26 @@ local function AcquireBarHolder(mobileId)
 	local existing = OverheadText.MobileBarSlot[mobileId]
 	if existing and DoesWindowNameExist(existing) then
 		return existing, false
+	end
+
+	-- [BUG-474] Dedicated non-world-attached bar holder for Self (never shared with OverheadBarHolder_1..64)
+	local playerId = GetPlayerId()
+	if playerId > 0 and mobileId == playerId then
+		local holderWin = OverheadText.SELF_BAR_HOLDER
+		if not DoesWindowNameExist(holderWin) then
+			CreateWindowFromTemplate(holderWin, "OverheadStatusBarWindow", "Root")
+		end
+		if not DoesWindowNameExist(holderWin) then
+			return nil, false
+		end
+		OverheadText.MobileBarSlot[mobileId] = holderWin
+		OverheadText.BarSlotOwner[holderWin] = mobileId
+		OverheadText.BarCache[mobileId]      = nil
+		WindowSetScale(holderWin, OverheadText.OverhedTextSize)
+		WindowSetDimensions(holderWin, OverheadText.HOST_WIN_W, OverheadText.HOST_WIN_H)
+		SyncSelfBarHolderAnchor(mobileId, holderWin, true)
+		StyleBarHolder(holderWin)
+		return holderWin, true
 	end
 
 	local holderWin = nil
@@ -1466,7 +2304,6 @@ local function AcquireBarHolder(mobileId)
 		CreateWindowFromTemplate(holderWin, "OverheadStatusBarWindow", "Root")
 	else
 		-- Pool saturated (64 simultaneous mobile bars): evict a non-self NPC or oldest slot
-		local playerId = GetPlayerId()
 		local victimId = nil
 		for _, ownerId in pairs(OverheadText.BarSlotOwner) do
 			if ownerId ~= playerId and OverheadText.GetMobileGroup(ownerId) == "npc" then
@@ -1500,9 +2337,9 @@ local function AcquireBarHolder(mobileId)
 	OverheadText.BarSlotOwner[holderWin] = mobileId
 	OverheadText.BarCache[mobileId]      = nil
 
-	AttachWindowToWorldObject(mobileId, holderWin)
 	WindowSetScale(holderWin, OverheadText.OverhedTextSize)
 	WindowSetDimensions(holderWin, OverheadText.HOST_WIN_W, OverheadText.HOST_WIN_H)
+	AttachHostForMobile(mobileId, holderWin)
 	StyleBarHolder(holderWin)
 	return holderWin, true
 end
@@ -1590,6 +2427,9 @@ local function AcquireNameSlot(mobileId)
 	end
 
 	WindowSetId(nameSlot, mobileId)
+	if WindowSetHandleInput then
+		WindowSetHandleInput(nameSlot, (mobileId ~= GetPlayerId()) and (OverheadText.clickableNames == true))
+	end
 	local nameFontEntry = (FontSelector and FontSelector.Fonts and (FontSelector.Fonts[OverheadText.NameFontIndex] or FontSelector.Fonts[1])) or nil
 	local fontName      = (nameFontEntry and nameFontEntry.fontName) or "UO_Overhead_Chat"
 	LabelSetFont(nameSlot, fontName, WindowUtils and WindowUtils.FONT_DEFAULT_TEXT_LINESPACING or 20)
@@ -1602,31 +2442,22 @@ end
 
 local function ResolveOverheadHPColor(mobileId, isSelf)
 	local visualState = 0
-	if WindowData and WindowData.HealthBarColor and WindowData.HealthBarColor[mobileId] then
+	if Artemis and Artemis.DataStore then
+		if isSelf and Artemis.DataStore.GetPlayerVisualState then
+			visualState = Artemis.DataStore.GetPlayerVisualState()
+		elseif Artemis.DataStore.GetMobileVisualState then
+			visualState = Artemis.DataStore.GetMobileVisualState(mobileId)
+		end
+	elseif WindowData and WindowData.HealthBarColor and WindowData.HealthBarColor[mobileId] then
 		visualState = tonumber(WindowData.HealthBarColor[mobileId].VisualStateId) or 0
 	end
 	if visualState == 1 then
-		return 34, 197, 94 -- Poison Neon Green
+		return 0, 255, 0 -- Poison Green
 	elseif visualState == 2 then
-		return 234, 179, 8 -- Mortal / Cursed Gold
+		return 255, 255, 0 -- Cursed / Mortal Yellow
 	end
-
-	if isSelf then
-		return 225, 62, 72 -- Ruby Red (matches PlayerHUD HP crystal bar)
-	end
-
-	local notoIdx = ResolveMobileNotoriety(mobileId)
-
-	if NameColor and NameColor.Notoriety then
-		if notoIdx == NameColor.Notoriety.INVULNERABLE then
-			return 250, 204, 21 -- Invulnerable Amber Gold
-		elseif notoIdx == NameColor.Notoriety.FRIEND or (MobilesOnScreen and MobilesOnScreen.IsPet and MobilesOnScreen.IsPet(mobileId)) then
-			return 16, 185, 129 -- Friendly / Pet Emerald
-		elseif notoIdx == NameColor.Notoriety.INNOCENT then
-			return 56, 189, 248 -- Innocent Sky Blue
-		end
-	end
-	return 225, 62, 72 -- Hostile / Neutral Crimson
+	-- BUG-139: Unify normal overhead HP bar color to Red across all targets (Self / Innocent / Friend / Pet / Enemy / NPC)
+	return 255, 0, 0
 end
 
 local function SetSingleBarFill(fillWin, ratio)
@@ -1647,9 +2478,9 @@ function OverheadText.UpdateStatusBars(mobileId)
 	local prevHolder  = OverheadText.MobileBarSlot[mobileId]
 	local wasVis      = (prevHolder ~= nil and DoesWindowNameExist(prevHolder) and WindowGetShowing(prevHolder))
 
-	-- Case A: Self (OFF / HP Only / HP + Mana + Stamina)
+	-- Case A: Self (BUG-125: Unified 7px 1-row HP Only — OFF / HP)
 	if group == "self" then
-		local mode  = gs.self.statusMode or 0
+		local mode  = (gs.self.statusMode or 0) > 0 and 1 or 0
 		local ps    = WindowData and WindowData.PlayerStatus
 		local maxHP = ps and tonumber(ps.MaxHealth) or 0
 		if mode <= 0 or not ps or maxHP <= 0 or (IsPlayerDead and IsPlayerDead()) then
@@ -1665,12 +2496,7 @@ function OverheadText.UpdateStatusBars(mobileId)
 		if not DoesWindowNameExist(barsWin) then return end
 		StyleBarHolder(holderWin)
 
-		local curHP = tonumber(ps.CurrentHealth) or 0
-		local curMP = tonumber(ps.CurrentMana) or 0
-		local maxMP = math.max(1, tonumber(ps.MaxMana) or 1)
-		local curST = tonumber(ps.CurrentStamina) or 0
-		local maxST = math.max(1, tonumber(ps.MaxStamina) or 1)
-
+		local curHP         = tonumber(ps.CurrentHealth) or 0
 		local hpR, hpG, hpB = ResolveOverheadHPColor(mobileId, true)
 		local hpColorKey    = hpR * 65536 + hpG * 256 + hpB
 		local cache         = OverheadText.BarCache[mobileId]
@@ -1679,17 +2505,15 @@ function OverheadText.UpdateStatusBars(mobileId)
 			OverheadText.BarCache[mobileId] = cache
 		end
 
-		local modeChanged = (cache.mode ~= mode)
-		local isThree     = (mode >= 2)
+		local modeChanged = (cache.mode ~= 1)
 		if modeChanged then
-			cache.mode = mode
-			WindowSetDimensions(barsWin, OverheadText.BAR_OUTER_W, isThree and 19 or 7)
-			WindowSetShowing(barsWin .. "MPTrack", isThree)
-			WindowSetShowing(barsWin .. "STTrack", isThree)
-			if not isThree then
-				WindowSetShowing(barsWin .. "MPFill", false)
-				WindowSetShowing(barsWin .. "STFill", false)
-			end
+			cache.mode = 1
+			cache.barH = 7
+			WindowSetDimensions(barsWin, OverheadText.BAR_OUTER_W, 7)
+			WindowSetShowing(barsWin .. "MPTrack", false)
+			WindowSetShowing(barsWin .. "MPFill",  false)
+			WindowSetShowing(barsWin .. "STTrack", false)
+			WindowSetShowing(barsWin .. "STFill",  false)
 		end
 
 		if cache.hpColorKey ~= hpColorKey then
@@ -1704,30 +2528,30 @@ function OverheadText.UpdateStatusBars(mobileId)
 			SetSingleBarFill(barsWin .. "HPFill", curHP / maxHP)
 		end
 
-		if isThree then
-			local mpW = math.floor(OverheadText.BAR_INNER_W * math.max(0.0, math.min(1.0, curMP / maxMP)) + 0.5)
-			if cache.mpW ~= mpW then
-				cache.mpW = mpW
-				SetSingleBarFill(barsWin .. "MPFill", curMP / maxMP)
-			end
-			local stW = math.floor(OverheadText.BAR_INNER_W * math.max(0.0, math.min(1.0, curST / maxST)) + 0.5)
-			if cache.stW ~= stW then
-				cache.stW = stW
-				SetSingleBarFill(barsWin .. "STFill", curST / maxST)
-			end
+		-- [BUG-092] Skip redundant WindowSetScale / WindowSetDimensions when holder geometry unchanged
+		local curScale = OverheadText.OverhedTextSize
+		if cache.appliedScale ~= curScale or cache.appliedW ~= OverheadText.HOST_WIN_W or cache.appliedH ~= OverheadText.HOST_WIN_H then
+			cache.appliedScale = curScale
+			cache.appliedW     = OverheadText.HOST_WIN_W
+			cache.appliedH     = OverheadText.HOST_WIN_H
+			WindowSetScale(holderWin, curScale)
+			WindowSetDimensions(holderWin, OverheadText.HOST_WIN_W, OverheadText.HOST_WIN_H)
 		end
 
-		WindowSetScale(holderWin, OverheadText.OverhedTextSize)
-		WindowSetDimensions(holderWin, OverheadText.HOST_WIN_W, OverheadText.HOST_WIN_H)
-
-		local screenOffsetY = GetEffectiveBarScreenOffsetY(mobileId)
+		local holderScale      = (WindowGetScale and tonumber(WindowGetScale(holderWin))) or curScale or 1.0
+		local selfAnchorTarget = ResolveSelfAnchorTarget(mobileId)
+		local holderReanchored = false
+		if holderWin == OverheadText.SELF_BAR_HOLDER and selfAnchorTarget and cache.anchorTarget ~= selfAnchorTarget then
+			holderReanchored = SyncSelfBarHolderAnchor(mobileId, holderWin, true)
+		end
+		local screenOffsetY = GetEffectiveBaseScreenY(mobileId, holderScale)
 		local screenDx      = GetEffectiveMobileScreenDx(mobileId)
-		local offsetChanged = (cache.offsetY ~= screenOffsetY) or (cache.screenDx ~= screenDx)
+		local offsetChanged = (cache.offsetY ~= screenOffsetY) or (cache.screenDx ~= screenDx) or (cache.holderScale ~= holderScale) or holderReanchored
 		if offsetChanged then
-			local holderScale = (WindowGetScale and tonumber(WindowGetScale(holderWin))) or OverheadText.OverhedTextSize or 1.0
 			local barAnchorX  = screenDx / math.max(0.1, holderScale)
 			cache.offsetY     = screenOffsetY
 			cache.screenDx    = screenDx
+			cache.holderScale = holderScale
 			WindowClearAnchors(barsWin)
 			WindowAddAnchor(barsWin, "bottom", holderWin, "bottom", barAnchorX, screenOffsetY)
 		end
@@ -1754,13 +2578,32 @@ function OverheadText.UpdateStatusBars(mobileId)
 		return
 	end
 
+	-- [BUG-254 / BUG-299] Prevent Frame 0 / pre-OPL provisional "player" HP bar flicker on NPCs
+	-- until both MobName and GroupFinal[mobileId] == true have settled.
+	if group == "player" and gs.player.hpBar == true and gs.npc.hpBar ~= true
+		and not (IsPartyMember and IsPartyMember(mobileId))
+		and not (TargetWindow and TargetWindow.KnownPlayers and TargetWindow.KnownPlayers[mobileId] == true) then
+		local nData0 = WindowData and WindowData.MobileName and WindowData.MobileName[mobileId]
+		local mStat0 = WindowData and WindowData.MobileStatus and WindowData.MobileStatus[mobileId]
+		local hasName0 = (nData0 and nData0.MobName ~= nil and nData0.MobName ~= L"")
+			or (mStat0 and mStat0.MobName ~= nil and mStat0.MobName ~= L"")
+		if (not hasName0) or (not OverheadText.GroupFinal[mobileId]) then
+			if hasName0 then
+				-- Keep MobileStatus subscribed while awaiting OPL+Status settlement so guildless PCs finalize promptly
+				EnsureMobileStatusSubscription(mobileId)
+			end
+			if ReleaseBarHolder(mobileId) or wasVis then
+				OverheadText.UpdateOverheadAnchors(mobileId)
+			end
+			return
+		end
+	end
+
 	-- Hide HP bar while notoriety is still unset (NONE) on Frame 0, and on invulnerable yellow
 	-- NPCs (bankers, town vendors, player vendors, quest givers) so towns stay uncluttered.
+	-- NOTE: Do NOT call ReleaseMobileStatusSubscription here while the mobile is on screen!
 	local noto = ResolveMobileNotoriety(mobileId)
 	if NameColor and NameColor.Notoriety and (noto == NameColor.Notoriety.INVULNERABLE or noto == NameColor.Notoriety.NONE) then
-		if noto == NameColor.Notoriety.INVULNERABLE then
-			ReleaseMobileStatusSubscription(mobileId)
-		end
 		if ReleaseBarHolder(mobileId) or wasVis then
 			OverheadText.UpdateOverheadAnchors(mobileId)
 		end
@@ -1815,14 +2658,21 @@ function OverheadText.UpdateStatusBars(mobileId)
 		SetSingleBarFill(barsWin .. "HPFill", curHP / maxHP)
 	end
 
-	WindowSetScale(holderWin, OverheadText.OverhedTextSize)
-	WindowSetDimensions(holderWin, OverheadText.HOST_WIN_W, OverheadText.HOST_WIN_H)
+	-- [BUG-092] Skip redundant WindowSetScale / WindowSetDimensions when holder geometry unchanged
+	local curScale = OverheadText.OverhedTextSize
+	if cache.appliedScale ~= curScale or cache.appliedW ~= OverheadText.HOST_WIN_W or cache.appliedH ~= OverheadText.HOST_WIN_H then
+		cache.appliedScale = curScale
+		cache.appliedW     = OverheadText.HOST_WIN_W
+		cache.appliedH     = OverheadText.HOST_WIN_H
+		WindowSetScale(holderWin, curScale)
+		WindowSetDimensions(holderWin, OverheadText.HOST_WIN_W, OverheadText.HOST_WIN_H)
+	end
 
-	local screenOffsetY = GetEffectiveBarScreenOffsetY(mobileId)
+	local holderScale   = (WindowGetScale and tonumber(WindowGetScale(holderWin))) or curScale or 1.0
+	local screenOffsetY = GetEffectiveBaseScreenY(mobileId, holderScale)
 	local screenDx      = GetEffectiveMobileScreenDx(mobileId)
 	local offsetChanged = (cache.offsetY ~= screenOffsetY) or (cache.screenDx ~= screenDx)
 	if offsetChanged then
-		local holderScale = (WindowGetScale and tonumber(WindowGetScale(holderWin))) or OverheadText.OverhedTextSize or 1.0
 		local barAnchorX  = screenDx / math.max(0.1, holderScale)
 		cache.offsetY     = screenOffsetY
 		cache.screenDx    = screenDx
@@ -1836,20 +2686,23 @@ function OverheadText.UpdateStatusBars(mobileId)
 	if not wasVis then
 		WindowSetShowing(holderWin, true)
 	end
-	if not wasVis or modeChanged or offsetChanged then
+	-- BUG-125: Reset back to 7px before Pro hook so leaving a party or disabling Pro MP bar cleanly restores 1-row height
+	if cache.barH and cache.barH > 7 then
+		WindowSetDimensions(barsWin, OverheadText.BAR_OUTER_W, 7)
+		WindowSetShowing(barsWin .. "MPTrack", false)
+		WindowSetShowing(barsWin .. "MPFill",  false)
+	end
+	if OverheadText.DispatchHook then
+		local isPartyMob = (group == "party") or (IsPartyMember and IsPartyMember(mobileId) == true) or false
+		OverheadText.DispatchHook("OnUpdateStatusBars", mobileId, holderWin, group, isPartyMob)
+	end
+	-- BUG-125: Read actual post-hook bar height (7px standard vs 13px Pro PT HP+MP bar) so bottom-up stack never overlaps!
+	local _, postDimH = WindowGetDimensions(barsWin)
+	local actualBarH  = (postDimH and tonumber(postDimH) and tonumber(postDimH) > 0) and math.floor(tonumber(postDimH) + 0.5) or 7
+	local heightChanged = (cache.barH ~= actualBarH)
+	cache.barH = actualBarH
+	if not wasVis or modeChanged or offsetChanged or heightChanged then
 		OverheadText.UpdateOverheadAnchors(mobileId)
-	end
-end
-
-local function SetCastBarLabel(castWin, str, r, g, b)
-	local wStr = W(str)
-	if DoesWindowNameExist(castWin .. "Shadow") then
-		LabelSetText(castWin .. "Shadow", wStr)
-		LabelSetTextColor(castWin .. "Shadow", 0, 0, 0)
-	end
-	if DoesWindowNameExist(castWin .. "Label") then
-		LabelSetText(castWin .. "Label", wStr)
-		LabelSetTextColor(castWin .. "Label", r or 255, g or 255, b or 255)
 	end
 end
 
@@ -1916,6 +2769,10 @@ local function CompactOverheadChatLines(mobileId)
 	cData.numVisibleChat = #survivors
 	if cData.numVisibleChat <= 0 then
 		OverheadText.ActiveChatIds[mobileId] = nil
+		-- BUG-346: Immediately release host window & state for non-mobile world objects once all chat lines expire
+		if IsNonMobileWorldObject(mobileId) and OverheadText.CleanupMobile then
+			OverheadText.CleanupMobile(mobileId, true)
+		end
 	end
 end
 
@@ -1952,6 +2809,26 @@ local function ShortenCastSyncedChat(mobileId, remainSec)
 	end
 end
 
+-- BUG-045: Generic OverheadText lifecycle hook registry for extensions
+OverheadText.Hooks = OverheadText.Hooks or {}
+function OverheadText.RegisterHook(eventName, id, fn)
+	if type(eventName) ~= "string" or eventName == "" or type(id) ~= "string" or id == "" or type(fn) ~= "function" then return end
+	OverheadText.Hooks[eventName] = OverheadText.Hooks[eventName] or {}
+	OverheadText.Hooks[eventName][id] = fn
+end
+function OverheadText.UnregisterHook(eventName, id)
+	if OverheadText.Hooks[eventName] and type(id) == "string" then
+		OverheadText.Hooks[eventName][id] = nil
+	end
+end
+function OverheadText.DispatchHook(eventName, ...)
+	local bucket = OverheadText.Hooks and OverheadText.Hooks[eventName]
+	if not bucket then return end
+	for _, fn in pairs(bucket) do
+		pcall(fn, ...)
+	end
+end
+
 function OverheadText.StartCastBar(mobileId, spellId, spellName, duration, spellColor, isNoTarget)
 	mobileId = tonumber(mobileId) or 0
 	if mobileId <= 0 then return end
@@ -1962,24 +2839,27 @@ function OverheadText.StartCastBar(mobileId, spellId, spellName, duration, spell
 	end
 
 	local group = OverheadText.GetMobileGroup(mobileId)
-	if group == "self" then
-		if not OverheadText.GroupSettings.self.castBar then return end
-	elseif group == "player" then
-		if not OverheadText.GroupSettings.player.castBar then return end
-	else
+	if group ~= "self" and group ~= "player" then
 		return
 	end
 
-	local windowName = "OverheadTextWindow_" .. tostring(mobileId)
-	if not DoesWindowNameExist(windowName) then
-		SystemData.DynamicWindowId = mobileId
-		CreateWindowFromTemplate(windowName, "OverheadTextWindow", "Root")
-		AttachWindowToWorldObject(mobileId, windowName)
-	end
-	StyleOverheadSubWindows(mobileId, windowName)
+	-- BUG-125: Separate internal cast tracking (ActiveCasts + hooks) from visual cast gauge rendering
+	local showBar = IsGroupCastBarVisible(group)
 
-	local castWin = windowName .. "Cast"
-	if not DoesWindowNameExist(castWin) then return end
+	-- [BUG-092] Cap concurrent non-self / non-current-target cast gauges to 8 in EM crowds
+	local playerId = GetPlayerId()
+	local curTgtId = (WindowData and WindowData.CurrentTarget and tonumber(WindowData.CurrentTarget.TargetId)) or 0
+	if showBar and mobileId ~= playerId and mobileId ~= curTgtId and not OverheadText.ActiveCasts[mobileId] then
+		local otherVisCnt = 0
+		for cid, c in pairs(OverheadText.ActiveCasts) do
+			if cid ~= playerId and cid ~= curTgtId and c and c.showBar then
+				otherVisCnt = otherVisCnt + 1
+			end
+		end
+		if otherVisCnt >= (OverheadText.MAX_OTHER_CAST_BARS or 8) then
+			showBar = false
+		end
+	end
 
 	local dur = math.max(0.25, tonumber(duration) or 1.25)
 	local col = spellColor or { r = 56, g = 189, b = 248 }
@@ -1996,22 +2876,42 @@ function OverheadText.StartCastBar(mobileId, spellId, spellName, duration, spell
 		g             = g,
 		b             = b,
 		hasTarget     = (isNoTarget ~= true),
+		showBar       = showBar,
 		state         = "casting",
 		holdTimer     = 0,
 		lastFillW     = -1,
-		lastSecTenths = -1,
 	}
 
-	WindowSetTintColor(castWin .. "Border", math.floor(r * 0.65), math.floor(g * 0.65), math.floor(b * 0.65))
-	WindowSetTintColor(castWin .. "Fill", r, g, b)
-	WindowSetAlpha(castWin .. "Fill", 0.92)
-	WindowSetDimensions(castWin .. "Fill", 2, OverheadText.CAST_INNER_H)
-	WindowSetShowing(castWin .. "Fill", true)
-	SetCastBarLabel(castWin, string.format("%s %.1fs", tostring(spellName or "Spell"), dur), 248, 250, 255)
+	local windowName = "OverheadTextWindow_" .. tostring(mobileId)
+	local castWin    = windowName .. "Cast"
+	if showBar then
+		if not DoesWindowNameExist(windowName) then
+			SystemData.DynamicWindowId = mobileId
+			CreateWindowFromTemplate(windowName, "OverheadTextWindow", "Root")
+			AttachHostForMobile(mobileId, windowName)
+		end
+		StyleOverheadSubWindows(mobileId, windowName)
+		if DoesWindowNameExist(castWin) then
+			WindowSetDimensions(castWin, OverheadText.CAST_OUTER_W, OverheadText.CAST_OUTER_H)
+			WindowSetTintColor(castWin .. "Border", math.floor(r * 0.65), math.floor(g * 0.65), math.floor(b * 0.65))
+			WindowSetTintColor(castWin .. "Fill", r, g, b)
+			WindowSetAlpha(castWin .. "Fill", 0.92)
+			WindowSetDimensions(castWin .. "Fill", 2, OverheadText.CAST_INNER_H)
+			WindowSetShowing(castWin .. "Fill", true)
+			if not WindowGetShowing(castWin) then
+				WindowSetShowing(castWin, true)
+				OverheadText.UpdateOverheadAnchors(mobileId)
+			end
+		end
+	else
+		if DoesWindowNameExist(castWin) and WindowGetShowing(castWin) then
+			WindowSetShowing(castWin, false)
+			OverheadText.UpdateOverheadAnchors(mobileId)
+		end
+	end
 
-	if not WindowGetShowing(castWin) then
-		WindowSetShowing(castWin, true)
-		OverheadText.UpdateOverheadAnchors(mobileId)
+	if OverheadText.DispatchHook then
+		OverheadText.DispatchHook("OnCastStarted", mobileId, tonumber(spellId) or 0, tostring(spellName or "Casting"), dur, group)
 	end
 end
 
@@ -2024,23 +2924,29 @@ function OverheadText.FizzleCastBar(mobileId)
 	cast.state     = "fizzle"
 	cast.holdTimer = 0.42
 
-	local castWin = "OverheadTextWindow_" .. tostring(mobileId) .. "Cast"
-	if DoesWindowNameExist(castWin) then
-		WindowSetTintColor(castWin .. "Border", 220, 48, 48)
-		WindowSetTintColor(castWin .. "Fill",   220, 48, 48)
-		WindowSetDimensions(castWin .. "Fill",  OverheadText.CAST_INNER_W, OverheadText.CAST_INNER_H)
-		WindowSetShowing(castWin .. "Fill",     true)
-		SetCastBarLabel(castWin, "Fizzle!", 255, 210, 210)
+	if cast.showBar then
+		local castWin = "OverheadTextWindow_" .. tostring(mobileId) .. "Cast"
+		if DoesWindowNameExist(castWin) then
+			WindowSetTintColor(castWin .. "Border", 220, 48, 48)
+			WindowSetTintColor(castWin .. "Fill",   220, 48, 48)
+			WindowSetDimensions(castWin .. "Fill",  OverheadText.CAST_INNER_W, OverheadText.CAST_INNER_H)
+			WindowSetShowing(castWin .. "Fill",     true)
+		end
 	end
 end
 
 function OverheadText.HideCastBar(mobileId)
+	local prevCast = OverheadText.ActiveCasts[mobileId]
 	OverheadText.ActiveCasts[mobileId] = nil
 	ShortenCastSyncedChat(mobileId, 0)
 	local castWin = "OverheadTextWindow_" .. tostring(mobileId) .. "Cast"
 	if DoesWindowNameExist(castWin) and WindowGetShowing(castWin) then
 		WindowSetShowing(castWin, false)
 		OverheadText.UpdateOverheadAnchors(mobileId)
+	end
+	if prevCast and OverheadText.DispatchHook then
+		local grp = OverheadText.GetMobileGroup and OverheadText.GetMobileGroup(mobileId) or "other"
+		OverheadText.DispatchHook("OnCastEnded", mobileId, prevCast.spellId or 0, prevCast.name or "", prevCast.duration or 0, grp)
 	end
 end
 
@@ -2052,9 +2958,10 @@ function OverheadText.OnPlayerSpellRequest(spellId)
 	OverheadText.LastRequestedSpell.id   = spellId
 	OverheadText.LastRequestedSpell.time = NowTime()
 
-	-- Wordless Bushido / Ninjitsu spells do not emit an overhead powerword, so start Self Cast Bar directly
+	-- Wordless Bushido / Ninjitsu spells do not emit an overhead powerword;
+	-- always start internal cast tracking (visual gauge renders only if IsGroupCastBarVisible("self") is true).
 	local wl = WORDLESS_CAST_SPELLS[spellId]
-	if wl and OverheadText.GroupSettings.self.castBar then
+	if wl then
 		local playerId = GetPlayerId()
 		if playerId > 0 then
 			local dur = (SpellsInfo and SpellsInfo.GetSpellSpeed and SpellsInfo.GetSpellSpeed(spellId)) or 0.5
@@ -2079,7 +2986,8 @@ function OverheadText.EnsureSelfWindow()
 	end
 
 	local gs       = OverheadText.GroupSettings.self
-	local needSelf = (gs.nameMode == 2) or (gs.statusMode > 0) or (OverheadText.ActiveCasts[playerId] ~= nil)
+	local selfCast = OverheadText.ActiveCasts[playerId]
+	local needSelf = (gs.nameMode == 2) or (gs.statusMode > 0) or (selfCast ~= nil and selfCast.showBar == true)
 	local winName  = "OverheadTextWindow_" .. tostring(playerId)
 
 	if needSelf then
@@ -2124,9 +3032,16 @@ function OverheadText.EnsureSelfWindow()
 
 			OverheadText.UpdateStatusBars(playerId)
 			local selfHolder = OverheadText.MobileBarSlot[playerId]
-			if selfHolder and DoesWindowNameExist(selfHolder) and not IsWindowProjectedFromOrigin(selfHolder) then
-				AttachWindowToWorldObject(playerId, selfHolder)
-				WindowSetShowing(selfHolder, true)
+			if selfHolder and DoesWindowNameExist(selfHolder) then
+				if selfHolder == OverheadText.SELF_BAR_HOLDER then
+					SyncSelfBarHolderAnchor(playerId, selfHolder, false)
+					if not WindowGetShowing(selfHolder) then
+						WindowSetShowing(selfHolder, true)
+					end
+				elseif not IsWindowProjectedFromOrigin(selfHolder) then
+					AttachHostForMobile(playerId, selfHolder)
+					WindowSetShowing(selfHolder, true)
+				end
 			end
 		end
 	elseif DoesWindowNameExist(winName) then
@@ -2141,6 +3056,7 @@ function OverheadText.EnsureSelfWindow()
 end
 
 function OverheadText.InitializeEvents()
+	OverheadText.IsShuttingDown = false
 	EnsureSpellDictionary()
 	OverheadText.LoadSavedPreferences()
 	OverheadText.SyncEngineFlags()
@@ -2184,7 +3100,7 @@ local function GetEffectiveNameMode(mobileId)
 	local group = OverheadText.GetMobileGroup(mobileId)
 	if group == "self" then
 		return OverheadText.GroupSettings.self.nameMode or 0
-	elseif group == "player" then
+	elseif group == "player" or OverheadText.OtherPlayerPets[mobileId] == true then
 		return OverheadText.GroupSettings.player.nameMode or 1
 	else
 		return OverheadText.GroupSettings.npc.nameMode or 1
@@ -2201,22 +3117,77 @@ local function ArmNameFade(mobileId)
 	end
 end
 
-function OverheadText.ApplyNamePolicy(mobileId)
+-- [BUG-090] Count currently fading other-player / other-player-pet names to cap crowd name bursts.
+local function CountActiveCrowdPlayerFades()
+	local cnt = 0
+	local playerId = GetPlayerId()
+	for mobId, _ in pairs(OverheadText.ActiveFadeIds) do
+		if mobId ~= playerId then
+			local grp = OverheadText.GroupCache[mobId]
+			if grp == "player" or OverheadText.OtherPlayerPets[mobId] == true then
+				cnt = cnt + 1
+			end
+		end
+	end
+	return cnt
+end
+
+function OverheadText.ApplyNamePolicy(mobileId, forceShow)
 	local cData = OverheadText.ChatData[mobileId]
 	if not cData then return end
 
-	local mode = GetEffectiveNameMode(mobileId)
+	local group    = OverheadText.GetMobileGroup(mobileId)
+	local otherPet = (OverheadText.OtherPlayerPets[mobileId] == true)
+	local mode     = GetEffectiveNameMode(mobileId)
 	if mode <= 0 then
-		cData.showName = false
+		cData.showName  = false
+		cData.tempFlash = nil
 		OverheadText.HideName(mobileId)
-	else
-		cData.showName = true
-		local playerId = GetPlayerId()
-		local hostWin  = "OverheadTextWindow_" .. tostring(mobileId)
-		if mobileId == playerId and DoesWindowNameExist(hostWin) and not IsWindowProjectedFromOrigin(hostWin) then
-			EnsureSelfHostAttached(playerId, hostWin)
+		return
+	end
+
+	local playerId = GetPlayerId()
+	local isOtherPlayerOrPet = (mobileId ~= playerId) and (group == "player" or otherPet)
+	local isParty = (IsPartyMember and IsPartyMember(mobileId)) == true
+
+	-- [BUG-090] Suppress approach (mode == 1) name storm on gate/teleport entry, dense crowds (>12), or recent fade (<20s)
+	if mode == 1 and not forceShow and isOtherPlayerOrPet and not isParty then
+		local alreadyFading = (cData.showName == true and OverheadText.ActiveFadeIds[mobileId] == true and OverheadText.MobileNameSlot[mobileId] ~= nil)
+		if not alreadyFading then
+			local now = NowTime()
+			local lastSeen = OverheadText.LastSeenNameAt[mobileId]
+			if lastSeen and (now - lastSeen) < (OverheadText.NAME_RESEEN_CD_SEC or 20.0) then
+				cData.showName = false
+				OverheadText.HideName(mobileId)
+				return
+			end
+			if (now - (OverheadText.LastTeleportAt or -999)) < (OverheadText.TELEPORT_BURST_SEC or 2.5) then
+				cData.showName = false
+				OverheadText.HideName(mobileId)
+				return
+			end
+			if CountActiveCrowdPlayerFades() >= (OverheadText.CROWD_FADE_CAP or 12) then
+				cData.showName = false
+				OverheadText.HideName(mobileId)
+				return
+			end
 		end
-		OverheadText.UpdateName(mobileId)
+	end
+
+	-- [BUG-090] Deduplicate Initialize -> OnShown -> HandleMobileNameUpdate triple call when already active under same policy
+	local wasShowing = (cData.showName == true)
+	local prevRC     = OverheadText.NameRenderCache[mobileId]
+	local samePolicy = wasShowing and (prevRC ~= nil) and (prevRC.group == group) and (prevRC.mode == mode) and (prevRC.otherPet == otherPet)
+		and (OverheadText.MobileNameSlot[mobileId] ~= nil)
+
+	cData.showName = true
+	local hostWin  = "OverheadTextWindow_" .. tostring(mobileId)
+	if mobileId == playerId and DoesWindowNameExist(hostWin) and not IsWindowProjectedFromOrigin(hostWin) then
+		EnsureSelfHostAttached(playerId, hostWin)
+	end
+	OverheadText.UpdateName(mobileId)
+
+	if not samePolicy or forceShow then
 		local lbl = OverheadText.MobileNameSlot[mobileId]
 		local hostVis
 		if mobileId == playerId then
@@ -2236,25 +3207,40 @@ end
 function OverheadText.RefreshAllLiveWindows()
 	local gs = OverheadText.GroupSettings
 	-- Re-validate mobile groups against full live packet data whenever settings change
-	OverheadText.GroupFinal = {}
-	OverheadText.GroupCache = {}
+	OverheadText.GroupFinal      = {}
+	OverheadText.GroupCache      = {}
+	OverheadText.OtherPlayerPets = {}
+	OverheadText.NameRenderCache = {}
+	OverheadText.LastSeenNameAt  = {}
 	for mobileId, _ in pairs(OverheadText.ActiveIdList) do
 		local group = OverheadText.GetMobileGroup(mobileId)
-		if (group == "self" and not gs.self.castBar)
-			or (group == "player" and not gs.player.castBar)
-			or group == "npc" then
-			OverheadText.HideCastBar(mobileId)
+		local visCast = IsGroupCastBarVisible(group)
+		local activeCast = OverheadText.ActiveCasts[mobileId]
+		if activeCast then
+			activeCast.showBar = visCast
 		end
-		OverheadText.ApplyNamePolicy(mobileId)
+		if not visCast then
+			local castWin = "OverheadTextWindow_" .. tostring(mobileId) .. "Cast"
+			if DoesWindowNameExist(castWin) and WindowGetShowing(castWin) then
+				WindowSetShowing(castWin, false)
+			end
+		end
+		OverheadText.ApplyNamePolicy(mobileId, true)
 		OverheadText.UpdateStatusBars(mobileId)
 		OverheadText.UpdateOverheadAnchors(mobileId)
 	end
 end
 
 function OverheadText.Initialize()
+	if OverheadText.IsShuttingDown or (Interface and Interface.IsShuttingDown) then
+		return
+	end
 	local this     = SystemData.ActiveWindow and SystemData.ActiveWindow.name
 	local mobileId = SystemData.DynamicWindowId
 	if not this or not mobileId then return end
+
+	local playerId   = GetPlayerId()
+	local isWorldObj = (mobileId ~= playerId) and ((tonumber(mobileId) or 0) >= 0x40000000 or (IsMobile ~= nil and not IsMobile(mobileId)))
 
 	WindowSetId(this, mobileId)
 	OverheadText.ActiveIdList[mobileId] = true
@@ -2266,13 +3252,12 @@ function OverheadText.Initialize()
 		maxLife        = { [1] = nil, [2] = nil, [3] = nil },
 		castSync       = { [1] = nil, [2] = nil, [3] = nil },
 		hasTarget      = { [1] = nil, [2] = nil, [3] = nil },
-		showName       = (GetEffectiveNameMode(mobileId) > 0),
+		showName       = (not isWorldObj) and (GetEffectiveNameMode(mobileId) > 0),
+		isWorldObject  = isWorldObj,
 	}
 
-	RegisterWindowData(WindowData.MobileName.Type, mobileId)
-	local playerId = GetPlayerId()
-	if mobileId ~= playerId then
-		EnsureMobileStatusSubscription(mobileId)
+	if not isWorldObj then
+		RegisterWindowData(WindowData.MobileName.Type, mobileId)
 	end
 
 	WindowSetShowing(this .. "Name",  false)
@@ -2283,19 +3268,26 @@ function OverheadText.Initialize()
 	WindowSetScale(this, OverheadText.OverhedTextSize)
 	WindowSetDimensions(this, OverheadText.HOST_WIN_W, OverheadText.HOST_WIN_H)
 
-	if mobileId ~= playerId then
+	if not isWorldObj and mobileId ~= playerId then
 		OverheadText.PendingQuestCheckIds[mobileId] = true
 	end
 
 	StyleOverheadSubWindows(mobileId, this)
-	OverheadText.ApplyNamePolicy(mobileId)
-	OverheadText.UpdateStatusBars(mobileId)
+	if not isWorldObj then
+		OverheadText.ApplyNamePolicy(mobileId)
+		OverheadText.UpdateStatusBars(mobileId)
+	end
 end
 
-function OverheadText.Shutdown()
-	local this     = SystemData.ActiveWindow and SystemData.ActiveWindow.name
-	local mobileId = this and WindowGetId(this) or nil
-	if not mobileId then return end
+function OverheadText.CleanupMobile(mobileId, destroyHostWindow)
+	if OverheadText.IsShuttingDown or (Interface and Interface.IsShuttingDown) then
+		return
+	end
+	mobileId = tonumber(mobileId) or 0
+	if mobileId <= 0 then return end
+
+	-- Capture non-mobile classification before clearing ChatData
+	local wasWorldObj = IsNonMobileWorldObject(mobileId)
 
 	OverheadText.FadeTimeId[mobileId]           = nil
 	OverheadText.TimePassed[mobileId]           = nil
@@ -2311,47 +3303,237 @@ function OverheadText.Shutdown()
 	OverheadText.StyledWindows[mobileId]        = nil
 	OverheadText.GroupCache[mobileId]           = nil
 	OverheadText.GroupFinal[mobileId]           = nil
+	OverheadText.OtherPlayerPets[mobileId]      = nil
 	OverheadText.PropsChecked[mobileId]         = nil
+	OverheadText.NameAnchorCache[mobileId]      = nil
+	OverheadText.NameRenderCache[mobileId]      = nil
 	CleanupPendingPropsCheck(mobileId)
+	if OverheadText.DispatchHook then
+		OverheadText.DispatchHook("OnCleanupMobile", mobileId)
+	end
 
 	if OverheadText.mouseOverId == mobileId then
 		OverheadText.NameOnMouseOverEnd()
 	end
 
-	DetachWindowFromWorldObject(mobileId, "OverheadTextWindow_" .. mobileId)
+	local hostWin = "OverheadTextWindow_" .. tostring(mobileId)
+	pcall(DetachWindowFromWorldObject, mobileId, hostWin)
+	OverheadText.SelfRootWins[hostWin]    = nil
+	OverheadText.SelfAnchorCache[hostWin] = nil
 	ReleaseBarHolder(mobileId)
 	ReleaseNameSlot(mobileId)
 
-	local qWin = "QuestMarker_" .. mobileId
+	local qWin = "QuestMarker_" .. tostring(mobileId)
 	if DoesWindowNameExist(qWin) then
-		DetachWindowFromWorldObject(mobileId, qWin)
+		pcall(DetachWindowFromWorldObject, mobileId, qWin)
 		DestroyWindow(qWin)
 	end
 	OverheadText.QuestMarkers[mobileId] = nil
 
-	ReleaseMobileStatusSubscription(mobileId)
+	if not wasWorldObj then
+		ReleaseMobileStatusSubscription(mobileId)
 
-	local playerId        = GetPlayerId()
-	local currentTargetId = (TargetWindow and TargetWindow.TargetId) or (WindowData and WindowData.CurrentTarget and WindowData.CurrentTarget.TargetId) or 0
-	local inUse = (mobileId == playerId)
-		or (mobileId == currentTargetId)
-		or (MobileHealthBar and MobileHealthBar.HasWindow and MobileHealthBar.HasWindow(mobileId))
-		or (PartyHealthBar and PartyHealthBar.HasWindowById and PartyHealthBar.HasWindowById(mobileId))
-		or (MobilesOnScreen and MobilesOnScreen.IsPet and MobilesOnScreen.IsPet(mobileId))
-	if not inUse then
-		UnregisterWindowData(WindowData.MobileName.Type, mobileId)
+		local playerId        = GetPlayerId()
+		local currentTargetId = (TargetWindow and TargetWindow.TargetId) or (WindowData and WindowData.CurrentTarget and WindowData.CurrentTarget.TargetId) or 0
+		local inUse = (mobileId == playerId)
+			or (mobileId == currentTargetId)
+			or (MobileHealthBar and ((MobileHealthBar.hasWindow and MobileHealthBar.hasWindow[mobileId] == true) or (MobileHealthBar.HasWindow and MobileHealthBar.HasWindow(mobileId))))
+			or (PartyHealthBar and ((PartyHealthBar.HasWindow and PartyHealthBar.HasWindow(mobileId)) or (PartyHealthBar.HasWindowById and PartyHealthBar.HasWindowById(mobileId))))
+			or (MobilesOnScreen and MobilesOnScreen.IsPet and MobilesOnScreen.IsPet(mobileId))
+		if not inUse then
+			if Artemis and Artemis.DataStore and Artemis.DataStore.HandOffMobileNameToGC then
+				Artemis.DataStore.HandOffMobileNameToGC(mobileId, true)
+			elseif WindowData and WindowData.MobileName and WindowData.MobileName.Type then
+				pcall(UnregisterWindowData, WindowData.MobileName.Type, mobileId)
+			end
+		elseif Artemis and Artemis.DataStore and Artemis.DataStore.RecordMobileMeta and WindowData and WindowData.MobileName then
+			Artemis.DataStore.RecordMobileMeta(mobileId, WindowData.MobileName[mobileId])
+		end
+
+		if DamageWindow and DamageWindow.DamageArray and not inUse then
+			DamageWindow.DamageArray[mobileId] = nil
+		end
 	end
 
-	if DamageWindow and DamageWindow.DamageArray and not inUse then
-		DamageWindow.DamageArray[mobileId] = nil
+	if destroyHostWindow and DoesWindowNameExist(hostWin) then
+		DestroyWindow(hostWin)
 	end
+end
+
+function OverheadText.SweepOffScreenMobiles()
+	if OverheadText.IsShuttingDown or (Interface and Interface.IsShuttingDown) then
+		return
+	end
+	local playerId = GetPlayerId()
+	local toClean = {}
+	for mobId, _ in pairs(OverheadText.ActiveIdList) do
+		if mobId ~= playerId then
+			local onScreen = (Artemis and Artemis.DataStore and Artemis.DataStore.IsMobileOnScreen and Artemis.DataStore.IsMobileOnScreen(mobId)) or false
+			if not onScreen then
+				-- BUG-346: Non-mobile world objects (chests, doors, signs, traps) always return
+				-- IsMobileOnScreen == false even while on screen. Preserve them while their
+				-- overhead chat lines are active; CompactOverheadChatLines cleans them up on expiry.
+				local keepWorldObjChat = false
+				if IsNonMobileWorldObject(mobId) and OverheadText.ActiveChatIds[mobId] == true then
+					local cData = OverheadText.ChatData[mobId]
+					if cData and (tonumber(cData.numVisibleChat) or 0) > 0 then
+						keepWorldObjChat = true
+					end
+				end
+				if not keepWorldObjChat then
+					toClean[mobId] = true
+				end
+			end
+		end
+	end
+	for mobId, _ in pairs(OverheadText.RegisteredStatusIds) do
+		if mobId ~= playerId and not toClean[mobId] then
+			local onScreen = (Artemis and Artemis.DataStore and Artemis.DataStore.IsMobileOnScreen and Artemis.DataStore.IsMobileOnScreen(mobId)) or false
+			if not onScreen then
+				toClean[mobId] = true
+			end
+		end
+	end
+	for mobId, _ in pairs(toClean) do
+		OverheadText.CleanupMobile(mobId, true)
+	end
+	-- R-01-102: Prune off-screen GroupCache/GroupFinal entries during high-density EM events (50+ players)
+	if OverheadText.GroupCache then
+		for mobId, _ in pairs(OverheadText.GroupCache) do
+			if mobId ~= playerId and not OverheadText.ActiveIdList[mobId] then
+				local onScreen = (Artemis and Artemis.DataStore and Artemis.DataStore.IsMobileOnScreen and Artemis.DataStore.IsMobileOnScreen(mobId)) or false
+				if not onScreen then
+					OverheadText.GroupCache[mobId] = nil
+					if OverheadText.GroupFinal then OverheadText.GroupFinal[mobId] = nil end
+					if OverheadText.OtherPlayerPets then OverheadText.OtherPlayerPets[mobId] = nil end
+				end
+			end
+		end
+	end
+	-- [BUG-090] Prune expired LastSeenNameAt entries (> 30s) so table stays bounded
+	if OverheadText.LastSeenNameAt then
+		local now = NowTime()
+		for mobId, ts in pairs(OverheadText.LastSeenNameAt) do
+			if (now - (tonumber(ts) or 0)) > 30.0 then
+				OverheadText.LastSeenNameAt[mobId] = nil
+			end
+		end
+	end
+end
+
+-- Called from Core/Boot.lua:Interface.Shutdown() BEFORE C++ destroys Root and child windows.
+-- Detaches all world-object attachments while all sibling pool windows are still 100% valid,
+-- then marks OverheadText.IsShuttingDown = true so C++ OnShutdown callbacks are instant no-ops!
+function OverheadText.PrepareForShutdown()
+	OverheadText.IsShuttingDown = true
+	if OverheadText.SELF_ROOT_HOST and DoesWindowNameExist(OverheadText.SELF_ROOT_HOST) then
+		pcall(WindowClearAnchors, OverheadText.SELF_ROOT_HOST)
+	end
+	if OverheadText.SELF_BAR_HOLDER and DoesWindowNameExist(OverheadText.SELF_BAR_HOLDER) then
+		pcall(WindowSetShowing, OverheadText.SELF_BAR_HOLDER, false)
+		pcall(WindowClearAnchors, OverheadText.SELF_BAR_HOLDER)
+	end
+	if SelfHead and SelfHead.PrepareForShutdown then
+		pcall(SelfHead.PrepareForShutdown)
+	end
+	if DetachWindowFromWorldObject then
+		for mobId, _ in pairs(OverheadText.ActiveIdList) do
+			local hostWin = "OverheadTextWindow_" .. tostring(mobId)
+			pcall(DetachWindowFromWorldObject, mobId, hostWin)
+			local qWin = "QuestMarker_" .. tostring(mobId)
+			pcall(DetachWindowFromWorldObject, mobId, qWin)
+		end
+		for mobId, holderWin in pairs(OverheadText.MobileBarSlot) do
+			if holderWin and holderWin ~= OverheadText.SELF_BAR_HOLDER then
+				pcall(DetachWindowFromWorldObject, mobId, holderWin)
+			end
+		end
+		if OverheadText.ActiveChatIds then
+			for mobId, _ in pairs(OverheadText.ActiveChatIds) do
+				local hostWin = "OverheadTextWindow_" .. tostring(mobId)
+				pcall(DetachWindowFromWorldObject, mobId, hostWin)
+			end
+		end
+	end
+	for _, nameSlot in pairs(OverheadText.MobileNameSlot) do
+		if nameSlot and DoesWindowNameExist(nameSlot) then
+			pcall(WindowClearAnchors, nameSlot)
+		end
+	end
+	if UnregisterWindowData and WindowData then
+		for mobId, _ in pairs(OverheadText.RegisteredStatusIds) do
+			if WindowData.MobileStatus and WindowData.MobileStatus.Type then
+				pcall(UnregisterWindowData, WindowData.MobileStatus.Type, mobId)
+			end
+			if WindowData.HealthBarColor and WindowData.HealthBarColor.Type then
+				pcall(UnregisterWindowData, WindowData.HealthBarColor.Type, mobId)
+			end
+		end
+		for mobId, _ in pairs(OverheadText.PendingPropsIds) do
+			if WindowData.ItemProperties and WindowData.ItemProperties.Type then
+				pcall(UnregisterWindowData, WindowData.ItemProperties.Type, mobId)
+			end
+		end
+	end
+	OverheadText.ActiveIdList         = {}
+	OverheadText.ActiveChatIds        = {}
+	OverheadText.ActiveFadeIds        = {}
+	OverheadText.ActiveCasts          = {}
+	OverheadText.PendingQuestCheckIds = {}
+	OverheadText.PendingPropsIds      = {}
+	OverheadText.OplQueue             = {}
+	OverheadText.OplQueueLookup       = {}
+	OverheadText.OplQueueHead         = 1
+	OverheadText.OplQueueTail         = 0
+	OverheadText.LastSeenNameAt       = {}
+	OverheadText.NameRenderCache      = {}
+	OverheadText.OtherPlayerPets      = {}
+	OverheadText.RegisteredStatusIds  = {}
+	OverheadText.MobileBarSlot        = {}
+	OverheadText.BarSlotOwner         = {}
+	OverheadText.MobileNameSlot       = {}
+	OverheadText.NameSlotOwner        = {}
+	OverheadText.FreeBarSlots         = {}
+	OverheadText.FreeNameSlots        = {}
+	OverheadText.AllocatedBarCount    = 0
+	OverheadText.AllocatedNameCount   = 0
+end
+
+function OverheadText.Shutdown()
+	if OverheadText.IsShuttingDown or (Interface and Interface.IsShuttingDown) then
+		return
+	end
+	local this     = SystemData.ActiveWindow and SystemData.ActiveWindow.name
+	local mobileId = this and WindowGetId(this) or nil
+	if not mobileId then return end
+	OverheadText.CleanupMobile(mobileId, false)
 end
 
 function OverheadText.HandleMobileNameUpdate()
 	local id = WindowData and WindowData.UpdateInstanceId
+	if id and Artemis and Artemis.DataStore and Artemis.DataStore.RecordMobileMeta and WindowData and WindowData.MobileName then
+		Artemis.DataStore.RecordMobileMeta(id, WindowData.MobileName[id])
+	end
+	local prevGroup = id and OverheadText.GroupCache[id] or nil
+	if id and prevGroup == "player" and not (IsPartyMember and IsPartyMember(id))
+		and not (TargetWindow and TargetWindow.KnownPlayers and TargetWindow.KnownPlayers[id] == true) then
+		OverheadText.GroupFinal[id] = nil
+	end
 	if not id or not OverheadText.ActiveIdList[id] then return end
-	OverheadText.GetMobileGroup(id)
-	OverheadText.ApplyNamePolicy(id)
+	local newGroup = OverheadText.GetMobileGroup(id)
+	local forceShow = false
+	if prevGroup ~= newGroup then
+		OverheadText.ActiveFadeIds[id] = nil
+		OverheadText.LastSeenNameAt[id] = nil
+		local cData = OverheadText.ChatData[id]
+		if cData then
+			cData.tempFlash = nil
+		end
+		if GetEffectiveNameMode(id) == 2 then
+			forceShow = true
+		end
+	end
+	OverheadText.ApplyNamePolicy(id, forceShow)
 	OverheadText.UpdateStatusBars(id)
 end
 
@@ -2372,14 +3554,52 @@ end
 
 function OverheadText.HandleMobileStatusUpdate()
 	local id = WindowData and WindowData.UpdateInstanceId
-	if not id or not OverheadText.ActiveIdList[id] then return end
+	if not id then return end
+	local mStat = WindowData.MobileStatus and WindowData.MobileStatus[id]
+	if mStat then
+		if Artemis and Artemis.DataStore and Artemis.DataStore.RecordMobileMeta then
+			Artemis.DataStore.RecordMobileMeta(id, mStat)
+		end
+		local nData = WindowData.MobileName and WindowData.MobileName[id]
+		if nData then
+			if (not nData.MobName or nData.MobName == L"") and mStat.MobName and mStat.MobName ~= L"" then
+				nData.MobName = mStat.MobName
+			end
+			if (tonumber(nData.Notoriety) or 0) <= 0 and (tonumber(mStat.Notoriety) or 0) > 0 then
+				nData.Notoriety = mStat.Notoriety
+			end
+		end
+	end
+	if mStat and mStat.MyPet == true and OverheadText.OtherPlayerPets[id] then
+		OverheadText.OtherPlayerPets[id] = nil
+		OverheadText.GroupFinal[id] = nil
+	end
+	-- [BUG-092] Do NOT invalidate GroupFinal on every HP packet; re-classify only if name changed or OPL unsettled
+	local statNameChanged = false
+	if mStat and mStat.MobName and mStat.MobName ~= L"" then
+		OverheadText._LastStatName = OverheadText._LastStatName or {}
+		if OverheadText._LastStatName[id] ~= mStat.MobName then
+			OverheadText._LastStatName[id] = mStat.MobName
+			statNameChanged = true
+		end
+	end
+	if (statNameChanged or OverheadText.PropsChecked[id] == nil)
+		and OverheadText.GroupCache[id] == "player"
+		and not (IsPartyMember and IsPartyMember(id))
+		and not (TargetWindow and TargetWindow.KnownPlayers and TargetWindow.KnownPlayers[id] == true) then
+		OverheadText.GroupFinal[id] = nil
+	end
+	if not OverheadText.ActiveIdList[id] then return end
 
-	local prevGroup = OverheadText.GroupCache[id]
-	local newGroup  = OverheadText.GetMobileGroup(id)
-	local cData     = OverheadText.ChatData[id]
-	local mode      = GetEffectiveNameMode(id)
+	local prevGroup    = OverheadText.GroupCache[id]
+	local prevOtherPet = (OverheadText.OtherPlayerPets[id] == true)
+	local newGroup     = OverheadText.GetMobileGroup(id)
+	local newOtherPet  = (OverheadText.OtherPlayerPets[id] == true)
+	local cData        = OverheadText.ChatData[id]
+	local mode         = GetEffectiveNameMode(id)
 
 	if newGroup ~= prevGroup
+		or newOtherPet ~= prevOtherPet
 		or (mode == 2 and (not cData or not cData.showName or OverheadText.ActiveFadeIds[id] ~= nil or not OverheadText.MobileNameSlot[id]))
 		or (mode <= 0 and cData and cData.showName) then
 		OverheadText.ApplyNamePolicy(id)
@@ -2401,6 +3621,10 @@ end
 
 function OverheadText.HandleTextArrived()
 	if not SystemData then return end
+	-- BUG-414: Forward system text BEFORE cast-active early return so post-cast cure/heal messages unstick VisualStateId
+	if Artemis and Artemis.DataStore and Artemis.DataStore.OnSystemTextArrived then
+		pcall(Artemis.DataStore.OnSystemTextArrived, SystemData.TextID, SystemData.Text, SystemData.TextSourceID)
+	end
 	local playerId = GetPlayerId()
 	if playerId <= 0 or (not OverheadText.ActiveCasts[playerId] and not HasCastSyncedChat(playerId)) then return end
 
@@ -2432,7 +3656,9 @@ function OverheadText.HandleFlashTempNames()
 		if mobileId ~= playerId then
 			local cData = OverheadText.ChatData[mobileId]
 			if cData then
-				cData.showName = true
+				local effMode = GetEffectiveNameMode(mobileId)
+				cData.showName  = true
+				cData.tempFlash = (effMode ~= 2) and true or nil
 				OverheadText.UpdateName(mobileId)
 				local lbl     = OverheadText.MobileNameSlot[mobileId]
 				local hostWin = "OverheadTextWindow_" .. tostring(mobileId)
@@ -2443,7 +3669,7 @@ function OverheadText.HandleFlashTempNames()
 				end
 				OverheadText.FadeTimeId[mobileId]    = OverheadText.AlphaStart
 				OverheadText.TimePassed[mobileId]    = 0
-				OverheadText.ActiveFadeIds[mobileId] = (GetEffectiveNameMode(mobileId) ~= 2) and true or nil
+				OverheadText.ActiveFadeIds[mobileId] = (effMode ~= 2) and true or nil
 				OverheadText.UpdateOverheadAnchors(mobileId)
 			end
 		end
@@ -2490,6 +3716,23 @@ local function CheckQuestMarkerOnce(mobileId, data)
 	if noto ~= NameColor.Notoriety.INVULNERABLE and noto ~= NameColor.Notoriety.INNOCENT then
 		OverheadText.QuestMarkers[mobileId] = -1
 		return
+	end
+	-- [BUG-090] Exclude players, guild-tagged players, and other players' pets before issuing ItemProperties OPL checks!
+	if noto ~= NameColor.Notoriety.INVULNERABLE then
+		if (IsPartyMember and IsPartyMember(mobileId))
+			or (TargetWindow and TargetWindow.KnownPlayers and TargetWindow.KnownPlayers[mobileId] == true)
+			or OverheadText.OtherPlayerPets[mobileId] == true
+			or OverheadText.GetMobileGroup(mobileId) == "player" then
+			OverheadText.QuestMarkers[mobileId] = -1
+			return
+		end
+		if data.MobName and data.MobName ~= L"" then
+			local nmStr = (Artemis and Artemis.S and Artemis.S(data.MobName)) or WStringToString(data.MobName) or ""
+			if string.find(nmStr, "%[[%w%-%.%!]+%]") then
+				OverheadText.QuestMarkers[mobileId] = -1
+				return
+			end
+		end
 	end
 	local dist = (GetDistanceFromPlayer and GetDistanceFromPlayer(mobileId)) or 99
 	if dist < 0 or dist > 20 then
@@ -2557,6 +3800,9 @@ function OverheadText.ChangelingNameCheck(data, windowName, mobileId, skipLabelS
 	local display = data.MobName
 	if mobileId == GetPlayerId() and Artemis and Artemis.ResolvePlayerStreamerAlias then
 		display = Artemis.ResolvePlayerStreamerAlias(display, mobileId)
+	elseif Artemis and Artemis.MonsterNameReplacer and Artemis.MonsterNameReplacer.Resolve then
+		local mnrScope = (windowName == "TargetWindow") and "targethud" or "overhead"
+		display = Artemis.MonsterNameReplacer.Resolve(display, mobileId, mnrScope, false)
 	end
 	if sfind(wstring.sub(display, 3), L" The ") then
 		display = wstring.gsub(display, L" The ", L"\nThe ", 1)
@@ -2565,7 +3811,7 @@ function OverheadText.ChangelingNameCheck(data, windowName, mobileId, skipLabelS
 		if windowName == "TargetWindow" then
 			LabelSetText(labelName, display)
 		else
-			FitCenteredLabel(labelName, display, 420, 64, 26, 36)
+			FitCenteredLabel(labelName, display, 420, 24, 18, 6)
 		end
 	end
 	return display
@@ -2616,20 +3862,50 @@ function OverheadText.UpdateName(mobileId)
 			shouldShow = WindowGetShowing(windowName)
 		end
 		local effNameScale = GetEffectiveNameScale()
+		local notoIdx      = ResolveMobileNotoriety(mobileId)
+		local display      = (data and OverheadText.ChangelingNameCheck(data, windowName, mobileId, true)) or rawMobName
+		-- BUG-207: When data exists, ChangelingNameCheck already ran ResolvePlayerStreamerAlias (avoid double-resolution!)
+		if not data and mobileId == playerId and Artemis and Artemis.ResolvePlayerStreamerAlias then
+			display = Artemis.ResolvePlayerStreamerAlias(display, mobileId)
+		elseif not data and Artemis and Artemis.MonsterNameReplacer and Artemis.MonsterNameReplacer.Resolve then
+			display = Artemis.MonsterNameReplacer.Resolve(display, mobileId, "overhead", false)
+		end
+
+		local grpNow   = OverheadText.GroupCache[mobileId] or OverheadText.GetMobileGroup(mobileId)
+		local modeNow  = GetEffectiveNameMode(mobileId)
+		local oPetNow  = (OverheadText.OtherPlayerPets[mobileId] == true)
+		local rc       = OverheadText.NameRenderCache[mobileId]
+		if rc and rc.labelName == labelName and DoesWindowNameExist(labelName)
+			and rc.display == display and rc.notoIdx == notoIdx and rc.effScale == effNameScale
+			and rc.group == grpNow and rc.mode == modeNow and rc.otherPet == oPetNow
+		then
+			-- [BUG-090] Skip redundant FitCenteredLabel (3x LabelSetText + 2x Dimensions + 4x Color) when unchanged
+			if WindowGetShowing(labelName) ~= shouldShow then
+				WindowSetShowing(labelName, shouldShow)
+			end
+			OverheadText.NameParsed[mobileId] = true
+			return
+		end
+
 		WindowSetScale(labelName, effNameScale)
 		WindowSetShowing(labelName, shouldShow)
 		WindowSetFontAlpha(labelName, OverheadText.FadeTimeId[mobileId] or 1.0)
 
-		local notoIdx      = ResolveMobileNotoriety(mobileId)
 		local nr, ng, nb   = ResolveNameColorRGB(mobileId, notoIdx)
 		ApplyLabelColorGuaranteed(labelName, nr, ng, nb)
 
-		local display  = (data and OverheadText.ChangelingNameCheck(data, windowName, mobileId, true)) or rawMobName
-		if mobileId == playerId and Artemis and Artemis.ResolvePlayerStreamerAlias then
-			display = Artemis.ResolvePlayerStreamerAlias(display, mobileId)
-		end
-		local _, nameH = FitCenteredLabel(labelName, display, 420, 64, 26, 36)
+		local _, nameH = FitCenteredLabel(labelName, display, 420, 24, 18, 6)
 		ApplyLabelColorGuaranteed(labelName, nr, ng, nb)
+
+		OverheadText.NameRenderCache[mobileId] = {
+			labelName = labelName,
+			display   = display,
+			notoIdx   = notoIdx,
+			effScale  = effNameScale,
+			group     = grpNow,
+			mode      = modeNow,
+			otherPet  = oPetNow,
+		}
 
 		local nCache = OverheadText.NameAnchorCache[mobileId]
 		if not nCache then
@@ -2644,16 +3920,8 @@ function OverheadText.UpdateName(mobileId)
 
 		OverheadText.NameParsed[mobileId] = true
 		OverheadText.UpdateOverheadAnchors(mobileId)
-	elseif mobileId ~= playerId and data == nil and mStat == nil then
-		ReleaseBarHolder(mobileId)
-		ReleaseNameSlot(mobileId)
-		DestroyWindow(windowName)
-		local qWin = "QuestMarker_" .. mobileId
-		if DoesWindowNameExist(qWin) then
-			DetachWindowFromWorldObject(mobileId, qWin)
-			DestroyWindow(qWin)
-		end
-		OverheadText.QuestMarkers[mobileId] = nil
+	elseif mobileId ~= playerId and not OverheadText.ActiveChatIds[mobileId] and Artemis and Artemis.DataStore and Artemis.DataStore.IsMobileOnScreen and not Artemis.DataStore.IsMobileOnScreen(mobileId) then
+		OverheadText.CleanupMobile(mobileId, true)
 	end
 end
 
@@ -2661,6 +3929,9 @@ end
 -- 6. Per-Frame Delta-Time Update (Active-Set Only!)
 ----------------------------------------------------------------
 function OverheadText.Update(timePassed)
+	if OverheadText.IsShuttingDown or (Interface and Interface.IsShuttingDown) then
+		return
+	end
 	local dt = tonumber(timePassed) or 0
 	if dt <= 0 then return end
 
@@ -2690,12 +3961,12 @@ function OverheadText.Update(timePassed)
 		end
 	end
 
+	local curTgtId = (WindowData and WindowData.CurrentTarget and tonumber(WindowData.CurrentTarget.TargetId)) or 0
 	for mobileId, cast in pairs(OverheadText.ActiveCasts) do
 		local windowName = "OverheadTextWindow_" .. tostring(mobileId)
 		local castWin    = windowName .. "Cast"
-		if not DoesWindowNameExist(castWin) then
-			OverheadText.ActiveCasts[mobileId] = nil
-		elseif mobileId == playerId and IsPlayerDead and IsPlayerDead() then
+		local hasVisBar  = (cast.showBar == true) and DoesWindowNameExist(castWin)
+		if mobileId == playerId and IsPlayerDead and IsPlayerDead() then
 			OverheadText.HideCastBar(mobileId)
 		elseif cast.state == "casting" then
 			cast.elapsed = cast.elapsed + dt
@@ -2708,21 +3979,33 @@ function OverheadText.Update(timePassed)
 			if cast.elapsed >= cast.duration then
 				cast.state     = "done"
 				cast.holdTimer = 0.16
-				WindowSetTintColor(castWin .. "Border", 52, 211, 153)
-				WindowSetTintColor(castWin .. "Fill",   34, 197, 94)
-				WindowSetDimensions(castWin .. "Fill",  OverheadText.CAST_INNER_W, OverheadText.CAST_INNER_H)
-				SetCastBarLabel(castWin, cast.name, 235, 255, 245)
-			else
-				local ratio = math.max(0.02, math.min(1.0, cast.elapsed / cast.duration))
-				local fillW = math.max(2, math.floor(OverheadText.CAST_INNER_W * ratio + 0.5))
-				if fillW ~= cast.lastFillW then
-					cast.lastFillW = fillW
-					WindowSetDimensions(castWin .. "Fill", fillW, OverheadText.CAST_INNER_H)
+				-- BUG-175: Notify EQ shockwave immediately on cast completion without waiting 0.16s holdTimer
+				if mobileId == playerId and cast.spellId == 57 and Artemis and Artemis.FieldEffect and Artemis.FieldEffect.OnMageryCastEnded then
+					pcall(Artemis.FieldEffect.OnMageryCastEnded, mobileId, 57)
 				end
-				local remTenths = math.max(0, math.ceil((cast.duration - cast.elapsed) * 10 - 0.001))
-				if remTenths ~= cast.lastSecTenths then
-					cast.lastSecTenths = remTenths
-					SetCastBarLabel(castWin, string.format("%s %.1fs", cast.name, remTenths / 10.0), 248, 250, 255)
+				if hasVisBar then
+					WindowSetTintColor(castWin .. "Border", 52, 211, 153)
+					WindowSetTintColor(castWin .. "Fill",   34, 197, 94)
+					WindowSetDimensions(castWin .. "Fill",  OverheadText.CAST_INNER_W, OverheadText.CAST_INNER_H)
+				end
+			elseif hasVisBar then
+				-- [BUG-092] Throttle visual updates for non-self/non-target cast bars to 10Hz (0.10s)
+				local isPriorityCast = (mobileId == playerId or mobileId == curTgtId)
+				local allowVisual = isPriorityCast
+				if not isPriorityCast then
+					cast.visAccum = (cast.visAccum or 0) + dt
+					if cast.visAccum >= 0.10 then
+						cast.visAccum = 0
+						allowVisual = true
+					end
+				end
+				if allowVisual then
+					local ratio = math.max(0.02, math.min(1.0, cast.elapsed / cast.duration))
+					local fillW = math.max(2, math.floor(OverheadText.CAST_INNER_W * ratio + 0.5))
+					if fillW ~= cast.lastFillW then
+						cast.lastFillW = fillW
+						WindowSetDimensions(castWin .. "Fill", fillW, OverheadText.CAST_INNER_H)
+					end
 				end
 			end
 		else
@@ -2733,10 +4016,11 @@ function OverheadText.Update(timePassed)
 		end
 	end
 
-	-- 2. Throttled 2.0s QuestMarker distance check & pending inspection
+	-- 2. Throttled 2.0s QuestMarker distance check, off-screen zombie cleanup & pending inspection
 	OverheadText.QuestMarkerDelta = OverheadText.QuestMarkerDelta + dt
 	if OverheadText.QuestMarkerDelta >= 2.0 then
 		OverheadText.QuestMarkerDelta = 0
+		OverheadText.SweepOffScreenMobiles()
 
 		for mobileId, markerVal in pairs(OverheadText.QuestMarkers) do
 			if markerVal ~= -1 then
@@ -2755,34 +4039,80 @@ function OverheadText.Update(timePassed)
 			end
 		end
 
+		local qBudget = 4
 		for mobileId, _ in pairs(OverheadText.PendingQuestCheckIds) do
-			if OverheadText.ActiveIdList[mobileId] then
+			if not OverheadText.ActiveIdList[mobileId] then
+				OverheadText.PendingQuestCheckIds[mobileId] = nil
+			else
 				local data = WindowData and WindowData.MobileName and WindowData.MobileName[mobileId]
 				if data then
 					CheckQuestMarkerOnce(mobileId, data)
+					qBudget = qBudget - 1
+					if qBudget <= 0 then
+						break
+					end
 				end
-			else
-				OverheadText.PendingQuestCheckIds[mobileId] = nil
 			end
 		end
 	end
 
-	-- 2b. Throttled 0.25s async ItemProperties resolution for non-finalized humanoid mobiles (0.00ms when empty)
-	if next(OverheadText.PendingPropsIds) ~= nil then
+	-- 2b. [BUG-090] Throttled 0.25s rate-limited ItemProperties queue drain (max 4 registrations/tick) & async check
+	local hasQueuedOpl = ((OverheadText.OplQueueTail or 0) >= (OverheadText.OplQueueHead or 1))
+	if hasQueuedOpl or next(OverheadText.PendingPropsIds) ~= nil then
 		OverheadText.PropsCheckDelta = (OverheadText.PropsCheckDelta or 0) + dt
 		if OverheadText.PropsCheckDelta >= 0.25 then
 			OverheadText.PropsCheckDelta = 0
 			local now = NowTime()
+
+			-- Drain up to OPL_TICK_BUDGET (4) queued mobiles per 0.25s tick
+			local regBudget = OverheadText.OPL_TICK_BUDGET or 4
+			while regBudget > 0 and (OverheadText.OplQueueHead or 1) <= (OverheadText.OplQueueTail or 0) do
+				local head = OverheadText.OplQueueHead
+				local mobId = OverheadText.OplQueue[head]
+				OverheadText.OplQueue[head] = nil
+				OverheadText.OplQueueHead = head + 1
+				if mobId then
+					OverheadText.OplQueueLookup[mobId] = nil
+					if OverheadText.ActiveIdList[mobId] and OverheadText.PropsChecked[mobId] == nil and not OverheadText.PendingPropsIds[mobId] then
+						local prevGroup    = OverheadText.GroupCache[mobId]
+						local prevOtherPet = (OverheadText.OtherPlayerPets[mobId] == true)
+						local arrived, _   = InspectMobilePropsForNPC(mobId, true)
+						regBudget = regBudget - 1
+						if arrived then
+							OverheadText.GroupFinal[mobId] = nil
+							local newGroup    = OverheadText.GetMobileGroup(mobId)
+							local newOtherPet = (OverheadText.OtherPlayerPets[mobId] == true)
+							if newGroup ~= prevGroup or newOtherPet ~= prevOtherPet then
+								if newGroup == "npc" then
+									OverheadText.HideCastBar(mobId)
+								end
+								OverheadText.ApplyNamePolicy(mobId)
+								OverheadText.UpdateStatusBars(mobId)
+								OverheadText.UpdateOverheadAnchors(mobId)
+							end
+						end
+					end
+				end
+			end
+			if (OverheadText.OplQueueHead or 1) > (OverheadText.OplQueueTail or 0) then
+				OverheadText.OplQueue     = {}
+				OverheadText.OplQueueHead = 1
+				OverheadText.OplQueueTail = 0
+			end
+
+			-- Check already-registered PendingPropsIds (reads only arrived cache; never re-registers!)
 			for mobileId, reqTime in pairs(OverheadText.PendingPropsIds) do
 				if not OverheadText.ActiveIdList[mobileId] then
 					CleanupPendingPropsCheck(mobileId)
 				else
-					local prevGroup = OverheadText.GroupCache[mobileId]
-					local arrived, _ = InspectMobilePropsForNPC(mobileId)
+					local prevGroup    = OverheadText.GroupCache[mobileId]
+					local prevOtherPet = (OverheadText.OtherPlayerPets[mobileId] == true)
+					local arrived, _   = InspectMobilePropsForNPC(mobileId, false)
 					if arrived then
 						OverheadText.GroupFinal[mobileId] = nil
-						local newGroup = OverheadText.GetMobileGroup(mobileId)
-						if newGroup ~= prevGroup then
+						local newGroup    = OverheadText.GetMobileGroup(mobileId)
+						local newOtherPet = (OverheadText.OtherPlayerPets[mobileId] == true)
+						if newGroup ~= prevGroup or newOtherPet ~= prevOtherPet then
 							if newGroup == "npc" then
 								OverheadText.HideCastBar(mobileId)
 							end
@@ -2794,9 +4124,10 @@ function OverheadText.Update(timePassed)
 						CleanupPendingPropsCheck(mobileId)
 						OverheadText.PropsChecked[mobileId] = "timeout"
 						OverheadText.GroupFinal[mobileId]   = nil
-						local newGroup = OverheadText.GetMobileGroup(mobileId)
+						local newGroup    = OverheadText.GetMobileGroup(mobileId)
+						local newOtherPet = (OverheadText.OtherPlayerPets[mobileId] == true)
 						OverheadText.GroupFinal[mobileId]   = true
-						if newGroup ~= prevGroup or GetEffectiveNameMode(mobileId) == 2 then
+						if newGroup ~= prevGroup or newOtherPet ~= prevOtherPet or GetEffectiveNameMode(mobileId) == 2 then
 							if newGroup == "npc" then
 								OverheadText.HideCastBar(mobileId)
 							end
@@ -2837,11 +4168,19 @@ function OverheadText.Update(timePassed)
 		end
 	end
 
-	-- 4. Per-Mobile Frame-Rate Independent Name Fade (iterates ONLY mobiles with nameMode == 1!)
+	-- 4. Per-Mobile Frame-Rate Independent Name Fade (iterates ONLY mobiles with nameMode == 1 or tempFlash!)
 	for mobileId, _ in pairs(OverheadText.ActiveFadeIds) do
-		local alpha = OverheadText.FadeTimeId[mobileId]
-		if alpha == nil or not OverheadText.ActiveIdList[mobileId] or GetEffectiveNameMode(mobileId) ~= 1 then
+		local alpha       = OverheadText.FadeTimeId[mobileId]
+		local cData       = OverheadText.ChatData[mobileId]
+		local isTempFlash = (cData and cData.tempFlash == true)
+		local effMode     = GetEffectiveNameMode(mobileId)
+		if alpha == nil or not OverheadText.ActiveIdList[mobileId] or (effMode ~= 1 and not isTempFlash) then
 			OverheadText.ActiveFadeIds[mobileId] = nil
+			if isTempFlash and effMode <= 0 then
+				cData.tempFlash = nil
+				cData.showName  = false
+				OverheadText.HideName(mobileId)
+			end
 		else
 			local t = (OverheadText.TimePassed[mobileId] or 0) + dt
 			OverheadText.TimePassed[mobileId] = t
@@ -2849,6 +4188,13 @@ function OverheadText.Update(timePassed)
 				alpha = alpha - (dt * OverheadText.FadeSpeedPerSec)
 				OverheadText.FadeTimeId[mobileId] = alpha
 				if alpha <= 0.02 then
+					if cData then
+						cData.tempFlash = nil
+						cData.showName  = false
+					end
+					if effMode == 1 then
+						OverheadText.LastSeenNameAt[mobileId] = NowTime()
+					end
 					OverheadText.HideName(mobileId)
 				else
 					local lbl = OverheadText.MobileNameSlot[mobileId]
@@ -2890,12 +4236,47 @@ function OverheadText.ShowName(mobileId)
 end
 
 function OverheadText.HideName(mobileId)
-	OverheadText.FadeTimeId[mobileId]    = nil
-	OverheadText.TimePassed[mobileId]    = nil
-	OverheadText.ActiveFadeIds[mobileId] = nil
+	OverheadText.FadeTimeId[mobileId]      = nil
+	OverheadText.TimePassed[mobileId]      = nil
+	OverheadText.ActiveFadeIds[mobileId]   = nil
+	OverheadText.NameRenderCache[mobileId] = nil
 
 	ReleaseNameSlot(mobileId)
 	OverheadText.UpdateOverheadAnchors(mobileId)
+end
+
+-- BUG-125 / BUG-126 / BUG-127: Pure bottom-up zero-overlap compact stack layout calculator (2px tight gaps, 7px slim cast bar)
+-- Note: OverheadNameSlot_N is parented to "Root" (scale = rootScale), whereas barsWin/castWin/chat1
+-- are parented to holderWin/windowName (scale = hostScale). UOSA ProcessAnchors multiplies each
+-- window's anchor offset by its PARENT's scale, so nameAnchorY MUST convert via (hostScale / rootScale)!
+function OverheadText.ComputeStackLayout(baseY, hostScale, effNameScale, barsVisible, barH, nameVisible, nameH, castVisible, rootScaleOpt)
+	local hScale = math.max(0.1, tonumber(hostScale) or 1.0)
+	local rScale = math.max(0.1, tonumber(rootScaleOpt) or 1.0)
+	local nScale = math.max(0.1, tonumber(effNameScale) or hScale)
+	local cursorY = math.floor((tonumber(baseY) or 44) + 0.5)
+
+	local barY = cursorY
+	if barsVisible then
+		local bh = (tonumber(barH) and tonumber(barH) > 0) and math.floor(tonumber(barH) + 0.5) or 7
+		cursorY = cursorY - bh - 2
+	end
+
+	-- Convert hostScale-local cursorY into Root-parented anchor coordinates so physical bottom == cursorY * hostScale
+	local nameAnchorY = math.floor(cursorY * (hScale / rScale) + 0.5)
+	if nameVisible then
+		local nh = (tonumber(nameH) and tonumber(nameH) > 0) and tonumber(nameH) or 20
+		local nameHInHost = math.floor(nh * (nScale / hScale) + 0.5)
+		cursorY = cursorY - nameHInHost - 2
+	end
+
+	local castY = cursorY
+	if castVisible then
+		local ch = (tonumber(OverheadText.CAST_OUTER_H) and tonumber(OverheadText.CAST_OUTER_H) > 0) and math.floor(tonumber(OverheadText.CAST_OUTER_H) + 0.5) or 7
+		cursorY = cursorY - ch - 2
+	end
+
+	local chat1Y = cursorY
+	return barY, nameAnchorY, castY, chat1Y
 end
 
 function OverheadText.UpdateOverheadAnchors(mobileId)
@@ -2925,89 +4306,117 @@ function OverheadText.UpdateOverheadAnchors(mobileId)
 	local screenDx    = GetEffectiveMobileScreenDx(mobileId)
 	local hostScale   = (WindowGetScale and tonumber(WindowGetScale(windowName))) or OverheadText.OverhedTextSize or 1.0
 	local hostAnchorX = screenDx / math.max(0.1, hostScale)
+	local baseY       = GetEffectiveBaseScreenY(mobileId, hostScale)
 
-	-- Stack CastBar -> Chat1 -> Chat2 -> Chat3 cleanly above the head on OverheadTextWindow.
-	-- Both Status Bars (OverheadBarHolder_N) and Names (OverheadNameSlot_N) live in standalone
-	-- pooled Root windows so lowering either toward torso/feet (-100..+40) NEVER distorts
-	-- OverheadTextWindow bounds or pushes Cast/Chat into the sky, while preserving 100% clickability!
-	local prevWin   = windowName
-	local prevPoint = "bottom"
-	local gapY      = 0
-
+	local barH = 7
+	local barsWin = holderWin and (holderWin .. "Bars") or nil
 	if barsVisible then
-		WindowSetScale(holderWin, OverheadText.OverhedTextSize)
-		WindowSetDimensions(holderWin, OverheadText.HOST_WIN_W, OverheadText.HOST_WIN_H)
-		StyleBarHolder(holderWin)
-		local screenOffsetY = GetEffectiveBarScreenOffsetY(mobileId)
-		local barsWin       = holderWin .. "Bars"
-		if DoesWindowNameExist(barsWin) then
-			local cache = OverheadText.BarCache[mobileId]
-			if not cache or cache.offsetY ~= screenOffsetY or cache.screenDx ~= screenDx then
-				local holderScale = (WindowGetScale and tonumber(WindowGetScale(holderWin))) or OverheadText.OverhedTextSize or 1.0
-				local barAnchorX  = screenDx / math.max(0.1, holderScale)
-				WindowClearAnchors(barsWin)
-				WindowAddAnchor(barsWin, "bottom", holderWin, "bottom", barAnchorX, screenOffsetY)
-				if cache then
-					cache.offsetY  = screenOffsetY
-					cache.screenDx = screenDx
-				end
+		local bCache = OverheadText.BarCache[mobileId]
+		local curScale = OverheadText.OverhedTextSize
+		if not bCache or bCache.appliedScale ~= curScale or bCache.appliedW ~= OverheadText.HOST_WIN_W or bCache.appliedH ~= OverheadText.HOST_WIN_H then
+			WindowSetScale(holderWin, curScale)
+			WindowSetDimensions(holderWin, OverheadText.HOST_WIN_W, OverheadText.HOST_WIN_H)
+			if bCache then
+				bCache.appliedScale = curScale
+				bCache.appliedW     = OverheadText.HOST_WIN_W
+				bCache.appliedH     = OverheadText.HOST_WIN_H
 			end
 		end
-		local barH = (OverheadText.BarCache[mobileId] and OverheadText.BarCache[mobileId].mode == 2) and 19 or 7
-		gapY = math.min(gapY, (screenOffsetY - barH) - 2)
+		StyleBarHolder(holderWin)
+		if barsWin and DoesWindowNameExist(barsWin) then
+			local _, dimH = WindowGetDimensions(barsWin)
+			if dimH and tonumber(dimH) and tonumber(dimH) > 0 then
+				barH = math.floor(tonumber(dimH) + 0.5)
+			elseif bCache and bCache.barH and bCache.barH > 0 then
+				barH = bCache.barH
+			end
+			if bCache then
+				bCache.barH = barH
+			end
+		end
 	end
 
+	local effNameScale = GetEffectiveNameScale()
+	local nCache       = OverheadText.NameAnchorCache[mobileId]
 	if nameSlot and DoesWindowNameExist(nameSlot) then
-		local nameScreenY  = GetEffectiveNameScreenOffsetY()
-		local effNameScale = GetEffectiveNameScale()
-		local curNameScale = (WindowGetScale and tonumber(WindowGetScale(nameSlot))) or 1.0
-		local nCache       = OverheadText.NameAnchorCache[mobileId]
 		if not nCache then
 			nCache = {}
 			OverheadText.NameAnchorCache[mobileId] = nCache
 		end
-		local scaleChanged  = (math.abs(curNameScale - effNameScale) > 0.001) or (nCache.effScale ~= effNameScale)
-		local anchorChanged = scaleChanged or (nCache.offsetY ~= nameScreenY) or (nCache.screenDx ~= screenDx)
-		if scaleChanged then
+		local curNameScale = (WindowGetScale and tonumber(WindowGetScale(nameSlot))) or 1.0
+		if math.abs(curNameScale - effNameScale) > 0.001 or nCache.effScale ~= effNameScale then
 			WindowSetScale(nameSlot, effNameScale)
 			RefitExistingNameLabel(mobileId, nameSlot)
 		end
-		if anchorChanged then
-			local nameAnchorX = screenDx / math.max(0.1, effNameScale)
-			nCache.offsetY    = nameScreenY
-			nCache.effScale   = effNameScale
-			nCache.screenDx   = screenDx
-			WindowClearAnchors(nameSlot)
-			WindowAddAnchor(nameSlot, "bottom", windowName, "bottom", nameAnchorX, nameScreenY)
+	end
+	local nameH = (nCache and nCache.nameH) or 20
+
+	-- BUG-125 / BUG-126: Single unified bottom-up stack with Root-parent scale compensation
+	local rootScale = GetRootScale()
+	local barY, nameAnchorY, castY, chat1Y = OverheadText.ComputeStackLayout(
+		baseY, hostScale, effNameScale, barsVisible, barH, nameVisible, nameH, castVisible, rootScale
+	)
+
+	-- [BUG-474] Determine the single canonical anchorTarget FIRST so selfHolder, barsWin, nameSlot,
+	-- castWin, and chat1..3 ALWAYS share the exact same host (ArtemisSelfOverheadHost or OverheadTextWindow_<pid>).
+	local playerId = GetPlayerId()
+	local isSelfMobile = (playerId > 0 and mobileId == playerId)
+	local anchorTarget = windowName
+	if isSelfMobile then
+		anchorTarget = ResolveSelfAnchorTarget(mobileId) or windowName
+	end
+
+	local holderReanchored = false
+	if barsVisible and holderWin == OverheadText.SELF_BAR_HOLDER then
+		holderReanchored = SyncSelfBarHolderAnchor(mobileId, holderWin, false)
+	end
+
+	if barsVisible and barsWin and DoesWindowNameExist(barsWin) then
+		local cache = OverheadText.BarCache[mobileId]
+		local holderScale = (WindowGetScale and tonumber(WindowGetScale(holderWin))) or hostScale
+		if not cache or holderReanchored or cache.offsetY ~= barY or cache.screenDx ~= screenDx or cache.holderScale ~= holderScale or cache.anchorTarget ~= anchorTarget then
+			local barAnchorX  = screenDx / math.max(0.1, holderScale)
+			WindowClearAnchors(barsWin)
+			WindowAddAnchor(barsWin, "bottom", holderWin, "bottom", barAnchorX, barY)
+			if cache then
+				cache.offsetY      = barY
+				cache.screenDx     = screenDx
+				cache.holderScale  = holderScale
+				cache.anchorTarget = anchorTarget
+			end
 		end
-		if nameVisible then
-			local nameH   = nCache.nameH or 26
-			local scaleR  = effNameScale / math.max(0.1, tonumber(OverheadText.OverhedTextSize) or 1.0)
-			local scaledH = math.floor(nameH * scaleR + 0.5)
-			gapY = math.min(gapY, (nameScreenY - scaledH) - 4)
+	end
+
+	if nameSlot and DoesWindowNameExist(nameSlot) then
+		local anchorChanged = (nCache.offsetY ~= nameAnchorY) or (nCache.effScale ~= effNameScale) or (nCache.rootScale ~= rootScale) or (nCache.screenDx ~= screenDx) or (nCache.anchorTarget ~= anchorTarget)
+		if anchorChanged then
+			local nameAnchorX   = screenDx / math.max(0.1, rootScale)
+			nCache.offsetY      = nameAnchorY
+			nCache.effScale     = effNameScale
+			nCache.rootScale    = rootScale
+			nCache.screenDx     = screenDx
+			nCache.anchorTarget = anchorTarget
+			WindowClearAnchors(nameSlot)
+			WindowAddAnchor(nameSlot, "bottom", anchorTarget, "bottom", nameAnchorX, nameAnchorY)
 		end
 	end
 
 	if castVisible then
 		WindowClearAnchors(castWin)
-		WindowAddAnchor(castWin, prevPoint, prevWin, "bottom", hostAnchorX, gapY)
-		prevWin   = castWin
-		prevPoint = "top"
-		gapY      = -4
+		WindowAddAnchor(castWin, "bottom", anchorTarget, "bottom", hostAnchorX, castY)
 	end
 
 	if DoesWindowNameExist(chat1) then
-		local chat1AnchorX = (prevWin == windowName) and hostAnchorX or 0
 		WindowClearAnchors(chat1)
-		WindowAddAnchor(chat1, prevPoint, prevWin, "bottom", chat1AnchorX, gapY)
+		WindowAddAnchor(chat1, "bottom", anchorTarget, "bottom", hostAnchorX, chat1Y)
 	end
 	if DoesWindowNameExist(chat2) then
 		WindowClearAnchors(chat2)
-		WindowAddAnchor(chat2, "top", chat1, "bottom", 0, -2)
+		WindowAddAnchor(chat2, "top", chat1, "bottom", 0, -1)
 	end
 	if DoesWindowNameExist(chat3) then
 		WindowClearAnchors(chat3)
-		WindowAddAnchor(chat3, "top", chat2, "bottom", 0, -2)
+		WindowAddAnchor(chat3, "top", chat2, "bottom", 0, -1)
 	end
 end
 
@@ -3040,61 +4449,91 @@ end
 ----------------------------------------------------------------
 -- 7. Mouse Interactions on Overhead Mobile Name
 ----------------------------------------------------------------
-local function ResolveNameEventMobileId()
+-- [BUG-469] Resolve click target for overhead name label: prioritize any 3D world object (mobile OR 3D item
+-- such as City Stone / Chest / Door / Moongate) focused behind the label before falling back to labelId.
+local function ResolveNameEventTarget()
 	local this = SystemData and SystemData.ActiveWindow and SystemData.ActiveWindow.name
-	if not this then return 0, nil end
-	local id = WindowGetId(this)
-	if id and id ~= 0 then
-		return id, this
+	local labelId = 0
+	if this then
+		labelId = tonumber(WindowGetId(this)) or 0
+		if labelId == 0 then
+			local parent = WindowGetParent(this)
+			labelId = (parent and tonumber(WindowGetId(parent))) or 0
+		end
 	end
-	local parent = WindowGetParent(this)
-	return (parent and WindowGetId(parent)) or 0, this
+
+	-- Priority 1: If UOSA's C++ 3D scene picker (0x00524ab6 -> 0x004c5bf0) is actively
+	-- focusing a 3D world object (mobile OR 3D item) behind this background-layer name label (WorldObject == true),
+	-- and it is not the player themselves, prioritize that 3D world object!
+	local ip = WindowData and WindowData.ItemProperties
+	if ip and (ip.WorldObject == true or ip.WorldObject == 1) then
+		local worldHover = tonumber(ip.CurrentHover) or 0
+		local playerId   = GetPlayerId()
+		if worldHover > 0 and worldHover ~= labelId and worldHover ~= playerId then
+			local isWorldMob = (IsMobile ~= nil) and (IsMobile(worldHover) == true)
+			return worldHover, this, (not isWorldMob)
+		end
+	end
+
+	return labelId, this, false
 end
 
 function OverheadText.NameOnLClick()
-	local mobileId = ResolveNameEventMobileId()
-	if not mobileId or mobileId == 0 then return end
+	if OverheadText.clickableNames == false then return end
+	local targetId = ResolveNameEventTarget()
+	if not targetId or targetId == 0 then return end
 
 	if WindowData and WindowData.Cursor and WindowData.Cursor.target == true then
-		HandleSingleLeftClkTarget(mobileId)
+		HandleSingleLeftClkTarget(targetId)
 		return
 	end
 
-	if SystemData and SystemData.DragItem and SystemData.DragItem.DragType == SystemData.DragItem.TYPE_NONE and IsMobile(mobileId) then
+	if SystemData and SystemData.DragItem and SystemData.DragItem.DragType == SystemData.DragItem.TYPE_NONE and IsMobile and IsMobile(targetId) then
+		HandleSingleLeftClkTarget(targetId)
 		if HealthBarManager and HealthBarManager.OnBeginDragHealthBar then
-			HealthBarManager.OnBeginDragHealthBar(mobileId)
+			HealthBarManager.OnBeginDragHealthBar(targetId)
 		end
 	end
 end
 
 function OverheadText.OnLButtonUp()
-	local mobileId = ResolveNameEventMobileId()
-	if not mobileId or mobileId == 0 then return end
+	if OverheadText.clickableNames == false then return end
+	local targetId = ResolveNameEventTarget()
+	if not targetId or targetId == 0 then return end
 
 	if SystemData and SystemData.DragItem and SystemData.DragItem.DragType == SystemData.DragItem.TYPE_ITEM then
-		DragSlotDropObjectToObject(mobileId)
+		DragSlotDropObjectToObject(targetId)
 	end
 end
 
 function OverheadText.NameOnDblClick()
-	local mobileId = ResolveNameEventMobileId()
-	if mobileId and mobileId ~= 0 then
-		UserActionUseItem(mobileId, false)
+	if OverheadText.clickableNames == false then return end
+	local targetId = ResolveNameEventTarget()
+	if targetId and targetId ~= 0 then
+		UserActionUseItem(targetId, false)
 	end
 end
 
 function OverheadText.NameOnRClick()
-	local mobileId = ResolveNameEventMobileId()
-	if mobileId and mobileId ~= 0 and IsMobile(mobileId) then
+	if OverheadText.clickableNames == false then return end
+	local targetId = ResolveNameEventTarget()
+	if targetId and targetId ~= 0 then
 		if not SystemData.DragItem or SystemData.DragItem.DragType == SystemData.DragItem.TYPE_NONE then
-			RequestContextMenu(mobileId)
+			RequestContextMenu(targetId)
 		end
 	end
 end
 
 function OverheadText.NameOnMouseOver()
-	local mobileId, this = ResolveNameEventMobileId()
-	if not mobileId or mobileId == 0 or not this or not ItemProperties then return end
+	if OverheadText.clickableNames == false then return end
+	local this = SystemData and SystemData.ActiveWindow and SystemData.ActiveWindow.name
+	if not this or not ItemProperties then return end
+	local mobileId = tonumber(WindowGetId(this)) or 0
+	if mobileId == 0 then
+		local parent = WindowGetParent(this)
+		mobileId = (parent and tonumber(WindowGetId(parent))) or 0
+	end
+	if mobileId <= 0 then return end
 
 	ItemProperties.SetActiveItem({
 		windowName = this,
@@ -3149,7 +4588,8 @@ function OverheadText.ShowOverheadText()
 
 	local trimmed = string.gsub(senderText, "^%s*(.-)%s*$", "%1")
 	local spell   = (SpellsInfo and SpellsInfo.SpellsData) and (SpellsInfo.SpellsData[senderText] or SpellsInfo.SpellsData[trimmed]) or nil
-	local isSpell = (spell ~= nil)
+	-- BUG-125: Guard against name==nil ability registrations (e.g. "Confidence") spoken in regular chat
+	local isSpell = (spell ~= nil and spell.name ~= nil and spell.name ~= "")
 
 	-- Detect overhead *fizzles* emote on casting mobiles
 	if not isSpell and (OverheadText.ActiveCasts[sourceId] or (Artemis and Artemis.OneOnReferee)) then
@@ -3164,9 +4604,10 @@ function OverheadText.ShowOverheadText()
 		end
 	end
 
-	-- Resolve spell cast duration & trigger Overhead Cast Progress Bar ("詠唱中ゲージ")
+	-- Resolve spell cast duration & trigger internal Cast Tracking (+ visual gauge when enabled)
 	local spellCastDur      = 1.25
 	local spellHasTarget    = false
+	local resolvedSpellName = isSpell and tostring(spell.name) or nil
 	if isSpell then
 		local resolvedSpellForReferee = spell
 		if group == "self" then
@@ -3179,20 +4620,26 @@ function OverheadText.ShowOverheadText()
 				end
 			end
 			resolvedSpellForReferee = resolvedEntry or spell
-			spellCastDur   = (SpellsInfo and SpellsInfo.GetSpellSpeed and SpellsInfo.GetSpellSpeed(reqId)) or 1.25
-			spellHasTarget = (resolvedEntry.notarget ~= true)
-			if groupCfg.castBar then
-				OverheadText.StartCastBar(sourceId, reqId, resolvedEntry.name or spell.name, spellCastDur, resolvedEntry.color or spell.color, resolvedEntry.notarget == true)
-			elseif OverheadText.SpellAliveMode == OverheadText.SPELL_ALIVE_CASTBAR then
-				ShortenCastSyncedChat(sourceId, 0)
+			if resolvedEntry and resolvedEntry.name and resolvedEntry.name ~= "" then
+				resolvedSpellName = tostring(resolvedEntry.name)
 			end
+			spellCastDur   = (SpellsInfo and SpellsInfo.GetSpellSpeed and SpellsInfo.GetSpellSpeed(reqId)) or 1.25
+			if reqId == 57 then
+				-- BUG-166 / BUG-175: Earthquake synced to real server impact timing (base 3.45s -> FC2 = 2.95s)
+				local fc = math.min(2, math.max(0, tonumber(WindowData and WindowData.PlayerStatus and WindowData.PlayerStatus["FasterCasting"]) or 0))
+				spellCastDur = 3.45 - (fc * 0.25)
+			end
+			spellHasTarget = (resolvedEntry.notarget ~= true)
+			-- BUG-044 Layer 2: Lock camera zoom probe for scroll / runebook / atlas / macro self-casts
+			if Artemis and Artemis.Camera and Artemis.Camera.LockZoomForAnimation then
+				local lockDur = math.max(1.6, math.min(5.2, (tonumber(spellCastDur) or 1.25) + 0.90))
+				pcall(Artemis.Camera.LockZoomForAnimation, lockDur, true)
+			end
+			-- BUG-125: Always start internal cast tracking so PvPStarter, zoom lock, SPM guard & cast-sync chat stay intact
+			OverheadText.StartCastBar(sourceId, reqId, resolvedSpellName or spell.name, spellCastDur, resolvedEntry.color or spell.color, resolvedEntry.notarget == true)
 		elseif group == "player" then
 			spellCastDur = GetEstimatedOtherPlayerSpellSpeed(spell.id)
-			if groupCfg.castBar then
-				OverheadText.StartCastBar(sourceId, spell.id, spell.name, spellCastDur, spell.color, true)
-			elseif OverheadText.SpellAliveMode == OverheadText.SPELL_ALIVE_CASTBAR then
-				ShortenCastSyncedChat(sourceId, 0)
-			end
+			OverheadText.StartCastBar(sourceId, spell.id, spell.name, spellCastDur, spell.color, true)
 		else
 			spellCastDur = GetEstimatedOtherPlayerSpellSpeed(spell.id)
 		end
@@ -3200,32 +4647,53 @@ function OverheadText.ShowOverheadText()
 			pcall(Artemis.OneOnReferee.OnOverheadText, sourceId, trimmed, resolvedSpellForReferee, spellCastDur)
 		end
 	end
+	if OverheadText.DispatchHook and SystemData and SystemData.Text then
+		OverheadText.DispatchHook("OnTextArrived", tonumber(SystemData.TextID) or 0, sourceId, SystemData.Text)
+	end
+
+	-- BUG-185: Self overhead "*evades*" text ON/OFF control (runs AFTER DispatchHook so katana parry VFX ALWAYS fires!)
+	local isSelfEvades = (sourceId == playerId and trimmed and string.lower(trimmed) == "*evades*")
+	if isSelfEvades then
+		local feSet = Artemis and Artemis.FieldEffect and Artemis.FieldEffect.Settings
+		if feSet and feSet.evasionShowEvadesText == false then
+			return
+		end
+	end
 
 	-- Per-Group Filtering for Spell Chant vs Regular Chat
 	if isSpell then
-		if (groupCfg.spellMode or 2) <= 0 then
+		if (tonumber(groupCfg.spellMode) or 2) <= 0 then
 			return
 		end
-	else
+	elseif not isSelfEvades then
 		if not groupCfg.chat then
 			return
 		end
 	end
 
+	-- BUG-125: 4-mode spell formatting (0=Hidden, 1=Show Chant, 3=Show Spell Name [no brackets], 2=Show Both)
 	local displayWText = rawWText
-	if isSpell and (groupCfg.spellMode or 2) >= 2 and spell.name and not string.find(senderText, "%[", 1, true) then
-		displayWText = rawWText .. W(" [" .. tostring(spell.name) .. "]")
+	if isSpell then
+		local spMode = tonumber(groupCfg.spellMode) or 2
+		if spMode == 3 and resolvedSpellName and resolvedSpellName ~= "" then
+			displayWText = W(resolvedSpellName)
+		elseif spMode == 2 and resolvedSpellName and resolvedSpellName ~= "" and not string.find(senderText, "%[", 1, true) then
+			displayWText = rawWText .. W(" [" .. resolvedSpellName .. "]")
+		end
 	end
 
+	local isWorldObj = IsNonMobileWorldObject(sourceId)
 	local windowName = "OverheadTextWindow_" .. sourceId
 	if not DoesWindowNameExist(windowName) then
 		SystemData.DynamicWindowId = sourceId
 		CreateWindowFromTemplate(windowName, "OverheadTextWindow", "Root")
-		AttachWindowToWorldObject(sourceId, windowName)
+		AttachHostForMobile(sourceId, windowName)
 		WindowSetScale(windowName, OverheadText.OverhedTextSize)
 		WindowSetDimensions(windowName, OverheadText.HOST_WIN_W, OverheadText.HOST_WIN_H)
-		OverheadText.ApplyNamePolicy(sourceId)
-		OverheadText.UpdateStatusBars(sourceId)
+		if not isWorldObj then
+			OverheadText.ApplyNamePolicy(sourceId)
+			OverheadText.UpdateStatusBars(sourceId)
+		end
 	end
 
 	if not OverheadText.ChatData[sourceId] then
@@ -3236,21 +4704,29 @@ function OverheadText.ShowOverheadText()
 			maxLife        = { [1] = nil, [2] = nil, [3] = nil },
 			castSync       = { [1] = nil, [2] = nil, [3] = nil },
 			hasTarget      = { [1] = nil, [2] = nil, [3] = nil },
-			showName       = (GetEffectiveNameMode(sourceId) > 0),
+			showName       = (not isWorldObj) and (GetEffectiveNameMode(sourceId) > 0),
+			isWorldObject  = isWorldObj,
 		}
 	end
 
 	-- Re-attach if C++ temporarily detached/hid player/object overhead window across Login/Recall/Gate/Teleport
 	if not WindowGetShowing(windowName) or (sourceId == playerId and not IsWindowProjectedFromOrigin(windowName)) then
-		AttachWindowToWorldObject(sourceId, windowName)
+		AttachHostForMobile(sourceId, windowName)
 		WindowSetShowing(windowName, true)
 	end
 	WindowSetScale(windowName, OverheadText.OverhedTextSize)
 	WindowSetDimensions(windowName, OverheadText.HOST_WIN_W, OverheadText.HOST_WIN_H)
 	local srcHolder = OverheadText.MobileBarSlot[sourceId]
-	if srcHolder and DoesWindowNameExist(srcHolder) and (not WindowGetShowing(srcHolder) or (sourceId == playerId and not IsWindowProjectedFromOrigin(srcHolder))) then
-		AttachWindowToWorldObject(sourceId, srcHolder)
-		WindowSetShowing(srcHolder, true)
+	if srcHolder and DoesWindowNameExist(srcHolder) then
+		if srcHolder == OverheadText.SELF_BAR_HOLDER then
+			SyncSelfBarHolderAnchor(sourceId, srcHolder, false)
+			if not WindowGetShowing(srcHolder) then
+				WindowSetShowing(srcHolder, true)
+			end
+		elseif not WindowGetShowing(srcHolder) or (sourceId == playerId and not IsWindowProjectedFromOrigin(srcHolder)) then
+			AttachHostForMobile(sourceId, srcHolder)
+			WindowSetShowing(srcHolder, true)
+		end
 	end
 	local srcNameSlot = OverheadText.MobileNameSlot[sourceId]
 	if srcNameSlot and DoesWindowNameExist(srcNameSlot)
@@ -3287,21 +4763,18 @@ function OverheadText.ShowOverheadText()
 		end
 	end
 
-	-- Compute per-line lifetime: Regular Chat vs Spell Chant (0 = CastBar Sync, 1 = Slider 0.20..4.00s, 2 = Same as Chat)
+	-- BUG-125: Per-line lifetime — Spells are ALWAYS cast-duration dependent (100% independent of Say fade time)
 	local lineMaxLife   = OverheadText.OverheadAlive
 	local lineCastSync  = false
 	local lineHasTarget = false
 	if isSpell then
-		local sMode = OverheadText.SpellAliveMode or 0
-		if sMode == OverheadText.SPELL_ALIVE_CASTBAR then
-			lineMaxLife   = math.max(0.25, spellCastDur) + 0.16
-			lineCastSync  = (group == "self" or group == "player")
-			lineHasTarget = (group == "self" and spellHasTarget)
-		elseif sMode == OverheadText.SPELL_ALIVE_SLIDER then
-			lineMaxLife = math.max(OverheadText.SPELL_TIME_MIN, math.min(OverheadText.SPELL_TIME_MAX, tonumber(OverheadText.SpellAliveSec) or 1.50))
-		else
-			lineMaxLife = OverheadText.OverheadAlive
-		end
+		lineMaxLife   = math.max(0.25, spellCastDur) + 0.16
+		lineCastSync  = (group == "self" or group == "player")
+		lineHasTarget = (group == "self" and spellHasTarget)
+	elseif isWorldObj and (tonumber(lineMaxLife) or 0) <= 0 then
+		-- BUG-346: Safety cap when OverheadChatFadeDelay == 6 (infinite / OverheadAlive == 0)
+		-- so world objects (chests, doors, signs) cannot leak windows after moving off-screen.
+		lineMaxLife = 10.0
 	end
 
 	if cData.numVisibleChat < 3 then
@@ -3333,6 +4806,9 @@ function OverheadText.ShowOverheadText()
 		colR = spell.color.r or colR
 		colG = spell.color.g or colG
 		colB = spell.color.b or colB
+	elseif trimmed and string.lower(trimmed) == "*evades*" then
+		-- BUG-184: Highlight Bushido Evasion damage-cut (*evades*) in crisp ice cyan
+		colR, colG, colB = 96, 224, 255
 	end
 
 	local chat1 = windowName .. "Chat1"
@@ -3346,10 +4822,136 @@ function OverheadText.ShowOverheadText()
 end
 
 function OverheadText.OnOverheadChatShutdown()
+	if Interface and Interface.IsShuttingDown then return end
 	local windowName = SystemData.ActiveWindow and SystemData.ActiveWindow.name
 	local id         = windowName and WindowGetId(windowName) or 0
 	if id ~= 0 then
 		OverheadText.ChatData[id]      = nil
 		OverheadText.ActiveChatIds[id] = nil
 	end
+end
+
+-- BUG-125: Non-destructive self-test suite (/script OverheadText.RunSelfTestSuite())
+function OverheadText.RunSelfTestSuite()
+	local passCnt, failCnt = 0, 0
+	local fails = {}
+	local function Check(cond, name)
+		if cond then
+			passCnt = passCnt + 1
+		else
+			failCnt = failCnt + 1
+			fails[#fails + 1] = name
+		end
+	end
+
+	local gs = OverheadText.GroupSettings
+	local origSelfSpell   = gs.self.spellMode
+	local origSelfCastBar = gs.self.castBar
+	local origSelfStatus  = gs.self.statusMode
+	local origPlSpell     = gs.player.spellMode
+	local origPlCastBar   = gs.player.castBar
+	local origBaseOff     = OverheadText.BaseOffsetY
+
+	-- 1. Cast gauge visual visibility matrix (visible ONLY when spellMode is 2 or 3 AND castBar == true)
+	gs.self.castBar = true
+	gs.self.spellMode = 0; Check(OverheadText.IsGroupCastBarVisible("self") == false, "BUG125_CastBarHidden_Mode0")
+	gs.self.spellMode = 1; Check(OverheadText.IsGroupCastBarVisible("self") == false, "BUG125_CastBarHidden_Mode1")
+	gs.self.spellMode = 3; Check(OverheadText.IsGroupCastBarVisible("self") == true,  "BUG125_CastBarVisible_Mode3")
+	gs.self.spellMode = 2; Check(OverheadText.IsGroupCastBarVisible("self") == true,  "BUG125_CastBarVisible_Mode2")
+	gs.self.castBar = false
+	gs.self.spellMode = 3; Check(OverheadText.IsGroupCastBarVisible("self") == false, "BUG125_CastBarHidden_ToggleOff")
+	Check(OverheadText.IsGroupCastBarVisible("npc") == false, "BUG125_CastBarAlwaysOff_NPC")
+
+	-- 2. Internal cast tracking & OnCastStarted / OnCastEnded hooks fire even when visual gauge is OFF
+	gs.player.spellMode = 1
+	gs.player.castBar   = false
+	local mockMobId = 999888777
+	OverheadText.GroupCache[mockMobId] = "player"
+	OverheadText.GroupFinal[mockMobId] = true
+	local hookStarted, hookEnded = 0, 0
+	OverheadText.RegisterHook("OnCastStarted", "_BUG125_Test", function(id) if id == mockMobId then hookStarted = hookStarted + 1 end end)
+	OverheadText.RegisterHook("OnCastEnded",   "_BUG125_Test", function(id) if id == mockMobId then hookEnded   = hookEnded + 1   end end)
+	OverheadText.StartCastBar(mockMobId, 203, "Close Wounds", 0.5, nil, true)
+	local tracked = OverheadText.ActiveCasts[mockMobId]
+	Check(tracked ~= nil and tracked.showBar == false and hookStarted == 1, "BUG125_HiddenCastStillTracksAndHooks")
+	OverheadText.FizzleCastBar(mockMobId)
+	Check(tracked and tracked.state == "fizzle", "BUG125_HiddenCastFizzlesCleanly")
+	OverheadText.HideCastBar(mockMobId)
+	Check(OverheadText.ActiveCasts[mockMobId] == nil and hookEnded == 1, "BUG125_HiddenCastEndsAndHooks")
+	OverheadText.UnregisterHook("OnCastStarted", "_BUG125_Test")
+	OverheadText.UnregisterHook("OnCastEnded",   "_BUG125_Test")
+	OverheadText.GroupCache[mockMobId] = nil
+	OverheadText.GroupFinal[mockMobId] = nil
+
+	-- 3. Bottom-up zero-overlap compact stack layout math (BUG-127: 86x7 slim cast bar & 2px tight gaps, -15px total height)
+	Check(OverheadText.CAST_OUTER_W == 86 and OverheadText.CAST_OUTER_H == 7 and OverheadText.CAST_INNER_W == 84 and OverheadText.CAST_INNER_H == 5, "BUG127_SlimCastBar_86x7")
+	local b1, n1, c1, ch1 = OverheadText.ComputeStackLayout(44, 1.0, 1.0, true, 7, true, 20, true, 1.0)
+	Check(b1 == 44 and n1 == 35 and c1 == 13 and ch1 == 4, "BUG127_Stack_AllOn_7px_Compact")
+	local b2, n2, c2, ch2 = OverheadText.ComputeStackLayout(44, 1.0, 1.0, true, 13, true, 20, true, 1.0)
+	Check(b2 == 44 and n2 == 29 and c2 == 7 and ch2 == -2, "BUG127_Stack_ProPT_13px_Compact")
+	local b3, n3, c3, ch3 = OverheadText.ComputeStackLayout(44, 1.0, 1.0, false, 7, false, 20, false, 1.0)
+	Check(b3 == 44 and n3 == 44 and c3 == 44 and ch3 == 44, "BUG125_Stack_AllOff_ZeroGap")
+	-- BUG-126 / BUG-127: 90% scale at -80 (baseY=174 with SelfAutoDy) -> physical name bottom (nScaled * rootScale) stays cleanly ABOVE bar top
+	local b90, n90, _, _ = OverheadText.ComputeStackLayout(174, 0.9, 0.9, true, 7, true, 20, true, 1.0)
+	local barTop90 = (b90 - 7) * 0.9
+	local nameBot90 = n90 * 1.0
+	Check(nameBot90 < barTop90 - 1.0 and math.abs((barTop90 - nameBot90) - 1.8) <= 0.8, "BUG126_Stack_90pct_AtMinus80_NoInversion")
+	-- BUG-126 / BUG-127: 130% scale at -80 with Root scale 0.8 -> physical name bottom stays cleanly above bar top
+	local b130, n130, _, _ = OverheadText.ComputeStackLayout(159, 1.3, 1.3, true, 7, true, 20, true, 0.8)
+	local barTop130 = (b130 - 7) * 1.3
+	local nameBot130 = n130 * 0.8
+	Check(nameBot130 < barTop130 - 1.5, "BUG126_Stack_130pct_Root08_NoOverlap")
+
+	-- 4. Spell alive mode always cast-duration dependent
+	Check(OverheadText.GetSpellAliveMode() == OverheadText.SPELL_ALIVE_CASTBAR, "BUG125_AlwaysCastDuration")
+
+	-- 5. [BUG-474] Dedicated self bar holder isolation & bidirectional SelfHead invalidation sync
+	Check(OverheadText.SELF_BAR_HOLDER == "ArtemisSelfOverheadBarHolder", "BUG474_SelfBarHolderConstant")
+	local selfNotInFree = true
+	for i = 1, #OverheadText.FreeBarSlots do
+		if OverheadText.FreeBarSlots[i] == OverheadText.SELF_BAR_HOLDER then
+			selfNotInFree = false
+			break
+		end
+	end
+	Check(selfNotInFree, "BUG474_SelfBarHolderNotInFreePool")
+	local origSynced = OverheadText._SelfRootSynced
+	local pidTest = GetPlayerId()
+	if pidTest > 0 then
+		local origBC = OverheadText.BarCache[pidTest]
+		local origNC = OverheadText.NameAnchorCache[pidTest]
+		OverheadText._SelfRootSynced = true
+		OverheadText.BarCache[pidTest] = { anchorTarget = OverheadText.SELF_ROOT_HOST, offsetY = 44 }
+		OverheadText.NameAnchorCache[pidTest] = { anchorTarget = OverheadText.SELF_ROOT_HOST, offsetY = 35 }
+		local savedValid = SelfHead and SelfHead.Valid
+		if SelfHead then SelfHead.Valid = false end
+		OverheadText.OnSelfHeadInvalidated()
+		Check(OverheadText._SelfRootSynced == false, "BUG474_InvalidationClearsSynced")
+		local expectedFallback = DoesWindowNameExist("OverheadTextWindow_" .. tostring(pidTest)) and ("OverheadTextWindow_" .. tostring(pidTest)) or nil
+		local curBarTgt  = OverheadText.BarCache[pidTest] and OverheadText.BarCache[pidTest].anchorTarget
+		local curNameTgt = OverheadText.NameAnchorCache[pidTest] and OverheadText.NameAnchorCache[pidTest].anchorTarget
+		Check(curBarTgt == nil or curBarTgt == expectedFallback, "BUG474_BarCacheFallbackUnified")
+		Check(curNameTgt == nil or curNameTgt == expectedFallback, "BUG474_NameCacheFallbackUnified")
+		if SelfHead then SelfHead.Valid = savedValid end
+		OverheadText.BarCache[pidTest]        = origBC
+		OverheadText.NameAnchorCache[pidTest] = origNC
+		OverheadText._SelfRootSynced          = origSynced
+		if DoesWindowNameExist("OverheadTextWindow_" .. tostring(pidTest)) then
+			OverheadText.UpdateOverheadAnchors(pidTest)
+		end
+	end
+
+	-- Restore state cleanly
+	gs.self.spellMode      = origSelfSpell
+	gs.self.castBar        = origSelfCastBar
+	gs.self.statusMode     = origSelfStatus
+	gs.player.spellMode    = origPlSpell
+	gs.player.castBar      = origPlCastBar
+	OverheadText.BaseOffsetY = origBaseOff
+	OverheadText.NameOffsetY = origBaseOff
+
+	local msg = string.format("[OverheadText SelfTest] PASS=%d FAIL=%d%s", passCnt, failCnt, (failCnt > 0) and (" (" .. table.concat(fails, ", ") .. ")") or "")
+	if Debug and Debug.Print then Debug.Print(msg) end
+	if Artemis and Artemis.Log then pcall(Artemis.Log, msg) end
+	return failCnt == 0, passCnt, failCnt, fails
 end

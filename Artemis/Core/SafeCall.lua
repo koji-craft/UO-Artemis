@@ -26,7 +26,10 @@ function Artemis.SafeCall(tag, fn, ...)
 	local ok, res = pcall(fn, ...)
 	if not ok then
 		Dbg.ErrorCount = Dbg.ErrorCount + 1
-		local errMsg = string.format("[ERR #%d] (%s): %s", Dbg.ErrorCount, tostring(tag), tostring(res))
+		local rawErr = tostring(res or "")
+		rawErr = string.gsub(rawErr, '%[string "UserInterface/[^/]+/([^"]+)"%]:', "%1:")
+		rawErr = string.gsub(rawErr, '%[string "([^"]+)"%]:', "%1:")
+		local errMsg = string.format("[ERR #%d] (%s): %s", Dbg.ErrorCount, tostring(tag), rawErr)
 		Dbg.PushLog("ERROR", errMsg)
 		if Debug and Debug.Print then
 			pcall(Debug.Print, Artemis.W(errMsg))
@@ -37,6 +40,31 @@ function Artemis.SafeCall(tag, fn, ...)
 		end
 	end
 	return ok, res
+end
+
+----------------------------------------------------------------
+-- 1B. BUG-045: Generic Extension Registry (Kernel Layer so ProModules/* can register before Boot.lua)
+----------------------------------------------------------------
+Artemis.Extensions = Artemis.Extensions or {}
+Artemis.Extensions._Registry = Artemis.Extensions._Registry or {}
+Artemis.Extensions._Order    = Artemis.Extensions._Order or {}
+
+function Artemis.Extensions.Register(name, handlers)
+	if type(name) ~= "string" or name == "" or type(handlers) ~= "table" then return end
+	if not Artemis.Extensions._Registry[name] then
+		table.insert(Artemis.Extensions._Order, name)
+	end
+	Artemis.Extensions._Registry[name] = handlers
+end
+
+function Artemis.Extensions.RunHook(hookName, ...)
+	for _, name in ipairs(Artemis.Extensions._Order) do
+		local h = Artemis.Extensions._Registry[name]
+		local fn = h and h[hookName]
+		if type(fn) == "function" then
+			Artemis.SafeCall("Ext:" .. name .. "." .. hookName, fn, ...)
+		end
+	end
 end
 
 ----------------------------------------------------------------
@@ -105,7 +133,7 @@ function Dbg.CreateConsoleWindow()
 
 	UI.CreateButton(win, win .. "BtnInspect", {
 		text    = "状態診断",
-		x       = 405,
+		x       = 456,
 		y       = 7,
 		width   = 90,
 		height  = 24,
@@ -116,7 +144,7 @@ function Dbg.CreateConsoleWindow()
 
 	UI.CreateButton(win, win .. "BtnClear", {
 		text    = "クリア",
-		x       = 501,
+		x       = 552,
 		y       = 7,
 		width   = 80,
 		height  = 24,
@@ -132,12 +160,13 @@ function Dbg.CreateConsoleWindow()
 	})
 
 	UI.CreateButton(win, win .. "BtnClose", {
-		text    = "X 閉じる",
-		x       = 587,
+		text    = "X",
+		x       = 642,
 		y       = 7,
-		width   = 80,
+		width   = 26,
 		height  = 24,
 		style   = "danger",
+		tooltip = "デバッグコンソールを閉じます",
 		onClick = function() WindowSetShowing(win, false) end,
 	})
 

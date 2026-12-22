@@ -2605,18 +2605,28 @@ function OOR.SyncHotbarHighlights()
 
 	local mainSlots = HotbarSystem.SpecialActions[OOR.ACTION_ID]
 	if type(mainSlots) == "table" then
+		local mainOn = (hudOpen or running) == true
 		for elem, _ in pairs(mainSlots) do
-			if DoesWindowNameExist(elem .. "Alert") then
-				WindowSetShowing(elem .. "Alert", (hudOpen or running) == true)
+			if HotbarSystem.SetSlotAlert then
+				HotbarSystem.SetSlotAlert(elem, mainOn, 245, 195, 55, 0.32)
+			elseif DoesWindowNameExist(elem .. "Alert") then
+				WindowSetTintColor(elem .. "Alert", 245, 195, 55)
+				WindowSetAlpha(elem .. "Alert", mainOn and 0.32 or 0.0)
+				WindowSetShowing(elem .. "Alert", mainOn)
 			end
 		end
 	end
 
 	local startSlots = HotbarSystem.SpecialActions[OOR.START_ACTION_ID]
 	if type(startSlots) == "table" then
+		local startOn = (running == true)
 		for elem, _ in pairs(startSlots) do
-			if DoesWindowNameExist(elem .. "Alert") then
-				WindowSetShowing(elem .. "Alert", running == true)
+			if HotbarSystem.SetSlotAlert then
+				HotbarSystem.SetSlotAlert(elem, startOn, 255, 95, 55, 0.36)
+			elseif DoesWindowNameExist(elem .. "Alert") then
+				WindowSetTintColor(elem .. "Alert", 255, 95, 55)
+				WindowSetAlpha(elem .. "Alert", startOn and 0.36 or 0.0)
+				WindowSetShowing(elem .. "Alert", startOn)
 			end
 		end
 	end

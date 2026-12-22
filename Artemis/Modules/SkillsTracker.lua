@@ -14,9 +14,16 @@ SkillsTracker.RowPool = {}
 SkillsTracker.ActiveSlotByServerId = {}
 SkillsTracker.SlotMeta = {}
 SkillsTracker.ActiveCount = 0
+SkillsTracker.WIN_WIDTH     = 406
+SkillsTracker.ROW_WIDTH     = 398
+SkillsTracker.SCALE_CHOICES     = { 1.00, 0.85, 0.70 }
+SkillsTracker.DEFAULT_SCALE     = 1.00
+SkillsTracker.CurrentScale      = nil
+SkillsTracker.HEADER_FONT_SCALE = 0.71
 
 local POS_LOCK_KEY  = "SkillsTracker_PosLocked"
 local FRAMELESS_KEY = "SkillsTracker_Frameless"
+local SCALE_KEY     = "SkillsTracker_Scale"
 
 local function W(text)
 	if Artemis and Artemis.W then
@@ -39,11 +46,123 @@ local function LoadBool(key, defaultVal)
 end
 
 local function SaveBool(key, val)
-	if Artemis and Artemis.DataStore then
-		Artemis.DataStore.SaveBoolean(key, val == true)
-	elseif Interface and Interface.SaveBoolean then
-		Interface.SaveBoolean(key, val == true)
+	local b = (val == true)
+	if Artemis and Artemis.DataStore and Artemis.DataStore.SaveBoolean then
+		Artemis.DataStore.SaveBoolean(key, b)
 	end
+	if Interface and Interface.SaveBoolean and (not Artemis or not Artemis.DataStore or Interface.SaveBoolean ~= Artemis.DataStore.SaveBoolean) then
+		Interface.SaveBoolean(key, b)
+	end
+end
+
+local function LoadNum(key, defaultVal)
+	if Artemis and Artemis.DataStore and Artemis.DataStore.LoadNumber then
+		return Artemis.DataStore.LoadNumber(key, defaultVal)
+	end
+	if Interface and Interface.LoadNumber then
+		return Interface.LoadNumber(key, defaultVal)
+	end
+	return defaultVal
+end
+
+local function SaveNum(key, val)
+	local n = tonumber(val)
+	if not n then return end
+	if Artemis and Artemis.DataStore and Artemis.DataStore.SaveNumber then
+		Artemis.DataStore.SaveNumber(key, n)
+	elseif Interface and Interface.SaveNumber then
+		Interface.SaveNumber(key, n)
+	end
+end
+
+local function NormalizeWindowScale(val)
+	local n = tonumber(val)
+	if not n or n <= 0 then
+		return SkillsTracker.DEFAULT_SCALE
+	end
+	local best = SkillsTracker.SCALE_CHOICES[1]
+	local bestDiff = math.abs(n - best)
+	for i = 2, #SkillsTracker.SCALE_CHOICES do
+		local c = SkillsTracker.SCALE_CHOICES[i]
+		local d = math.abs(n - c)
+		if d < bestDiff then
+			best = c
+			bestDiff = d
+		end
+	end
+	return best
+end
+
+function SkillsTracker.GetWindowScale()
+	if SkillsTracker.CurrentScale == nil then
+		SkillsTracker.CurrentScale = NormalizeWindowScale(LoadNum(SCALE_KEY, SkillsTracker.DEFAULT_SCALE))
+	end
+	return SkillsTracker.CurrentScale
+end
+
+function SkillsTracker.ApplyWindowScale()
+	local win = "SkillsTrackerWindow"
+	if not DoesWindowNameExist(win) then return end
+	local winScale = SkillsTracker.GetWindowScale()
+	local uiScale  = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
+	local hdrScale = SkillsTracker.HEADER_FONT_SCALE or 0.71
+	WindowSetScale(win, winScale)
+	if DoesWindowNameExist(win .. "InfoText") then
+		WindowSetScale(win .. "InfoText", 0.78 * uiScale * winScale)
+	end
+	if DoesWindowNameExist(win .. "Title") then
+		WindowClearAnchors(win .. "Title")
+		WindowAddAnchor(win .. "Title", "topleft", win, "topleft", 6, 5)
+		WindowSetDimensions(win .. "Title", 350, 24)
+		WindowSetScale(win .. "Title", hdrScale * uiScale * winScale)
+	end
+	if DoesWindowNameExist(win .. "ModeBtnLabel") then
+		WindowSetScale(win .. "ModeBtnLabel", hdrScale * uiScale * winScale)
+	end
+end
+
+function SkillsTracker.SetWindowScale(newScale)
+	local s = NormalizeWindowScale(newScale)
+	SkillsTracker.CurrentScale = s
+	SaveNum(SCALE_KEY, s)
+	if DoesWindowNameExist("SkillsTrackerWindow") then
+		SkillsTracker.ApplyWindowScale()
+		SkillsTracker.ApplyChromeVisuals()
+		SkillsTracker.Update()
+	end
+end
+
+function SkillsTracker.OnMouseWheel(x, y, delta, flags)
+	-- BUG-351: Unified Ctrl+MouseWheel guard & global lock linkage
+	local UI = Artemis and Artemis.UI
+	local isCtrl = false
+	if UI and UI.IsCtrlWheel then
+		isCtrl = UI.IsCtrlWheel(flags)
+	else
+		local ctrlFlag = (SystemData and SystemData.ButtonFlags and SystemData.ButtonFlags.CONTROL) or 8
+		if flags and ctrlFlag and ctrlFlag > 0 then
+			isCtrl = (math.floor((tonumber(flags) or 0) / ctrlFlag) % 2) == 1
+		end
+	end
+	if not isCtrl then return end
+	if UI and UI.IsGlobalFrameLocked and UI.IsGlobalFrameLocked() then return end
+
+	local cur = SkillsTracker.GetWindowScale()
+	local nextScale = (UI and UI.StepChoiceValue) and UI.StepChoiceValue(cur, SkillsTracker.SCALE_CHOICES, delta) or nil
+	if nextScale then
+		SkillsTracker.SetWindowScale(nextScale)
+	end
+end
+
+local function BuildScaleSubmenu()
+	local curScale = SkillsTracker.GetWindowScale()
+	local curPct   = math.floor(curScale * 100 + 0.5)
+	local sub = {
+		{ str = W("100% (標準)"), flags = 0, returnCode = "scale_100", param = 1.00, pressed = (curPct == 100) },
+		{ str = W("85% (縮小1)"), flags = 0, returnCode = "scale_85",  param = 0.85, pressed = (curPct == 85)  },
+		{ str = W("70% (縮小2)"), flags = 0, returnCode = "scale_70",  param = 0.70, pressed = (curPct == 70)  },
+	}
+	return sub, curPct
 end
 
 function SkillsTracker.IsPosLocked()
@@ -77,27 +196,22 @@ function SkillsTracker.ApplyChromeVisuals()
 		WindowSetAlpha(win .. "Border", frameless and 0.0 or (wBdr.a or 0.94))
 	end
 	if DoesWindowNameExist(win .. "BG") then
-		if frameless and T.IsLightTheme then
-			WindowSetTintColor(win .. "BG", 14, 18, 26)
-			WindowSetAlpha(win .. "BG", 0.42)
-		else
-			WindowSetTintColor(win .. "BG", wBg.r, wBg.g, wBg.b)
-			WindowSetAlpha(win .. "BG", frameless and 0.35 or math.min(0.95, wBg.a or 0.88))
-		end
+		WindowSetTintColor(win .. "BG", wBg.r, wBg.g, wBg.b)
+		WindowSetAlpha(win .. "BG", frameless and 0.0 or math.min(0.95, wBg.a or 0.88))
 		if Artemis and Artemis.Theme and Artemis.Theme.ApplyStripe then
 			Artemis.Theme.ApplyStripe(win .. "BG", frameless and 0.0 or 1.0, frameless and 0.0 or math.min(0.95, wBg.a or 0.88))
 		end
 	end
 	if DoesWindowNameExist(win .. "HeaderBG") then
 		WindowSetTintColor(win .. "HeaderBG", hBg.r, hBg.g, hBg.b)
-		WindowSetAlpha(win .. "HeaderBG", hBg.a or 0.95)
+		WindowSetAlpha(win .. "HeaderBG", frameless and 0.0 or (hBg.a or 0.95))
 		if Artemis and Artemis.Theme and Artemis.Theme.ApplyStripe then
 			Artemis.Theme.ApplyStripe(win .. "HeaderBG", frameless and 0.0 or 1.0, frameless and 0.0 or (hBg.a or 0.95))
 		end
 	end
 	if DoesWindowNameExist(win .. "Accent") then
 		WindowSetTintColor(win .. "Accent", wAcc.r, wAcc.g, wAcc.b)
-		WindowSetAlpha(win .. "Accent", wAcc.a or 0.95)
+		WindowSetAlpha(win .. "Accent", frameless and 0.0 or (wAcc.a or 0.95))
 	end
 	if DoesWindowNameExist(win .. "InfoText") then
 		if T.IsLightTheme and not frameless then
@@ -108,36 +222,216 @@ function SkillsTracker.ApplyChromeVisuals()
 		end
 	end
 
-	-- Mode Toggle Button ([習得済] <=> [★カスタム])
+	-- Mode Toggle Button ([習得済] <=> [★カスタム] / EN: [Learned] <=> [★Custom]) — BUG-383: Unified 0.71x baseline + BUG-364 ui_sym_star icon
 	local modeBtn = win .. "ModeBtn"
 	if DoesWindowNameExist(modeBtn) and Artemis and Artemis.UI then
-		local modeLabel = SkillsTracker.ShowAllMySkills and "習得済" or "★カスタム"
-		local modeStyle = SkillsTracker.ShowAllMySkills and "default" or "primary"
-		local sc = 0.72
-		WindowSetDimensions(modeBtn, 58, 18)
-		if DoesWindowNameExist(modeBtn .. "Label") then
-			WindowClearAnchors(modeBtn .. "Label")
-			WindowAddAnchor(modeBtn .. "Label", "center", modeBtn, "center", 0, 1)
-			WindowSetDimensions(modeBtn .. "Label", math.floor(54 / sc + 0.5), math.floor(16 / sc + 0.5))
-			WindowSetScale(modeBtn .. "Label", sc)
+		local loc          = Artemis and Artemis.Locale
+		local isEn         = (loc and loc.IsEnglish and loc.IsEnglish()) == true
+		local isCustom     = (not SkillsTracker.ShowAllMySkills)
+		local rawModeLabel = isCustom and "★カスタム" or "習得済"
+		local symInfo, cleanBody = nil, rawModeLabel
+		if loc and loc.PrepareWidgetText then
+			symInfo, cleanBody = loc.PrepareWidgetText(rawModeLabel, false)
 		end
+		if not cleanBody or cleanBody == "" then
+			cleanBody = isEn and (isCustom and "Custom" or "Learned") or (isCustom and "カスタム" or "習得済")
+		end
+		local modeTip = isEn
+			and "Switch Tracker Mode\n- Left-Click: [All Learned Skills] <-> [*Custom Tracked Skills]\n- Right-Click: Tracker Options & Display Size\n- Ctrl+Wheel: Switch Size (100% / 85% / 70%)"
+			or  "トラッカー表示モード切替\n・左クリック: [習得済スキルすべて] ⇔ [★カスタム登録スキルのみ]\n・右クリック: トラッカー設定・表示サイズメニュー\n・Ctrl+ホイール: 表示サイズ切替 (100% / 85% / 70%)"
+
+		local sc       = SkillsTracker.HEADER_FONT_SCALE or 0.71
+		local uiScale  = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
+		local winScale = SkillsTracker.GetWindowScale()
+		local useLight = (T.IsLightTheme == true) and (not frameless)
+		local btnW     = 80
+		local btnH     = 18
+
+		local mBg, mBdr, mTxt
+		if isCustom then
+			if useLight then
+				local nb = T.BtnNormalBG or btnBg
+				mBg  = { r = nb.r, g = nb.g, b = nb.b, a = 0.94 }
+				mBdr = { r = wAcc.r, g = wAcc.g, b = wAcc.b, a = 0.95 }
+				mTxt = T.TextAccent or { r = 128, g = 76, b = 14 }
+			else
+				mBg  = frameless and { r = 14, g = 24, b = 36, a = 0.62 } or { r = 20, g = 32, b = 46, a = 0.90 }
+				mBdr = { r = wAcc.r, g = wAcc.g, b = wAcc.b, a = frameless and 0.78 or 0.88 }
+				mTxt = { r = 248, g = 224, b = 132 }
+			end
+		else
+			if useLight then
+				local nb  = T.BtnNormalBG or btnBg
+				local nbr = T.BtnNormalBorder or btnBdr
+				mBg  = { r = nb.r, g = nb.g, b = nb.b, a = 0.90 }
+				mBdr = { r = nbr.r, g = nbr.g, b = nbr.b, a = 0.92 }
+				mTxt = T.TextPrimary or { r = 46, g = 30, b = 14 }
+			else
+				mBg  = { r = btnBg.r, g = btnBg.g, b = btnBg.b, a = frameless and 0.52 or 0.90 }
+				mBdr = { r = btnBdr.r, g = btnBdr.g, b = btnBdr.b, a = frameless and 0.68 or 0.90 }
+				mTxt = { r = 210, g = 222, b = 238 }
+			end
+		end
+		local mHovBg  = { r = hovBg.r, g = hovBg.g, b = hovBg.b, a = frameless and 0.84 or 0.96 }
+		local mHovBdr = { r = 255, g = 255, b = 255, a = 0.95 }
+
+		WindowSetDimensions(modeBtn, btnW, btnH)
+		if DoesWindowNameExist(modeBtn .. "BGStripe") then
+			WindowSetShowing(modeBtn .. "BGStripe", false)
+		end
+		if DoesWindowNameExist(modeBtn .. "BG") then
+			WindowSetTintColor(modeBtn .. "BG", mBg.r, mBg.g, mBg.b)
+			WindowSetAlpha(modeBtn .. "BG", mBg.a)
+		end
+		if DoesWindowNameExist(modeBtn .. "Border") then
+			WindowSetTintColor(modeBtn .. "Border", mBdr.r, mBdr.g, mBdr.b)
+			WindowSetAlpha(modeBtn .. "Border", mBdr.a)
+		end
+
+		local lbl      = modeBtn .. "Label"
+		local iconElem = modeBtn .. "Icon"
+		local hasIcon  = (symInfo ~= nil and symInfo.tex ~= nil and DoesWindowNameExist(iconElem))
+		local wBody    = (Artemis and Artemis.W_Raw) and Artemis.W_Raw(cleanBody) or W(cleanBody)
+
+		if DoesWindowNameExist(lbl) then
+			if LabelSetTextAlign then
+				LabelSetTextAlign(lbl, "left")
+			end
+			WindowSetDimensions(lbl, 480, 24)
+			WindowSetScale(lbl, sc * uiScale * winScale)
+			LabelSetTextColor(lbl, mTxt.r, mTxt.g, mTxt.b)
+			LabelSetText(lbl, wBody)
+
+			local rawW = LabelGetTextDimensions and tonumber((LabelGetTextDimensions(lbl))) or 0
+			local textPxW = 0
+			if rawW and rawW > 1 then
+				textPxW = math.ceil(rawW * sc)
+			elseif wBody and wstring and wstring.len then
+				local n = wstring.len(wBody) or 0
+				local units = 0
+				for i = 1, n do
+					local cp = wstring.byte(wBody, i) or 0
+					units = units + ((cp >= 0x20 and cp <= 0x7E) and 1.0 or 1.9)
+				end
+				textPxW = math.ceil(units * 8.8 * sc)
+			end
+
+			local lx = 4
+			if hasIcon then
+				local iconSz  = 10
+				local iconGap = 3
+				local totalW  = iconSz + iconGap + textPxW
+				local iconX   = math.max(4, math.floor((btnW - totalW) * 0.5 + 0.5))
+				lx = iconX + iconSz + iconGap
+				DynamicImageSetTexture(iconElem, symInfo.tex, 0, 0)
+				if DynamicImageSetTextureDimensions then
+					DynamicImageSetTextureDimensions(iconElem, 32, 32)
+				end
+				if DynamicImageSetTextureScale then
+					DynamicImageSetTextureScale(iconElem, 1.0)
+				end
+				WindowSetDimensions(iconElem, iconSz, iconSz)
+				WindowClearAnchors(iconElem)
+				WindowAddAnchor(iconElem, "left", modeBtn, "left", iconX, 0)
+				local tc = (loc and loc.ResolveSymbolTint) and loc.ResolveSymbolTint(symInfo, useLight, T) or mTxt
+				WindowSetTintColor(iconElem, tc.r or mTxt.r, tc.g or mTxt.g, tc.b or mTxt.b)
+				WindowSetAlpha(iconElem, 1.0)
+				WindowSetShowing(iconElem, true)
+			else
+				if DoesWindowNameExist(iconElem) then
+					WindowSetShowing(iconElem, false)
+				end
+				lx = math.max(4, math.floor((btnW - textPxW) * 0.5 + 0.5))
+			end
+
+			local availW = math.max(12, btnW - lx - 3)
+			WindowClearAnchors(lbl)
+			WindowAddAnchor(lbl, "topleft", modeBtn, "topleft", lx, 2)
+			WindowSetDimensions(lbl, math.ceil((availW + 2) / sc), 24)
+			WindowSetScale(lbl, sc * uiScale * winScale)
+			if Artemis.UI.ForceLabelColor then
+				Artemis.UI.ForceLabelColor(lbl, mTxt.r, mTxt.g, mTxt.b, false)
+			end
+			WindowSetShowing(lbl, true)
+		elseif DoesWindowNameExist(iconElem) then
+			WindowSetShowing(iconElem, false)
+		end
+
 		if DoesWindowNameExist(modeBtn .. "Strike") then
 			WindowSetShowing(modeBtn .. "Strike", false)
 		end
 		Artemis.UI.Buttons[modeBtn] = {
-			name          = modeBtn,
-			style         = modeStyle,
-			fontScale     = sc,
-			width         = 58,
-			height        = 18,
-			strikethrough = false,
-			tooltip       = "トラッカー表示モード切替\n・左クリック: [習得済スキルすべて] ⇔ [★カスタム登録スキルのみ]\n・右クリック: トラッカー設定メニュー",
-			onClick       = function() SkillsTracker.ToggleTrackMode() end,
-			onRClick      = function() SkillsTracker.Context() end,
+			name            = modeBtn,
+			parentWindow    = win,
+			rootWindow      = win,
+			style           = "default",
+			align           = "left",
+			fontScale       = sc,
+			_autoLeadSym    = hasIcon and symInfo or nil,
+			width           = btnW,
+			height          = btnH,
+			noStripe        = true,
+			strikethrough   = false,
+			hasCustomBg     = true,
+			hasCustomBorder = true,
+			bg              = mBg,
+			border          = mBdr,
+			hoverBg         = mHovBg,
+			hoverBorder     = mHovBdr,
+			textColor       = mTxt,
+			tooltip         = modeTip,
+			onClick         = function() SkillsTracker.ToggleTrackMode() end,
+			onRClick        = function() SkillsTracker.Context() end,
 		}
-		Artemis.UI.SetButtonStyle(modeBtn, modeStyle, modeLabel)
 		if Artemis.UI.SetButtonStrikethrough then
 			Artemis.UI.SetButtonStrikethrough(modeBtn, false)
+		end
+	end
+
+	-- 3D Ghost / Text+Icon-Only Transparent Mode Toggle Button
+	local ghostBtn = win .. "GhostBtn"
+	if DoesWindowNameExist(ghostBtn) then
+		local gBg  = frameless and { r = 20, g = 74, b = 104, a = 0.65 } or { r = btnBg.r, g = btnBg.g, b = btnBg.b, a = 0.92 }
+		local gBdr = frameless and { r = 82, g = 210, b = 255, a = 0.92 } or { r = btnBdr.r, g = btnBdr.g, b = btnBdr.b, a = 0.95 }
+		if DoesWindowNameExist(ghostBtn .. "Label") then
+			LabelSetText(ghostBtn .. "Label", L"")
+			WindowSetShowing(ghostBtn .. "Label", false)
+		end
+		if DoesWindowNameExist(ghostBtn .. "Icon") then
+			DynamicImageSetTexture(ghostBtn .. "Icon", "ui_icon_chat_alpha", 0, 0)
+			DynamicImageSetTextureDimensions(ghostBtn .. "Icon", 64, 64)
+			DynamicImageSetTextureScale(ghostBtn .. "Icon", 1.0)
+			WindowSetDimensions(ghostBtn .. "Icon", 15, 15)
+			WindowSetShowing(ghostBtn .. "Icon", true)
+		end
+		if DoesWindowNameExist(ghostBtn .. "BG") then
+			WindowSetTintColor(ghostBtn .. "BG", gBg.r, gBg.g, gBg.b)
+			WindowSetAlpha(ghostBtn .. "BG", gBg.a)
+		end
+		if DoesWindowNameExist(ghostBtn .. "Border") then
+			WindowSetTintColor(ghostBtn .. "Border", gBdr.r, gBdr.g, gBdr.b)
+			WindowSetAlpha(ghostBtn .. "Border", gBdr.a)
+		end
+		if Artemis and Artemis.UI and Artemis.UI.Buttons then
+			Artemis.UI.Buttons[ghostBtn] = {
+				name           = ghostBtn,
+				icon           = "ui_icon_chat_alpha",
+				iconSize       = 15,
+				iconSourceSize = 64,
+				style          = "default",
+				hasCustomBg    = true,
+				bg             = gBg,
+				border         = gBdr,
+				hoverBg        = { r = hovBg.r, g = hovBg.g, b = hovBg.b, a = 0.98 },
+				hoverBorder    = { r = 255, g = 255, b = 255, a = 1.0 },
+				tooltip        = frameless
+					and "文字＆アイコンのみ透過モード [ON]\n・左クリックで通常の背景・枠表示に戻す"
+					or  "文字＆アイコンのみ透過モード [OFF]\n・左クリックで背景・枠を完全透過し、文字とアイコンのみ表示",
+				onClick        = function()
+					SkillsTracker.ToggleFrameless()
+				end,
+				onRClick       = function() SkillsTracker.Context() end,
+			}
 		end
 	end
 
@@ -225,11 +519,19 @@ function SkillsTracker.ApplyChromeVisuals()
 				hoverBorder    = { r = 255, g = 110, b = 120, a = 1.0 },
 				tooltip        = "スキルトラッカーを閉じます\n(スキル管理画面の [トラッカー] ボタンで再表示できます)",
 				onClick        = function()
+					if SkillsWindow then
+						SkillsWindow._UserToggledTracker = true
+					end
 					if SkillsWindow and SkillsWindow.SkillsTrackerToggleLButtonUp then
 						SkillsWindow.SkillsTrackerMode = 1
 						SkillsWindow.SkillsTrackerToggleLButtonUp()
 					else
 						WindowSetShowing(win, false)
+						if SkillsWindow and SkillsWindow.MarkTrackerOpenState then
+							SkillsWindow.MarkTrackerOpenState(false, true)
+						else
+							SaveBool("ShowTracker", false)
+						end
 					end
 				end,
 			}
@@ -247,11 +549,18 @@ function SkillsTracker.ToggleTrackMode()
 	SkillsTracker.Update()
 end
 
+function SkillsTracker.ToggleFrameless()
+	SaveBool(FRAMELESS_KEY, not SkillsTracker.IsFrameless())
+	SkillsTracker.ApplyChromeVisuals()
+	SkillsTracker.Update()
+end
+
 function SkillsTracker.Initialize()
 	if PaperdollWindow and PaperdollWindow.EnsureSkillsRegistered then
 		PaperdollWindow.EnsureSkillsRegistered()
 	end
 	SkillsTracker.ShowAllMySkills = LoadBool("TrackerShowAllMySkills", SkillsTracker.ShowAllMySkills)
+	SkillsTracker.CurrentScale    = NormalizeWindowScale(LoadNum(SCALE_KEY, SkillsTracker.DEFAULT_SCALE))
 	WindowRegisterEventHandler("SkillsTrackerWindow", WindowData.SkillDynamicData.Event, "SkillsTracker.UpdateSkill")
 
 	if SnapUtils and SnapUtils.SnappableWindows then
@@ -262,15 +571,25 @@ function SkillsTracker.Initialize()
 
 	if DoesWindowNameExist("SkillsTrackerWindowInfoText") then
 		LabelSetText("SkillsTrackerWindowInfoText", W("★カスタム登録されたスキルがありません。\nスキル管理画面の『★』ボタンを押すか、右クリックで『習得済すべて表示』に切り替えてください。"))
-		WindowSetScale("SkillsTrackerWindowInfoText", 0.78 * ((InterfaceCore and InterfaceCore.scale) or 1.0))
+		WindowSetDimensions("SkillsTrackerWindowInfoText", 360, 54)
 	end
 
+	SkillsTracker.ApplyWindowScale()
 	SkillsTracker.ApplyChromeVisuals()
 	SkillsTracker.Update()
 
-	if SkillsWindow and SkillsWindow.UpdateSkillsTrackerToggleButtonText then
+	if SkillsWindow then
 		SkillsWindow.SkillsTrackerMode = 1
-		SkillsWindow.UpdateSkillsTrackerToggleButtonText()
+		if SkillsWindow.UpdateSkillsTrackerToggleButtonText then
+			SkillsWindow.UpdateSkillsTrackerToggleButtonText()
+		end
+	end
+	-- Persist open state whenever SkillsTrackerWindow is created (flush only if not already saved true)
+	local wasSavedOpen = (LoadBool("ShowTracker", false) == true)
+	if SkillsWindow and SkillsWindow.MarkTrackerOpenState then
+		SkillsWindow.MarkTrackerOpenState(true, not wasSavedOpen)
+	else
+		SaveBool("ShowTracker", true)
 	end
 	if PaperdollWindow and PaperdollWindow.RefreshSkillsWindow then
 		PaperdollWindow.RefreshSkillsWindow()
@@ -278,6 +597,7 @@ function SkillsTracker.Initialize()
 end
 
 function SkillsTracker.Shutdown()
+	if Interface and Interface.IsShuttingDown then return end
 	SkillsTracker.RowPool = {}
 	SkillsTracker.ActiveSlotByServerId = {}
 	SkillsTracker.SlotMeta = {}
@@ -321,6 +641,12 @@ function SkillsTracker.Context()
 		0, "toggle_lock", 2, false
 	)
 
+	local scaleSub, curPct = BuildScaleSubmenu()
+	ContextMenu.CreateLuaContextMenuItemWithString(
+		W("★ 表示サイズ (" .. tostring(curPct) .. "%)"),
+		0, 0, 2, false, scaleSub
+	)
+
 	ContextMenu.CreateLuaContextMenuItemWithString(W("セッション上昇量 (+0.0) をリセット"), 0, "reset_gains", 2, false)
 	ContextMenu.CreateLuaContextMenuItemWithString(W("スキル管理ウィンドウを開く"), 0, "open_skills", 2, false)
 	ContextMenu.CreateLuaContextMenuItemWithString(W("表示を最新に更新"), 0, "refresh", 2, false)
@@ -348,14 +674,23 @@ function SkillsTracker.ContextMenuCallback(returnCode, param)
 			return
 		end
 	elseif returnCode == "toggle_frame" then
-		SaveBool(FRAMELESS_KEY, not SkillsTracker.IsFrameless())
-		SkillsTracker.ApplyChromeVisuals()
+		SkillsTracker.ToggleFrameless()
 	elseif returnCode == "toggle_lock" then
 		SaveBool(POS_LOCK_KEY, not SkillsTracker.IsPosLocked())
 		SkillsTracker.ApplyChromeVisuals()
 		return
+	elseif returnCode == "scale_100" or returnCode == "scale_85" or returnCode == "scale_70" then
+		local targetScale = tonumber(param)
+		if not targetScale then
+			targetScale = (returnCode == "scale_70") and 0.70 or ((returnCode == "scale_85") and 0.85 or 1.00)
+		end
+		SkillsTracker.SetWindowScale(targetScale)
+		return
 	elseif returnCode == "reset_gains" then
-		if SkillsWindow then
+		if SkillsWindow and SkillsWindow.ResetSessionGains then
+			SkillsWindow.ResetSessionGains(true, false)
+			return
+		elseif SkillsWindow then
 			SkillsWindow.SessionGains = {}
 		end
 		if PaperdollWindow and PaperdollWindow.RefreshSkillsWindow then
@@ -405,19 +740,21 @@ function SkillsTracker.EnsureRow(slotIdx)
 	if not DoesWindowNameExist(rowName) then
 		CreateWindowFromTemplate(rowName, "SkillsTrackerSkillTemplate", "SkillsTrackerWindow")
 	end
-	local uiScale = (InterfaceCore and InterfaceCore.scale) or 1.0
-	WindowSetDimensions(rowName, 438, 20)
+	local uiScale  = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
+	local winScale = SkillsTracker.GetWindowScale()
+	local lblScale = uiScale * winScale
+	WindowSetDimensions(rowName, SkillsTracker.ROW_WIDTH, 20)
 	if DoesWindowNameExist(rowName .. "Name") then
 		WindowClearAnchors(rowName .. "Name")
 		WindowAddAnchor(rowName .. "Name", "topleft", rowName, "topleft", 22, 3)
-		WindowSetDimensions(rowName .. "Name", 210, 22)
-		WindowSetScale(rowName .. "Name", 0.76 * uiScale)
+		WindowSetDimensions(rowName .. "Name", 196, 22)
+		WindowSetScale(rowName .. "Name", 0.76 * lblScale)
 	end
 	if DoesWindowNameExist(rowName .. "Gain") then
 		WindowClearAnchors(rowName .. "Gain")
-		WindowAddAnchor(rowName .. "Gain", "topleft", rowName, "topleft", 152, 3)
-		WindowSetDimensions(rowName .. "Gain", 44, 22)
-		WindowSetScale(rowName .. "Gain", 0.72 * uiScale)
+		WindowAddAnchor(rowName .. "Gain", "topleft", rowName, "topleft", 146, 3)
+		WindowSetDimensions(rowName .. "Gain", 64, 22)
+		WindowSetScale(rowName .. "Gain", 0.72 * lblScale)
 	end
 	if DoesWindowNameExist(rowName .. "Value") then
 		LabelSetText(rowName .. "Value", L"")
@@ -425,14 +762,14 @@ function SkillsTracker.EnsureRow(slotIdx)
 	end
 	if DoesWindowNameExist(rowName .. "StateBtn") then
 		WindowClearAnchors(rowName .. "StateBtn")
-		WindowAddAnchor(rowName .. "StateBtn", "topleft", rowName, "topleft", 410, 2)
+		WindowAddAnchor(rowName .. "StateBtn", "topleft", rowName, "topleft", 370, 2)
 		WindowSetDimensions(rowName .. "StateBtn", 24, 16)
 	end
 	if DoesWindowNameExist(rowName .. "StateBtnLabel") then
 		WindowClearAnchors(rowName .. "StateBtnLabel")
 		WindowAddAnchor(rowName .. "StateBtnLabel", "center", rowName .. "StateBtn", "center", 0, 1)
 		WindowSetDimensions(rowName .. "StateBtnLabel", 32, 21)
-		WindowSetScale(rowName .. "StateBtnLabel", 0.72 * uiScale)
+		WindowSetScale(rowName .. "StateBtnLabel", 0.72 * lblScale)
 	end
 	SkillsTracker.RowPool[slotIdx] = rowName
 	WindowClearAnchors(rowName)
@@ -467,14 +804,24 @@ function SkillsTracker.UpdateHeaderSummary()
 	else
 		bonusStr = string.format("-%04.1f", math.abs(bonusPts))
 	end
-	local T        = (Artemis and Artemis.Config and Artemis.Config.Theme) or {}
-	local titleCol = T.IsLightTheme and (T.TextAccent or { r = 112, g = 48, b = 4 }) or { r = 225, g = 235, b = 248 }
-	local titleStr = string.format("SKILLS %5.1f / %s / %5.1f / 720.0", realPts, bonusStr, modPts)
-	local uiScale  = (InterfaceCore and InterfaceCore.scale) or 1.0
-	WindowSetDimensions(win .. "Title", 420, 24)
-	WindowSetScale(win .. "Title", 0.74 * uiScale)
-	LabelSetText(win .. "Title", W(titleStr))
-	LabelSetTextColor(win .. "Title", titleCol.r, titleCol.g, titleCol.b)
+	local T         = (Artemis and Artemis.Config and Artemis.Config.Theme) or {}
+	local frameless = SkillsTracker.IsFrameless()
+	local useLight  = (T.IsLightTheme == true) and (not frameless)
+	local titleCol  = useLight and (T.TextAccent or { r = 112, g = 48, b = 4 }) or { r = 255, g = 215, b = 90 }
+	local titleStr  = string.format("SKILLS %5.1f / %s / %5.1f / 720.0", realPts, bonusStr, modPts)
+	local uiScale   = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
+	local winScale  = SkillsTracker.GetWindowScale()
+	local hdrScale  = SkillsTracker.HEADER_FONT_SCALE or 0.71
+	local titleWin  = win .. "Title"
+	WindowClearAnchors(titleWin)
+	WindowAddAnchor(titleWin, "topleft", win, "topleft", 6, 5)
+	WindowSetDimensions(titleWin, 350, 24)
+	WindowSetScale(titleWin, hdrScale * uiScale * winScale)
+	LabelSetTextColor(titleWin, titleCol.r, titleCol.g, titleCol.b)
+	LabelSetText(titleWin, W(titleStr))
+	if Artemis and Artemis.UI and Artemis.UI.ForceLabelColor then
+		Artemis.UI.ForceLabelColor(titleWin, titleCol.r, titleCol.g, titleCol.b, false)
+	end
 end
 
 function SkillsTracker.StyleRowStateBtn(rowName, state)
@@ -499,13 +846,14 @@ function SkillsTracker.StyleRowStateBtn(rowName, state)
 		iconTex = "ui_icon_skill_down"
 	end
 
+	local isGhost = SkillsTracker.IsFrameless()
 	if DoesWindowNameExist(btn .. "BG") then
 		WindowSetTintColor(btn .. "BG", bgR, bgG, bgB)
-		WindowSetAlpha(btn .. "BG", 0.92)
+		WindowSetAlpha(btn .. "BG", isGhost and 0.0 or 0.92)
 	end
 	if DoesWindowNameExist(btn .. "Border") then
 		WindowSetTintColor(btn .. "Border", bdR, bdG, bdB)
-		WindowSetAlpha(btn .. "Border", 0.95)
+		WindowSetAlpha(btn .. "Border", isGhost and 0.0 or 0.95)
 	end
 	if DoesWindowNameExist(btn .. "Label") then
 		LabelSetText(btn .. "Label", L"")
@@ -564,14 +912,16 @@ function SkillsTracker.RenderSlot(slotIdx, serverId, csvIndex)
 	local priBdr   = T.BtnPrimaryBorder or { r = 56, g = 189, b = 248 }
 	local empBdr   = T.SlotEmptyBorder  or { r = 52, g = 64, b = 82 }
 
-	-- Alternating Row Tint
+	-- Alternating Row Tint (0.0 completely transparent in Text+Icon-Only Ghost mode)
 	if DoesWindowNameExist(rowName .. "RowBg") then
-		if slotIdx % 2 == 1 then
+		if frameless then
+			WindowSetAlpha(rowName .. "RowBg", 0.0)
+		elseif slotIdx % 2 == 1 then
 			WindowSetTintColor(rowName .. "RowBg", oddBg.r, oddBg.g, oddBg.b)
-			WindowSetAlpha(rowName .. "RowBg", useLight and 0.88 or (frameless and 0.42 or 0.62))
+			WindowSetAlpha(rowName .. "RowBg", useLight and 0.88 or 0.62)
 		else
 			WindowSetTintColor(rowName .. "RowBg", evenBg.r, evenBg.g, evenBg.b)
-			WindowSetAlpha(rowName .. "RowBg", useLight and 0.82 or (frameless and 0.28 or 0.42))
+			WindowSetAlpha(rowName .. "RowBg", useLight and 0.82 or 0.42)
 		end
 	end
 
@@ -605,10 +955,19 @@ function SkillsTracker.RenderSlot(slotIdx, serverId, csvIndex)
 		end
 	end
 
-	-- Session Gain
+	-- Session Gain (BUG-361: dynamic x/width per showCap so +100.0 and long skill names never truncate)
+	local uiScale  = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
+	local winScale = SkillsTracker.GetWindowScale()
+	local lblScale = uiScale * winScale
+	local showCap  = (SkillsWindow and SkillsWindow.SkillCapMode == 1)
 	local gainTenths = (SkillsWindow and SkillsWindow.SessionGains and SkillsWindow.SessionGains[serverId]) or 0
 	local hasGainText = (gainTenths ~= 0)
 	if DoesWindowNameExist(rowName .. "Gain") then
+		local gainX = showCap and 146 or 186
+		WindowClearAnchors(rowName .. "Gain")
+		WindowAddAnchor(rowName .. "Gain", "topleft", rowName, "topleft", gainX, 3)
+		WindowSetDimensions(rowName .. "Gain", 64, 22)
+		WindowSetScale(rowName .. "Gain", 0.72 * lblScale)
 		if gainTenths > 0 then
 			local gr, gg, gb = 85, 245, 145
 			if useLight and Artemis and Artemis.Theme and Artemis.Theme.AdaptRGB then
@@ -628,9 +987,11 @@ function SkillsTracker.RenderSlot(slotIdx, serverId, csvIndex)
 		end
 	end
 
-	-- Name (expands to full available width when Gain is empty)
+	-- Name (expands to full available width when Gain is empty and/or SkillCap is hidden)
 	if DoesWindowNameExist(rowName .. "Name") then
-		WindowSetDimensions(rowName .. "Name", hasGainText and 170 or 210, 22)
+		local nameW = showCap and (hasGainText and 160 or 224) or (hasGainText and 212 or 260)
+		WindowSetDimensions(rowName .. "Name", nameW, 22)
+		WindowSetScale(rowName .. "Name", 0.76 * lblScale)
 		local displayName = GetStringFromTid(csv.NameTid)
 		LabelSetText(rowName .. "Name", displayName)
 		local nr, ng, nb = 228, 238, 252
@@ -645,24 +1006,22 @@ function SkillsTracker.RenderSlot(slotIdx, serverId, csvIndex)
 
 	-- Value (4 Fixed Monospace Columns + 3 Fixed Slashes: リアル値 / 補正値 / 合計値 / 上限値)
 	if DoesWindowNameExist(rowName .. "ValReal") then
-		local uiScale = (InterfaceCore and InterfaceCore.scale) or 1.0
-		local showCap = (SkillsWindow and SkillsWindow.SkillCapMode == 1)
 		local xShift  = showCap and 0 or 44
 		local colElems = {
-			{ name = rowName .. "ValReal",  x = 236 + xShift, w = 50, show = true    },
-			{ name = rowName .. "Slash1",   x = 269 + xShift, w = 20, show = true    },
-			{ name = rowName .. "ValBonus", x = 280 + xShift, w = 50, show = true    },
-			{ name = rowName .. "Slash2",   x = 313 + xShift, w = 20, show = true    },
-			{ name = rowName .. "ValTotal", x = 324 + xShift, w = 50, show = true    },
-			{ name = rowName .. "Slash3",   x = 357,          w = 20, show = showCap },
-			{ name = rowName .. "ValCap",   x = 368,          w = 50, show = showCap },
+			{ name = rowName .. "ValReal",  x = 196 + xShift, w = 50, show = true    },
+			{ name = rowName .. "Slash1",   x = 229 + xShift, w = 20, show = true    },
+			{ name = rowName .. "ValBonus", x = 240 + xShift, w = 50, show = true    },
+			{ name = rowName .. "Slash2",   x = 273 + xShift, w = 20, show = true    },
+			{ name = rowName .. "ValTotal", x = 284 + xShift, w = 50, show = true    },
+			{ name = rowName .. "Slash3",   x = 317,          w = 20, show = showCap },
+			{ name = rowName .. "ValCap",   x = 328,          w = 50, show = showCap },
 		}
 		for _, ce in ipairs(colElems) do
 			if DoesWindowNameExist(ce.name) then
 				WindowClearAnchors(ce.name)
 				WindowAddAnchor(ce.name, "topleft", rowName, "topleft", ce.x, 3)
 				WindowSetDimensions(ce.name, ce.w, 22)
-				WindowSetScale(ce.name, 0.76 * uiScale)
+				WindowSetScale(ce.name, 0.76 * lblScale)
 				WindowSetShowing(ce.name, ce.show)
 			end
 		end
@@ -784,7 +1143,8 @@ function SkillsTracker.Update()
 	end
 
 	local totalH = (count == 0) and 74 or (26 + count * 20 + 5)
-	WindowSetDimensions(win, 446, totalH)
+	WindowSetDimensions(win, SkillsTracker.WIN_WIDTH, totalH)
+	SkillsTracker.ApplyWindowScale()
 	SkillsTracker.Created = true
 end
 
@@ -828,12 +1188,18 @@ function SkillsTracker.OnRowUseLButtonDown()
 	local slotIdx = WindowGetId(SystemData.ActiveWindow.name)
 	local meta = slotIdx and SkillsTracker.SlotMeta[slotIdx]
 	if not meta or not meta.canUse then return end
+	if DoesWindowNameExist("SkillsTrackerWindow") then
+		WindowSetMoving("SkillsTrackerWindow", false)
+	end
 	if SystemData.DragItem.DragType == SystemData.DragItem.TYPE_NONE and DragSlotSetActionMouseClickData then
 		DragSlotSetActionMouseClickData(SystemData.UserAction.TYPE_SKILL, meta.serverId, meta.iconId)
 	end
 end
 
 function SkillsTracker.OnRowUseLButtonUp()
+	if SystemData and SystemData.DragItem and SystemData.DragItem.DragType ~= SystemData.DragItem.TYPE_NONE then
+		return
+	end
 	local slotIdx = WindowGetId(SystemData.ActiveWindow.name)
 	local meta = slotIdx and SkillsTracker.SlotMeta[slotIdx]
 	if not meta then return end
@@ -922,6 +1288,12 @@ function SkillsTracker.OnRowRButtonUp()
 	else
 		ContextMenu.CreateLuaContextMenuItemWithString(W("習得済スキルすべて表示に切替"), 0, "all", 2, false)
 	end
+	local scaleSub, curPct = BuildScaleSubmenu()
+	ContextMenu.CreateLuaContextMenuItemWithString(
+		W("★ 表示サイズ (" .. tostring(curPct) .. "%)"),
+		0, 0, 2, false, scaleSub
+	)
+	ContextMenu.CreateLuaContextMenuItemWithString(W("セッション上昇量 (+0.0) をリセット"), 0, "reset_gains", 2, false)
 	ContextMenu.CreateLuaContextMenuItemWithString(W("スキル管理ウィンドウを開く"), 0, "open_skills", 2, false)
 	ContextMenu.ActivateLuaContextMenu(SkillsTracker.ContextMenuCallback)
 end

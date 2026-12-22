@@ -32,55 +32,333 @@ PaperdollWindow.AVATAR_SCALE_MAX     = 1.0
 PaperdollWindow.AVATAR_SCALE_STEP    = 0.1
 PaperdollWindow.AVATAR_SCALE_CHOICES = { 0.5, 0.6, 0.7, 0.8, 0.9, 1.0 }
 
--- Paperdoll Window Scale Configuration (0.70 .. 1.00, step 0.05, default 1.00)
-PaperdollWindow.DEFAULT_WINDOW_SCALE = 1.00
-PaperdollWindow.WINDOW_SCALE_MIN     = 0.70
-PaperdollWindow.WINDOW_SCALE_MAX     = 1.00
-PaperdollWindow.WINDOW_SCALE_CHOICES = { 0.70, 0.75, 0.80, 0.85, 0.90, 0.95, 1.00 }
+-- Paperdoll Window Scale Configuration (0.45 .. 1.25, step 0.05, default 0.85 for 1280x720 minimum spec)
+PaperdollWindow.DEFAULT_WINDOW_SCALE = 0.85
+PaperdollWindow.WINDOW_SCALE_MIN     = 0.45
+PaperdollWindow.WINDOW_SCALE_MAX     = 1.25
+PaperdollWindow.WINDOW_SCALE_CHOICES = { 0.45, 0.55, 0.65, 0.75, 0.85, 0.95, 1.00, 1.10, 1.25 }
 
+-- [BUG-054 / BUG-286] Paperdoll Frame Style (4 selectable 3D/Stone designs, decoupled from theme switcher)
+PaperdollWindow.DEFAULT_FRAME_STYLE  = "stone_arch"
+PaperdollWindow.FRAME_STYLE_CHOICES  = { "stone_arch", "glass_case", "acrylic_led", "crystal_quartz" }
+PaperdollWindow.FRAME_STYLE_DEFS     = {
+    stone_arch = {
+        tex        = "artemis_pd_stone_arch",
+        frontTex   = nil,
+        label      = "石造アーチ (標準)",
+        titleColor = { 246, 231, 193 },
+    },
+    glass_case = {
+        tex        = "artemis_pd_glass_case",
+        frontTex   = "artemis_pd_glass_case_front",
+        label      = "3D ロイヤル・ガラスケース",
+        titleColor = { 246, 232, 200 },
+    },
+    acrylic_led = {
+        tex        = "artemis_pd_acrylic_led",
+        frontTex   = "artemis_pd_acrylic_led_front",
+        label      = "3D モダン・LED アクリル箱",
+        titleColor = { 228, 240, 255 },
+    },
+    crystal_quartz = {
+        tex        = "artemis_pd_crystal_quartz",
+        frontTex   = "artemis_pd_crystal_quartz_front",
+        label      = "3D 天然クォーツ氷晶柱",
+        titleColor = { 222, 242, 255 },
+    },
+}
+PaperdollWindow._cachedFrameStyle    = nil
+
+-- [BUG-072] Classic 2D Paperdoll (LegacyPaperdolls) Fit Constants (SA 360x560 stone-arch frame)
+PaperdollWindow.LEGACY_SCALE_RATIO     = 2.5   -- avatarScale=0.8 -> 2.0x crisp pixel scale
+PaperdollWindow.LEGACY_ANCHOR_X_OFFSET = 0
+PaperdollWindow.LEGACY_ANCHOR_Y_OFFSET = 18
+
+-- [BUG-076] Interior Avatar Back-Glow Presets (5 Colors x 6 Opacities, decoupled from all 7 themes)
+PaperdollWindow.DEFAULT_BG_GLOW_COLOR = "silver"
+PaperdollWindow.DEFAULT_BG_GLOW_ALPHA = "40"
+PaperdollWindow.BG_GLOW_COLOR_KEYS    = { "silver", "gold", "blue", "purple", "emerald" }
+PaperdollWindow.BG_GLOW_COLORS        = {
+    silver  = { r = 200, g = 215, b = 235 },
+    gold    = { r = 235, g = 212, b = 165 },
+    blue    = { r = 140, g = 195, b = 255 },
+    purple  = { r = 190, g = 170, b = 240 },
+    emerald = { r = 145, g = 225, b = 200 },
+}
+PaperdollWindow.BG_GLOW_ALPHA_KEYS    = { "0", "15", "25", "40", "55", "75" }
+PaperdollWindow.BG_GLOW_ALPHA_MAP     = {
+    ["0"]  = 0.00,
+    ["15"] = 0.15,
+    ["25"] = 0.25,
+    ["40"] = 0.40,
+    ["55"] = 0.55,
+    ["75"] = 0.75,
+}
+
+function PaperdollWindow.GetBgGlowColor()
+    local raw = PaperdollWindow.DEFAULT_BG_GLOW_COLOR
+    if Artemis and Artemis.DataStore and Artemis.DataStore.LoadString then
+        raw = Artemis.DataStore.LoadString("Paperdoll_BgGlowColor", PaperdollWindow.DEFAULT_BG_GLOW_COLOR)
+    end
+    local key = tostring(raw or PaperdollWindow.DEFAULT_BG_GLOW_COLOR)
+    if not PaperdollWindow.BG_GLOW_COLORS[key] then
+        key = PaperdollWindow.DEFAULT_BG_GLOW_COLOR
+    end
+    return key
+end
+
+function PaperdollWindow.SetBgGlowColor(colorKey)
+    local key = tostring(colorKey or PaperdollWindow.DEFAULT_BG_GLOW_COLOR)
+    if not PaperdollWindow.BG_GLOW_COLORS[key] then
+        key = PaperdollWindow.DEFAULT_BG_GLOW_COLOR
+    end
+    if Artemis and Artemis.DataStore and Artemis.DataStore.SaveString then
+        Artemis.DataStore.SaveString("Paperdoll_BgGlowColor", key)
+    end
+    PaperdollWindow.RefreshAllOpenPaperdolls()
+end
+
+function PaperdollWindow.GetBgGlowAlpha()
+    local raw = PaperdollWindow.DEFAULT_BG_GLOW_ALPHA
+    if Artemis and Artemis.DataStore and Artemis.DataStore.LoadString then
+        raw = Artemis.DataStore.LoadString("Paperdoll_BgGlowAlpha", PaperdollWindow.DEFAULT_BG_GLOW_ALPHA)
+    end
+    local key = tostring(raw or PaperdollWindow.DEFAULT_BG_GLOW_ALPHA)
+    if PaperdollWindow.BG_GLOW_ALPHA_MAP[key] == nil then
+        key = PaperdollWindow.DEFAULT_BG_GLOW_ALPHA
+    end
+    return key
+end
+
+function PaperdollWindow.SetBgGlowAlpha(alphaKey)
+    local key = tostring(alphaKey or PaperdollWindow.DEFAULT_BG_GLOW_ALPHA)
+    if PaperdollWindow.BG_GLOW_ALPHA_MAP[key] == nil then
+        key = PaperdollWindow.DEFAULT_BG_GLOW_ALPHA
+    end
+    if Artemis and Artemis.DataStore and Artemis.DataStore.SaveString then
+        Artemis.DataStore.SaveString("Paperdoll_BgGlowAlpha", key)
+    end
+    PaperdollWindow.RefreshAllOpenPaperdolls()
+end
+
+function PaperdollWindow.UpdateAvatarBgGlow(windowName)
+    if not windowName or windowName == "" then return end
+    local glowElem = windowName .. "AvatarBgGlow"
+    if not DoesWindowNameExist(glowElem) then return end
+
+    local alphaKey = PaperdollWindow.GetBgGlowAlpha()
+    local alpha = tonumber(PaperdollWindow.BG_GLOW_ALPHA_MAP[alphaKey]) or 0.40
+    if alpha <= 0.001 then
+        WindowSetShowing(glowElem, false)
+        return
+    end
+
+    local colorKey = PaperdollWindow.GetBgGlowColor()
+    local col = PaperdollWindow.BG_GLOW_COLORS[colorKey] or PaperdollWindow.BG_GLOW_COLORS.silver
+    WindowSetShowing(glowElem, true)
+    DynamicImageSetTexture(glowElem, "artemis_pd_bg_glow", 0, 0)
+    if DynamicImageSetTextureDimensions then
+        DynamicImageSetTextureDimensions(glowElem, 256, 512)
+    end
+    WindowSetTintColor(glowElem, col.r, col.g, col.b)
+    WindowSetAlpha(glowElem, alpha)
+end
+
+-- [BUG-085] Paperdoll Equipment Slot Back-Glow (shares 5 colors x 6 opacity presets with BG Glow)
+function PaperdollWindow.IsSlotGlowSyncBg()
+    if Artemis and Artemis.DataStore and Artemis.DataStore.LoadBoolean then
+        return Artemis.DataStore.LoadBoolean("Paperdoll_SlotGlowSyncBg", true) == true
+    end
+    return true
+end
+
+function PaperdollWindow.GetSlotGlowColor()
+    if PaperdollWindow.IsSlotGlowSyncBg() then
+        return PaperdollWindow.GetBgGlowColor()
+    end
+    local raw = PaperdollWindow.DEFAULT_BG_GLOW_COLOR
+    if Artemis and Artemis.DataStore and Artemis.DataStore.LoadString then
+        raw = Artemis.DataStore.LoadString("Paperdoll_SlotGlowColor", "")
+    end
+    local key = tostring(raw or "")
+    if not PaperdollWindow.BG_GLOW_COLORS[key] then
+        key = PaperdollWindow.GetBgGlowColor()
+    end
+    return key
+end
+
+function PaperdollWindow.SetSlotGlowColor(colorKey)
+    local key = tostring(colorKey or PaperdollWindow.DEFAULT_BG_GLOW_COLOR)
+    if not PaperdollWindow.BG_GLOW_COLORS[key] then
+        key = PaperdollWindow.DEFAULT_BG_GLOW_COLOR
+    end
+    if Artemis and Artemis.DataStore and Artemis.DataStore.SaveString then
+        Artemis.DataStore.SaveString("Paperdoll_SlotGlowColor", key)
+    end
+    PaperdollWindow.RefreshAllOpenPaperdolls()
+end
+
+function PaperdollWindow.GetSlotGlowAlpha()
+    if PaperdollWindow.IsSlotGlowSyncBg() then
+        return PaperdollWindow.GetBgGlowAlpha()
+    end
+    local raw = PaperdollWindow.DEFAULT_BG_GLOW_ALPHA
+    if Artemis and Artemis.DataStore and Artemis.DataStore.LoadString then
+        raw = Artemis.DataStore.LoadString("Paperdoll_SlotGlowAlpha", "")
+    end
+    local key = tostring(raw or "")
+    if PaperdollWindow.BG_GLOW_ALPHA_MAP[key] == nil then
+        key = PaperdollWindow.GetBgGlowAlpha()
+    end
+    return key
+end
+
+function PaperdollWindow.SetSlotGlowAlpha(alphaKey)
+    local key = tostring(alphaKey or PaperdollWindow.DEFAULT_BG_GLOW_ALPHA)
+    if PaperdollWindow.BG_GLOW_ALPHA_MAP[key] == nil then
+        key = PaperdollWindow.DEFAULT_BG_GLOW_ALPHA
+    end
+    if Artemis and Artemis.DataStore and Artemis.DataStore.SaveString then
+        Artemis.DataStore.SaveString("Paperdoll_SlotGlowAlpha", key)
+    end
+    PaperdollWindow.RefreshAllOpenPaperdolls()
+end
+
+function PaperdollWindow.SetSlotGlowSyncBg(enabled)
+    local bVal = (enabled == true)
+    local DS = Artemis and Artemis.DataStore
+    if not bVal and DS and DS.LoadString and DS.SaveString then
+        local curCol = tostring(DS.LoadString("Paperdoll_SlotGlowColor", "") or "")
+        local curAlp = tostring(DS.LoadString("Paperdoll_SlotGlowAlpha", "") or "")
+        if not PaperdollWindow.BG_GLOW_COLORS[curCol] then
+            DS.SaveString("Paperdoll_SlotGlowColor", PaperdollWindow.GetBgGlowColor())
+        end
+        if PaperdollWindow.BG_GLOW_ALPHA_MAP[curAlp] == nil then
+            DS.SaveString("Paperdoll_SlotGlowAlpha", PaperdollWindow.GetBgGlowAlpha())
+        end
+    end
+    if DS and DS.SaveBoolean then
+        DS.SaveBoolean("Paperdoll_SlotGlowSyncBg", bVal)
+    end
+    PaperdollWindow.RefreshAllOpenPaperdolls()
+end
+
+function PaperdollWindow.SyncSlotGlowToBg()
+    local bgCol = PaperdollWindow.GetBgGlowColor()
+    local bgAlp = PaperdollWindow.GetBgGlowAlpha()
+    local DS = Artemis and Artemis.DataStore
+    if DS then
+        if DS.SaveString then
+            DS.SaveString("Paperdoll_SlotGlowColor", bgCol)
+            DS.SaveString("Paperdoll_SlotGlowAlpha", bgAlp)
+        end
+        if DS.SaveBoolean then
+            DS.SaveBoolean("Paperdoll_SlotGlowSyncBg", true)
+        end
+    end
+    PaperdollWindow.RefreshAllOpenPaperdolls()
+end
+
+function PaperdollWindow.ResolveEffectiveSlotGlow()
+    local alphaKey = PaperdollWindow.GetSlotGlowAlpha()
+    local alpha = tonumber(PaperdollWindow.BG_GLOW_ALPHA_MAP[alphaKey]) or 0.40
+    local colorKey = PaperdollWindow.GetSlotGlowColor()
+    local col = PaperdollWindow.BG_GLOW_COLORS[colorKey] or PaperdollWindow.BG_GLOW_COLORS.silver
+    return {
+        r     = col.r,
+        g     = col.g,
+        b     = col.b,
+        alpha = alpha,
+    }
+end
+
+function PaperdollWindow.IsLegacy2DEnabled()
+    if Artemis and Artemis.DataStore and Artemis.DataStore.LoadBoolean then
+        return Artemis.DataStore.LoadBoolean("Paperdoll_UseLegacy2D", false) == true
+    end
+    return (SystemData and SystemData.Settings and SystemData.Settings.Interface and SystemData.Settings.Interface.LegacyPaperdolls == true) or false
+end
+
+function PaperdollWindow.SetLegacy2DEnabled(enabled)
+    local bVal = (enabled == true)
+    if Artemis and Artemis.DataStore and Artemis.DataStore.SaveBoolean then
+        Artemis.DataStore.SaveBoolean("Paperdoll_UseLegacy2D", bVal)
+    end
+    if SystemData and SystemData.Settings and SystemData.Settings.Interface then
+        SystemData.Settings.Interface.LegacyPaperdolls = bVal
+    end
+    if Login and type(Login.org_UserSettingsChanged) == "function" then
+        pcall(Login.org_UserSettingsChanged)
+    elseif type(UserSettingsChanged) == "function" then
+        pcall(UserSettingsChanged)
+    end
+
+    -- [BUG-075] UOSA.exe updates s_UseLegacyPaperdolls only on PlayState::OnEnter and clears
+    -- g_PaperdollTextureMap only on full client shutdown; notify user clearly to restart client.
+    if WindowUtils and WindowUtils.ChatPrint and SystemData and SystemData.ChatLogFilters and Artemis and Artemis.W then
+        local msg = bVal
+            and "2D ペーパードールを ON に保存しました。反映するには UO クライアントを再起動してください。"
+            or  "2D ペーパードールを OFF（3D表示）に保存しました。反映するには UO クライアントを再起動してください。"
+        WindowUtils.ChatPrint(Artemis.W(msg), SystemData.ChatLogFilters.SYSTEM)
+    end
+end
+
+function PaperdollWindow.GetActiveAvatarTexScale(paperdollId)
+    local baseScale = PaperdollWindow.GetAvatarScale()
+    local textureData = SystemData and SystemData.PaperdollTexture and SystemData.PaperdollTexture[paperdollId]
+    if textureData and tonumber(textureData.IsLegacy) == 1 then
+        return baseScale * (PaperdollWindow.LEGACY_SCALE_RATIO or 2.5)
+    end
+    return baseScale
+end
+
+-- BUG-333: Align PAPERDOLLSLOTID & BlankSlot[1..19] to UOSA C++ WindowData.Paperdoll[id][1..19]
 PaperdollWindow.PAPERDOLLSLOTID = {
     HEAD      = 1,
     NECK      = 2,
-    TORSO     = 3,
+    ARMS      = 3,
     RIGHTHAND = 4,
-    LEFTHAND  = 5,
-    HANDS     = 6,
+    RING      = 5,
+    LEGS      = 6,
     EARRINGS  = 7,
-    BRACELET  = 8,
-    RING      = 9,
-    ARMS      = 10,
+    TORSO     = 8,
+    BRACELET  = 9,
+    LEFTHAND  = 10,
+    HANDS     = 11,
     KILT      = 11,
     TALISMAN  = 12,
     FEET      = 13,
     TALONS    = 13,
     SHIRT     = 14,
     WAIST     = 15,
-    SKIRT     = 16,
+    SASH      = 16,
+    CLOAK     = 17,
     WINGARMOR = 17,
-    CLOAK     = 18,
+    ROBE      = 18,
     PANTS     = 19,
+    SKIRT     = 19,
 }
 
 PaperdollWindow.BlankSlot = {
-    [1]  = { name = "頭 (Head)",                   tid = 1079897, descTid = 1079916 },
-    [2]  = { name = "首 (Neck)",                   tid = 1079898, descTid = 1079916 },
-    [3]  = { name = "胴鎧 (Chest Armor)",          tid = 1079899, descTid = 1079916 },
-    [4]  = { name = "右手・主武器 (Right Hand)",   tid = 1079900, descTid = 1079917 },
-    [5]  = { name = "左手・盾/両手 (Left Hand)",   tid = 1079901, descTid = 1079918 },
-    [6]  = { name = "手・グローブ (Hands)",        tid = 1079902, descTid = 1079916 },
-    [7]  = { name = "耳飾り (Earrings)",           tid = 1079903, descTid = 1079919 },
-    [8]  = { name = "腕輪 (Bracelet)",             tid = 1079904, descTid = 1079916 },
-    [9]  = { name = "指輪 (Ring)",                 tid = 1079905, descTid = 1079920 },
-    [10] = { name = "腕鎧 (Arms)",                 tid = 1079906, descTid = 1079917 },
-    [11] = { name = "脚鎧 (Legs / Kilt)",          tid = 1079907, descTid = 1079916, tidTwo = 1115375 },
-    [12] = { name = "タリスマン・護符 (Talisman)", tid = 1079908, descTid = 1079921 },
-    [13] = { name = "足・靴 (Feet / Talons)",      tid = 1079909, descTid = nil,     tidTwo = 1115377 },
-    [14] = { name = "シャツ (Shirt)",              tid = 1079910, descTid = nil },
-    [15] = { name = "帯・エプロン (Waist)",        tid = 1079911, descTid = nil },
-    [16] = { name = "スカート (Skirt)",            tid = 1079912, descTid = nil },
-    [17] = { name = "ローブ・外套 (Torso Outer)",  tid = 1079913, descTid = nil,     tidTwo = 1115376 },
-    [18] = { name = "背中・マント/矢筒 (Cloak/Quiver)", tid = 1079914, descTid = nil },
-    [19] = { name = "ズボン (Pants)",              tid = 1079915, descTid = nil },
+    [1]  = { name = "頭 (Head)",                               tid = 1079897, descTid = 1079916 },
+    [2]  = { name = "首 (Neck)",                               tid = 1079898, descTid = 1079916 },
+    [3]  = { name = "腕鎧 (Arm Armor)",                        tid = 1079899, descTid = 1079916 },
+    [4]  = { name = "右手・主武器 (Right Hand)",               tid = 1079900, descTid = 1079917 },
+    [5]  = { name = "指輪 (Ring)",                             tid = 1079901, descTid = 1079918 },
+    [6]  = { name = "脚鎧 (Leg Armor)",                        tid = 1079902, descTid = 1079916 },
+    [7]  = { name = "耳飾り (Earrings)",                       tid = 1079903, descTid = 1079919 },
+    [8]  = { name = "胴鎧 (Chest Armor)",                      tid = 1079904, descTid = 1079916 },
+    [9]  = { name = "腕輪 (Bracelet)",                         tid = 1079905, descTid = 1079920 },
+    [10] = { name = "左手・盾/両手 (Left Hand)",               tid = 1079906, descTid = 1079917 },
+    [11] = { name = "手・グローブ (Hands / Kilt)",             tid = 1079907, descTid = 1079916, tidTwo = 1115375 },
+    [12] = { name = "タリスマン・護符 (Talisman)",             tid = 1079908, descTid = 1079921 },
+    [13] = { name = "足・靴 (Feet / Talons)",                  tid = 1079909, descTid = nil,     tidTwo = 1115377 },
+    [14] = { name = "シャツ (Shirt)",                          tid = 1079910, descTid = nil },
+    [15] = { name = "帯・エプロン (Waist)",                    tid = 1079911, descTid = nil },
+    [16] = { name = "サッシュ・胴外衣 (Sash / Torso)",         tid = 1079912, descTid = nil },
+    [17] = { name = "背中・マント/矢筒 (Cloak / Wing Armor)",  tid = 1079913, descTid = nil,     tidTwo = 1115376 },
+    [18] = { name = "ローブ (Robe)",                           tid = 1079914, descTid = nil },
+    [19] = { name = "スカート・ズボン (Skirt / Pants)",        tid = 1079915, descTid = nil },
 }
 
 local function W(str)
@@ -95,18 +373,41 @@ end
 ----------------------------------------------------------------
 Actions = Actions or {}
 
+function PaperdollWindow.MarkOpenState(isOpen, scheduleFlush)
+    local bVal = (isOpen == true)
+    if Artemis and Artemis.DataStore and Artemis.DataStore.SaveBoolean then
+        Artemis.DataStore.SaveBoolean("PaperdollOpen", bVal)
+    end
+    local playerId = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
+    if not bVal then
+        PaperdollWindow._ClosedByUserThisSession = true
+        if playerId > 0 and PaperdollWindow.PendingReopen then
+            PaperdollWindow.PendingReopen[playerId] = nil
+        end
+    else
+        PaperdollWindow._ClosedByUserThisSession = false
+    end
+    if scheduleFlush == true and not (Interface and Interface.IsShuttingDown) then
+        local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+        PaperdollWindow._FlushOpenStateAt = math.max(now + 1.0, 3.0)
+    end
+end
+
 function Actions.TogglePaperdollWindow()
-    local playerId = (WindowData and WindowData.PlayerStatus and WindowData.PlayerStatus.PlayerId) or 0
+    local playerId = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
     if not playerId or playerId == 0 then
         return
     end
     local windowName = "PaperdollWindow" .. playerId
-    if DoesWindowNameExist(windowName) then
+    if DoesWindowNameExist(windowName) and WindowGetShowing(windowName) then
+        PaperdollWindow.MarkOpenState(false, true)
         DestroyWindow(windowName)
-        Artemis.DataStore.SaveBoolean("PaperdollOpen", false)
+    elseif DoesWindowNameExist(windowName) then
+        WindowSetShowing(windowName, true)
+        PaperdollWindow.MarkOpenState(true, true)
     else
+        PaperdollWindow.MarkOpenState(true, true)
         UserActionUseItem(playerId, true)
-        Artemis.DataStore.SaveBoolean("PaperdollOpen", true)
     end
 end
 
@@ -151,6 +452,65 @@ function PaperdollWindow.GetWindowScale()
     return NormalizeWindowScale(raw)
 end
 
+function PaperdollWindow.IsPositionLocked()
+    if Artemis and Artemis.DataStore and Artemis.DataStore.LoadBoolean then
+        return Artemis.DataStore.LoadBoolean("Paperdoll_PosLocked", false) == true
+    end
+    return false
+end
+
+function PaperdollWindow.SetPositionLocked(locked)
+    local bVal = (locked == true)
+    if Artemis and Artemis.DataStore and Artemis.DataStore.SaveBoolean then
+        Artemis.DataStore.SaveBoolean("Paperdoll_PosLocked", bVal)
+    end
+    PaperdollWindow.RefreshAllOpenPaperdolls()
+end
+
+function PaperdollWindow.TogglePositionLock()
+    PaperdollWindow.SetPositionLocked(not PaperdollWindow.IsPositionLocked())
+end
+
+function PaperdollWindow.LockButtonMouseOver()
+    local wnd = SystemData and SystemData.ActiveWindow and SystemData.ActiveWindow.name
+    if not wnd or wnd == "" then return end
+    local locked = PaperdollWindow.IsPositionLocked()
+    local isEn = (Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
+    local title = isEn
+        and (locked and "Position Locked (ON)" or "Position Unlocked (Movable)")
+        or (locked and "PD位置固定: ON（移動ロック中）" or "PD位置固定: OFF（ドラッグ移動可）")
+    local body = isEn
+        and "Click to toggle dragging lock for Paperdoll. Right-click PD to hide [Lock]/[X]."
+        or "クリックでペーパードールの位置固定をON/OFFします。\n右クリックの「ヘッダー非表示」で[固定][×]をまとめて隠せます。"
+    if Tooltips and Tooltips.CreateTextOnlyTooltip then
+        Tooltips.CreateTextOnlyTooltip(wnd, W(title .. "\n" .. body))
+        if Tooltips.Finalize then Tooltips.Finalize() end
+    end
+end
+
+function PaperdollWindow.IsHeaderHidden()
+    local raw = nil
+    if Artemis and Artemis.Settings and Artemis.Settings.Get then
+        raw = Artemis.Settings.Get("Paperdoll", "HideHeader", nil)
+    end
+    if raw == nil and Artemis and Artemis.DataStore and Artemis.DataStore.LoadBoolean then
+        raw = Artemis.DataStore.LoadBoolean("Paperdoll_HideHeader", false)
+    end
+    return (raw == true)
+end
+
+function PaperdollWindow.SetHeaderHidden(hidden)
+    local bVal = (hidden == true)
+    if Artemis and Artemis.DataStore and Artemis.DataStore.SaveBoolean then
+        Artemis.DataStore.SaveBoolean("Paperdoll_HideHeader", bVal)
+    end
+    if Artemis and Artemis.Settings and Artemis.Settings.Set then
+        Artemis.Settings.Set("Paperdoll", "HideHeader", bVal)
+    end
+    -- [BUG-054] stone_arch height is always fixed at 560; do not shift window Y when toggling top-right buttons
+    PaperdollWindow.RefreshAllOpenPaperdolls()
+end
+
 function PaperdollWindow.RefreshAllOpenPaperdolls()
     if not PaperdollWindow.OpenPaperdolls then return end
     local winScale = PaperdollWindow.GetWindowScale()
@@ -167,7 +527,8 @@ function PaperdollWindow.RefreshAllOpenPaperdolls()
 end
 
 function PaperdollWindow.ApplyTheme()
-    PaperdollWindow.RefreshAllOpenPaperdolls()
+    -- [BUG-054] Paperdoll itself is permanently decoupled from theme switching (stone_arch fixed);
+    -- keep companion windows (Properties / Skills / CharacterAbilities) synced to the active theme.
     if DoesWindowNameExist("ArtemisPropWindow") and WindowGetShowing("ArtemisPropWindow") then
         PaperdollWindow.RefreshPropWindow()
     end
@@ -189,6 +550,51 @@ function PaperdollWindow.SetAvatarScale(newScale)
     else
         PaperdollWindow.RefreshAllOpenPaperdolls()
     end
+end
+
+function PaperdollWindow.GetFrameStyle()
+    if PaperdollWindow._cachedFrameStyle and PaperdollWindow.FRAME_STYLE_DEFS[PaperdollWindow._cachedFrameStyle] then
+        return PaperdollWindow._cachedFrameStyle
+    end
+    local key = PaperdollWindow.DEFAULT_FRAME_STYLE
+    if Artemis and Artemis.DataStore and Artemis.DataStore.LoadString then
+        local saved = Artemis.DataStore.LoadString("Paperdoll_FrameStyle", PaperdollWindow.DEFAULT_FRAME_STYLE)
+        if saved and PaperdollWindow.FRAME_STYLE_DEFS[saved] then
+            key = saved
+        end
+    end
+    PaperdollWindow._cachedFrameStyle = key
+    return key
+end
+
+function PaperdollWindow.SetFrameStyle(styleKey)
+    local key = (styleKey and PaperdollWindow.FRAME_STYLE_DEFS[styleKey]) and styleKey or PaperdollWindow.DEFAULT_FRAME_STYLE
+    PaperdollWindow._cachedFrameStyle = key
+    if Artemis and Artemis.DataStore and Artemis.DataStore.SaveString then
+        Artemis.DataStore.SaveString("Paperdoll_FrameStyle", key)
+    end
+    PaperdollWindow.RefreshAllOpenPaperdolls()
+end
+
+function PaperdollWindow.OnMouseWheel(x, y, delta, flags)
+    -- BUG-351: Unified Ctrl+MouseWheel guard & global lock linkage
+    local UI = Artemis and Artemis.UI
+    local isCtrl = false
+    if UI and UI.IsCtrlWheel then
+        isCtrl = UI.IsCtrlWheel(flags)
+    else
+        local ctrlFlag = (SystemData and SystemData.ButtonFlags and SystemData.ButtonFlags.CONTROL) or 8
+        if flags and ctrlFlag and ctrlFlag > 0 then
+            isCtrl = (math.floor((tonumber(flags) or 0) / ctrlFlag) % 2) == 1
+        end
+    end
+    if not isCtrl then return end
+    if UI and UI.IsGlobalFrameLocked and UI.IsGlobalFrameLocked() then return end
+    local d = tonumber(delta) or 0
+    if d == 0 then return end
+    local cur = PaperdollWindow.GetWindowScale() or PaperdollWindow.DEFAULT_WINDOW_SCALE
+    local step = d > 0 and 0.05 or -0.05
+    PaperdollWindow.SetWindowScale(cur + step)
 end
 
 function PaperdollWindow.SetWindowScale(newScale)
@@ -221,13 +627,15 @@ function PaperdollWindow.OnAvatarScaleBtnRightClick()
     local curAvPct  = math.floor(curAvatar * 100 + 0.5)
 
     local winScaleSub = {
-        { str = W("70%"),         flags = 0, returnCode = "pd_win_scale_70",  param = 0.70, pressed = (curWinPct == 70)  },
+        { str = W("45%"),         flags = 0, returnCode = "pd_win_scale_45",  param = 0.45, pressed = (curWinPct == 45)  },
+        { str = W("55%"),         flags = 0, returnCode = "pd_win_scale_55",  param = 0.55, pressed = (curWinPct == 55)  },
+        { str = W("65%"),         flags = 0, returnCode = "pd_win_scale_65",  param = 0.65, pressed = (curWinPct == 65)  },
         { str = W("75%"),         flags = 0, returnCode = "pd_win_scale_75",  param = 0.75, pressed = (curWinPct == 75)  },
-        { str = W("80%"),         flags = 0, returnCode = "pd_win_scale_80",  param = 0.80, pressed = (curWinPct == 80)  },
-        { str = W("85%"),         flags = 0, returnCode = "pd_win_scale_85",  param = 0.85, pressed = (curWinPct == 85)  },
-        { str = W("90%"),         flags = 0, returnCode = "pd_win_scale_90",  param = 0.90, pressed = (curWinPct == 90)  },
+        { str = W("85% (推奨)"),  flags = 0, returnCode = "pd_win_scale_85",  param = 0.85, pressed = (curWinPct == 85)  },
         { str = W("95%"),         flags = 0, returnCode = "pd_win_scale_95",  param = 0.95, pressed = (curWinPct == 95)  },
         { str = W("100% (標準)"), flags = 0, returnCode = "pd_win_scale_100", param = 1.00, pressed = (curWinPct == 100) },
+        { str = W("110%"),        flags = 0, returnCode = "pd_win_scale_110", param = 1.10, pressed = (curWinPct == 110) },
+        { str = W("125% (拡大)"), flags = 0, returnCode = "pd_win_scale_125", param = 1.25, pressed = (curWinPct == 125) },
     }
 
     local avatarSub = {}
@@ -249,11 +657,32 @@ function PaperdollWindow.OnAvatarScaleBtnRightClick()
         })
     end
 
+    local curFrameKey = PaperdollWindow.GetFrameStyle()
+    local curFrameDef = PaperdollWindow.FRAME_STYLE_DEFS[curFrameKey] or PaperdollWindow.FRAME_STYLE_DEFS.stone_arch
+    local frameStyleSub = {}
+    for _, key in ipairs(PaperdollWindow.FRAME_STYLE_CHOICES) do
+        local def = PaperdollWindow.FRAME_STYLE_DEFS[key]
+        if def then
+            table.insert(frameStyleSub, {
+                str        = W(def.label),
+                flags      = 0,
+                returnCode = "pd_frame_" .. key,
+                param      = key,
+                pressed    = (curFrameKey == key),
+            })
+        end
+    end
+
+    local hideHdr = PaperdollWindow.IsHeaderHidden()
+    local posLock = PaperdollWindow.IsPositionLocked()
     ContextMenu.CleanUp()
-    ContextMenu.CreateLuaContextMenuItemWithString(W("★ PD表示倍率 (" .. tostring(curWinPct) .. "%)"), 0, 0, curWin, false, winScaleSub)
+    ContextMenu.CreateLuaContextMenuItemWithString(W("★ PD表示倍率 (" .. tostring(curWinPct) .. "% / Ctrl+ホイール可)"), 0, 0, curWin, false, winScaleSub)
     ContextMenu.CreateLuaContextMenuItemWithString(W("★ PD立ち絵サイズ (" .. tostring(curAvPct) .. "%)"), 0, 0, curAvatar, false, avatarSub)
+    ContextMenu.CreateLuaContextMenuItemWithString(W("★ PD枠デザイン切替 (" .. curFrameDef.label .. ")"), 0, 0, 0, false, frameStyleSub)
+    ContextMenu.CreateLuaContextMenuItemWithString(W("[位置固定] PDのドラッグ移動をロック"), 0, "pd_toggle_lock", 0, posLock)
+    ContextMenu.CreateLuaContextMenuItemWithString(W("[上部ボタン非表示] 右上の[固定][×]を隠す"), 0, "pd_toggle_header", 0, hideHdr)
     ContextMenu.CreateLuaContextMenuItemWithString(W("スキル一覧を開閉"), 0, "pd_toggle_skills", 0, false)
-    ContextMenu.CreateLuaContextMenuItemWithString(W("キャラクタープロパティを開閉"), 0, "pd_toggle_props", 0, false)
+    ContextMenu.CreateLuaContextMenuItemWithString(W("ステータスを開閉"), 0, "pd_toggle_props", 0, false)
     ContextMenu.CreateLuaContextMenuItemWithString(W("称号メニューを開く"), 0, "pd_open_titles", 0, false)
     ContextMenu.CreateLuaContextMenuItemWithString(W("忠誠度・カルマメニューを開く"), 0, "pd_open_loyalty", 0, false)
     ContextMenu.CreateLuaContextMenuItemWithString(W("ペーパードールを閉じる (Close)"), 0, "pd_close_window", 0, false)
@@ -273,6 +702,13 @@ function PaperdollWindow.AvatarScaleContextMenuCallback(returnCode, param)
             if num then
                 PaperdollWindow.SetAvatarScale(num)
             end
+        elseif string.sub(returnCode, 1, 9) == "pd_frame_" then
+            local styleKey = string.sub(returnCode, 10)
+            PaperdollWindow.SetFrameStyle(styleKey)
+        elseif returnCode == "pd_toggle_lock" then
+            PaperdollWindow.TogglePositionLock()
+        elseif returnCode == "pd_toggle_header" then
+            PaperdollWindow.SetHeaderHidden(not PaperdollWindow.IsHeaderHidden())
         elseif returnCode == "pd_toggle_skills" then
             PaperdollWindow.ToggleSkillsWindow()
         elseif returnCode == "pd_toggle_props" then
@@ -284,7 +720,7 @@ function PaperdollWindow.AvatarScaleContextMenuCallback(returnCode, param)
         elseif returnCode == "pd_close_window" then
             local playerId = (WindowData and WindowData.PlayerStatus and WindowData.PlayerStatus.PlayerId) or 0
             if playerId ~= 0 and DoesWindowNameExist("PaperdollWindow" .. playerId) then
-                Artemis.DataStore.SaveBoolean("PaperdollOpen", false)
+                PaperdollWindow.MarkOpenState(false, true)
                 DestroyWindow("PaperdollWindow" .. playerId)
             end
         end
@@ -301,9 +737,9 @@ function PaperdollWindow.RegisterSettingsModule()
     }, {
         {
             key       = "WindowScale",
-            label     = "① ペーパードール全体の表示倍率",
-            shortDesc = "ウィンドウ全体の縮小・等倍サイズ設定",
-            desc      = "ペーパードールウィンドウ全体の表示サイズを 0.70（70%）〜 1.00（100% 標準）の7段階で調整します。",
+            label     = "① ペーパードール全体の表示倍率（ズーム）",
+            shortDesc = "45%〜125% で全体拡大・縮小（Ctrl+ホイール対応）",
+            desc      = "ペーパードールウィンドウ全体（石枠・装備スロット・立ち絵・名前欄）の表示サイズを 45%〜125% で調整します。PD上で Ctrl + マウスホイールを回しても 5% 刻みでズームイン・ズームアウトできます。",
             type      = "number",
             default   = PaperdollWindow.DEFAULT_WINDOW_SCALE,
             choices   = PaperdollWindow.WINDOW_SCALE_CHOICES,
@@ -329,6 +765,20 @@ function PaperdollWindow.RegisterSettingsModule()
                 PaperdollWindow.RefreshAllOpenPaperdolls()
             end,
         },
+        {
+            key       = "HideHeader",
+            label     = "③ 上部[固定][×]ボタンを非表示",
+            shortDesc = "右上の位置固定ボタンと[×]ボタンを隠す",
+            desc      = "ONにするとペーパードール右上の[固定]・[×]ボタンを非表示にします（右クリックメニューからも切替・クローズ可能）。",
+            type      = "boolean",
+            default   = false,
+            onChange  = function(val)
+                if Artemis and Artemis.DataStore and Artemis.DataStore.SaveBoolean then
+                    Artemis.DataStore.SaveBoolean("Paperdoll_HideHeader", val == true)
+                end
+                PaperdollWindow.RefreshAllOpenPaperdolls()
+            end,
+        },
     })
 end
 
@@ -348,9 +798,11 @@ function PaperdollWindow.StyleButton(btnName, bgCol, borderCol, labelCol, labelS
     end
     local iconElem = btnName .. "Icon"
     if iconTex and iconTex ~= "" and DoesWindowNameExist(iconElem) then
+        local iconSz = string.find(btnName, "CloseButton", 1, true) and 16 or 20
+        WindowSetDimensions(iconElem, iconSz, iconSz)
+        DynamicImageSetTextureDimensions(iconElem, 64, 64)
+        DynamicImageSetTextureScale(iconElem, 1.0)
         DynamicImageSetTexture(iconElem, iconTex, 0, 0)
-        DynamicImageSetTextureScale(iconElem, 20.0 / 64.0)
-        WindowSetDimensions(iconElem, 20, 20)
         if iconTint then
             WindowSetTintColor(iconElem, iconTint.r or 255, iconTint.g or 255, iconTint.b or 255)
             WindowSetAlpha(iconElem, iconTint.a or 1.0)
@@ -390,16 +842,13 @@ end
 
 function PaperdollWindow.StyleActionBtn(btnName, labelStr, isActive, isAccent, iconTex)
     if not DoesWindowNameExist(btnName) then return end
-    local T = (Artemis and Artemis.Config and Artemis.Config.Theme) or {}
-    local actTxt = T.IsLightTheme and (T.BtnTextPrimary or { r = 32, g = 12, b = 0 }) or { r = 240, g = 246, b = 252 }
-    local nrmTxt = T.IsLightTheme and (T.BtnTextNormal  or { r = 48, g = 24, b = 6 }) or { r = 215, g = 224, b = 236 }
     WindowSetDimensions(btnName, 28, 22)
     if isActive then
         PaperdollWindow.StyleButton(
             btnName,
-            T.BtnPrimaryBG     or { r = 28, g = 74, b = 128, a = 0.96 },
-            T.BtnPrimaryBorder or { r = 95, g = 180, b = 255, a = 1.00 },
-            actTxt,
+            { r = 28, g = 74, b = 128, a = 0.96 },
+            { r = 95, g = 180, b = 255, a = 1.00 },
+            { r = 240, g = 246, b = 252 },
             labelStr,
             iconTex,
             { r = 255, g = 255, b = 255, a = 1.0 }
@@ -417,9 +866,9 @@ function PaperdollWindow.StyleActionBtn(btnName, labelStr, isActive, isAccent, i
     else
         PaperdollWindow.StyleButton(
             btnName,
-            T.BtnNormalBG     or { r = 22, g = 30, b = 44, a = 0.94 },
-            T.BtnNormalBorder or { r = 68, g = 90, b = 122, a = 0.95 },
-            nrmTxt,
+            { r = 22, g = 30, b = 44, a = 0.94 },
+            { r = 68, g = 90, b = 122, a = 0.95 },
+            { r = 215, g = 224, b = 236 },
             labelStr,
             iconTex,
             { r = 245, g = 248, b = 255, a = 0.96 }
@@ -430,69 +879,110 @@ end
 function PaperdollWindow.UpdateHeaderControls(id)
     local windowName = "PaperdollWindow" .. id
     if not DoesWindowNameExist(windowName) then return end
-    local T = (Artemis and Artemis.Config and Artemis.Config.Theme) or {}
-    local wBorder = T.WindowBorder or { r = 52, g = 68, b = 92, a = 0.95 }
-    local cBg     = T.ChromeBG     or { r = 12, g = 16, b = 24, a = 0.92 }
-    local hBg     = T.HeaderBG     or { r = 14, g = 20, b = 30, a = 0.95 }
-    local pdBgAlpha = T.IsLightTheme
-        and math.max(0.84, math.min(0.96, cBg.a or 0.92))
-        or math.max(0.52, math.min(0.96, (cBg.a or 0.92) - 0.34))
 
-    if DoesWindowNameExist(windowName .. "ChromeBorder") then
-        WindowSetTintColor(windowName .. "ChromeBorder", wBorder.r, wBorder.g, wBorder.b)
-        WindowSetAlpha(windowName .. "ChromeBorder", T.IsLightTheme and 0.90 or 0.72)
+    -- [BUG-054 / BUG-286] 4 Selectable PD Frame Designs (360x560 / 548x853, zero theme dependency)
+    local hideHdr  = PaperdollWindow.IsHeaderHidden()
+    local styleKey = PaperdollWindow.GetFrameStyle()
+    local styleDef = PaperdollWindow.FRAME_STYLE_DEFS[styleKey] or PaperdollWindow.FRAME_STYLE_DEFS.stone_arch
+    WindowSetDimensions(windowName, 360, 560)
+
+    if DoesWindowNameExist(windowName .. "StoneArchFrame") then
+        WindowSetShowing(windowName .. "StoneArchFrame", true)
+        DynamicImageSetTexture(windowName .. "StoneArchFrame", styleDef.tex or "artemis_pd_stone_arch", 0, 0)
+        if DynamicImageSetTextureDimensions then
+            DynamicImageSetTextureDimensions(windowName .. "StoneArchFrame", 548, 853)
+        end
+        WindowSetTintColor(windowName .. "StoneArchFrame", 255, 255, 255)
+        WindowSetAlpha(windowName .. "StoneArchFrame", 1.0)
     end
-    if DoesWindowNameExist(windowName .. "ChromeBg") then
-        WindowSetTintColor(windowName .. "ChromeBg", cBg.r, cBg.g, cBg.b)
-        WindowSetAlpha(windowName .. "ChromeBg", pdBgAlpha)
-        if Artemis and Artemis.Theme and Artemis.Theme.ApplyStripe then
-            Artemis.Theme.ApplyStripe(windowName .. "ChromeBg", 1.0, pdBgAlpha)
+    -- [BUG-286] Translucent front glass / crystal sheen in front of avatar (0% over 19 slots, handleinput=false)
+    if DoesWindowNameExist(windowName .. "FrontCaseOverlay") then
+        if styleDef.frontTex then
+            DynamicImageSetTexture(windowName .. "FrontCaseOverlay", styleDef.frontTex, 0, 0)
+            if DynamicImageSetTextureDimensions then
+                DynamicImageSetTextureDimensions(windowName .. "FrontCaseOverlay", 548, 853)
+            end
+            WindowSetTintColor(windowName .. "FrontCaseOverlay", 255, 255, 255)
+            WindowSetAlpha(windowName .. "FrontCaseOverlay", 1.0)
+            WindowSetShowing(windowName .. "FrontCaseOverlay", true)
+        else
+            WindowSetShowing(windowName .. "FrontCaseOverlay", false)
         end
     end
+    -- [BUG-076] Interior back-glow between StoneArchFrame and 3D/2D avatar
+    PaperdollWindow.UpdateAvatarBgGlow(windowName)
 
-    if DoesWindowNameExist(windowName .. "HeaderBarBorder") then
-        WindowSetTintColor(windowName .. "HeaderBarBorder", wBorder.r, wBorder.g, wBorder.b)
-        WindowSetAlpha(windowName .. "HeaderBarBorder", wBorder.a or 0.95)
+    -- Align 9-slot column anchors strictly inside synced carved stone pillar channels (x=±15, y=-82 in 360x560 stone_arch)
+    if DoesWindowNameExist(windowName .. "ItemSlotButton6") then
+        WindowClearAnchors(windowName .. "ItemSlotButton6")
+        WindowAddAnchor(windowName .. "ItemSlotButton6", "bottomleft", windowName, "bottomleft", 15, -82)
     end
-    if DoesWindowNameExist(windowName .. "HeaderBarBg") then
-        WindowSetTintColor(windowName .. "HeaderBarBg", hBg.r, hBg.g, hBg.b)
-        WindowSetAlpha(windowName .. "HeaderBarBg", hBg.a or 0.95)
-        if Artemis and Artemis.Theme and Artemis.Theme.ApplyStripe then
-            Artemis.Theme.ApplyStripe(windowName .. "HeaderBarBg", 1.0, hBg.a or 0.95)
-        end
+    if DoesWindowNameExist(windowName .. "ItemSlotButton13") then
+        WindowClearAnchors(windowName .. "ItemSlotButton13")
+        WindowAddAnchor(windowName .. "ItemSlotButton13", "bottomright", windowName, "bottomright", -15, -82)
+    end
+    if DoesWindowNameExist(windowName .. "ItemSlotButton12") and DoesWindowNameExist(windowName .. "ItemSlotButton7") then
+        WindowClearAnchors(windowName .. "ItemSlotButton12")
+        WindowAddAnchor(windowName .. "ItemSlotButton12", "topleft", windowName .. "ItemSlotButton7", "topright", -12, 0)
     end
 
-    if DoesWindowNameExist(windowName .. "FooterBarBorder") then
-        WindowSetTintColor(windowName .. "FooterBarBorder", wBorder.r, wBorder.g, wBorder.b)
-        WindowSetAlpha(windowName .. "FooterBarBorder", wBorder.a or 0.95)
+    if DoesWindowNameExist(windowName .. "Chrome") then
+        WindowSetShowing(windowName .. "Chrome", false)
     end
-    if DoesWindowNameExist(windowName .. "FooterBarBg") then
-        WindowSetTintColor(windowName .. "FooterBarBg", hBg.r, hBg.g, hBg.b)
-        WindowSetAlpha(windowName .. "FooterBarBg", hBg.a or 0.95)
-        if Artemis and Artemis.Theme and Artemis.Theme.ApplyStripe then
-            Artemis.Theme.ApplyStripe(windowName .. "FooterBarBg", 1.0, hBg.a or 0.95)
-        end
+    if DoesWindowNameExist(windowName .. "HeaderBar") then
+        WindowSetShowing(windowName .. "HeaderBar", false)
+    end
+    if DoesWindowNameExist(windowName .. "FooterBar") then
+        WindowSetShowing(windowName .. "FooterBar", false)
     end
     if DoesWindowNameExist(windowName .. "TitleName") then
         local nameSc   = 0.78
         local winScale = PaperdollWindow.GetWindowScale and PaperdollWindow.GetWindowScale() or 1.0
-        local titleCol = T.IsLightTheme and (T.TextPrimary or { r = 52, g = 24, b = 4 }) or { r = 255, g = 220, b = 110 }
         WindowSetDimensions(
             windowName .. "TitleName",
-            math.floor(320 / nameSc + 0.5),
+            math.floor(258 / nameSc + 0.5),
             math.floor(60 / nameSc + 0.5)
         )
         WindowSetScale(windowName .. "TitleName", nameSc * winScale)
-        LabelSetTextColor(windowName .. "TitleName", titleCol.r, titleCol.g, titleCol.b)
+        local tc = styleDef.titleColor or { 246, 231, 193 }
+        LabelSetTextColor(windowName .. "TitleName", tc[1], tc[2], tc[3])
     end
 
-    PaperdollWindow.StyleButton(
-        windowName .. "CloseButton",
-        { r = 115, g = 28, b = 36, a = 0.95 },
-        { r = 235, g = 85, b = 85, a = 1.00 },
-        { r = 255, g = 220, b = 220 },
-        "X"
-    )
+    local posLocked = PaperdollWindow.IsPositionLocked()
+    if WindowSetMovable then
+        WindowSetMovable(windowName, not posLocked)
+    end
+    local topBtnY = 6
+    if DoesWindowNameExist(windowName .. "LockButton") then
+        WindowSetShowing(windowName .. "LockButton", not hideHdr)
+        if not hideHdr then
+            WindowClearAnchors(windowName .. "LockButton")
+            WindowAddAnchor(windowName .. "LockButton", "topright", windowName, "topright", -30, topBtnY)
+            PaperdollWindow.StyleButton(
+                windowName .. "LockButton",
+                posLocked and { r = 110, g = 82, b = 26, a = 0.94 } or { r = 24, g = 30, b = 42, a = 0.88 },
+                posLocked and { r = 235, g = 192, b = 96, a = 1.00 } or { r = 92, g = 108, b = 132, a = 0.90 },
+                { r = 235, g = 240, b = 248 },
+                "",
+                posLocked and "ui_icon_pos_locked" or "ui_icon_pos_unlocked"
+            )
+        end
+    end
+    if DoesWindowNameExist(windowName .. "CloseButton") then
+        WindowSetShowing(windowName .. "CloseButton", not hideHdr)
+        if not hideHdr then
+            WindowClearAnchors(windowName .. "CloseButton")
+            WindowAddAnchor(windowName .. "CloseButton", "topright", windowName, "topright", -4, topBtnY)
+            PaperdollWindow.StyleButton(
+                windowName .. "CloseButton",
+                { r = 115, g = 28, b = 36, a = 0.95 },
+                { r = 235, g = 85, b = 85, a = 1.00 },
+                { r = 255, g = 220, b = 220 },
+                "",
+                "ui_icon_sysmon_close"
+            )
+        end
+    end
 
     -- Check which sub-windows are currently open
     local bagOpen = false
@@ -501,43 +991,82 @@ function PaperdollWindow.UpdateHeaderControls(id)
         local bpWin = "ContainerWindow_" .. pdData.backpackId
         bagOpen = DoesWindowNameExist(bpWin) and WindowGetShowing(bpWin)
     end
-    local skillOpen = DoesWindowNameExist("ArtemisSkillsWindow")  and WindowGetShowing("ArtemisSkillsWindow")
-    local propOpen  = DoesWindowNameExist("ArtemisPropWindow")    and WindowGetShowing("ArtemisPropWindow")
-    local abilOpen  = DoesWindowNameExist("CharacterAbilities")   and WindowGetShowing("CharacterAbilities")
-    local profOpen  = DoesWindowNameExist("ArtemisProfileWindow") and WindowGetShowing("ArtemisProfileWindow")
+    local skillOpen   = DoesWindowNameExist("ArtemisSkillsWindow")  and WindowGetShowing("ArtemisSkillsWindow")
+    local propOpen    = DoesWindowNameExist("ArtemisPropWindow")    and WindowGetShowing("ArtemisPropWindow")
+    local abilOpen    = DoesWindowNameExist("CharacterAbilities")   and WindowGetShowing("CharacterAbilities")
+    local profOpen    = DoesWindowNameExist("ArtemisProfileWindow") and WindowGetShowing("ArtemisProfileWindow")
+        and (tonumber(PaperdollWindow.ProfileId) == tonumber(id))
+    local masteryOpen = (PaperdollWindow.IsMasteryBookOpen and PaperdollWindow.IsMasteryBookOpen() == true) or false
 
-    if DoesWindowNameExist(windowName .. "ToggleInventory") and ButtonSetPressedFlag then
-        ButtonSetPressedFlag(windowName .. "ToggleInventory", bagOpen == true)
-    end
-    if DoesWindowNameExist(windowName .. "ToggleCharacterAbilities") and ButtonSetPressedFlag then
-        ButtonSetPressedFlag(windowName .. "ToggleCharacterAbilities", abilOpen == true)
-    end
-    if DoesWindowNameExist(windowName .. "ToggleProfile") and ButtonSetPressedFlag then
-        ButtonSetPressedFlag(windowName .. "ToggleProfile", profOpen == true)
+    local playerId = (WindowData and WindowData.PlayerStatus and WindowData.PlayerStatus.PlayerId) or 0
+    local isPlayer = (playerId == 0 or id == playerId)
+
+    -- BUG-203: Top-center 8-point star medallion -> Virtues gump toggle (self Paperdoll only; stays active even when HideHeader is ON)
+    if DoesWindowNameExist(windowName .. "VirtueButton") then
+        WindowSetShowing(windowName .. "VirtueButton", isPlayer)
     end
 
-    local titlesBtn = windowName .. "ToggleTitles"
-    if not DoesWindowNameExist(titlesBtn) and DoesWindowNameExist(windowName .. "ToggleCharacterSheet") then
-        pcall(CreateWindowFromTemplate, titlesBtn, "PaperdollActionBtnTemplate", windowName)
-        if DoesWindowNameExist(titlesBtn) then
-            WindowSetDimensions(titlesBtn, 28, 22)
-            WindowClearAnchors(titlesBtn)
-            WindowAddAnchor(titlesBtn, "topright", windowName .. "ToggleCharacterSheet", "topleft", 4, 0)
-            WindowRegisterCoreEventHandler(titlesBtn, "OnLButtonUp", "PaperdollWindow.OpenTitlesMenu")
-            WindowRegisterCoreEventHandler(titlesBtn, "OnRButtonUp", "PaperdollWindow.OnAvatarScaleBtnRightClick")
-            WindowRegisterCoreEventHandler(titlesBtn, "OnMouseOver", "PaperdollWindow.OnMouseOverActionBtn")
-            WindowRegisterCoreEventHandler(titlesBtn, "OnMouseOverEnd", "PaperdollWindow.OnMouseOverActionBtnEnd")
+    -- BUG-374 / BUG-376: 5 Evenly-Spaced Feet Icons (5*38 + 4*7 + 2*14 = 246px, centers 90/135/180/225/270)
+    -- Left : (1) ToggleInventory (2) ToggleCharacterSheet
+    -- Right: (3) ToggleSkills    (4) ToggleCharacterAbilities (5) ToggleMasteryBook
+    -- + ToggleProfile positioned left of head (X=69..111, Y=84..126; equal-height symmetrical to Slot 12 Talisman)
+    local feetGap = 7
+    local feetEdgeGap = 14
+    if DoesWindowNameExist(windowName .. "ToggleInventory") then
+        WindowClearAnchors(windowName .. "ToggleInventory")
+        WindowAddAnchor(windowName .. "ToggleInventory", "bottomright", windowName .. "ItemSlotButton6", "bottomleft", feetEdgeGap, 0)
+        if ButtonSetPressedFlag then
+            ButtonSetPressedFlag(windowName .. "ToggleInventory", bagOpen == true)
         end
     end
-    local playerId = (WindowData and WindowData.PlayerStatus and WindowData.PlayerStatus.PlayerId) or 0
-    if DoesWindowNameExist(titlesBtn) and playerId ~= 0 then
-        WindowSetShowing(titlesBtn, id == playerId)
+    if DoesWindowNameExist(windowName .. "ToggleCharacterSheet") then
+        WindowSetShowing(windowName .. "ToggleCharacterSheet", isPlayer)
+        WindowClearAnchors(windowName .. "ToggleCharacterSheet")
+        WindowAddAnchor(windowName .. "ToggleCharacterSheet", "bottomright", windowName .. "ToggleInventory", "bottomleft", feetGap, 0)
+        if ButtonSetPressedFlag then
+            ButtonSetPressedFlag(windowName .. "ToggleCharacterSheet", propOpen == true)
+        end
+    end
+    if DoesWindowNameExist(windowName .. "ToggleProfile") then
+        WindowSetShowing(windowName .. "ToggleProfile", true)
+        WindowClearAnchors(windowName .. "ToggleProfile")
+        if DoesWindowNameExist(windowName .. "ItemSlotButton1") then
+            WindowAddAnchor(windowName .. "ToggleProfile", "topright", windowName .. "ItemSlotButton1", "topleft", 12, 0)
+        else
+            WindowAddAnchor(windowName .. "ToggleProfile", "topleft", windowName, "topleft", 69, 84)
+        end
+        if ButtonSetPressedFlag then
+            ButtonSetPressedFlag(windowName .. "ToggleProfile", profOpen == true)
+        end
+    end
+    if DoesWindowNameExist(windowName .. "ToggleMasteryBook") then
+        WindowSetShowing(windowName .. "ToggleMasteryBook", isPlayer)
+        WindowClearAnchors(windowName .. "ToggleMasteryBook")
+        WindowAddAnchor(windowName .. "ToggleMasteryBook", "bottomleft", windowName .. "ItemSlotButton13", "bottomright", -feetEdgeGap, 0)
+        if ButtonSetPressedFlag then
+            ButtonSetPressedFlag(windowName .. "ToggleMasteryBook", masteryOpen == true)
+        end
+    end
+    if DoesWindowNameExist(windowName .. "ToggleCharacterAbilities") then
+        WindowSetShowing(windowName .. "ToggleCharacterAbilities", isPlayer)
+        WindowClearAnchors(windowName .. "ToggleCharacterAbilities")
+        WindowAddAnchor(windowName .. "ToggleCharacterAbilities", "bottomleft", windowName .. "ToggleMasteryBook", "bottomright", -feetGap, 0)
+        if ButtonSetPressedFlag then
+            ButtonSetPressedFlag(windowName .. "ToggleCharacterAbilities", abilOpen == true)
+        end
+    end
+    if DoesWindowNameExist(windowName .. "ToggleSkills") then
+        WindowSetShowing(windowName .. "ToggleSkills", isPlayer)
+        WindowClearAnchors(windowName .. "ToggleSkills")
+        WindowAddAnchor(windowName .. "ToggleSkills", "bottomleft", windowName .. "ToggleCharacterAbilities", "bottomright", -feetGap, 0)
+        if ButtonSetPressedFlag then
+            ButtonSetPressedFlag(windowName .. "ToggleSkills", skillOpen == true)
+        end
     end
 
-    PaperdollWindow.StyleActionBtn(windowName .. "ToggleSkills",         "スキル",     skillOpen, false, "ui_icon_pd_skills")
-    PaperdollWindow.StyleActionBtn(windowName .. "ToggleCharacterSheet", "プロパティ", propOpen,  false, "ui_icon_pd_stats")
-    PaperdollWindow.StyleActionBtn(titlesBtn,                            "称号",       false,     false, "ui_icon_pd_titles")
-
+    if DoesWindowNameExist(windowName .. "ToggleTitles") then
+        WindowSetShowing(windowName .. "ToggleTitles", false)
+    end
     if DoesWindowNameExist(windowName .. "AvatarScaleBtn") then
         WindowSetShowing(windowName .. "AvatarScaleBtn", false)
     end
@@ -546,36 +1075,28 @@ end
 ----------------------------------------------------------------
 -- 3. Equipped Item Icon Helper (Matches Backpack 54x54 Grid Slot Size)
 ----------------------------------------------------------------
-function PaperdollWindow.StyleEquipSlotBox(element, hasItem)
+function PaperdollWindow.StyleEquipSlotBox(element, hasItem, glowStyle)
     if not element or not DoesWindowNameExist(element) then return end
-    local T = (Artemis and Artemis.Config and Artemis.Config.Theme) or {}
-    local occBdr  = T.SlotOccupiedBorder or { r = 88,  g = 128, b = 182, a = 0.95 }
-    local empBdr  = T.SlotEmptyBorder    or { r = 46,  g = 60,  b = 82,  a = 0.78 }
-    local sBg     = T.SlotBG             or { r = 14,  g = 20,  b = 30,  a = 0.92 }
-    local spotCol = T.SlotSpotlight      or { r = 187, g = 203, b = 227, a = 0.96 }
-    local spotA   = (T.SlotSpotlightAlpha ~= nil) and T.SlotSpotlightAlpha or 0.96
-
+    -- [BUG-054] Fixed stone_arch styling (100% independent of Theme / SlotSpotlight)
     if DoesWindowNameExist(element .. "Border") then
-        if hasItem then
-            WindowSetTintColor(element .. "Border", occBdr.r, occBdr.g, occBdr.b)
-            WindowSetAlpha(element .. "Border", 0.95)
-        else
-            WindowSetTintColor(element .. "Border", empBdr.r, empBdr.g, empBdr.b)
-            WindowSetAlpha(element .. "Border", 0.76)
-        end
+        WindowSetAlpha(element .. "Border", 0.0)
     end
     if DoesWindowNameExist(element .. "SlotBg") then
-        local slotAlpha = hasItem and 0.92 or 0.65
-        WindowSetTintColor(element .. "SlotBg", sBg.r, sBg.g, sBg.b)
-        WindowSetAlpha(element .. "SlotBg", slotAlpha)
-        if Artemis and Artemis.Theme and Artemis.Theme.ApplyStripe then
-            Artemis.Theme.ApplyStripe(element .. "SlotBg", 0.75, slotAlpha)
+        WindowSetAlpha(element .. "SlotBg", 0.0)
+        if DoesWindowNameExist(element .. "SlotBgStripe") then
+            WindowSetShowing(element .. "SlotBgStripe", false)
         end
     end
+    if hasItem then
+        WindowSetTintColor(element, 255, 255, 255)
+    else
+        WindowSetTintColor(element, 96, 102, 112)
+    end
     if DoesWindowNameExist(element .. "GradGlow") then
-        if hasItem and spotA > 0.01 then
-            WindowSetTintColor(element .. "GradGlow", spotCol.r, spotCol.g, spotCol.b)
-            WindowSetAlpha(element .. "GradGlow", spotA)
+        local g = glowStyle or PaperdollWindow.ResolveEffectiveSlotGlow()
+        if hasItem and g and (tonumber(g.alpha) or 0) > 0.001 then
+            WindowSetTintColor(element .. "GradGlow", g.r or 190, g.g or 206, g.b or 230)
+            WindowSetAlpha(element .. "GradGlow", g.alpha)
             WindowSetShowing(element .. "GradGlow", true)
         else
             WindowSetShowing(element .. "GradGlow", false)
@@ -620,26 +1141,11 @@ end
 function PaperdollWindow.ApplyEmptySlotTexture(windowName, index, race)
     local button = windowName .. "ItemSlotButton" .. tostring(index)
     if not DoesWindowNameExist(button) then return end
-
-    local tex = "slot_" .. tostring(index)
-    if race == PaperdollWindow.GARGOYLE then
-        if index == PaperdollWindow.PAPERDOLLSLOTID.SHIRT
-            or index == PaperdollWindow.PAPERDOLLSLOTID.PANTS
-            or index == PaperdollWindow.PAPERDOLLSLOTID.HEAD then
-            tex = ""
-        elseif index == PaperdollWindow.PAPERDOLLSLOTID.KILT then
-            tex = "slot_11_garg"
-        elseif index == PaperdollWindow.PAPERDOLLSLOTID.WINGARMOR then
-            tex = "slot_16_garg"
-        elseif index == PaperdollWindow.PAPERDOLLSLOTID.TALONS then
-            tex = "slot_13_garg"
-        end
-    end
-
-    ButtonSetTexture(button, InterfaceCore.ButtonStates.STATE_NORMAL, tex, 0, 0)
-    ButtonSetTexture(button, InterfaceCore.ButtonStates.STATE_NORMAL_HIGHLITE, tex, 0, 0)
-    ButtonSetTexture(button, InterfaceCore.ButtonStates.STATE_PRESSED, tex, 0, 0)
-    ButtonSetTexture(button, InterfaceCore.ButtonStates.STATE_DISABLED, tex, 0, 0)
+    -- [BUG-054] Unified stone_arch mode keeps empty slots transparent over the carved stone pillar art
+    ButtonSetTexture(button, InterfaceCore.ButtonStates.STATE_NORMAL, "", 0, 0)
+    ButtonSetTexture(button, InterfaceCore.ButtonStates.STATE_NORMAL_HIGHLITE, "", 0, 0)
+    ButtonSetTexture(button, InterfaceCore.ButtonStates.STATE_PRESSED, "", 0, 0)
+    ButtonSetTexture(button, InterfaceCore.ButtonStates.STATE_DISABLED, "", 0, 0)
 end
 
 ----------------------------------------------------------------
@@ -685,15 +1191,35 @@ function PaperdollWindow.Initialize()
     local playerId = (WindowData.PlayerStatus and WindowData.PlayerStatus.PlayerId) or 0
     local isPlayer = (id == playerId)
 
-    -- Restore saved screen position for player paperdoll
+    -- Restore saved screen position for player paperdoll (or place at top-right default on first login)
     if isPlayer then
-        Artemis.DataStore.SaveBoolean("PaperdollOpen", true)
+        local nowOpen = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+        local wasPending = (PaperdollWindow.PendingReopen and PaperdollWindow.PendingReopen[id] ~= nil)
+        PaperdollWindow._OpenedAt = nowOpen
+        PaperdollWindow._InitialRestoreDone = true
+        if PaperdollWindow.PendingReopen then
+            PaperdollWindow.PendingReopen[id] = nil
+        end
+        PaperdollWindow.MarkOpenState(true, (not wasPending) and (nowOpen >= 3.0))
+        -- R-01-87: Defer purge of playerId from C++ g_OpenPaperdollsMap (0x00E3A074) until next frame
+        -- because UOSA.exe (0x00525418) inserts playerId into g_OpenPaperdollsMap right AFTER Initialize() returns.
+        PaperdollWindow.NeedsEngineOpenMapPurge = true
         local savedX = Artemis.DataStore.LoadNumber("Artemis_PaperdollPosX", -9999)
         local savedY = Artemis.DataStore.LoadNumber("Artemis_PaperdollPosY", -9999)
-        if savedX >= 0 and savedY >= 0 then
-            WindowClearAnchors(windowName)
-            WindowAddAnchor(windowName, "topleft", "Root", "topleft", savedX, savedY)
+        if savedX < 0 or savedY < 0 then
+            local uiScale = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
+            local screenW = (SystemData and SystemData.screenResolution and SystemData.screenResolution.x and (SystemData.screenResolution.x / uiScale)) or 1280
+            local pdScale = PaperdollWindow.GetWindowScale() or 0.85
+            local pdVisW  = math.floor(360 * pdScale + 0.5)
+            savedX = math.max(20, math.floor(screenW - pdVisW - 8))
+            savedY = 8
+            -- BUG-290: Mark boot-synthesized default PD pos so EnsureInitialCharacterProfile() does not misclassify fresh login
+            PaperdollWindow._CreatedDefaultPosThisBoot = true
+            Artemis.DataStore.SaveNumber("Artemis_PaperdollPosX", savedX)
+            Artemis.DataStore.SaveNumber("Artemis_PaperdollPosY", savedY)
         end
+        WindowClearAnchors(windowName)
+        WindowAddAnchor(windowName, "topleft", "Root", "topleft", savedX, savedY)
     end
 
     -- Hide player-only buttons on other mobiles' paperdolls
@@ -704,10 +1230,13 @@ function PaperdollWindow.Initialize()
         WindowSetShowing(windowName .. "ToggleCharacterSheet", isPlayer)
     end
     if DoesWindowNameExist(windowName .. "ToggleTitles") then
-        WindowSetShowing(windowName .. "ToggleTitles", isPlayer)
+        WindowSetShowing(windowName .. "ToggleTitles", false)
     end
     if DoesWindowNameExist(windowName .. "ToggleCharacterAbilities") then
         WindowSetShowing(windowName .. "ToggleCharacterAbilities", isPlayer)
+    end
+    if DoesWindowNameExist(windowName .. "ToggleMasteryBook") then
+        WindowSetShowing(windowName .. "ToggleMasteryBook", isPlayer)
     end
 
     PaperdollWindow.UpdateHeaderControls(id)
@@ -734,6 +1263,7 @@ function PaperdollWindow.SavePlayerPaperdollPosition(windowName)
         local ux = math.floor((sx / scale) + 0.5)
         local uy = math.floor((sy / scale) + 0.5)
         if ux >= 0 and uy >= 0 and ux < 3000 and uy < 2000 then
+            PaperdollWindow._CreatedDefaultPosThisBoot = false
             Artemis.DataStore.SaveNumber("Artemis_PaperdollPosX", ux)
             Artemis.DataStore.SaveNumber("Artemis_PaperdollPosY", uy)
         end
@@ -741,6 +1271,7 @@ function PaperdollWindow.SavePlayerPaperdollPosition(windowName)
 end
 
 function PaperdollWindow.Shutdown()
+    if Interface and Interface.IsShuttingDown then return end
     local activeWnd = SystemData and SystemData.ActiveWindow and SystemData.ActiveWindow.name
     local id = (activeWnd and WindowGetId(activeWnd)) or 0
     if id == 0 and WindowUtils and WindowUtils.GetActiveDialog then
@@ -828,6 +1359,8 @@ function PaperdollWindow.HandleUpdateObjectEvent()
     end
 end
 
+PaperdollWindow.LastValidSlotMeta = PaperdollWindow.LastValidSlotMeta or {}
+
 function PaperdollWindow.ExtractSlotMetadata(objectId, ignoreOptimistic)
     local meta = {
         ready         = false,
@@ -854,13 +1387,15 @@ function PaperdollWindow.ExtractSlotMetadata(objectId, ignoreOptimistic)
         meta.ready = true
 
         -- 1. Scan PropertiesTids for Insured / Blessed / Cursed / Container / Ninja Belt
+        -- NOTE: Do NOT include TID 1155536 ("Shard Bound / シャード帰属") in isBlessed!
+        --       Shard-Bound items drop into the corpse on death and REQUIRE insurance.
         local hasNinjaBelt = false
         local hasContainerTid = false
         for i = 1, #data.PropertiesTids do
             local tid = tonumber(data.PropertiesTids[i]) or 0
             if tid == 1061682 then
                 meta.isInsured = true
-            elseif tid == 1038021 or tid == 1075210 or tid == 1155536 then
+            elseif tid == 1038021 or tid == 1075210 then
                 meta.isBlessed = true
             elseif tid == 1049643 then
                 meta.isCursed = true
@@ -871,15 +1406,17 @@ function PaperdollWindow.ExtractSlotMetadata(objectId, ignoreOptimistic)
             end
         end
 
-        -- Fallback text check on PropertiesList for custom/localized Blessed/Insured
-        if not meta.isInsured and not meta.isBlessed and data.PropertiesList then
-            for i = 1, #data.PropertiesList do
+        -- Fallback text check on PropertiesList (start at line 2 to skip item name, and exclude "ブレスレット"/"bracelet")
+        if not meta.isInsured and not meta.isBlessed and data.PropertiesList and #data.PropertiesList >= 2 then
+            for i = 2, #data.PropertiesList do
                 local lineW = data.PropertiesList[i]
                 if lineW and wstring and wstring.find then
                     local low = wstring.lower(lineW)
                     if wstring.find(low, L"insured") or wstring.find(lineW, W("保険")) then
                         meta.isInsured = true
-                    elseif wstring.find(low, L"blessed") or wstring.find(lineW, W("ブレス")) then
+                    elseif (wstring.find(low, L"blessed") and not wstring.find(low, L"bracelet"))
+                        or (wstring.find(lineW, W("ブレス")) and not wstring.find(lineW, W("ブレスレット")))
+                    then
                         meta.isBlessed = true
                     end
                 end
@@ -960,6 +1497,23 @@ function PaperdollWindow.ExtractSlotMetadata(objectId, ignoreOptimistic)
         elseif beltQty ~= nil then
             meta.containerQty = beltQty
         end
+
+        PaperdollWindow.LastValidSlotMeta[objectId] = {
+            hasDurability = meta.hasDurability,
+            dur           = meta.dur,
+            isInsured     = meta.isInsured,
+            isBlessed     = meta.isBlessed,
+            isCursed      = meta.isCursed,
+            containerQty  = meta.containerQty,
+        }
+    elseif PaperdollWindow.LastValidSlotMeta and PaperdollWindow.LastValidSlotMeta[objectId] then
+        local cached = PaperdollWindow.LastValidSlotMeta[objectId]
+        meta.hasDurability = cached.hasDurability
+        meta.dur           = cached.dur
+        meta.isInsured     = cached.isInsured
+        meta.isBlessed     = cached.isBlessed
+        meta.isCursed      = cached.isCursed
+        meta.containerQty  = cached.containerQty
     end
 
     if needUnreg then
@@ -977,6 +1531,24 @@ function PaperdollWindow.ExtractSlotMetadata(objectId, ignoreOptimistic)
     end
 
     return meta
+end
+
+function PaperdollWindow.ApplyInsuredBadgeVisual(elementInsRing, meta)
+    if not elementInsRing or not DoesWindowNameExist(elementInsRing) or not meta then
+        return
+    end
+    if meta.isInsured and not meta.isCursed then
+        DynamicImageSetTexture(elementInsRing, "ui_icon_pd_insured", 0, 0)
+        WindowSetTintColor(elementInsRing, 255, 255, 255)
+    elseif meta.isBlessed and not meta.isCursed then
+        DynamicImageSetTexture(elementInsRing, "ui_icon_pd_insured", 0, 0)
+        WindowSetTintColor(elementInsRing, 150, 240, 255)
+    else
+        DynamicImageSetTexture(elementInsRing, "ui_icon_pd_uninsured", 0, 0)
+        WindowSetTintColor(elementInsRing, 255, 255, 255)
+    end
+    WindowSetAlpha(elementInsRing, 1.0)
+    WindowSetShowing(elementInsRing, true)
 end
 
 function PaperdollWindow.ComputeDurabilityBarColor(ratio)
@@ -1014,6 +1586,7 @@ function PaperdollWindow.UpdatePaperdoll(windowName, paperdollId)
     local pdData = WindowData and WindowData.Paperdoll and WindowData.Paperdoll[paperdollId]
     if pdData then
         local numSlots = tonumber(pdData.numSlots) or 19
+        local slotGlow = PaperdollWindow.ResolveEffectiveSlotGlow()
         for index = 1, numSlots do
             local element            = windowName .. "ItemSlotButton" .. tostring(index)
             local elementIcon        = element .. "SquareIcon"
@@ -1051,7 +1624,7 @@ function PaperdollWindow.UpdatePaperdoll(windowName, paperdollId)
 
                 local slotEntry = pdData[index]
                 local itemId = (slotEntry and tonumber(slotEntry.slotId)) or 0
-                PaperdollWindow.StyleEquipSlotBox(element, itemId ~= 0)
+                PaperdollWindow.StyleEquipSlotBox(element, itemId ~= 0, slotGlow)
 
                 if itemId == 0 then
                     if paperdollId == playerId then
@@ -1134,16 +1707,7 @@ function PaperdollWindow.UpdatePaperdoll(windowName, paperdollId)
                     -- (B) Bottom-Right Insurance / Uninsured Shield Badge Icon (Click to Toggle Item Insurance)
                     if DoesWindowNameExist(elementInsRing) then
                         WindowSetId(elementInsRing, index)
-                        if (meta.isInsured or meta.isBlessed) and not meta.isCursed then
-                            -- Insured or Blessed: Blue 3D Shield Icon
-                            DynamicImageSetTexture(elementInsRing, "ui_icon_pd_insured", 0, 0)
-                        else
-                            -- Uninsured (or Cursed): Red Warning 3D Shield Icon
-                            DynamicImageSetTexture(elementInsRing, "ui_icon_pd_uninsured", 0, 0)
-                        end
-                        WindowSetTintColor(elementInsRing, 255, 255, 255)
-                        WindowSetAlpha(elementInsRing, 1.0)
-                        WindowSetShowing(elementInsRing, true)
+                        PaperdollWindow.ApplyInsuredBadgeVisual(elementInsRing, meta)
                     end
 
                     -- (C) Bottom-Left Container / Quiver Quantity (only shown for container/ammo items)
@@ -1173,14 +1737,19 @@ function PaperdollWindow.UpdatePaperdoll(windowName, paperdollId)
         raceAdjX = (gender == 1) and -5 or 5
     end
 
-    local winW = 336
-    local winH = 500
-    WindowSetDimensions(windowName, winW, winH)
+    local hideHdr = PaperdollWindow.IsHeaderHidden()
+    WindowSetDimensions(windowName, 360, 560)
     if DoesWindowNameExist(windowName .. "HeaderBar") then
-        WindowSetDimensions(windowName .. "HeaderBar", winW, 28)
+        WindowSetShowing(windowName .. "HeaderBar", false)
+    end
+    if DoesWindowNameExist(windowName .. "LockButton") then
+        WindowSetShowing(windowName .. "LockButton", not hideHdr)
+    end
+    if DoesWindowNameExist(windowName .. "CloseButton") then
+        WindowSetShowing(windowName .. "CloseButton", not hideHdr)
     end
     if DoesWindowNameExist(windowName .. "FooterBar") then
-        WindowSetDimensions(windowName .. "FooterBar", winW, 66)
+        WindowSetShowing(windowName .. "FooterBar", false)
     end
     if DoesWindowNameExist(windowName .. "TitleName") then
         PaperdollWindow.SavedTitles = PaperdollWindow.SavedTitles or {}
@@ -1204,18 +1773,49 @@ function PaperdollWindow.UpdatePaperdoll(windowName, paperdollId)
     -- and the feet are at dy = +184 below the origin (landing at y = -70 from window bottom at scale 1.0: yOff - 254 = (yOff - 184) - 70).
     -- Scaling (yOff - 184) by avatarScale cancels (-yOff + 184) * avatarScale, keeping the feet at y = -70 for all scales!
     local avatarScale = PaperdollWindow.GetAvatarScale()
-    local dispW       = math.max(1, math.floor(rawW * avatarScale + 0.5))
-    local dispH       = math.max(1, math.floor(rawH * avatarScale + 0.5))
-    local anchorX     = math.floor(xOff * avatarScale + 0.5) + raceAdjX
-    local anchorY     = math.floor((yOff - 184) * avatarScale + 0.5) - 70
+    local legacyWin   = windowName .. "LegacyTexture"
+    local isLegacy    = (tonumber(textureData.IsLegacy) == 1)
 
-    WindowSetShowing(texWin, true)
-    WindowSetHandleInput(texWin, true)
-    WindowSetDimensions(texWin, dispW, dispH)
-    DynamicImageSetTextureScale(texWin, avatarScale)
-    WindowClearAnchors(texWin)
-    WindowAddAnchor(texWin, "bottom", windowName, "topleft", anchorX, anchorY)
-    DynamicImageSetTexture(texWin, texName, 0, 0)
+    if isLegacy and DoesWindowNameExist(legacyWin) then
+        -- BUG-072: Classic 2D Paperdoll fit inside SA 360x560 Stone-Arch frame (nearest-neighbor crisp)
+        if DoesWindowNameExist(texWin) then
+            WindowSetShowing(texWin, false)
+            WindowSetHandleInput(texWin, false)
+            DynamicImageSetTexture(texWin, "", 0, 0)
+        end
+        local legacyScale = avatarScale * (PaperdollWindow.LEGACY_SCALE_RATIO or 2.5)
+        local dispW       = math.max(1, math.floor(rawW * legacyScale + 0.5))
+        local dispH       = math.max(1, math.floor(rawH * legacyScale + 0.5))
+        local anchorX     = math.floor(xOff * (legacyScale / 2.0) + 0.5) + raceAdjX + (PaperdollWindow.LEGACY_ANCHOR_X_OFFSET or 0)
+        local anchorY     = math.floor(yOff * (legacyScale / 2.0) + 0.5) + (PaperdollWindow.LEGACY_ANCHOR_Y_OFFSET or 18)
+
+        WindowSetShowing(legacyWin, true)
+        WindowSetHandleInput(legacyWin, true)
+        WindowSetDimensions(legacyWin, dispW, dispH)
+        DynamicImageSetTextureScale(legacyWin, legacyScale)
+        WindowClearAnchors(legacyWin)
+        WindowAddAnchor(legacyWin, "center", windowName, "topleft", anchorX, anchorY)
+        DynamicImageSetTexture(legacyWin, texName, 0, 0)
+    else
+        if DoesWindowNameExist(legacyWin) then
+            WindowSetShowing(legacyWin, false)
+            WindowSetHandleInput(legacyWin, false)
+            DynamicImageSetTexture(legacyWin, "", 0, 0)
+        end
+        local dispW     = math.max(1, math.floor(rawW * avatarScale + 0.5))
+        local dispH     = math.max(1, math.floor(rawH * avatarScale + 0.5))
+        local anchorX   = math.floor(xOff * avatarScale + 0.5) + raceAdjX
+        local feetBaseY = -96
+        local anchorY   = math.floor((yOff - 184) * avatarScale + 0.5) + feetBaseY
+
+        WindowSetShowing(texWin, true)
+        WindowSetHandleInput(texWin, true)
+        WindowSetDimensions(texWin, dispW, dispH)
+        DynamicImageSetTextureScale(texWin, avatarScale)
+        WindowClearAnchors(texWin)
+        WindowAddAnchor(texWin, "bottom", windowName, "topleft", anchorX, anchorY)
+        DynamicImageSetTexture(texWin, texName, 0, 0)
+    end
 end
 
 ----------------------------------------------------------------
@@ -1224,6 +1824,8 @@ end
 ----------------------------------------------------------------
 PaperdollWindow.INSURANCE_GUMP_ID        = 999071
 PaperdollWindow.InsurePendingItems       = PaperdollWindow.InsurePendingItems       or {}
+PaperdollWindow.InsureDesiredState       = PaperdollWindow.InsureDesiredState       or {}
+PaperdollWindow.InsureServerState        = PaperdollWindow.InsureServerState        or {}
 PaperdollWindow.InsureScannedFromPage0   = PaperdollWindow.InsureScannedFromPage0   or {}
 PaperdollWindow.InsureOptimistic         = PaperdollWindow.InsureOptimistic         or {}
 PaperdollWindow.InsurePendingPropRefresh = PaperdollWindow.InsurePendingPropRefresh or {}
@@ -1231,6 +1833,8 @@ PaperdollWindow.InsurePhase              = PaperdollWindow.InsurePhase          
 PaperdollWindow.InsurePhaseTime          = PaperdollWindow.InsurePhaseTime          or 0
 PaperdollWindow.InsureCurrentPage        = PaperdollWindow.InsureCurrentPage        or 0
 PaperdollWindow.InsureToggledAny         = PaperdollWindow.InsureToggledAny         or false
+PaperdollWindow.InsureUninsuredAny       = PaperdollWindow.InsureUninsuredAny       or false
+PaperdollWindow.InsureConsumedWin        = PaperdollWindow.InsureConsumedWin        or {}
 PaperdollWindow.LastInsureClickItemId    = 0
 PaperdollWindow.LastInsureClickTime      = -10
 PaperdollWindow.PressedInsuredSlot       = nil
@@ -1354,10 +1958,12 @@ function PaperdollWindow.StartSilentInsuranceSession(now)
     for itemId, _ in pairs(PaperdollWindow.InsurePendingItems) do
         PaperdollWindow.InsureScannedFromPage0[itemId] = true
     end
-    PaperdollWindow.InsurePhase       = "menu_active"
-    PaperdollWindow.InsurePhaseTime   = now
-    PaperdollWindow.InsureCurrentPage = 0
-    PaperdollWindow.InsureToggledAny  = false
+    PaperdollWindow.InsurePhase        = "menu_active"
+    PaperdollWindow.InsurePhaseTime    = now
+    PaperdollWindow.InsureCurrentPage  = 0
+    PaperdollWindow.InsureToggledAny   = false
+    PaperdollWindow.InsureUninsuredAny = false
+    PaperdollWindow.InsureConsumedWin  = {}
 
     if ContextMenu and ContextMenu.RequestContextAction then
         local code = (ContextMenu.DefaultValues and ContextMenu.DefaultValues.InsuranceMenu) or 416
@@ -1376,11 +1982,17 @@ local function ClickGenericGumpReplyButton(gumpID, winName, winId, btnWin)
     if not GenericGumpOnClicked or not winName or winName == "" or not winId or winId == 0 or not btnWin or btnWin == "" or not DoesWindowNameExist(btnWin) then
         return false
     end
+    if PaperdollWindow.InsureConsumedWin and PaperdollWindow.InsureConsumedWin[winName] then
+        return false
+    end
     GenericGumpOnClicked(winId, btnWin)
     if not DoesWindowNameExist(winName)
         or not (GumpData and GumpData.Gumps and GumpData.Gumps[gumpID])
         or not (GenericGump and GenericGump.GumpsList and GenericGump.GumpsList[winName])
     then
+        if PaperdollWindow.InsureConsumedWin then
+            PaperdollWindow.InsureConsumedWin[winName] = true
+        end
         return true
     end
     return false
@@ -1450,7 +2062,7 @@ function PaperdollWindow.ToggleSlotInsurance(paperdollId, slotIndex)
     end
 
     local now = (Interface and Interface.TimeSinceLogin) or 0
-    if PaperdollWindow.LastInsureClickItemId == slotId and (now - (PaperdollWindow.LastInsureClickTime or -10)) < 0.12 then
+    if PaperdollWindow.LastInsureClickItemId == slotId and (now - (PaperdollWindow.LastInsureClickTime or -10)) < 0.08 then
         return true
     end
     PaperdollWindow.LastInsureClickItemId = slotId
@@ -1458,8 +2070,12 @@ function PaperdollWindow.ToggleSlotInsurance(paperdollId, slotIndex)
 
     local rawMeta  = PaperdollWindow.ExtractSlotMetadata(slotId, true)
     local dispMeta = PaperdollWindow.ExtractSlotMetadata(slotId, false)
-    if (rawMeta.isBlessed or rawMeta.isCursed) and not rawMeta.isInsured then
+    if (rawMeta.isBlessed or rawMeta.isCursed) and not rawMeta.isInsured and not dispMeta.isInsured then
         return false
+    end
+
+    if PaperdollWindow.InsureServerState[slotId] == nil then
+        PaperdollWindow.InsureServerState[slotId] = (rawMeta.isInsured == true)
     end
 
     local dialog = "PaperdollWindow" .. tostring(paperdollId)
@@ -1467,14 +2083,17 @@ function PaperdollWindow.ToggleSlotInsurance(paperdollId, slotIndex)
 
     -- Immediate optimistic visual flip on the Shield Badge
     local nextInsured = not dispMeta.isInsured
+    PaperdollWindow.InsureDesiredState[slotId] = nextInsured
     PaperdollWindow.InsureOptimistic[slotId] = {
         isInsured = nextInsured,
-        expireAt  = now + 4.0,
+        expireAt  = now + 5.0,
     }
     if DoesWindowNameExist(elementInsRing) then
-        DynamicImageSetTexture(elementInsRing, nextInsured and "ui_icon_pd_insured" or "ui_icon_pd_uninsured", 0, 0)
-        WindowSetTintColor(elementInsRing, 255, 255, 255)
-        WindowSetAlpha(elementInsRing, 1.0)
+        PaperdollWindow.ApplyInsuredBadgeVisual(elementInsRing, {
+            isInsured = nextInsured,
+            isBlessed = rawMeta.isBlessed,
+            isCursed  = rawMeta.isCursed,
+        })
     end
     if ItemProperties and ItemProperties.CurrentItemData and ItemProperties.CurrentItemData.itemId == slotId then
         ItemProperties.CurrentItemData.myTarget = PaperdollWindow.GetInsuredHintString(slotId)
@@ -1483,8 +2102,8 @@ function PaperdollWindow.ToggleSlotInsurance(paperdollId, slotIndex)
         end
     end
 
-    -- Toggle pending item entry (clicking twice before the gump toggles it cancels out cleanly)
-    if PaperdollWindow.InsurePendingItems[slotId] then
+    -- Target-state driven pending queue: only queue if desired state differs from current tracked server state
+    if PaperdollWindow.InsureServerState[slotId] == nextInsured then
         PaperdollWindow.InsurePendingItems[slotId]     = nil
         PaperdollWindow.InsureScannedFromPage0[slotId] = nil
     else
@@ -1524,13 +2143,7 @@ function PaperdollWindow.RefreshSingleInsuredBadge(paperdollId, targetItemId)
             local elementInsRing = dialog .. "ItemSlotButton" .. tostring(index) .. "InsuredRing"
             if DoesWindowNameExist(elementInsRing) then
                 local meta = PaperdollWindow.ExtractSlotMetadata(slotId)
-                if (meta.isInsured or meta.isBlessed) and not meta.isCursed then
-                    DynamicImageSetTexture(elementInsRing, "ui_icon_pd_insured", 0, 0)
-                else
-                    DynamicImageSetTexture(elementInsRing, "ui_icon_pd_uninsured", 0, 0)
-                end
-                WindowSetTintColor(elementInsRing, 255, 255, 255)
-                WindowSetAlpha(elementInsRing, 1.0)
+                PaperdollWindow.ApplyInsuredBadgeVisual(elementInsRing, meta)
             end
             if ItemProperties and ItemProperties.CurrentItemData and ItemProperties.CurrentItemData.itemId == slotId then
                 ItemProperties.CurrentItemData.myTarget = PaperdollWindow.GetInsuredHintString(slotId)
@@ -1623,7 +2236,9 @@ function PaperdollWindow.ProcessInsuranceQueue(now)
                 local winId   = WindowGetId(winName) or 0
                 local numBtns = #gData.Buttons
 
-                if winId ~= 0 and numBtns >= 3 and GenericGumpGetItemPropertiesId then
+                if winId ~= 0 and numBtns >= 3 and GenericGumpGetItemPropertiesId
+                    and not (PaperdollWindow.InsureConsumedWin and PaperdollWindow.InsureConsumedWin[winName])
+                then
                     local rowCheckboxes = {}
                     local itemEntries   = {}
                     local seenSerials   = {}
@@ -1694,12 +2309,8 @@ function PaperdollWindow.ProcessInsuranceQueue(now)
                     table.sort(itemEntries, function(a, b) return (a.y or 0) < (b.y or 0) end)
                     table.sort(rowCheckboxes, function(a, b) return (a.y or 0) < (b.y or 0) end)
 
-                    local anyEquipped = false
                     for idx, entry in ipairs(itemEntries) do
                         local itemSerial = entry.serial
-                        if IsItemEquippedOnPaperdoll(playerId, itemSerial) then
-                            anyEquipped = true
-                        end
                         if PaperdollWindow.InsurePendingItems[itemSerial] then
                             local toggleBtn = nil
                             if entry.isBtn and entry.x >= 250 then
@@ -1721,13 +2332,22 @@ function PaperdollWindow.ProcessInsuranceQueue(now)
                                 end
                             end
                             if ClickGenericGumpReplyButton(gumpId, winName, winId, toggleBtn) then
-                                PaperdollWindow.InsurePendingItems[itemSerial]     = nil
-                                PaperdollWindow.InsureScannedFromPage0[itemSerial] = nil
-                                PaperdollWindow.InsureToggledAny                   = true
-                                PaperdollWindow.InsurePhaseTime                    = now
+                                local newSrvState = not (PaperdollWindow.InsureServerState[itemSerial] == true)
+                                PaperdollWindow.InsureServerState[itemSerial] = newSrvState
+                                if not newSrvState then
+                                    PaperdollWindow.InsureUninsuredAny = true
+                                end
+                                if PaperdollWindow.InsureDesiredState[itemSerial] == nil
+                                    or PaperdollWindow.InsureDesiredState[itemSerial] == newSrvState
+                                then
+                                    PaperdollWindow.InsurePendingItems[itemSerial]     = nil
+                                    PaperdollWindow.InsureScannedFromPage0[itemSerial] = nil
+                                end
+                                PaperdollWindow.InsureToggledAny  = true
+                                PaperdollWindow.InsurePhaseTime   = now
                                 PaperdollWindow.InsurePendingPropRefresh[itemSerial] = {
-                                    nextCheckAt = now + 0.30,
-                                    expireAt    = now + 3.00,
+                                    nextCheckAt = now + 0.28,
+                                    expireAt    = now + 3.50,
                                 }
                             end
                             return
@@ -1753,7 +2373,7 @@ function PaperdollWindow.ProcessInsuranceQueue(now)
                             return
                         else
                             local curPage = PaperdollWindow.InsureCurrentPage or 0
-                            if nextBtn and curPage < 5 and anyEquipped then
+                            if nextBtn and curPage < 15 then
                                 if ClickGenericGumpReplyButton(gumpId, winName, winId, nextBtn) then
                                     PaperdollWindow.InsureCurrentPage = curPage + 1
                                     PaperdollWindow.InsurePhaseTime   = now
@@ -1766,6 +2386,8 @@ function PaperdollWindow.ProcessInsuranceQueue(now)
                                         PaperdollWindow.InsurePendingItems[pendingId]     = nil
                                         PaperdollWindow.InsureScannedFromPage0[pendingId] = nil
                                         PaperdollWindow.InsureOptimistic[pendingId]       = nil
+                                        PaperdollWindow.InsureDesiredState[pendingId]     = nil
+                                        PaperdollWindow.InsureServerState[pendingId]      = nil
                                         if playerId ~= 0 then
                                             PaperdollWindow.RefreshSingleInsuredBadge(playerId, pendingId)
                                         end
@@ -1796,10 +2418,12 @@ function PaperdollWindow.ProcessInsuranceQueue(now)
             elseif (now - (PaperdollWindow.InsurePhaseTime or 0)) > 2.5 then
                 PaperdollWindow.InsurePendingItems     = {}
                 PaperdollWindow.InsureScannedFromPage0 = {}
+                PaperdollWindow.InsureConsumedWin      = {}
                 PaperdollWindow.InsurePhase            = "idle"
             end
         elseif PaperdollWindow.InsurePhase == "waiting_confirm" then
-            if (now - (PaperdollWindow.InsurePhaseTime or 0)) > 0.65 then
+            local confirmWait = PaperdollWindow.InsureUninsuredAny and 0.65 or 0.15
+            if (now - (PaperdollWindow.InsurePhaseTime or 0)) > confirmWait then
                 if next(PaperdollWindow.InsurePendingItems) ~= nil then
                     PaperdollWindow.StartSilentInsuranceSession(now)
                 else
@@ -1824,16 +2448,29 @@ function PaperdollWindow.ProcessInsuranceQueue(now)
                     rawMeta = PaperdollWindow.ExtractSlotMetadata(itemId, true)
                 end
                 if rawMeta.ready and (not opt or rawMeta.isInsured == opt.isInsured) then
-                    if PaperdollWindow.InsureOptimistic then
-                        PaperdollWindow.InsureOptimistic[itemId] = nil
+                    if not PaperdollWindow.InsurePendingItems[itemId] then
+                        if PaperdollWindow.InsureOptimistic then
+                            PaperdollWindow.InsureOptimistic[itemId] = nil
+                        end
+                        PaperdollWindow.InsureServerState[itemId]  = rawMeta.isInsured
+                        PaperdollWindow.InsureDesiredState[itemId] = rawMeta.isInsured
                     end
                     PaperdollWindow.InsurePendingPropRefresh[itemId] = nil
                     if playerId ~= 0 then
                         PaperdollWindow.RefreshSingleInsuredBadge(playerId, itemId)
                     end
                 elseif now >= (info.expireAt or 0) then
-                    if PaperdollWindow.InsureOptimistic then
-                        PaperdollWindow.InsureOptimistic[itemId] = nil
+                    if not PaperdollWindow.InsurePendingItems[itemId] then
+                        if PaperdollWindow.InsureOptimistic then
+                            PaperdollWindow.InsureOptimistic[itemId] = nil
+                        end
+                        if rawMeta.ready then
+                            PaperdollWindow.InsureServerState[itemId]  = rawMeta.isInsured
+                            PaperdollWindow.InsureDesiredState[itemId] = rawMeta.isInsured
+                        else
+                            PaperdollWindow.InsureServerState[itemId]  = nil
+                            PaperdollWindow.InsureDesiredState[itemId] = nil
+                        end
                     end
                     PaperdollWindow.InsurePendingPropRefresh[itemId] = nil
                     if playerId ~= 0 then
@@ -2012,22 +2649,51 @@ function PaperdollWindow.ItemMouseOver()
             myTarget   = (paperdollId == playerId) and PaperdollWindow.GetInsuredHintString(slotId) or L"",
         })
     else
+        -- BUG-333: Prefer official Cliloc (GetStringFromTid) & handle Gargoyle race overrides/unequippable slots
         local info = PaperdollWindow.BlankSlot[slotNum]
         if info then
-            local titleW = W(info.name)
-            local bodyW  = L""
-            if info.descTid and GetStringFromTid then
-                bodyW = GetStringFromTid(info.descTid) or L""
+            local mobileData = Interface and Interface.GetMobileData and Interface.GetMobileData(paperdollId, true)
+            local race = (mobileData and mobileData.Race) or nil
+            if not race then
+                local playerId = (WindowData and WindowData.PlayerStatus and WindowData.PlayerStatus.PlayerId) or 0
+                if paperdollId == playerId and WindowData and WindowData.PlayerStatus then
+                    race = WindowData.PlayerStatus.Race
+                end
             end
-            ItemProperties.SetActiveItem({
-                windowName = "EmptyPaperdollSlot" .. tostring(slotNum),
-                itemId     = slotNum,
-                itemType   = WindowData.ItemProperties.TYPE_WSTRINGDATA,
-                binding    = L"",
-                detail     = ItemProperties.DETAIL_LONG,
-                title      = titleW,
-                body       = bodyW,
-            })
+            local isGargoyle = (race == PaperdollWindow.GARGOYLE)
+            local slots = PaperdollWindow.PAPERDOLLSLOTID
+            if isGargoyle and (slotNum == slots.HEAD or slotNum == slots.SHIRT or slotNum == slots.PANTS) then
+                return
+            end
+
+            local titleW = L""
+            if GetStringFromTid then
+                if isGargoyle and info.tidTwo and (slotNum == slots.KILT or slotNum == slots.TALONS or slotNum == slots.WINGARMOR) then
+                    titleW = GetStringFromTid(info.tidTwo) or L""
+                end
+                if (not titleW or titleW == L"") and info.tid then
+                    titleW = GetStringFromTid(info.tid) or L""
+                end
+            end
+            if not titleW or titleW == L"" then
+                titleW = W(info.name)
+            end
+
+            if titleW and titleW ~= L"" then
+                local bodyW = L""
+                if info.descTid and GetStringFromTid then
+                    bodyW = GetStringFromTid(info.descTid) or L""
+                end
+                ItemProperties.SetActiveItem({
+                    windowName = "EmptyPaperdollSlot" .. tostring(slotNum),
+                    itemId     = slotNum,
+                    itemType   = WindowData.ItemProperties.TYPE_WSTRINGDATA,
+                    binding    = L"",
+                    detail     = ItemProperties.DETAIL_LONG,
+                    title      = titleW,
+                    body       = bodyW,
+                })
+            end
         end
     end
 end
@@ -2054,6 +2720,54 @@ function PaperdollWindow.CloseButtonMouseOverEnd()
     end
 end
 
+-- BUG-203: Top-center 8-point star medallion -> Toggle Virtues Gump (Self Paperdoll only)
+function PaperdollWindow.OnVirtueButtonClick()
+    local dialog = WindowUtils.GetActiveDialog()
+    local id = (dialog and tonumber(WindowGetId(dialog))) or 0
+    local playerId = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
+    if playerId > 0 and id > 0 and id ~= playerId then
+        return
+    end
+    if Actions and Actions.ToggleVirtuesWindow then
+        Actions.ToggleVirtuesWindow()
+    elseif SystemData and SystemData.Events and SystemData.Events.REQUEST_OPEN_VIRTUES_LIST then
+        BroadcastEvent(SystemData.Events.REQUEST_OPEN_VIRTUES_LIST)
+    end
+end
+
+function PaperdollWindow.OnVirtueButtonMouseOver()
+    local btnName = SystemData and SystemData.ActiveWindow and SystemData.ActiveWindow.name
+    if not btnName or btnName == "" then return end
+    local dialog = WindowUtils.GetActiveDialog()
+    local id = (dialog and tonumber(WindowGetId(dialog))) or 1
+    local isEn = (Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
+    local title = isEn and "Virtues" or "徳 (Virtues)"
+    local body  = isEn
+        and "Left-Click: Open / Close Virtues Gump\nRight-Click: Close Paperdoll"
+        or "左クリック: 徳の画面を開く / 閉じる\n右クリック: ペーパードールを閉じる"
+    if ItemProperties and ItemProperties.SetActiveItem and WindowData and WindowData.ItemProperties then
+        ItemProperties.SetActiveItem({
+            windowName = btnName,
+            itemId     = id,
+            itemType   = WindowData.ItemProperties.TYPE_WSTRINGDATA,
+            title      = W(title),
+            body       = W(body),
+        })
+    elseif Tooltips and Tooltips.CreateTextOnlyTooltip then
+        Tooltips.CreateTextOnlyTooltip(btnName, W(title .. "\n" .. body))
+        if Tooltips.Finalize then Tooltips.Finalize() end
+    end
+end
+
+function PaperdollWindow.OnVirtueButtonMouseOverEnd()
+    if ItemProperties and ItemProperties.ClearMouseOverItem then
+        ItemProperties.ClearMouseOverItem()
+    end
+    if Tooltips and Tooltips.ClearTooltip then
+        Tooltips.ClearTooltip()
+    end
+end
+
 function PaperdollWindow.OnMouseOverActionBtn()
     local btnName = SystemData.ActiveWindow.name
     local dialog  = WindowUtils.GetActiveDialog()
@@ -2076,8 +2790,8 @@ function PaperdollWindow.OnMouseOverActionBtn()
         title = "スキル一覧 (Skills)"
         body  = "キャラクターのスキル一覧・上昇/下降/ロック設定・能動スキル使用ウィンドウを開閉します。"
     elseif string.find(btnName, "ToggleCharacterSheet") then
-        title = "キャラクタープロパティ (Status / Properties)"
-        body  = "ステータス・5属性抵抗・命中/回避・速度・FC/FCR・マナコスト等の全戦闘プロパティ一覧を開閉します。"
+        title = "ステータス (Status)"
+        body  = "ステータス・5属性抵抗・命中/回避・速度・FC/FCR・マナコスト等の全戦闘ステータス一覧を開閉します。"
     elseif string.find(btnName, "ToggleTitles") then
         title = "称号メニュー (Titles Menu)"
         body  = "プレイヤーの頭上称号・ペーパードール称号・特技マスター称号等の選択メニューを開きます。"
@@ -2089,6 +2803,9 @@ function PaperdollWindow.OnMouseOverActionBtn()
     elseif string.find(btnName, "ToggleCharacterAbilities") then
         title = "キャラクター特性・武器特技 (Abilities)"
         body  = "装備中の武器のプライマリ／セカンダリ特技および種族特性パネルを開閉します。"
+    elseif string.find(btnName, "ToggleMasteryBook") then
+        title = "マスタリーの書 (Book of Masteries)"
+        body  = "クリックで装備中またはバックパック内の「マスタリーの書」をワンクリックで開閉します。"
     elseif string.find(btnName, "ToggleProfile") then
         title = "キャラクタープロフィール (Profile)"
         body  = "キャラクターのプロフィール画面を開閉します。"
@@ -2109,6 +2826,182 @@ function PaperdollWindow.OnMouseOverActionBtnEnd()
     PaperdollWindow.CloseButtonMouseOverEnd()
 end
 
+function PaperdollWindow.OnMouseOverToggleMasteryBook()
+    PaperdollWindow.OnMouseOverActionBtn()
+end
+
+function PaperdollWindow.IsMasteryBookOpen()
+    if Spellbook and Spellbook.OpenSpellbooks then
+        for winName, _ in pairs(Spellbook.OpenSpellbooks) do
+            if DoesWindowNameExist(winName) and WindowGetShowing(winName) then
+                local bid = tonumber(WindowGetId(winName)) or tonumber(string.match(winName, "^Spellbook_(%d+)$")) or 0
+                if bid > 0 and ((Spellbook.IsMasteryBook and Spellbook.IsMasteryBook(bid))
+                    or (Spellbook[bid] and Spellbook[bid].firstSpellNum == 701)
+                    or (WindowData and WindowData.Spellbook and WindowData.Spellbook[bid] and WindowData.Spellbook[bid].firstSpellNum == 701)) then
+                    return true, winName, bid
+                end
+            end
+        end
+    end
+    return false, nil, 0
+end
+
+function PaperdollWindow.FindPlayerMasteryBookId()
+    local playerId = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
+
+    -- 1. Check Spellbook.OpenSpellbooks / WindowData.Spellbook
+    if Spellbook and Spellbook.OpenSpellbooks then
+        for winName, _ in pairs(Spellbook.OpenSpellbooks) do
+            local bid = (DoesWindowNameExist(winName) and tonumber(WindowGetId(winName)))
+                or tonumber(string.match(tostring(winName), "^Spellbook_(%d+)$")) or 0
+            if bid > 0 and ((Spellbook.IsMasteryBook and Spellbook.IsMasteryBook(bid))
+                or (Spellbook[bid] and Spellbook[bid].firstSpellNum == 701)
+                or (WindowData and WindowData.Spellbook and WindowData.Spellbook[bid] and WindowData.Spellbook[bid].firstSpellNum == 701)) then
+                return bid
+            end
+        end
+    end
+    if WindowData and WindowData.Spellbook then
+        for bid, sData in pairs(WindowData.Spellbook) do
+            local numBid = tonumber(bid) or 0
+            if numBid > 0 and type(sData) == "table" and tonumber(sData.firstSpellNum) == 701 then
+                return numBid
+            end
+        end
+    end
+
+    -- 2. Check equipped slots on player's Paperdoll (objectType == 8794 / 0x225A)
+    local pd = (playerId > 0 and WindowData and WindowData.Paperdoll) and WindowData.Paperdoll[playerId] or nil
+    if pd then
+        local numSlots = tonumber(pd.numSlots) or 19
+        for slotIdx = 1, numSlots do
+            local slotData = pd[slotIdx]
+            local oid = slotData and tonumber(slotData.slotId) or 0
+            if oid > 0 then
+                local info = WindowData.ObjectInfo and WindowData.ObjectInfo[oid]
+                if (info and tonumber(info.objectType) == 8794)
+                    or (Spellbook and Spellbook.IsMasteryBook and Spellbook.IsMasteryBook(oid)) then
+                    return oid
+                end
+            end
+        end
+    end
+
+    -- 3. Check player's backpack items (objectType == 8794 / 0x225A)
+    local bpId = (pd and tonumber(pd.backpackId))
+        or (WindowData and WindowData.PlayerEquipmentSlot and EquipmentData and EquipmentData.EQPOS_BACKPACK
+            and WindowData.PlayerEquipmentSlot[EquipmentData.EQPOS_BACKPACK]
+            and tonumber(WindowData.PlayerEquipmentSlot[EquipmentData.EQPOS_BACKPACK].objectId))
+        or 0
+    if bpId > 0 and WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[bpId] then
+        local cont = WindowData.ContainerWindow[bpId]
+        local numItems = tonumber(cont.numItems) or (cont.ContainedItems and #cont.ContainedItems) or 0
+        for i = 1, numItems do
+            local item = cont.ContainedItems and cont.ContainedItems[i]
+            local oid = item and tonumber(item.objectId) or 0
+            if oid > 0 then
+                local info = WindowData.ObjectInfo and WindowData.ObjectInfo[oid]
+                if not info and RegisterWindowData and WindowData.ObjectInfo then
+                    pcall(RegisterWindowData, WindowData.ObjectInfo.Type, oid)
+                    info = WindowData.ObjectInfo[oid]
+                    if not (ContainerWindow and ContainerWindow.CanUnregisterObjectInfo and not ContainerWindow.CanUnregisterObjectInfo(oid))
+                        and UnregisterWindowData then
+                        pcall(UnregisterWindowData, WindowData.ObjectInfo.Type, oid)
+                    end
+                end
+                if (info and tonumber(info.objectType) == 8794)
+                    or (Spellbook and Spellbook.IsMasteryBook and Spellbook.IsMasteryBook(oid)) then
+                    return oid
+                end
+            end
+        end
+    end
+    if Interface and type(Interface.BackPackItems) == "table" then
+        for k, v in pairs(Interface.BackPackItems) do
+            local oid = (type(v) == "table" and tonumber(v.objectId or k)) or tonumber(v) or tonumber(k) or 0
+            if oid > 0 then
+                local info = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[oid]
+                if info and tonumber(info.objectType) == 8794 then
+                    return oid
+                end
+            end
+        end
+    end
+
+    -- 4. Fallback to saved LastMasteryBookId
+    local savedId = (Spellbook and tonumber(Spellbook.LastMasteryBookId)) or 0
+    if savedId <= 0 and Interface and Interface.LoadNumber then
+        local ok, v = pcall(Interface.LoadNumber, "Artemis_LastMasteryBookId", 0)
+        if ok and tonumber(v) and tonumber(v) > 0 then savedId = tonumber(v) end
+    end
+    if savedId <= 0 and Artemis and Artemis.DataStore and Artemis.DataStore.LoadNumber then
+        local ok, v = pcall(Artemis.DataStore.LoadNumber, "Artemis_LastMasteryBookId", 0)
+        if ok and tonumber(v) and tonumber(v) > 0 then savedId = tonumber(v) end
+    end
+    return (savedId > 0) and savedId or 0
+end
+
+function PaperdollWindow.ToggleMasteryBook()
+    local dialog = WindowUtils.GetActiveDialog()
+    local paperdollId = tonumber(WindowGetId(dialog)) or 0
+    local playerId = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
+    if paperdollId ~= 0 and playerId ~= 0 and paperdollId ~= playerId then
+        return
+    end
+
+    local isOpen, openWin, openId = PaperdollWindow.IsMasteryBookOpen()
+    if isOpen and openWin and DoesWindowNameExist(openWin) then
+        if Spellbook and Spellbook.CloseBook then
+            Spellbook.CloseBook(openWin)
+        else
+            WindowSetShowing(openWin, false)
+        end
+        if playerId ~= 0 then
+            PaperdollWindow.UpdateHeaderControls(playerId)
+        end
+        return
+    end
+
+    local bookId = PaperdollWindow.FindPlayerMasteryBookId()
+    if bookId and bookId > 0 then
+        if Spellbook then
+            Spellbook.LastMasteryBookId = bookId
+        end
+        if Interface and Interface.SaveNumber then
+            pcall(Interface.SaveNumber, "Artemis_LastMasteryBookId", bookId)
+        end
+        local cachedWin = "Spellbook_" .. tostring(bookId)
+        if DoesWindowNameExist(cachedWin) and Spellbook and Spellbook.OpenSpellbooks and Spellbook.OpenSpellbooks[cachedWin] then
+            WindowSetShowing(cachedWin, true)
+            if Spellbook[bookId] then
+                Spellbook[bookId].closedAt = nil
+            end
+            if Spellbook.UpdateSpells and WindowData and WindowData.Spellbook and WindowData.Spellbook[bookId] then
+                local prevActive = SystemData and SystemData.ActiveWindow and SystemData.ActiveWindow.name
+                if SystemData and SystemData.ActiveWindow then
+                    SystemData.ActiveWindow.name = cachedWin
+                end
+                WindowData.UpdateInstanceId = bookId
+                pcall(Spellbook.UpdateSpells)
+                if SystemData and SystemData.ActiveWindow and prevActive then
+                    SystemData.ActiveWindow.name = prevActive
+                end
+            end
+        end
+        if UserActionUseItem then
+            UserActionUseItem(bookId, false)
+        end
+    else
+        if WindowUtils and WindowUtils.ChatPrint and SystemData and SystemData.ChatLogFilters then
+            WindowUtils.ChatPrint(W("「マスタリーの書 (Book of Masteries)」が見つかりません。一度バックパックまたはマスタリーの書を開くと自動記憶されます。"), SystemData.ChatLogFilters.SYSTEM)
+        end
+    end
+
+    if playerId ~= 0 then
+        PaperdollWindow.UpdateHeaderControls(playerId)
+    end
+end
+
 function PaperdollWindow.CloseWindow()
     if PaperdollWindow.BlockClosing then
         PaperdollWindow.BlockClosing = false
@@ -2118,7 +3011,7 @@ function PaperdollWindow.CloseWindow()
     local id = WindowGetId(dialog)
     local playerId = (WindowData and WindowData.PlayerStatus and WindowData.PlayerStatus.PlayerId) or 0
     if id == playerId then
-        Artemis.DataStore.SaveBoolean("PaperdollOpen", false)
+        PaperdollWindow.MarkOpenState(false, true)
     end
     if Artemis and Artemis.OneOnReferee and Artemis.OneOnReferee.OnPaperdollClosedByUser then
         pcall(Artemis.OneOnReferee.OnPaperdollClosedByUser, id)
@@ -2128,9 +3021,42 @@ function PaperdollWindow.CloseWindow()
     end
 end
 
+-- BUG-336: Scale-invariant top arch header band hit check (above ItemSlotButton1 top edge)
+function PaperdollWindow.IsMouseInTopArchHeader(dialog)
+    if not dialog or dialog == "" or not DoesWindowNameExist(dialog) then
+        return false
+    end
+    local my = SystemData and SystemData.MousePosition and tonumber(SystemData.MousePosition.y)
+    if not my then
+        return false
+    end
+    local okW, _, wy = pcall(WindowGetScreenPosition, dialog)
+    if not okW or not wy then
+        return false
+    end
+    local slot1 = dialog .. "ItemSlotButton1"
+    if DoesWindowNameExist(slot1) then
+        local okS, _, slotTopY = pcall(WindowGetScreenPosition, slot1)
+        if okS and slotTopY and slotTopY > wy then
+            return (my >= wy and my < slotTopY)
+        end
+    end
+    local wScale = (WindowGetScale and tonumber(WindowGetScale(dialog))) or 1.0
+    local uiScale = (InterfaceCore and tonumber(InterfaceCore.scale)) or 1.0
+    local effScale = wScale * uiScale
+    if effScale <= 0 then effScale = 1.0 end
+    local localY = (my - wy) / effScale
+    return (localY >= 0 and localY <= 84)
+end
+
 function PaperdollWindow.OnRightClickWindow()
     if PaperdollWindow.BlockClosing then
         PaperdollWindow.BlockClosing = false
+        return
+    end
+    local dialog = WindowUtils and WindowUtils.GetActiveDialog and WindowUtils.GetActiveDialog()
+    if dialog and PaperdollWindow.IsMouseInTopArchHeader(dialog) then
+        PaperdollWindow.CloseWindow()
         return
     end
     PaperdollWindow.OnAvatarScaleBtnRightClick()
@@ -2148,18 +3074,34 @@ function PaperdollWindow.ToggleInventoryWindow()
     if not id or id == 0 then return end
 
     local playerId = (WindowData.PlayerStatus and WindowData.PlayerStatus.PlayerId) or 0
-    if WindowData.Cursor and WindowData.Cursor.target == true then
+    -- BUG-328: Resolve target mobile's own backpackId (never hardcode playerId on vendor/other-mobile Paperdolls)
+    local targetBpId = 0
+    if id == playerId then
         local bpSlot = WindowData.PlayerEquipmentSlot and WindowData.PlayerEquipmentSlot[EquipmentData.EQPOS_BACKPACK]
-        if bpSlot and bpSlot.objectId then
-            HandleSingleLeftClkTarget(bpSlot.objectId)
+        targetBpId = (bpSlot and tonumber(bpSlot.objectId)) or 0
+    elseif WindowData.Paperdoll and WindowData.Paperdoll[id] and WindowData.Paperdoll[id].backpackId then
+        targetBpId = tonumber(WindowData.Paperdoll[id].backpackId) or 0
+    end
+
+    if WindowData.Cursor and WindowData.Cursor.target == true then
+        if targetBpId > 0 then
+            HandleSingleLeftClkTarget(targetBpId)
+        elseif id ~= playerId then
+            HandleSingleLeftClkTarget(id)
         end
     elseif SystemData.DragItem and SystemData.DragItem.DragType == SystemData.DragItem.TYPE_ITEM then
-        DragSlotDropObjectToObject(playerId)
+        if id == playerId then
+            DragSlotDropObjectToObject(playerId)
+        elseif targetBpId > 0 then
+            DragSlotDropObjectToObject(targetBpId)
+        else
+            DragSlotDropObjectToObject(id)
+        end
     else
         if id == playerId and Actions and Actions.ToggleInventoryWindow then
             Actions.ToggleInventoryWindow()
-        elseif WindowData.Paperdoll and WindowData.Paperdoll[id] and WindowData.Paperdoll[id].backpackId then
-            UserActionUseItem(WindowData.Paperdoll[id].backpackId, false)
+        elseif targetBpId > 0 then
+            UserActionUseItem(targetBpId, false)
         end
     end
     PaperdollWindow.UpdateHeaderControls(id)
@@ -2203,7 +3145,7 @@ function PaperdollWindow.OnInventoryBtnRightClick()
     end)
 end
 
--- (1.5) [Titles] Player Titles Selection Menu (Server Context Action 918)
+-- (1.5) [Titles] Player Titles Selection Menu (BUG-227: Server-response-verified Context Action)
 function PaperdollWindow.OpenTitlesMenu()
     local playerId = (WindowData and WindowData.PlayerStatus and WindowData.PlayerStatus.PlayerId) or 0
     if playerId == 0 and WindowUtils and WindowUtils.GetActiveDialog then
@@ -2214,8 +3156,20 @@ function PaperdollWindow.OpenTitlesMenu()
     end
     if playerId == 0 then return end
 
-    if ContextMenu and ContextMenu.RequestContextAction then
-        local code = (ContextMenu.DefaultValues and ContextMenu.DefaultValues.TitlesMenu) or 918
+    local code = (ContextMenu and ContextMenu.DefaultValues and ContextMenu.DefaultValues.TitlesMenu) or 918
+    if ContextMenu and ContextMenu.RequestContextActionByTid then
+        ContextMenu.RequestContextActionByTid(
+            playerId,
+            { [1115022] = true, [3006233] = true, [1151065] = true },
+            { "称号メニュー", "称号", "open titles menu", "titles menu" },
+            code,
+            function()
+                if ContextMenu and ContextMenu.RequestContextAction then
+                    ContextMenu.RequestContextAction(playerId, code)
+                end
+            end
+        )
+    elseif ContextMenu and ContextMenu.RequestContextAction then
         ContextMenu.RequestContextAction(playerId, code)
     elseif Actions and Actions.TitlesMenu then
         Actions.TitlesMenu()
@@ -2223,13 +3177,15 @@ function PaperdollWindow.OpenTitlesMenu()
 end
 
 -- (1.6) [Loyalty / Karma / Fame] Server Context Action 915 (Gump ID 999060)
-PaperdollWindow.LOYALTY_GUMP_ID        = 999060
-PaperdollWindow.SilentLoyaltyFetch     = false
-PaperdollWindow.SilentLoyaltyStartTime = 0
-PaperdollWindow.PendingLoyaltyCloseAt  = nil
-PaperdollWindow.LastLoyaltyFetchTime   = -999
-PaperdollWindow.CachedFame             = nil
-PaperdollWindow.CachedKarma            = nil
+PaperdollWindow.LOYALTY_GUMP_ID            = 999060
+PaperdollWindow.SilentLoyaltyFetch         = false
+PaperdollWindow.SilentLoyaltyStartTime     = 0
+PaperdollWindow.PendingLoyaltyCloseAt      = nil
+PaperdollWindow.LastLoyaltyFetchTime       = -999
+PaperdollWindow.LastLoyaltyMenuRequestAt   = -999
+PaperdollWindow.PendingLoyaltyMenuFallback = nil
+PaperdollWindow.CachedFame                 = nil
+PaperdollWindow.CachedKarma                = nil
 
 local function NormalizeAndExtractInt(str)
     if not str or str == "" then return nil end
@@ -2273,13 +3229,80 @@ end
 function PaperdollWindow.OpenLoyaltyRatingMenu()
     local playerId = (WindowData and WindowData.PlayerStatus and WindowData.PlayerStatus.PlayerId) or 0
     if playerId == 0 then return end
+    local now    = (Interface and Interface.TimeSinceLogin) or 0
+    local gumpId = PaperdollWindow.LOYALTY_GUMP_ID
+
+    -- BUG-510: Cancel any in-flight background silent karma fetch and restore explicit visibility
     PaperdollWindow.SilentLoyaltyFetch    = false
     PaperdollWindow.PendingLoyaltyCloseAt = nil
-    PaperdollWindow.LastLoyaltyFetchTime  = (Interface and Interface.TimeSinceLogin) or 0
-    if ContextMenu and ContextMenu.RequestContextAction then
-        local code = (ContextMenu.DefaultValues and ContextMenu.DefaultValues.LoyaltyRating) or 915
+    if GumpsParsing and GumpsParsing.ToShow then
+        GumpsParsing.ToShow[gumpId] = 1
+    end
+
+    -- BUG-510: If Loyalty Gump (999060) already exists (e.g. hidden by silent fetch), surface immediately
+    local existingGump = GumpData and GumpData.Gumps and GumpData.Gumps[gumpId]
+    local existingWin  = existingGump and existingGump.windowName
+    if existingWin and DoesWindowNameExist(existingWin) then
+        PaperdollWindow.PendingLoyaltyMenuFallback = nil
+        WindowSetShowing(existingWin, true)
+        WindowSetAlpha(existingWin, 1.0)
+        if WindowSetFontAlpha then
+            WindowSetFontAlpha(existingWin, 1.0)
+        end
+        if Artemis and Artemis.UI and Artemis.UI.BringToFront then
+            pcall(Artemis.UI.BringToFront, existingWin)
+        end
+        PaperdollWindow.ExtractKarmaFameFromGump(gumpId)
+        PaperdollWindow.RefreshPropWindow()
+        return
+    end
+
+    -- Restore BtnKarmaSync label ("取得中..." -> "カルマ更新") immediately
+    PaperdollWindow.RefreshPropWindow()
+
+    local code = (ContextMenu and ContextMenu.DefaultValues and ContextMenu.DefaultValues.LoyaltyRating) or 915
+    -- BUG-510: Avoid resetting PendingAutoSelect's timeout on rapid clicks within 0.5s
+    local pas = ContextMenu and ContextMenu.PendingAutoSelect
+    if pas and pas.ownerId == playerId and (now - (PaperdollWindow.LastLoyaltyMenuRequestAt or -999)) < 0.5 then
+        if not PaperdollWindow.PendingLoyaltyMenuFallback then
+            PaperdollWindow.PendingLoyaltyMenuFallback = {
+                playerId  = playerId,
+                code      = code,
+                triggerAt = now + 0.6,
+            }
+        end
+        return
+    end
+
+    PaperdollWindow.LastLoyaltyFetchTime       = now
+    PaperdollWindow.LastLoyaltyMenuRequestAt   = now
+    PaperdollWindow.PendingLoyaltyMenuFallback = {
+        playerId  = playerId,
+        code      = code,
+        triggerAt = now + 0.6,
+    }
+
+    if ContextMenu and ContextMenu.RequestContextActionByTid then
+        ContextMenu.RequestContextActionByTid(
+            playerId,
+            { [1049594] = true, [1115129] = true },
+            { "忠誠度", "loyalty rating", "loyalty" },
+            code,
+            function()
+                PaperdollWindow.PendingLoyaltyMenuFallback = nil
+                if GumpsParsing and GumpsParsing.ToShow then
+                    GumpsParsing.ToShow[gumpId] = 1
+                end
+                if ContextMenu and ContextMenu.RequestContextAction then
+                    ContextMenu.RequestContextAction(playerId, code)
+                end
+            end
+        )
+    elseif ContextMenu and ContextMenu.RequestContextAction then
+        PaperdollWindow.PendingLoyaltyMenuFallback = nil
         ContextMenu.RequestContextAction(playerId, code)
     elseif Actions and Actions.LoyaltyRating then
+        PaperdollWindow.PendingLoyaltyMenuFallback = nil
         Actions.LoyaltyRating()
     end
 end
@@ -2470,20 +3493,65 @@ function PaperdollWindow.OnLoyaltyGumpArrived(gumpId, data)
         PaperdollWindow.RefreshPropWindow()
         return true
     end
+    -- BUG-510: Non-silent arrival satisfies pending menu open; ensure visibility & cancel fallback
+    PaperdollWindow.PendingLoyaltyMenuFallback = nil
+    if GumpsParsing and GumpsParsing.ToShow then
+        GumpsParsing.ToShow[gumpId] = 1
+    end
+    local winName = data and data.windowName
+    if winName and DoesWindowNameExist(winName) then
+        WindowSetShowing(winName, true)
+        WindowSetAlpha(winName, 1.0)
+        if WindowSetFontAlpha then
+            WindowSetFontAlpha(winName, 1.0)
+        end
+    end
     PaperdollWindow.RefreshPropWindow()
     return false
 end
 
 function PaperdollWindow.ProcessLoyaltyGump()
-    local now = (Interface and Interface.TimeSinceLogin) or 0
+    local now    = (Interface and Interface.TimeSinceLogin) or 0
+    local gumpId = PaperdollWindow.LOYALTY_GUMP_ID
+
+    -- BUG-510: Step 0.6s one-shot fallback when user clicked "忠誠度メニュー"
+    if PaperdollWindow.PendingLoyaltyMenuFallback then
+        local fb = PaperdollWindow.PendingLoyaltyMenuFallback
+        local existingG = GumpData and GumpData.Gumps and GumpData.Gumps[gumpId]
+        local existingW = existingG and existingG.windowName
+        if existingW and DoesWindowNameExist(existingW) then
+            PaperdollWindow.PendingLoyaltyMenuFallback = nil
+            if not PaperdollWindow.SilentLoyaltyFetch then
+                if GumpsParsing and GumpsParsing.ToShow then
+                    GumpsParsing.ToShow[gumpId] = 1
+                end
+                WindowSetShowing(existingW, true)
+                WindowSetAlpha(existingW, 1.0)
+                if WindowSetFontAlpha then
+                    WindowSetFontAlpha(existingW, 1.0)
+                end
+            end
+        elseif now >= (fb.triggerAt or 0) then
+            PaperdollWindow.PendingLoyaltyMenuFallback = nil
+            if GumpsParsing and GumpsParsing.ToShow then
+                GumpsParsing.ToShow[gumpId] = 1
+            end
+            if ContextMenu and ContextMenu.RequestContextAction and fb.playerId and fb.code then
+                pcall(ContextMenu.RequestContextAction, fb.playerId, fb.code)
+            end
+        end
+    end
+
     if PaperdollWindow.SilentLoyaltyFetch and (now - (PaperdollWindow.SilentLoyaltyStartTime or 0)) > 3.0 then
         PaperdollWindow.SilentLoyaltyFetch    = false
         PaperdollWindow.PendingLoyaltyCloseAt = nil
+        if GumpsParsing and GumpsParsing.ToShow then
+            GumpsParsing.ToShow[gumpId] = 1
+        end
         PaperdollWindow.RefreshPropWindow()
         return
     end
 
-    local gumpId = PaperdollWindow.LOYALTY_GUMP_ID
     local gData  = GumpData and GumpData.Gumps and GumpData.Gumps[gumpId]
     if not gData then return end
 
@@ -2511,6 +3579,9 @@ function PaperdollWindow.ProcessLoyaltyGump()
             end
             PaperdollWindow.SilentLoyaltyFetch    = false
             PaperdollWindow.PendingLoyaltyCloseAt = nil
+            if GumpsParsing and GumpsParsing.ToShow then
+                GumpsParsing.ToShow[gumpId] = 1
+            end
             PaperdollWindow.RefreshPropWindow()
         end
     end
@@ -2561,7 +3632,15 @@ function PaperdollWindow.ToggleCharacterSheet()
     local win = "ArtemisPropWindow"
     if DoesWindowNameExist(win) then
         local _, curH = WindowGetDimensions(win)
-        if (tonumber(curH) or 0) ~= 576 or not DoesWindowNameExist(win .. "StatLock1") or not DoesWindowNameExist(win .. "BtnKarmaSync") then
+        local loyaltyW = 0
+        if DoesWindowNameExist(win .. "BtnLoyaltyMenu") then
+            loyaltyW = select(1, WindowGetDimensions(win .. "BtnLoyaltyMenu")) or 0
+        end
+        if (tonumber(curH) or 0) ~= 576
+            or not DoesWindowNameExist(win .. "StatLock1")
+            or not DoesWindowNameExist(win .. "BtnKarmaSync")
+            or (tonumber(loyaltyW) or 0) < 120
+        then
             DestroyWindow(win)
         end
     end
@@ -2666,7 +3745,7 @@ PaperdollWindow.PropRows = {
 
     -- Right Column (3): Magic & Cost Reduction
     { col = 2, y = 312, label = "ファストキャスト(FC)", key = "FasterCasting",      statId = 33, icon = "ui_stat_fc"  },
-    { col = 2, y = 332, label = "キャスト回復 (FCR)",   key = "FasterCastRecovery", statId = 32, icon = "ui_stat_fcr" },
+    { col = 2, y = 332, label = "キャストリカバリ(FCR)", key = "FasterCastRecovery", statId = 32, icon = "ui_stat_fcr" },
     { col = 2, y = 352, label = "魔法ダメージ (SDI)",   key = "SpellDamageIncrease", statId = 31, icon = "ui_stat_sdi", suffix = "%" },
     { col = 2, y = 372, label = "マナコスト (LMC)",     key = "LowerManaCost",      statId = 34, icon = "ui_stat_lmc", suffix = "%" },
     { col = 2, y = 392, label = "秘薬コスト (LRC)",     key = "LowerReagentCost",   statId = 24, icon = "ui_stat_lrc", suffix = "%" },
@@ -2766,10 +3845,10 @@ function PaperdollWindow.CreatePropWindow()
     })
 
     UI.CreateLabel(win, win .. "Title", {
-        text      = "キャラクタープロパティ (Character Properties)",
+        text      = "ステータス (Character Status)",
         x         = 12,
         y         = 7,
-        width     = 404,
+        width     = 328,
         fontScale = 0.88,
         wordWrap  = false,
         color     = { r = 255, g = 215, b = 90 },
@@ -2777,10 +3856,12 @@ function PaperdollWindow.CreatePropWindow()
 
     UI.CreateButton(win, win .. "BtnKarmaSync", {
         text      = "カルマ更新",
-        x         = 420,
-        y         = 5,
-        width     = 76,
-        height    = 20,
+        x         = 348,
+        y         = 4,
+        width     = 100,
+        height    = 22,
+        labelY    = 3,
+        noStripe  = true,
         fontScale = 0.74,
         style     = "default",
         tooltip   = "サーバーから最新のフェイム (Fame) ・カルマ (Karma) 数値をバックグラウンドで再取得します",
@@ -2791,11 +3872,13 @@ function PaperdollWindow.CreatePropWindow()
 
     UI.CreateButton(win, win .. "BtnLoyaltyMenu", {
         text      = "忠誠度メニュー",
-        x         = 500,
-        y         = 5,
-        width     = 84,
-        height    = 20,
-        fontScale = 0.72,
+        x         = 454,
+        y         = 4,
+        width     = 128,
+        height    = 22,
+        labelY    = 3,
+        noStripe  = true,
+        fontScale = 0.74,
         style     = "primary",
         tooltip   = "サーバーの『忠誠度・カルマ・都市忠誠度メニュー (Loyalty Rating)』ガンプを開きます",
         onClick   = function()
@@ -2804,13 +3887,14 @@ function PaperdollWindow.CreatePropWindow()
     })
 
     UI.CreateButton(win, win .. "BtnClose", {
-        text    = "X",
-        x       = 588,
-        y       = 5,
-        width   = 24,
-        height  = 20,
-        style   = "danger",
-        onClick = function()
+        text     = "X",
+        x        = 588,
+        y        = 4,
+        width    = 24,
+        height   = 22,
+        noStripe = true,
+        style    = "danger",
+        onClick  = function()
             WindowSetShowing(win, false)
             local pid = (WindowData.PlayerStatus and WindowData.PlayerStatus.PlayerId) or 0
             if pid ~= 0 then PaperdollWindow.UpdateHeaderControls(pid) end
@@ -2958,7 +4042,7 @@ function PaperdollWindow.RefreshPropWindow()
     PaperdollWindow.LoadCachedKarmaFame()
 
     if DoesWindowNameExist(win .. "Title") then
-        Artemis.UI.SetText(win .. "Title", "キャラクタープロパティ (Character Properties)", { r = 255, g = 215, b = 90 })
+        Artemis.UI.SetText(win .. "Title", "ステータス (Character Status)", { r = 255, g = 215, b = 90 })
     end
     if DoesWindowNameExist(win .. "BtnKarmaSync") then
         Artemis.UI.SetButtonStyle(
@@ -3205,8 +4289,8 @@ PaperdollWindow.SKILL_CATEGORIES = {
     { id = 4,  label = "魔法",     skills = { 9, 13, 17, 32, 33, 34, 38, 39, 46, 47, 37, 26 } },
     { id = 5,  label = "生産",     skills = { 1, 6, 8, 11, 12, 14, 20, 27, 30, 35, 52, 55 } },
     { id = 6,  label = "野生",     skills = { 3, 4, 10, 19, 24, 56, 57 } },
-    { id = 7,  label = "盗み",     skills = { 15, 25, 29, 42, 44, 45, 48, 49 } },
-    { id = 8,  label = "音楽",     skills = { 16, 36, 41, 43 } },
+    { id = 7,  label = "シーフ",   skills = { 15, 25, 29, 42, 44, 45, 48, 49 } },
+    { id = 8,  label = "バード",   skills = { 16, 36, 41, 43 } },
     { id = 9,  label = "その他",   skills = { 7, 22, 28, 53 } },
     { id = 10, label = "★カスタム", skills = nil, mode = "custom" },
 }
@@ -3596,9 +4680,11 @@ function PaperdollWindow.CreateSkillsWindow()
     UI.CreateEditBox(win, win .. "SearchEdit", {
         x        = 52,
         y        = 56,
-        width    = 344,
+        width    = 320,
         height   = 24,
         maxChars = 64,
+        template = "ArtemisCrispEditBoxTemplate",
+        font     = "UO_Chat_UMEGOTHIC_13pt",
         onEnter  = function() PaperdollWindow.SyncSkillsSearchInput(true) end,
         onEscape = function() PaperdollWindow.ClearSkillsSearch() end,
     })
@@ -3607,9 +4693,9 @@ function PaperdollWindow.CreateSkillsWindow()
     end
     UI.CreateButton(win, win .. "BtnClearSearch", {
         text      = "クリア",
-        x         = 402,
+        x         = 378,
         y         = 56,
-        width     = 58,
+        width     = 54,
         height    = 24,
         fontScale = 0.76,
         style     = "default",
@@ -3617,12 +4703,12 @@ function PaperdollWindow.CreateSkillsWindow()
         onClick   = function() PaperdollWindow.ClearSkillsSearch() end,
     })
     UI.CreateLabel(win, win .. "SearchHint", {
-        text      = "日本語・英語名で即時抽出",
-        x         = 468,
+        text      = "日・英名で即時絞込",
+        x         = 438,
         y         = 60,
-        width     = 144,
+        width     = 174,
         align     = "right",
-        fontScale = 0.72,
+        fontScale = 0.70,
         wordWrap  = false,
         color     = { r = 135, g = 160, b = 195 },
     })
@@ -3647,26 +4733,26 @@ function PaperdollWindow.CreateSkillsWindow()
         text      = "発動  ★  スキル名 / ランク称号",
         x         = 12,
         y         = 86,
-        width     = 250,
+        width     = 288,
         fontScale = 0.72,
         wordWrap  = false,
         color     = { r = 155, g = 185, b = 220 },
     })
     UI.CreateLabel(win, win .. "ColHdrGain", {
         text      = "今回変化",
-        x         = 264,
+        x         = 302,
         y         = 86,
-        width     = 56,
+        width     = 52,
         align     = "right",
         fontScale = 0.70,
         wordWrap  = false,
         color     = { r = 155, g = 185, b = 220 },
     })
     UI.CreateLabel(win, win .. "ColHdrVal", {
-        text      = "リアル値 / 補正値 / 合計値 / 上限値",
-        x         = 324,
+        text      = "リアル / 補正 / 合計 / 上限",
+        x         = 356,
         y         = 86,
-        width     = 220,
+        width     = 186,
         align     = "right",
         fontScale = 0.68,
         wordWrap  = false,
@@ -3682,6 +4768,10 @@ function PaperdollWindow.CreateSkillsWindow()
         wordWrap  = false,
         color     = { r = 155, g = 185, b = 220 },
     })
+    -- [BUG-208] Keep ColHdrState unscaled height at 18 so RefreshSkillsWindow does not trigger a redundant DestroyWindow on first open
+    if DoesWindowNameExist(win .. "ColHdrState") then
+        WindowSetDimensions(win .. "ColHdrState", math.floor(62 / 0.70 + 0.5), 18)
+    end
 
     -- 14 Skill Rows (y = 104..496, rowH = 28)
     local T = (Artemis.Config and Artemis.Config.Theme) or {}
@@ -3766,14 +4856,14 @@ function PaperdollWindow.CreateSkillsWindow()
             end,
         })
 
-        -- Skill Name + Rank Title Label
+        -- Skill Name + Rank Title Label ([BUG-208] Widened so long names + "(Legendary)" do not clip)
         UI.CreateLabel(win, win .. "RowName" .. row, {
             text      = "",
             x         = 66,
-            y         = yPos + 4,
-            width     = 218,
+            y         = yPos + 5,
+            width     = 248,
             height    = 20,
-            fontScale = 0.84,
+            fontScale = 0.78,
             wordWrap  = false,
             color     = { r = 230, g = 238, b = 250 },
         })
@@ -3781,12 +4871,12 @@ function PaperdollWindow.CreateSkillsWindow()
         -- Session Gain Indicator
         UI.CreateLabel(win, win .. "RowGain" .. row, {
             text      = "",
-            x         = 284,
-            y         = yPos + 4,
-            width     = 42,
+            x         = 316,
+            y         = yPos + 5,
+            width     = 44,
             height    = 20,
             align     = "right",
-            fontScale = 0.78,
+            fontScale = 0.76,
             wordWrap  = false,
             color     = { r = 85, g = 240, b = 145 },
         })
@@ -3989,16 +5079,16 @@ function PaperdollWindow.RefreshSkillsWindow()
 
     if DoesWindowNameExist(win .. "ColHdrGain") then
         WindowClearAnchors(win .. "ColHdrGain")
-        WindowAddAnchor(win .. "ColHdrGain", "topleft", win, "topleft", 264, 86)
-        WindowSetDimensions(win .. "ColHdrGain", math.floor(56 / 0.70 + 0.5), math.floor(20 / 0.70 + 0.5))
+        WindowAddAnchor(win .. "ColHdrGain", "topleft", win, "topleft", 302, 86)
+        WindowSetDimensions(win .. "ColHdrGain", math.floor(52 / 0.70 + 0.5), math.floor(20 / 0.70 + 0.5))
         WindowSetScale(win .. "ColHdrGain", 0.70)
     end
     if DoesWindowNameExist(win .. "ColHdrVal") then
         WindowClearAnchors(win .. "ColHdrVal")
-        WindowAddAnchor(win .. "ColHdrVal", "topleft", win, "topleft", 324, 86)
-        WindowSetDimensions(win .. "ColHdrVal", math.floor(220 / 0.68 + 0.5), math.floor(20 / 0.68 + 0.5))
+        WindowAddAnchor(win .. "ColHdrVal", "topleft", win, "topleft", 356, 86)
+        WindowSetDimensions(win .. "ColHdrVal", math.floor(186 / 0.68 + 0.5), math.floor(20 / 0.68 + 0.5))
         WindowSetScale(win .. "ColHdrVal", 0.68)
-        Artemis.UI.SetText(win .. "ColHdrVal", showCap and "リアル値 / 補正値 / 合計値 / 上限値" or "リアル値 / 補正値 / 合計値")
+        Artemis.UI.SetText(win .. "ColHdrVal", showCap and "リアル / 補正 / 合計 / 上限" or "リアル / 補正 / 合計")
     end
     if DoesWindowNameExist(win .. "ColHdrState") then
         WindowClearAnchors(win .. "ColHdrState")
@@ -4128,7 +5218,7 @@ function PaperdollWindow.RefreshSkillsWindow()
                 (#list > 0) and { r = 88, g = 210, b = 255 } or { r = 248, g = 113, b = 113 }
             )
         else
-            Artemis.UI.SetText(win .. "SearchHint", "日本語・英語名で即時抽出", { r = 135, g = 160, b = 195 })
+            Artemis.UI.SetText(win .. "SearchHint", "日・英名で即時絞込", { r = 135, g = 160, b = 195 })
         end
     end
 
@@ -4223,12 +5313,11 @@ function PaperdollWindow.RefreshSkillsWindow()
                 Artemis.UI.SetButtonStyle(win .. "RowStar" .. row, "default", "☆")
             end
 
-            -- 3. Skill Name + Rank Title
+            -- 3. Skill Name + Rank Title ([BUG-208] ForceLabelColor guarantees light-theme glyph vertex rebuild)
             local fullNameW = entry.nameW
             if entry.titleW and entry.titleW ~= L"" then
                 fullNameW = fullNameW .. L" " .. entry.titleW
             end
-            LabelSetText(win .. "RowName" .. row, fullNameW)
             local nr, ng, nb = 230, 238, 250
             if entry.realVal >= 100.0 then
                 nr, ng, nb = 255, 222, 110
@@ -4238,7 +5327,12 @@ function PaperdollWindow.RefreshSkillsWindow()
             if rT.IsLightTheme and Artemis.Theme and Artemis.Theme.AdaptRGB then
                 nr, ng, nb = Artemis.Theme.AdaptRGB(nr, ng, nb)
             end
-            LabelSetTextColor(win .. "RowName" .. row, nr, ng, nb)
+            LabelSetText(win .. "RowName" .. row, fullNameW)
+            if Artemis.UI and Artemis.UI.ForceLabelColor then
+                Artemis.UI.ForceLabelColor(win .. "RowName" .. row, nr, ng, nb, true)
+            else
+                LabelSetTextColor(win .. "RowName" .. row, nr, ng, nb)
+            end
 
             -- 4. Session Gain
             if entry.gainTenths > 0 then
@@ -4247,14 +5341,22 @@ function PaperdollWindow.RefreshSkillsWindow()
                     gr, gg, gb = Artemis.Theme.AdaptRGB(gr, gg, gb)
                 end
                 Artemis.UI.SetText(win .. "RowGain" .. row, string.format("+%.1f", entry.gainTenths / 10.0))
-                LabelSetTextColor(win .. "RowGain" .. row, gr, gg, gb)
+                if Artemis.UI and Artemis.UI.ForceLabelColor then
+                    Artemis.UI.ForceLabelColor(win .. "RowGain" .. row, gr, gg, gb, true)
+                else
+                    LabelSetTextColor(win .. "RowGain" .. row, gr, gg, gb)
+                end
             elseif entry.gainTenths < 0 then
                 local gr, gg, gb = 255, 110, 110
                 if rT.IsLightTheme and Artemis.Theme and Artemis.Theme.AdaptRGB then
                     gr, gg, gb = Artemis.Theme.AdaptRGB(gr, gg, gb)
                 end
                 Artemis.UI.SetText(win .. "RowGain" .. row, string.format("%.1f", entry.gainTenths / 10.0))
-                LabelSetTextColor(win .. "RowGain" .. row, gr, gg, gb)
+                if Artemis.UI and Artemis.UI.ForceLabelColor then
+                    Artemis.UI.ForceLabelColor(win .. "RowGain" .. row, gr, gg, gb, true)
+                else
+                    LabelSetTextColor(win .. "RowGain" .. row, gr, gg, gb)
+                end
             else
                 LabelSetText(win .. "RowGain" .. row, L"")
             end
@@ -4307,13 +5409,23 @@ function PaperdollWindow.RefreshSkillsWindow()
                 local sec = rT.TextSecondary or { r = 124, g = 92, b = 52 }
                 sr, sg, sb = sec.r, sec.g, sec.b
             end
-            LabelSetTextColor(win .. "RowValReal" .. row,  vr, vg, vb)
-            LabelSetTextColor(win .. "RowValBonus" .. row, vr, vg, vb)
-            LabelSetTextColor(win .. "RowValTotal" .. row, vr, vg, vb)
-            LabelSetTextColor(win .. "RowValCap" .. row,   vr, vg, vb)
-            LabelSetTextColor(win .. "RowSlash1_" .. row,  sr, sg, sb)
-            LabelSetTextColor(win .. "RowSlash2_" .. row,  sr, sg, sb)
-            LabelSetTextColor(win .. "RowSlash3_" .. row,  sr, sg, sb)
+            if Artemis.UI and Artemis.UI.ForceLabelColor then
+                Artemis.UI.ForceLabelColor(win .. "RowValReal" .. row,  vr, vg, vb, true)
+                Artemis.UI.ForceLabelColor(win .. "RowValBonus" .. row, vr, vg, vb, true)
+                Artemis.UI.ForceLabelColor(win .. "RowValTotal" .. row, vr, vg, vb, true)
+                Artemis.UI.ForceLabelColor(win .. "RowValCap" .. row,   vr, vg, vb, true)
+                Artemis.UI.ForceLabelColor(win .. "RowSlash1_" .. row,  sr, sg, sb, true)
+                Artemis.UI.ForceLabelColor(win .. "RowSlash2_" .. row,  sr, sg, sb, true)
+                Artemis.UI.ForceLabelColor(win .. "RowSlash3_" .. row,  sr, sg, sb, true)
+            else
+                LabelSetTextColor(win .. "RowValReal" .. row,  vr, vg, vb)
+                LabelSetTextColor(win .. "RowValBonus" .. row, vr, vg, vb)
+                LabelSetTextColor(win .. "RowValTotal" .. row, vr, vg, vb)
+                LabelSetTextColor(win .. "RowValCap" .. row,   vr, vg, vb)
+                LabelSetTextColor(win .. "RowSlash1_" .. row,  sr, sg, sb)
+                LabelSetTextColor(win .. "RowSlash2_" .. row,  sr, sg, sb)
+                LabelSetTextColor(win .. "RowSlash3_" .. row,  sr, sg, sb)
+            end
 
             -- 6. UP / DN / LK State Icon Button
             if entry.state == 0 then
@@ -4363,18 +5475,66 @@ function PaperdollWindow.RefreshSkillsWindow()
     )
 end
 
--- (5) [Prof] Character Profile Viewer
+-- (5) [Prof] Character Profile Viewer & Monospace Editor
+PaperdollWindow.ProfileId = PaperdollWindow.ProfileId or 0
+
+function PaperdollWindow.SaveCharProfile(showFeedback)
+    local win = "ArtemisProfileWindow"
+    if not DoesWindowNameExist(win) or not DoesWindowNameExist(win .. "EditBoxInput") then
+        return
+    end
+    local playerId = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
+    local targetId = tonumber(PaperdollWindow.ProfileId) or playerId
+    if playerId == 0 or targetId ~= playerId then
+        return
+    end
+    local infoText = (TextEditBoxGetText and TextEditBoxGetText(win .. "EditBoxInput")) or L""
+    if type(infoText) ~= "wstring" then
+        infoText = W(tostring(infoText or ""))
+    end
+    if UpdateCharProfile then
+        pcall(UpdateCharProfile, playerId, infoText)
+    end
+    if WindowData and WindowData.CharProfile then
+        WindowData.CharProfile.Info = infoText
+    end
+    if showFeedback and WindowUtils and WindowUtils.ChatPrint and SystemData and SystemData.ChatLogFilters then
+        WindowUtils.ChatPrint(W("キャラクタープロフィールを保存しました。"), SystemData.ChatLogFilters.SYSTEM)
+    end
+end
+
+function PaperdollWindow.CloseProfileWindow()
+    local win = "ArtemisProfileWindow"
+    if not DoesWindowNameExist(win) then return end
+    local prevProfileId = tonumber(PaperdollWindow.ProfileId) or 0
+    PaperdollWindow.SaveCharProfile(false)
+    if DoesWindowNameExist(win .. "EditBoxInput") and WindowAssignFocus then
+        pcall(WindowAssignFocus, win .. "EditBoxInput", false)
+    end
+    WindowSetShowing(win, false)
+    local pid = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
+    if pid ~= 0 then PaperdollWindow.UpdateHeaderControls(pid) end
+    if prevProfileId ~= 0 and prevProfileId ~= pid then
+        PaperdollWindow.UpdateHeaderControls(prevProfileId)
+    end
+end
+
 function PaperdollWindow.ToggleProfile()
     local dialog = WindowUtils.GetActiveDialog()
-    local paperdollId = WindowGetId(dialog)
-    if not paperdollId or paperdollId == 0 then
-        paperdollId = (WindowData.PlayerStatus and WindowData.PlayerStatus.PlayerId) or 0
+    local paperdollId = tonumber(WindowGetId(dialog)) or 0
+    if paperdollId == 0 then
+        paperdollId = (WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
     end
+    local prevProfileId = tonumber(PaperdollWindow.ProfileId) or 0
 
     local win = "ArtemisProfileWindow"
-    if DoesWindowNameExist(win) and WindowGetShowing(win) then
-        WindowSetShowing(win, false)
+    if DoesWindowNameExist(win) and WindowGetShowing(win) and PaperdollWindow.ProfileId == paperdollId then
+        PaperdollWindow.CloseProfileWindow()
     else
+        if DoesWindowNameExist(win) and WindowGetShowing(win) then
+            PaperdollWindow.SaveCharProfile(false)
+        end
+        PaperdollWindow.ProfileId = paperdollId
         PaperdollWindow.CreateProfileWindow()
         WindowSetShowing(win, true)
         if SystemData and SystemData.ActiveObject then
@@ -4386,9 +5546,15 @@ function PaperdollWindow.ToggleProfile()
         PaperdollWindow.UpdateCharProfile()
     end
 
-    local playerId = (WindowData.PlayerStatus and WindowData.PlayerStatus.PlayerId) or 0
+    local playerId = (WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
     if playerId ~= 0 then
         PaperdollWindow.UpdateHeaderControls(playerId)
+    end
+    if paperdollId ~= 0 and paperdollId ~= playerId then
+        PaperdollWindow.UpdateHeaderControls(paperdollId)
+    end
+    if prevProfileId ~= 0 and prevProfileId ~= playerId and prevProfileId ~= paperdollId then
+        PaperdollWindow.UpdateHeaderControls(prevProfileId)
     end
 end
 
@@ -4398,67 +5564,160 @@ function PaperdollWindow.CreateProfileWindow()
     if DoesWindowNameExist(win) then return end
 
     UI.CreateWindow({
-        name    = win,
-        width   = 340,
-        height  = 240,
-        point   = "topleft",
-        x       = 696,
-        y       = 200,
-        visible = true,
-        movable = true,
+        name     = win,
+        width    = 400,
+        height   = 310,
+        point    = "topleft",
+        x        = 696,
+        y        = 200,
+        visible  = true,
+        movable  = true,
+        onRClick = function() PaperdollWindow.CloseProfileWindow() end,
     })
 
     UI.CreateLabel(win, win .. "Title", {
         text  = "キャラクタープロフィール (Profile)",
-        x     = 10,
+        x     = 12,
         y     = 7,
-        width = 280,
+        width = 340,
         color = { r = 255, g = 215, b = 90 },
     })
 
     UI.CreateButton(win, win .. "BtnClose", {
         text    = "X",
-        x       = 310,
+        x       = 368,
         y       = 5,
         width   = 24,
         height  = 20,
         style   = "danger",
         onClick = function()
-            WindowSetShowing(win, false)
-            local pid = (WindowData.PlayerStatus and WindowData.PlayerStatus.PlayerId) or 0
-            if pid ~= 0 then PaperdollWindow.UpdateHeaderControls(pid) end
+            PaperdollWindow.CloseProfileWindow()
         end,
     })
 
     UI.CreateLabel(win, win .. "Age", {
-        text  = "",
-        x     = 12,
-        y     = 36,
-        width = 316,
-        color = { r = 160, g = 210, b = 255 },
+        text      = "",
+        x         = 12,
+        y         = 34,
+        width     = 376,
+        font      = "UO_Chat_UMEGOTHIC_13pt",
+        fontScale = 0.85,
+        wordWrap  = false,
+        color     = { r = 160, g = 210, b = 255 },
+    })
+
+    -- Self-Character Editable Monospace Multiline Input (UO_Chat_UMEGOTHIC_13pt 1:2 Fixed-Width)
+    UI.CreateEditBox(win, win .. "EditBox", {
+        template  = "ArtemisMultilineMonoEditBoxTemplate",
+        font      = "UO_Chat_UMEGOTHIC_13pt",
+        fontScale = 1.0,
+        x         = 12,
+        y         = 58,
+        width     = 376,
+        height    = 206,
+        onEscape  = function()
+            PaperdollWindow.CloseProfileWindow()
+        end,
+    })
+
+    UI.CreateLabel(win, win .. "Hint", {
+        text      = "※等幅フォント(半角:全角=1:2) / Enterで改行・[保存]で反映",
+        x         = 12,
+        y         = 277,
+        width     = 264,
+        font      = "UO_Chat_UMEGOTHIC_13pt",
+        fontScale = 0.76,
+        wordWrap  = false,
+        color     = { r = 148, g = 172, b = 204 },
+    })
+
+    UI.CreateButton(win, win .. "BtnSave", {
+        text      = "保存 (Save)",
+        x         = 280,
+        y         = 272,
+        width     = 108,
+        height    = 28,
+        fontScale = 0.82,
+        style     = "primary",
+        onClick   = function()
+            PaperdollWindow.SaveCharProfile(true)
+        end,
+    })
+
+    -- Other-Character Read-Only Monospace View (UO_Chat_UMEGOTHIC_13pt 1:2 Fixed-Width)
+    UI.CreateCard(win, win .. "BodyCard", {
+        x      = 12,
+        y      = 58,
+        width  = 376,
+        height = 238,
     })
 
     UI.CreateLabel(win, win .. "Body", {
-        text  = "プロフィール情報を取得中...",
-        x     = 12,
-        y     = 62,
-        width = 316,
-        height = 165,
-        color = { r = 230, g = 238, b = 250 },
+        text      = "プロフィール情報を取得中...",
+        x         = 20,
+        y         = 66,
+        width     = 360,
+        height    = 222,
+        font      = "UO_Chat_UMEGOTHIC_13pt",
+        fontScale = 1.0,
+        wordWrap  = true,
+        color     = { r = 230, g = 238, b = 250 },
     })
 end
 
 function PaperdollWindow.UpdateCharProfile()
     local win = "ArtemisProfileWindow"
     if not DoesWindowNameExist(win) then return end
+
+    local playerId = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
+    local targetId = tonumber(PaperdollWindow.ProfileId) or 0
+    if targetId == 0 then
+        targetId = (SystemData and SystemData.ActiveObject and tonumber(SystemData.ActiveObject.Id)) or playerId
+        PaperdollWindow.ProfileId = targetId
+    end
+    local isSelf = (playerId ~= 0 and targetId == playerId)
+
+    if DoesWindowNameExist(win .. "EditBox") then
+        WindowSetShowing(win .. "EditBox", isSelf)
+    end
+    if DoesWindowNameExist(win .. "BtnSave") then
+        WindowSetShowing(win .. "BtnSave", isSelf)
+    end
+    if DoesWindowNameExist(win .. "Hint") then
+        WindowSetShowing(win .. "Hint", isSelf)
+    end
+    if DoesWindowNameExist(win .. "BodyCard") then
+        WindowSetShowing(win .. "BodyCard", not isSelf)
+    end
+    if DoesWindowNameExist(win .. "Body") then
+        WindowSetShowing(win .. "Body", not isSelf)
+        if LabelSetFont then
+            local bodyFont = (Artemis.UI and Artemis.UI.ResolveCrispFont and Artemis.UI.ResolveCrispFont("UO_Chat_UMEGOTHIC_13pt", win .. "Body")) or "UO_Chat_UMEGOTHIC_13pt"
+            pcall(LabelSetFont, win .. "Body", bodyFont, 15)
+        end
+    end
+    if DoesWindowNameExist(win .. "EditBoxInput") and TextEditBoxSetFont then
+        local editFont = (Artemis.UI and Artemis.UI.ResolveCrispFont and Artemis.UI.ResolveCrispFont("UO_Chat_UMEGOTHIC_13pt", win .. "EditBox")) or "UO_Chat_UMEGOTHIC_13pt"
+        pcall(TextEditBoxSetFont, win .. "EditBoxInput", editFont)
+    end
+
     if WindowData and WindowData.CharProfile then
-        if WindowData.CharProfile.Age then
+        if WindowData.CharProfile.Age and DoesWindowNameExist(win .. "Age") then
             LabelSetText(win .. "Age", WindowData.CharProfile.Age)
         end
-        if WindowData.CharProfile.Info and WindowData.CharProfile.Info ~= L"" then
-            LabelSetText(win .. "Body", WindowData.CharProfile.Info)
+        local infoW = (WindowData.CharProfile.Info and type(WindowData.CharProfile.Info) == "wstring")
+            and WindowData.CharProfile.Info
+            or L""
+        if isSelf then
+            if DoesWindowNameExist(win .. "EditBoxInput") and TextEditBoxSetText then
+                TextEditBoxSetText(win .. "EditBoxInput", infoW)
+            end
         else
-            LabelSetText(win .. "Body", W("(プロフィール未設定)"))
+            if infoW ~= L"" then
+                LabelSetText(win .. "Body", infoW)
+            else
+                LabelSetText(win .. "Body", W("(プロフィール未設定)"))
+            end
         end
     end
 end
@@ -4473,12 +5732,13 @@ function PaperdollWindow.GetMouseSlotId()
         return 0, 0
     end
     local windowName = "PaperdollWindow" .. paperdollId
-    local effScale = (WindowGetScale(windowName) or 1.0) * PaperdollWindow.GetAvatarScale()
+    local effScale = (WindowGetScale(windowName) or 1.0) * PaperdollWindow.GetActiveAvatarTexScale(paperdollId)
     local slotId = GetPaperdollObject(paperdollId, effScale) or 0
     return paperdollId, slotId
 end
 
 function PaperdollWindow.OnMouseDrag()
+    if PaperdollWindow.IsPositionLocked() or (Artemis and Artemis.UILock) then return end
     local dialog = WindowUtils.GetActiveDialog()
     if dialog and DoesWindowNameExist(dialog) then
         WindowSetMoving(dialog, true)
@@ -4496,7 +5756,7 @@ function PaperdollWindow.OnSetMoving(isMoving)
     local dialog = WindowUtils and WindowUtils.GetActiveDialog and WindowUtils.GetActiveDialog() or nil
     if not dialog or dialog == "" then return end
     if isMoving then
-        if Artemis and Artemis.UILock then
+        if PaperdollWindow.IsPositionLocked() or (Artemis and Artemis.UILock) then
             if Artemis._RawWindowSetMoving then
                 Artemis._RawWindowSetMoving(dialog, false)
             else
@@ -4591,10 +5851,34 @@ end
 function PaperdollWindow.OnPaperdollTextureRButtonDown()
     local _, slotId = PaperdollWindow.GetMouseSlotId()
     if slotId and slotId ~= 0 then
+        PaperdollWindow._PendingArchClose = false
         PaperdollWindow.BlockClosing = true
         RequestContextMenu(slotId)
     else
-        PaperdollWindow.OnAvatarScaleBtnRightClick()
+        local dialog = WindowUtils and WindowUtils.GetActiveDialog and WindowUtils.GetActiveDialog()
+        if dialog and PaperdollWindow.IsMouseInTopArchHeader(dialog) then
+            -- BUG-336: Defer arch close to OnRButtonUp so right-hold never bleeds into 3D world movement
+            PaperdollWindow._PendingArchClose = true
+        else
+            PaperdollWindow._PendingArchClose = false
+            PaperdollWindow.OnAvatarScaleBtnRightClick()
+        end
+    end
+end
+
+function PaperdollWindow.OnPaperdollTextureRButtonUp()
+    local wasPending = (PaperdollWindow._PendingArchClose == true)
+    PaperdollWindow._PendingArchClose = false
+    if not wasPending then
+        return
+    end
+    if PaperdollWindow.BlockClosing then
+        PaperdollWindow.BlockClosing = false
+        return
+    end
+    local dialog = WindowUtils and WindowUtils.GetActiveDialog and WindowUtils.GetActiveDialog()
+    if dialog and PaperdollWindow.IsMouseInTopArchHeader(dialog) then
+        PaperdollWindow.CloseWindow()
     end
 end
 
@@ -4617,6 +5901,18 @@ end
 -- 9. FrameTick (0ms), FastTick (50ms) & SlowTick (500ms) Handlers
 ----------------------------------------------------------------
 function Artemis.PaperdollManager.OnFrameTick()
+    -- R-01-87: Purge playerId (ONLY playerId, never NPC/mannequin) from C++ g_OpenPaperdollsMap via ClosePaperdoll(pid)
+    -- so UOSA.exe never writes <OpenPaperdolls><playerId></OpenPaperdolls> on logout (eliminating the ~10% uninitialized
+    -- heap dismount bug at 0x0048E3E0 / 0x00541648 on next login).
+    if PaperdollWindow.NeedsEngineOpenMapPurge then
+        local pid = (WindowData and WindowData.PlayerStatus and WindowData.PlayerStatus.PlayerId) or 0
+        if pid ~= 0 then
+            PaperdollWindow.NeedsEngineOpenMapPurge = false
+            if ClosePaperdoll then
+                pcall(ClosePaperdoll, pid)
+            end
+        end
+    end
     if PaperdollWindow.InsurePhase ~= "idle" then
         local now = (Interface and Interface.TimeSinceLogin) or 0
         PaperdollWindow.ProcessInsuranceQueue(now)
@@ -4633,22 +5929,56 @@ function Artemis.PaperdollManager.OnFastTick()
         PaperdollWindow.ProcessInsuranceQueue(now)
     end
 
-    -- Process Loyalty Rating Gump (999060) for silent Karma/Fame auto-fetch or live snooping
-    if PaperdollWindow.SilentLoyaltyFetch or (GumpData and GumpData.Gumps and GumpData.Gumps[PaperdollWindow.LOYALTY_GUMP_ID]) then
+    -- Process Loyalty Rating Gump (999060) for silent Karma/Fame auto-fetch, fallback open, or live snooping
+    if PaperdollWindow.SilentLoyaltyFetch
+        or PaperdollWindow.PendingLoyaltyMenuFallback
+        or (GumpData and GumpData.Gumps and GumpData.Gumps[PaperdollWindow.LOYALTY_GUMP_ID])
+    then
         PaperdollWindow.ProcessLoyaltyGump()
     end
 
-    -- Auto-reopen player paperdoll on UI reload if PaperdollOpen was saved as true
+    -- [BUG-388] Debounced crash-safe persist (1.0s debounce, >=3.0s after login, connected only)
+    if PaperdollWindow._FlushOpenStateAt and now >= PaperdollWindow._FlushOpenStateAt then
+        PaperdollWindow._FlushOpenStateAt = nil
+        local pidFlush = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
+        if pidFlush > 0 and not (Interface and Interface.IsShuttingDown) and now >= 3.0 then
+            if Login and type(Login.org_UserSettingsChanged) == "function" then
+                pcall(Login.org_UserSettingsChanged)
+            elseif type(UserSettingsChanged) == "function" then
+                pcall(UserSettingsChanged)
+            end
+        end
+    end
+
+    -- [BUG-388] Fallback safety net if CHARACTER_SETTINGS_UPDATED does not arrive within 1.2s of PlayerId becoming available
     if Artemis.PaperdollManager.CheckInitialReopen then
-        local playerId = (WindowData and WindowData.PlayerStatus and WindowData.PlayerStatus.PlayerId) or 0
+        local playerId = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
         if playerId ~= 0 then
-            Artemis.PaperdollManager.CheckInitialReopen = false
-            if Artemis.DataStore and Artemis.DataStore.LoadBoolean("PaperdollOpen", false) then
-                if not DoesWindowNameExist("PaperdollWindow" .. playerId) then
-                    PaperdollWindow.PendingReopen[playerId] = {
-                        attempts = 0,
-                        reopenAt = now + 0.15,
-                    }
+            if not Artemis.PaperdollManager._PlayerIdSeenAt then
+                Artemis.PaperdollManager._PlayerIdSeenAt = now
+            end
+            if (now - Artemis.PaperdollManager._PlayerIdSeenAt) >= 1.20 then
+                Artemis.PaperdollManager.CheckInitialReopen = false
+                if not PaperdollWindow._ClosedByUserThisSession then
+                    local wantOpen = (not Artemis.DataStore) or Artemis.DataStore.LoadBoolean("PaperdollOpen", true)
+                    if wantOpen then
+                        local winName = "PaperdollWindow" .. playerId
+                        if DoesWindowNameExist(winName) then
+                            if not WindowGetShowing(winName) then
+                                WindowSetShowing(winName, true)
+                            end
+                            PaperdollWindow._OpenedAt = now
+                            PaperdollWindow._InitialRestoreDone = true
+                        elseif not PaperdollWindow.PendingReopen[playerId] then
+                            PaperdollWindow.PendingReopen[playerId] = {
+                                attempts    = 0,
+                                maxAttempts = 15,
+                                reopenAt    = now + 0.60,
+                            }
+                        end
+                    else
+                        PaperdollWindow._InitialRestoreDone = true
+                    end
                 end
             end
         end
@@ -4657,17 +5987,28 @@ function Artemis.PaperdollManager.OnFastTick()
     if PaperdollWindow.PendingReopen then
         for id, req in pairs(PaperdollWindow.PendingReopen) do
             if req then
-                if PaperdollWindow.OpenPaperdolls[id] and DoesWindowNameExist("PaperdollWindow" .. id) then
+                local winName = "PaperdollWindow" .. id
+                if DoesWindowNameExist(winName) then
+                    if not WindowGetShowing(winName) then
+                        WindowSetShowing(winName, true)
+                    end
+                    PaperdollWindow.PendingReopen[id] = nil
+                    PaperdollWindow._OpenedAt = now
+                    PaperdollWindow._InitialRestoreDone = true
+                elseif PaperdollWindow._ClosedByUserThisSession then
                     PaperdollWindow.PendingReopen[id] = nil
                 elseif now >= (req.reopenAt or 0) then
                     req.attempts = (req.attempts or 0) + 1
                     if UserActionUseItem then
                         pcall(UserActionUseItem, id, true)
                     end
-                    if req.attempts >= 5 then
+                    local maxAtt = req.maxAttempts or 15
+                    if req.attempts >= maxAtt then
                         PaperdollWindow.PendingReopen[id] = nil
+                        PaperdollWindow._InitialRestoreDone = true
                     else
-                        req.reopenAt = now + 0.50
+                        -- Staged backoff: 1.20s x 4 + 1.50s x 10 (~20-25s total coverage)
+                        req.reopenAt = now + ((req.attempts <= 4) and 1.20 or 1.50)
                     end
                 end
             end
@@ -4683,7 +6024,7 @@ function Artemis.PaperdollManager.OnFastTick()
             PaperdollWindow.ActivePaperdollObject = 0
             return
         end
-        local effScale = (WindowGetScale(windowName) or 1.0) * PaperdollWindow.GetAvatarScale()
+        local effScale = (WindowGetScale(windowName) or 1.0) * PaperdollWindow.GetActiveAvatarTexScale(id)
         local slotId = GetPaperdollObject(id, effScale) or 0
         if slotId ~= 0 and PaperdollWindow.ActivePaperdollObject ~= slotId then
             PaperdollWindow.ActivePaperdollObject = slotId
@@ -4705,6 +6046,13 @@ end
 PaperdollWindow.DurabilityTickCounter = 0
 
 function Artemis.PaperdollManager.OnSlowTick()
+    -- R-01-87: Defense-in-depth idempotent O(log N) purge of playerId from C++ g_OpenPaperdollsMap
+    if ClosePaperdoll and WindowData and WindowData.PlayerStatus then
+        local pid = tonumber(WindowData.PlayerStatus.PlayerId) or 0
+        if pid > 0 then
+            pcall(ClosePaperdoll, pid)
+        end
+    end
     PaperdollWindow.DurabilityTickCounter = (PaperdollWindow.DurabilityTickCounter or 0) + 1
     if PaperdollWindow.PendingDurabilityRefresh or (PaperdollWindow.DurabilityTickCounter >= 4) then
         PaperdollWindow.DurabilityTickCounter = 0
@@ -4725,19 +6073,84 @@ function Artemis.PaperdollManager.OnSlowTick()
     end
 end
 
+function Artemis.PaperdollManager.OnCharacterSettingsReady()
+    local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+    -- BUG-072 / BUG-388: Sync engine LegacyPaperdolls after character settings load (assign only unless changed)
+    if SystemData and SystemData.Settings and SystemData.Settings.Interface then
+        local wantLegacy = PaperdollWindow.IsLegacy2DEnabled()
+        if (SystemData.Settings.Interface.LegacyPaperdolls == true) ~= wantLegacy then
+            SystemData.Settings.Interface.LegacyPaperdolls = wantLegacy
+        end
+    end
+
+    local playerId = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
+    if playerId <= 0 then
+        -- Wait for FastTick fallback once PlayerId arrives
+        Artemis.PaperdollManager.CheckInitialReopen = true
+        return
+    end
+    Artemis.PaperdollManager.CheckInitialReopen = false
+    if PaperdollWindow._ClosedByUserThisSession then
+        if PaperdollWindow.PendingReopen then
+            PaperdollWindow.PendingReopen[playerId] = nil
+        end
+        return
+    end
+
+    local wantOpen = (not Artemis.DataStore) or Artemis.DataStore.LoadBoolean("PaperdollOpen", true)
+    local winName  = "PaperdollWindow" .. playerId
+    if wantOpen then
+        if DoesWindowNameExist(winName) then
+            if not WindowGetShowing(winName) then
+                WindowSetShowing(winName, true)
+            end
+            if PaperdollWindow.PendingReopen then
+                PaperdollWindow.PendingReopen[playerId] = nil
+            end
+            PaperdollWindow._OpenedAt = now
+            PaperdollWindow._InitialRestoreDone = true
+        else
+            PaperdollWindow.PendingReopen = PaperdollWindow.PendingReopen or {}
+            if not PaperdollWindow.PendingReopen[playerId] then
+                PaperdollWindow.PendingReopen[playerId] = {
+                    attempts    = 0,
+                    maxAttempts = 15,
+                    reopenAt    = now + 0.30,
+                }
+            end
+        end
+    else
+        if PaperdollWindow.PendingReopen then
+            PaperdollWindow.PendingReopen[playerId] = nil
+        end
+        PaperdollWindow._InitialRestoreDone = true
+    end
+end
+
 function Artemis.PaperdollManager.Initialize()
+    -- [BUG-054 / BUG-286] Migrate any invalid legacy frame style (e.g. "flat") to "stone_arch" while preserving all 4 valid styles
+    if Artemis and Artemis.DataStore and Artemis.DataStore.LoadString and Artemis.DataStore.SaveString then
+        local savedStyle = Artemis.DataStore.LoadString("Paperdoll_FrameStyle", PaperdollWindow.DEFAULT_FRAME_STYLE)
+        if not PaperdollWindow.FRAME_STYLE_DEFS[savedStyle] then
+            savedStyle = PaperdollWindow.DEFAULT_FRAME_STYLE
+            Artemis.DataStore.SaveString("Paperdoll_FrameStyle", savedStyle)
+        end
+        PaperdollWindow._cachedFrameStyle = savedStyle
+    end
     PaperdollWindow.RegisterSettingsModule()
     if PaperdollWindow.EnsureSkillsRegistered then
         pcall(PaperdollWindow.EnsureSkillsRegistered)
     end
 
-    -- Ensure 3D (SA) Paperdoll mode is active in UserSettings
-    if SystemData and SystemData.Settings and SystemData.Settings.Interface and SystemData.Settings.Interface.LegacyPaperdolls == true then
-        SystemData.Settings.Interface.LegacyPaperdolls = false
-        if UserSettingsChanged then
-            pcall(UserSettingsChanged)
-        end
+    -- BUG-072 / BUG-388: Assign engine LegacyPaperdolls without triggering premature UserSettingsChanged() during early boot
+    if SystemData and SystemData.Settings and SystemData.Settings.Interface then
+        SystemData.Settings.Interface.LegacyPaperdolls = PaperdollWindow.IsLegacy2DEnabled()
     end
+    PaperdollWindow._ClosedByUserThisSession = false
+    PaperdollWindow._InitialRestoreDone      = false
+    PaperdollWindow._OpenedAt                = nil
+    PaperdollWindow._FlushOpenStateAt        = nil
+    Artemis.PaperdollManager._PlayerIdSeenAt = nil
     Artemis.PaperdollManager.CheckInitialReopen = true
     if Artemis.Scheduler then
         Artemis.Scheduler.Register("PaperdollManagerFrameTick", "frame", Artemis.PaperdollManager.OnFrameTick)

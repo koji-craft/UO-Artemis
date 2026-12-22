@@ -3,19 +3,31 @@
 -- File: Modules/Shopkeeper.lua
 --
 -- Features:
--- 1. Replaces legacy broken Default UI Shopkeeper cleanly under Modules/
---    while keeping Source/ untouched.
+-- 1. Replaces legacy Default UI Shopkeeper cleanly under Modules/
+--    while keeping Source/ untouched, with 100% C++ UOSA.exe contract
+--    compliance:
+--    - Buy Mode (WindowData.ShopData.IsSelling == false):
+--      ObjectInfo[merchantId].sellContainerId -> ContainerWindow[sellContainerId]
+--      -> per-item ObjectInfo (shopValue, shopQuantity, objectType, hueId)
+--      & ItemProperties (PropertiesList[1] via Shopkeeper.stripFirstNumber).
+--    - Sell Mode (WindowData.ShopData.IsSelling == true):
+--      WindowData.ShopData.Sell.{Ids, Names, Quantities, Prices, Types, Hues}
+--      parallel arrays.
+--    - Checkout & Cancel:
+--      1-based WindowData.ShopData.OfferIds / OfferQuantities +
+--      BroadcastEvent(SystemData.Events.SHOP_OFFER_ACCEPT) on accept, and
+--      BroadcastEvent(SystemData.Events.SHOP_CANCEL_OFFER) on cancel/close.
 -- 2. Full ThemeManager support (Dark & Light Parchment themes).
--- 3. Live keyword search, [-10][-1][数量入力][+1][+10][Max][0] steppers,
+-- 3. Live keyword search, [0][-10][-1][数量入力][+1][+10][全] steppers,
 --    double-click +1, right-click "Add this item directly to Buy/Sell Agent".
 -- 4. 0.00s Instant Buy/Sell Agent Cart Application + AutoVendorAgent hook.
--- 5. Zero PlayerStatus unregistration & safe ObjectInfo reference cleanup.
+-- 5. Zero PlayerStatus unregistration & safe ObjectInfo/Container/OPL cleanup.
 ----------------------------------------------------------------
 
 Shopkeeper = {}
 
-Shopkeeper.OpenWindows     = {} -- [winName] = { merchantId, isSelling, items = {}, cart = {}, rowCount = 0, autoApplied = false }
-Shopkeeper.ActiveMerchant  = nil
+Shopkeeper.OpenWindows    = {} -- [winName] = state table
+Shopkeeper.ActiveMerchant = nil
 
 local function W(str)
 	if type(str) == "wstring" then return str end
@@ -28,9 +40,46 @@ end
 local function S(val)
 	if val == nil then return "" end
 	if type(val) == "wstring" then
-		return WStringToString(val) or ""
+		if Artemis and Artemis.S then
+			local ok, s = pcall(Artemis.S, val)
+			if ok and type(s) == "string" then return s end
+		end
+		if WStringToString then
+			local ok, s = pcall(WStringToString, val)
+			if ok and type(s) == "string" then return s end
+		end
 	end
 	return tostring(val)
+end
+
+-- C++ / Default UI compatibility helper: strips leading stack count from OPL Line 1
+-- e.g. L"999 Nightshade" -> L"Nightshade", L"20\tグレーターヒールポーション" -> L"グレーターヒールポーション"
+function Shopkeeper.stripFirstNumber(wstr)
+	if not wstr then return L"" end
+	local s = S(wstr)
+	if s == "" then return L"" end
+	s = string.gsub(s, "<[^>]+>", "")
+	s = string.gsub(s, "^%s+", "")
+	s = string.gsub(s, "%s+$", "")
+	local stripped = string.match(s, "^%d+[%s\t]+(.+)$")
+	if stripped and stripped ~= "" then
+		s = stripped
+	end
+	return W(s)
+end
+
+local function StripFirstNumberStr(wstr)
+	if not wstr then return "" end
+	local s = S(wstr)
+	if s == "" then return "" end
+	s = string.gsub(s, "<[^>]+>", "")
+	s = string.gsub(s, "^%s+", "")
+	s = string.gsub(s, "%s+$", "")
+	local stripped = string.match(s, "^%d+[%s\t]+(.+)$")
+	if stripped and stripped ~= "" then
+		s = stripped
+	end
+	return s
 end
 
 local function FormatGold(n)
@@ -44,7 +93,17 @@ local function FormatGold(n)
 	return s
 end
 
-local function StyleFlatBtn(btnName, style, labelText, winW, winH)
+local function ForceLabelColor(lbl, r, g, b)
+	if not lbl or not DoesWindowNameExist(lbl) then return end
+	r = tonumber(r) or 255
+	g = tonumber(g) or 255
+	b = tonumber(b) or 255
+	local dummyR = (r == 1) and 2 or 1
+	LabelSetTextColor(lbl, dummyR, g, b)
+	LabelSetTextColor(lbl, r, g, b)
+end
+
+local function StyleFlatBtn(btnName, style, labelText, winW, winH, onClickFn)
 	if not DoesWindowNameExist(btnName) then return end
 	local T = (Artemis and Artemis.Config and Artemis.Config.Theme) or {}
 	local bg, bdr, txt
@@ -73,6 +132,12 @@ local function StyleFlatBtn(btnName, style, labelText, winW, winH)
 		txt = T.BtnTextNormal    or { r = 240, g = 245, b = 255 }
 	end
 
+	if DoesWindowNameExist(btnName .. "BGStripe") then
+		WindowSetShowing(btnName .. "BGStripe", false)
+	end
+	if DoesWindowNameExist(btnName .. "Strike") then
+		WindowSetShowing(btnName .. "Strike", false)
+	end
 	if DoesWindowNameExist(btnName .. "Border") then
 		WindowSetTintColor(btnName .. "Border", bdr.r, bdr.g, bdr.b)
 		WindowSetAlpha(btnName .. "Border", bdr.a or 0.96)
@@ -82,42 +147,184 @@ local function StyleFlatBtn(btnName, style, labelText, winW, winH)
 		WindowSetAlpha(btnName .. "BG", bg.a or 0.94)
 	end
 	if DoesWindowNameExist(btnName .. "Label") then
+		local lbl = btnName .. "Label"
 		local sc = 0.80
-		WindowSetScale(btnName .. "Label", sc)
+		WindowSetScale(lbl, sc)
 		if winW and winH then
-			WindowSetDimensions(btnName .. "Label", math.floor(math.max(10, winW - 4) / sc + 0.5), math.floor(math.max(10, winH - 4) / sc + 0.5))
+			WindowClearAnchors(lbl)
+			WindowAddAnchor(lbl, "center", btnName, "center", 0, 0)
+			WindowSetDimensions(lbl, math.floor(math.max(10, winW - 2) / sc + 0.5), math.floor(math.max(10, winH - 2) / sc + 0.5))
 		end
-		LabelSetTextColor(btnName .. "Label", txt.r, txt.g, txt.b)
 		if labelText ~= nil then
-			LabelSetText(btnName .. "Label", W(labelText))
+			LabelSetText(lbl, W(labelText))
 		end
+		ForceLabelColor(lbl, txt.r, txt.g, txt.b)
+		WindowSetShowing(lbl, true)
+	end
+	if DoesWindowNameExist(btnName .. "Icon") then
+		WindowSetShowing(btnName .. "Icon", false)
+	end
+	if string.find(btnName, "CloseBtn", 1, true) and Artemis and Artemis.UI and Artemis.UI.ApplyCloseButtonIcon then
+		Artemis.UI.ApplyCloseButtonIcon(btnName, winW or 22, winH or 22, "ui_icon_sysmon_close")
+	end
+	if Artemis and Artemis.UI and Artemis.UI.Buttons then
+		local existing = Artemis.UI.Buttons[btnName]
+		Artemis.UI.Buttons[btnName] = {
+			normalBG      = bg,
+			hoverBG       = T.BtnHoverBG or bg,
+			pressedBG     = T.BtnPressedBG or bg,
+			normalBorder  = bdr,
+			hoverBorder   = T.BtnHoverBorder or bdr,
+			pressedBorder = bdr,
+			textColor     = txt,
+			disabled      = false,
+			isHovered     = false,
+			onClick       = onClickFn or (existing and existing.onClick),
+		}
 	end
 end
 
 local function ResolveDialogAndState()
+	local activeName = (SystemData and SystemData.ActiveWindow and SystemData.ActiveWindow.name) or ""
+	if activeName ~= "" then
+		local bestMatch = nil
+		for k, _ in pairs(Shopkeeper.OpenWindows) do
+			if string.sub(activeName, 1, #k) == k then
+				if not bestMatch or #k > #bestMatch then
+					bestMatch = k
+				end
+			end
+		end
+		if bestMatch and DoesWindowNameExist(bestMatch) then
+			return bestMatch, Shopkeeper.OpenWindows[bestMatch]
+		end
+	end
+
 	local dlg = WindowUtils and WindowUtils.GetActiveDialog and WindowUtils.GetActiveDialog() or nil
 	if not dlg or not Shopkeeper.OpenWindows[dlg] then
-		for k, _ in pairs(Shopkeeper.OpenWindows) do
-			if DoesWindowNameExist(k) then
-				dlg = k
-				break
+		if Shopkeeper.ActiveMerchant and Shopkeeper.OpenWindows[Shopkeeper.ActiveMerchant] and DoesWindowNameExist(Shopkeeper.ActiveMerchant) then
+			dlg = Shopkeeper.ActiveMerchant
+		else
+			for k, _ in pairs(Shopkeeper.OpenWindows) do
+				if DoesWindowNameExist(k) then
+					dlg = k
+					break
+				end
 			end
 		end
 	end
 	return dlg, dlg and Shopkeeper.OpenWindows[dlg] or nil
 end
 
-local function ResolveItemIdxFromActiveRow()
+local function ResolveItemIdxFromActiveRow(st)
+	if not st then
+		_, st = ResolveDialogAndState()
+	end
 	local wnd = (SystemData and SystemData.ActiveWindow and SystemData.ActiveWindow.name) or ""
+	local slotNum = tonumber(string.match(wnd, "Row(%d+)"))
+	if slotNum and st and st.slotToItemIdx and st.slotToItemIdx[slotNum] then
+		return st.slotToItemIdx[slotNum]
+	end
 	local parentRow = string.match(wnd, "^(.-Row%d+)")
 	if parentRow and DoesWindowNameExist(parentRow) then
-		return WindowGetId(parentRow) or 0
+		local rId = tonumber(WindowGetId(parentRow)) or 0
+		if rId > 0 then return rId end
 	end
-	return WindowGetId(wnd) or 0
+	return tonumber(WindowGetId(wnd)) or 0
+end
+
+function Shopkeeper.OnHeaderDragStart()
+	local dlg = ResolveDialogAndState()
+	if dlg and DoesWindowNameExist(dlg) and WindowSetMoving then
+		WindowSetMoving(dlg, true)
+	end
+end
+
+function Shopkeeper.OnHeaderDragEnd()
+	local dlg = ResolveDialogAndState()
+	if dlg and DoesWindowNameExist(dlg) and WindowSetMoving then
+		WindowSetMoving(dlg, false)
+	end
+end
+
+local function ResolveShopTable(merchantId)
+	if not WindowData or not WindowData.ShopData then
+		return nil
+	end
+	if merchantId and merchantId ~= 0 and type(WindowData.ShopData[merchantId]) == "table" then
+		return WindowData.ShopData[merchantId]
+	end
+	return WindowData.ShopData
+end
+
+local function EnsureMerchantObjectInfo(st, merchantId)
+	if not st or not merchantId or merchantId == 0 or not WindowData or not WindowData.ObjectInfo then
+		return nil
+	end
+	if not WindowData.ObjectInfo[merchantId] and RegisterWindowData and WindowData.ObjectInfo.Type then
+		pcall(RegisterWindowData, WindowData.ObjectInfo.Type, merchantId)
+		st.registeredMerchantObj = true
+	end
+	return WindowData.ObjectInfo[merchantId]
+end
+
+local function EnsureItemSubscribed(st, oid)
+	if not st or not oid or oid == 0 or not WindowData then return end
+	if WindowData.ObjectInfo and not WindowData.ObjectInfo[oid] and not st.registeredObj[oid] then
+		if RegisterWindowData and WindowData.ObjectInfo.Type then
+			pcall(RegisterWindowData, WindowData.ObjectInfo.Type, oid)
+			st.registeredObj[oid] = true
+		end
+	end
+	if WindowData.ItemProperties and not WindowData.ItemProperties[oid] and not st.registeredProps[oid] then
+		if RegisterWindowData and WindowData.ItemProperties.Type then
+			pcall(RegisterWindowData, WindowData.ItemProperties.Type, oid)
+			st.registeredProps[oid] = true
+		end
+	end
+end
+
+local function ResolveBuyItemName(oid, oType, inf)
+	-- 1. Primary source per UOSA C++ Shopkeeper contract: ItemProperties[oid].PropertiesList[1]
+	if oid and oid ~= 0 and WindowData and WindowData.ItemProperties then
+		local propData = WindowData.ItemProperties[oid]
+		if propData and propData.PropertiesList and propData.PropertiesList[1] then
+			local propW = propData.PropertiesList[1]
+			if WindowUtils and WindowUtils.translateMarkup then
+				local okM, trW = pcall(WindowUtils.translateMarkup, propW)
+				if okM and trW then propW = trW end
+			end
+			local clean = StripFirstNumberStr(propW)
+			if clean ~= "" then
+				return clean, true
+			end
+		end
+	end
+
+	-- 2. Fallback: ObjectInfo[oid].name
+	if inf and inf.name and inf.name ~= L"" and inf.name ~= "" then
+		local clean = StripFirstNumberStr(inf.name)
+		if clean ~= "" then
+			return clean, false
+		end
+	end
+
+	-- 3. Fallback: Agent item catalog by objectType
+	if oType and oType > 0 and Artemis and Artemis.Agents and Artemis.Agents.ResolveItemName then
+		local catName = Artemis.Agents.ResolveItemName(oType)
+		if catName and catName ~= "" then
+			return catName, false
+		end
+	end
+
+	if oType and oType > 0 then
+		return "Item #" .. tostring(oType), false
+	end
+	return "", false
 end
 
 ----------------------------------------------------------------
--- 1. Window Lifecycle & C++ ShopData Subscription
+-- 1. Window Lifecycle & C++ ShopData / Container / OPL Subscription
 ----------------------------------------------------------------
 function Shopkeeper.Initialize()
 	local win = SystemData and SystemData.ActiveWindow and SystemData.ActiveWindow.name
@@ -127,65 +334,136 @@ function Shopkeeper.Initialize()
 	if not DoesWindowNameExist(win) then
 		return
 	end
-	local id  = SystemData.DynamicWindowId or WindowGetId(win) or 0
+	local id = tonumber(SystemData.DynamicWindowId) or tonumber(WindowGetId(win)) or 0
 	WindowSetId(win, id)
 
-	Shopkeeper.OpenWindows[win] = {
-		win          = win,
-		merchantId   = id,
-		isSelling    = false,
-		items        = {},
-		cart         = {},
-		registered   = {},
-		rowPoolCount = 0,
-		searchQuery  = "",
-		autoApplied  = false,
+	local shop = ResolveShopTable(id)
+	local isSelling = (shop and shop.IsSelling == true) or false
+
+	local st = {
+		win                   = win,
+		merchantId            = id,
+		isSelling             = isSelling,
+		sellContainerId       = 0,
+		registeredMerchantObj = false,
+		registeredContainerId = 0,
+		registeredObj         = {},
+		registeredProps       = {},
+		itemIndexById         = {},
+		items                 = {},
+		cart                  = {},
+		cartById              = {},
+		slotToItemIdx         = {},
+		scrollRow             = 1,
+		maxScrollRow          = 1,
+		totalFiltered         = 0,
+		thumbDragging         = false,
+		thumbDragStartY       = 0,
+		thumbDragStartRow     = 1,
+		searchQuery           = "",
+		autoApplied           = false,
+		offerAccepted         = false,
+		isDirty               = true,
 	}
-	Shopkeeper.ActiveMerchant = win
+	Shopkeeper.OpenWindows[win] = st
+	Shopkeeper.ActiveMerchant   = win
 
 	if WindowUtils and WindowUtils.RestoreWindowPosition then
 		pcall(WindowUtils.RestoreWindowPosition, win, false, "ShopkeeperWindow")
 	end
 
-	if WindowData and WindowData.ShopData and WindowData.ShopData.Event then
-		WindowRegisterEventHandler(win, WindowData.ShopData.Event, "Shopkeeper.UpdateShopData")
+	-- Subscribe to ContainerWindow, ObjectInfo, ItemProperties, ShopData & PlayerStatus events
+	if WindowData then
+		if WindowData.ContainerWindow and WindowData.ContainerWindow.Event then
+			WindowRegisterEventHandler(win, WindowData.ContainerWindow.Event, "Shopkeeper.MiniModelUpdate")
+		end
+		if WindowData.ObjectInfo and WindowData.ObjectInfo.Event then
+			WindowRegisterEventHandler(win, WindowData.ObjectInfo.Event, "Shopkeeper.UpdateItemEvent")
+		end
+		if WindowData.ItemProperties and WindowData.ItemProperties.Event then
+			WindowRegisterEventHandler(win, WindowData.ItemProperties.Event, "Shopkeeper.UpdateItemPropertiesEvent")
+		end
+		if WindowData.ShopData and WindowData.ShopData.Event then
+			WindowRegisterEventHandler(win, WindowData.ShopData.Event, "Shopkeeper.UpdateShopData")
+		end
+		if WindowData.PlayerStatus and WindowData.PlayerStatus.Event then
+			WindowRegisterEventHandler(win, WindowData.PlayerStatus.Event, "Shopkeeper.OnPlayerStatusUpdated")
+		end
 	end
-	if id ~= 0 and RegisterWindowData and WindowData and WindowData.ShopData and WindowData.ShopData.Type then
-		pcall(RegisterWindowData, WindowData.ShopData.Type, id)
+
+	if not isSelling and id ~= 0 then
+		EnsureMerchantObjectInfo(st, id)
 	end
 
 	Shopkeeper.ApplyWindowChrome(win)
 	Shopkeeper.RefreshMerchantData(win)
 end
 
+function Shopkeeper.ReleaseWindowSubscriptions(st)
+	if not st then return end
+
+	if st.registeredProps and UnregisterWindowData and WindowData and WindowData.ItemProperties and WindowData.ItemProperties.Type then
+		for oid, _ in pairs(st.registeredProps) do
+			st.registeredProps[oid] = nil
+			if WindowData.ItemProperties.CurrentHover ~= oid then
+				pcall(UnregisterWindowData, WindowData.ItemProperties.Type, oid)
+			end
+		end
+	end
+
+	if st.registeredObj and UnregisterWindowData and WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo.Type then
+		for oid, _ in pairs(st.registeredObj) do
+			st.registeredObj[oid] = nil
+			local canUnreg = true
+			if ContainerWindow and ContainerWindow.CanUnregisterObjectInfo then
+				canUnreg = ContainerWindow.CanUnregisterObjectInfo(oid)
+			end
+			if canUnreg then
+				pcall(UnregisterWindowData, WindowData.ObjectInfo.Type, oid)
+			end
+		end
+	end
+
+	if st.registeredContainerId and st.registeredContainerId ~= 0 and UnregisterWindowData and WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow.Type then
+		local cid = st.registeredContainerId
+		st.registeredContainerId = 0
+		if not (ContainerWindow and ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[cid]) then
+			pcall(UnregisterWindowData, WindowData.ContainerWindow.Type, cid)
+		end
+	end
+
+	if st.registeredMerchantObj and st.merchantId and st.merchantId ~= 0 and UnregisterWindowData and WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo.Type then
+		st.registeredMerchantObj = false
+		local canUnreg = true
+		if ContainerWindow and ContainerWindow.CanUnregisterObjectInfo then
+			canUnreg = ContainerWindow.CanUnregisterObjectInfo(st.merchantId)
+		end
+		if canUnreg then
+			pcall(UnregisterWindowData, WindowData.ObjectInfo.Type, st.merchantId)
+		end
+	end
+end
+
 function Shopkeeper.Shutdown()
-	local win = SystemData.ActiveWindow.name
-	local st  = Shopkeeper.OpenWindows[win]
+	if Interface and Interface.IsShuttingDown then return end
+	local win = (SystemData and SystemData.ActiveWindow and SystemData.ActiveWindow.name) or Shopkeeper.ActiveMerchant
+	if not win then return end
+	-- BUG-354: Explicitly blur search EditBox before shutdown so CEditBox::OnSetFocus(false) detaches IME
+	if WindowAssignFocus and DoesWindowNameExist(win .. "SearchEdit") then
+		pcall(WindowAssignFocus, win .. "SearchEdit", false)
+	end
+	local st = Shopkeeper.OpenWindows[win]
 
 	if WindowUtils and WindowUtils.SaveWindowPosition then
 		pcall(WindowUtils.SaveWindowPosition, win, false, "ShopkeeperWindow")
 	end
 
 	if st then
-		if st.merchantId and st.merchantId ~= 0 then
-			if WindowData and WindowData.ShopData and WindowData.ShopData[st.merchantId] then
-				WindowData.ShopData[st.merchantId].OfferAccepted = false
-			end
-			if UnregisterWindowData then
-				pcall(UnregisterWindowData, WindowData.ShopData.Type, st.merchantId)
-			end
+		-- If closed without accepting the offer, notify C++ engine to cancel the active vendor session
+		if not st.offerAccepted and BroadcastEvent and SystemData and SystemData.Events and SystemData.Events.SHOP_CANCEL_OFFER then
+			pcall(BroadcastEvent, SystemData.Events.SHOP_CANCEL_OFFER)
 		end
-		if st.registered and UnregisterWindowData then
-			for oid, _ in pairs(st.registered) do
-				local canUnreg = true
-				if ContainerWindow and ContainerWindow.CanUnregisterObjectInfo then
-					canUnreg = ContainerWindow.CanUnregisterObjectInfo(oid)
-				end
-				if canUnreg then
-					pcall(UnregisterWindowData, WindowData.ObjectInfo.Type, oid)
-				end
-			end
-		end
+		Shopkeeper.ReleaseWindowSubscriptions(st)
 	end
 
 	Shopkeeper.OpenWindows[win] = nil
@@ -200,12 +478,85 @@ end
 function Shopkeeper.CloseWindow()
 	local dlg = ResolveDialogAndState()
 	if dlg and DoesWindowNameExist(dlg) then
+		if WindowAssignFocus and DoesWindowNameExist(dlg .. "SearchEdit") then
+			pcall(WindowAssignFocus, dlg .. "SearchEdit", false)
+		end
 		DestroyWindow(dlg)
 	end
 end
 
 ----------------------------------------------------------------
--- 2. Theme Chrome & Merchant Inventory Rendering
+-- 2. Event Handlers & Dirty Frame Update
+----------------------------------------------------------------
+function Shopkeeper.MiniModelUpdate()
+	local updateId = WindowData and tonumber(WindowData.UpdateInstanceId) or 0
+	for _, st in pairs(Shopkeeper.OpenWindows) do
+		if updateId == 0 or st.sellContainerId == updateId or st.merchantId == updateId then
+			st.isDirty = true
+		end
+	end
+end
+
+function Shopkeeper.UpdateItemEvent()
+	local updateId = WindowData and tonumber(WindowData.UpdateInstanceId) or 0
+	for _, st in pairs(Shopkeeper.OpenWindows) do
+		if updateId == st.merchantId or st.itemIndexById[updateId] or st.sellContainerId == 0 then
+			st.isDirty = true
+		end
+	end
+end
+
+function Shopkeeper.UpdateItemPropertiesEvent()
+	local updateId = WindowData and tonumber(WindowData.UpdateInstanceId) or 0
+	for _, st in pairs(Shopkeeper.OpenWindows) do
+		if st.itemIndexById[updateId] then
+			st.isDirty = true
+		end
+	end
+end
+
+function Shopkeeper.UpdateShopData()
+	for win, st in pairs(Shopkeeper.OpenWindows) do
+		st.isDirty = true
+		Shopkeeper.RefreshMerchantData(win)
+	end
+end
+
+function Shopkeeper.OnPlayerStatusUpdated()
+	for win, _ in pairs(Shopkeeper.OpenWindows) do
+		if DoesWindowNameExist(win) then
+			Shopkeeper.UpdateTotalSummary(win)
+		end
+	end
+end
+
+function Shopkeeper.OnUpdate(timePassed)
+	for win, st in pairs(Shopkeeper.OpenWindows) do
+		if st and DoesWindowNameExist(win) then
+			if st.isDirty then
+				st.isDirty = false
+				Shopkeeper.RefreshMerchantData(win)
+			end
+			if st.thumbDragging and SystemData and SystemData.MousePosition then
+				local curY = tonumber(SystemData.MousePosition.y) or st.thumbDragStartY
+				local dy = curY - (st.thumbDragStartY or curY)
+				local maxRow = math.max(1, tonumber(st.maxScrollRow) or 1)
+				if maxRow > 1 then
+					local trackTravel = math.max(1, 320 - (tonumber(st.thumbHeight) or 48))
+					local dRows = math.floor((dy / trackTravel) * (maxRow - 1) + 0.5)
+					local targetRow = math.max(1, math.min(maxRow, (st.thumbDragStartRow or 1) + dRows))
+					if targetRow ~= st.scrollRow then
+						st.scrollRow = targetRow
+						Shopkeeper.RenderItemRows(win, true)
+					end
+				end
+			end
+		end
+	end
+end
+
+----------------------------------------------------------------
+-- 3. Theme Chrome & Merchant Inventory Building (Buy & Sell)
 ----------------------------------------------------------------
 function Shopkeeper.ApplyWindowChrome(win)
 	if not win or not DoesWindowNameExist(win) then return end
@@ -250,101 +601,322 @@ function Shopkeeper.ApplyWindowChrome(win)
 	local isSelling = (st and st.isSelling == true)
 	if DoesWindowNameExist(win .. "Title") then
 		WindowSetScale(win .. "Title", 0.86)
-		LabelSetTextColor(win .. "Title", acc.r, acc.g, acc.b)
 		LabelSetText(win .. "Title", W(isSelling and "NPCベンダー 売却 (Vendor Sell)" or "NPCベンダー 購入 (Vendor Buy)"))
+		ForceLabelColor(win .. "Title", acc.r, acc.g, acc.b)
 	end
 
-	StyleFlatBtn(win .. "OpenHubBtn", "default", "⚙ 自動売買リスト", 124, 22)
-	StyleFlatBtn(win .. "CloseBtn", "danger", "X", 22, 22)
-	StyleFlatBtn(win .. "ClearSearchBtn", "default", "解除", 52, 26)
-	StyleFlatBtn(win .. "AgentApplyBtn", "warning", isSelling and "★ 自動売却リスト反映" or "★ 自動購入リスト反映", 166, 26)
-	StyleFlatBtn(win .. "ClearCartBtn", "default", "カート全クリア", 110, 26)
-	StyleFlatBtn(win .. "AcceptBtn", "success", isSelling and "▶ 売却を確定する" or "▶ 購入を確定する", 164, 32)
-end
-
-function Shopkeeper.UpdateShopData()
-	local id = WindowData.UpdateInstanceId
-	for win, st in pairs(Shopkeeper.OpenWindows) do
-		if st.merchantId == id then
-			Shopkeeper.RefreshMerchantData(win)
-		end
+	StyleFlatBtn(win .. "OpenHubBtn", "default", "⚙ 自動売買リスト", 124, 22, Shopkeeper.OnOpenAgentHub)
+	StyleFlatBtn(win .. "CloseBtn", "danger", "X", 22, 22, Shopkeeper.CloseWindow)
+	StyleFlatBtn(win .. "ClearSearchBtn", "default", "解除", 52, 26, Shopkeeper.OnClearSearch)
+	StyleFlatBtn(win .. "AgentApplyBtn", "warning", isSelling and "★ 自動売却リスト反映" or "★ 自動購入リスト反映", 166, 26, Shopkeeper.OnRunVendorAgent)
+	StyleFlatBtn(win .. "ClearCartBtn", "default", "カート全クリア", 110, 26, Shopkeeper.OnClearAllCart)
+	StyleFlatBtn(win .. "AcceptBtn", "success", isSelling and "▶ 売却を確定する" or "▶ 購入を確定する", 164, 32, Shopkeeper.OnAcceptOffer)
+	StyleFlatBtn(win .. "ScrollUpBtn", "default", "▲", 18, 22, Shopkeeper.OnScrollUp)
+	StyleFlatBtn(win .. "ScrollDownBtn", "default", "▼", 18, 22, Shopkeeper.OnScrollDown)
+	if DoesWindowNameExist(win .. "ScrollTrack") then
+		WindowSetTintColor(win .. "ScrollTrack", inBg.r, inBg.g, inBg.b)
+		WindowSetAlpha(win .. "ScrollTrack", 0.92)
 	end
 end
 
 function Shopkeeper.RefreshMerchantData(win)
 	local st = Shopkeeper.OpenWindows[win]
-	if not st or not st.merchantId or st.merchantId == 0 then return end
+	if not st then return end
 
-	local shop = WindowData and WindowData.ShopData and WindowData.ShopData[st.merchantId]
-	if not shop then return end
+	local shop = ResolveShopTable(st.merchantId)
+	if shop and shop.IsSelling ~= nil then
+		st.isSelling = (shop.IsSelling == true)
+	end
 
-	st.isSelling = (shop.IsSelling == true)
-	st.items     = {}
+	st.items         = {}
+	st.itemIndexById = {}
+	st.cart          = {}
+	local allItemsReady = false
 
-	local rawList = shop.SellItems or shop.Items or {}
-	if type(rawList) == "table" then
-		for idx = 1, #rawList do
-			local src = rawList[idx]
-			if src and (tonumber(src.id) or 0) ~= 0 then
-				local oid   = tonumber(src.id) or 0
-				local oType = tonumber(src.type) or 0
-				local oHue  = tonumber(src.hue) or 0
-				local nameW = src.name or L""
+	if st.isSelling then
+		------------------------------------------------------------
+		-- SELL MODE: WindowData.ShopData.Sell parallel arrays
+		-- (.Ids, .Names, .Quantities, .Prices, .Types, .Hues)
+		------------------------------------------------------------
+		local sellTbl = shop and shop.Sell
+		if type(sellTbl) == "table" and (sellTbl.Names or sellTbl.Ids or sellTbl.Quantities) then
+			local numSell = (sellTbl.Names and #sellTbl.Names)
+				or (sellTbl.Ids and #sellTbl.Ids)
+				or (sellTbl.Quantities and #sellTbl.Quantities)
+				or 0
+			local outIdx = 0
+			for i = 1, numSell do
+				local oid    = tonumber(sellTbl.Ids and sellTbl.Ids[i]) or 0
+				local totalQ = tonumber(sellTbl.Quantities and sellTbl.Quantities[i]) or 0
+				local price  = tonumber(sellTbl.Prices and sellTbl.Prices[i]) or 0
+				local oType  = tonumber(sellTbl.Types and sellTbl.Types[i]) or 0
+				local oHue   = tonumber(sellTbl.Hues and sellTbl.Hues[i]) or 0
+				local nameW  = (sellTbl.Names and sellTbl.Names[i]) or L""
 
-				if (oType == 0 or nameW == L"") and WindowData.ObjectInfo then
-					if not WindowData.ObjectInfo[oid] and RegisterWindowData then
-						pcall(RegisterWindowData, WindowData.ObjectInfo.Type, oid)
-						st.registered[oid] = true
+				if oid ~= 0 and totalQ > 0 and price >= 0 then
+					if oType == 0 or nameW == L"" then
+						EnsureItemSubscribed(st, oid)
+						local inf = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[oid]
+						if inf then
+							if oType == 0 then oType = tonumber(inf.objectType) or 0 end
+							if oHue == 0  then oHue  = tonumber(inf.hueId) or 0 end
+							if nameW == L"" and inf.name then nameW = inf.name end
+						end
 					end
-					local inf = WindowData.ObjectInfo[oid]
-					if inf then
-						if oType == 0 then oType = tonumber(inf.objectType) or 0 end
-						if oHue == 0  then oHue  = tonumber(inf.hueId) or 0 end
-						if nameW == L"" and inf.name then nameW = inf.name end
+
+					local nameStr = StripFirstNumberStr(nameW)
+					if nameStr == "" then
+						nameStr = ResolveBuyItemName(oid, oType, WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[oid])
 					end
-				end
 
-				local nameStr = S(nameW)
-				if nameStr == "" and Artemis.Agents and Artemis.Agents.ResolveItemName then
-					nameStr = Artemis.Agents.ResolveItemName(oType)
-				end
-
-				local totalQ = tonumber(src.totalQuantity or src.quantity) or 0
-				local price  = tonumber(src.price or src.value) or 0
-
-				st.items[idx] = {
-					index         = idx,
-					id            = oid,
-					type          = oType,
-					hue           = oHue,
-					name          = nameStr,
-					totalQuantity = math.max(0, totalQ),
-					price         = math.max(0, price),
-				}
-				if st.cart[idx] == nil then
-					st.cart[idx] = tonumber(src.buyQuantity) or 0
-				else
-					st.cart[idx] = math.min(st.cart[idx], math.max(0, totalQ))
+					outIdx = outIdx + 1
+					st.items[outIdx] = {
+						index         = outIdx,
+						id            = oid,
+						type          = oType,
+						hue           = oHue,
+						name          = nameStr,
+						totalQuantity = math.max(0, totalQ),
+						price         = math.max(0, price),
+					}
+					st.itemIndexById[oid] = outIdx
+					local savedQ = tonumber(st.cartById[oid]) or 0
+					st.cart[outIdx] = math.max(0, math.min(savedQ, totalQ))
 				end
 			end
+			allItemsReady = (#st.items > 0)
+		end
+	else
+		------------------------------------------------------------
+		-- BUY MODE: ObjectInfo[merchantId].sellContainerId
+		-- -> ContainerWindow[sellContainerId].ContainedItems[i].objectId
+		-- -> ObjectInfo[oid] (shopValue, shopQuantity, objectType, hueId)
+		-- -> ItemProperties[oid].PropertiesList[1] (stripFirstNumber)
+		------------------------------------------------------------
+		local merchInfo = EnsureMerchantObjectInfo(st, st.merchantId)
+		local sellContainerId = (merchInfo and tonumber(merchInfo.sellContainerId)) or 0
+
+		if sellContainerId > 0 and WindowData and WindowData.ContainerWindow then
+			if st.sellContainerId ~= sellContainerId then
+				if st.registeredContainerId and st.registeredContainerId ~= 0 and UnregisterWindowData and WindowData.ContainerWindow.Type then
+					pcall(UnregisterWindowData, WindowData.ContainerWindow.Type, st.registeredContainerId)
+				end
+				st.sellContainerId = sellContainerId
+				if RegisterWindowData and WindowData.ContainerWindow.Type then
+					pcall(RegisterWindowData, WindowData.ContainerWindow.Type, sellContainerId)
+					st.registeredContainerId = sellContainerId
+				end
+			end
+
+			local contData = WindowData.ContainerWindow[sellContainerId]
+			if contData and contData.ContainedItems then
+				local numItems = tonumber(contData.numItems) or #contData.ContainedItems
+				local outIdx   = 0
+				local pendingCount = 0
+
+				for i = 1, numItems do
+					local cItem = contData.ContainedItems[i]
+					local oid   = (cItem and tonumber(cItem.objectId)) or 0
+					if oid > 0 then
+						EnsureItemSubscribed(st, oid)
+						local inf = WindowData.ObjectInfo and WindowData.ObjectInfo[oid]
+						if inf then
+							local price  = tonumber(inf.shopValue or inf.value or inf.price) or 0
+							local totalQ = tonumber(inf.shopQuantity or inf.quantity) or 0
+							local oType  = tonumber(inf.objectType) or 0
+							local oHue   = tonumber(inf.hueId) or 0
+							local nameStr, hasOpl = ResolveBuyItemName(oid, oType, inf)
+							if not hasOpl then
+								pendingCount = pendingCount + 1
+							end
+							if totalQ > 0 and price > 0 then
+								outIdx = outIdx + 1
+								st.items[outIdx] = {
+									index         = outIdx,
+									id            = oid,
+									type          = oType,
+									hue           = oHue,
+									name          = nameStr,
+									totalQuantity = totalQ,
+									price         = price,
+								}
+								st.itemIndexById[oid] = outIdx
+								local savedQ = tonumber(st.cartById[oid]) or 0
+								st.cart[outIdx] = math.max(0, math.min(savedQ, totalQ))
+							end
+						else
+							pendingCount = pendingCount + 1
+						end
+					end
+				end
+				allItemsReady = (#st.items > 0 and pendingCount == 0)
+			end
+		end
+	end
+
+	-- Legacy / Mock table fallback if SellItems or Items array was directly supplied on shop
+	if #st.items == 0 and shop then
+		local rawList = shop.SellItems or shop.Items
+		if type(rawList) == "table" and #rawList > 0 then
+			local outIdx = 0
+			for idx = 1, #rawList do
+				local src = rawList[idx]
+				local oid = src and tonumber(src.id) or 0
+				if oid ~= 0 then
+					EnsureItemSubscribed(st, oid)
+					local inf   = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[oid]
+					local oType = tonumber(src.type) or (inf and tonumber(inf.objectType)) or 0
+					local oHue  = tonumber(src.hue)  or (inf and tonumber(inf.hueId)) or 0
+					local totalQ = tonumber(src.totalQuantity or src.quantity) or (inf and tonumber(inf.shopQuantity or inf.quantity)) or 0
+					local price  = tonumber(src.price or src.value) or (inf and tonumber(inf.shopValue or inf.value)) or 0
+					local nameStr = StripFirstNumberStr(src.name)
+					if nameStr == "" then
+						nameStr = ResolveBuyItemName(oid, oType, inf)
+					end
+					if totalQ > 0 then
+						outIdx = outIdx + 1
+						st.items[outIdx] = {
+							index         = outIdx,
+							id            = oid,
+							type          = oType,
+							hue           = oHue,
+							name          = nameStr,
+							totalQuantity = totalQ,
+							price         = math.max(0, price),
+						}
+						st.itemIndexById[oid] = outIdx
+						local initQ = st.cartById[oid]
+						if initQ == nil then initQ = tonumber(src.buyQuantity) or 0 end
+						st.cart[outIdx]    = math.max(0, math.min(initQ, totalQ))
+						st.cartById[oid]   = st.cart[outIdx]
+					end
+				end
+			end
+			allItemsReady = (#st.items > 0)
 		end
 	end
 
 	Shopkeeper.ApplyWindowChrome(win)
 
-	-- AutoVendorAgent: automatically fill cart once on open if enabled!
+	-- AutoVendorAgent: automatically fill cart once inventory is populated if enabled!
 	if not st.autoApplied and #st.items > 0 then
-		st.autoApplied = true
-		local autoV = Artemis.Settings and Artemis.Settings.Get and Artemis.Settings.Get("ActionGate", "AutoVendorAgent", false) == true
-		if autoV then
-			Shopkeeper.ApplyAgentToState(st, nil, true)
+		if allItemsReady or st.isSelling then
+			st.autoApplied = true
+			local autoV = Artemis.Settings and Artemis.Settings.Get and Artemis.Settings.Get("ActionGate", "AutoVendorAgent", false) == true
+			if autoV then
+				Shopkeeper.ApplyAgentToState(st, nil, true)
+				return
+			end
 		end
 	end
 
 	Shopkeeper.RenderItemRows(win)
 end
 
-function Shopkeeper.RenderItemRows(win)
+local VISIBLE_ROWS = 8
+local ROW_PITCH    = 46
+local SCROLL_TRACK_Y = 96
+local SCROLL_TRACK_H = 320
+local ROW_BTN_SUFFIXES = { "BtnZero", "BtnM10", "BtnM1", "BtnQty", "BtnP1", "BtnP10", "BtnMax" }
+
+function Shopkeeper.UpdateScrollbarVisuals(win, st)
+	if not st or not DoesWindowNameExist(win) then return end
+	local totalFiltered = tonumber(st.totalFiltered) or 0
+	local maxRow        = math.max(1, totalFiltered - VISIBLE_ROWS + 1)
+	st.maxScrollRow     = maxRow
+	st.scrollRow        = math.max(1, math.min(maxRow, tonumber(st.scrollRow) or 1))
+
+	local upBtn    = win .. "ScrollUpBtn"
+	local downBtn  = win .. "ScrollDownBtn"
+	local trackWin = win .. "ScrollTrack"
+	local thumbBtn = win .. "ScrollThumb"
+
+	StyleFlatBtn(upBtn, st.scrollRow > 1 and "primary" or "default", "▲", 18, 22, Shopkeeper.OnScrollUp)
+	StyleFlatBtn(downBtn, st.scrollRow < maxRow and "primary" or "default", "▼", 18, 22, Shopkeeper.OnScrollDown)
+
+	if DoesWindowNameExist(thumbBtn) then
+		if maxRow <= 1 then
+			st.thumbHeight = SCROLL_TRACK_H
+			WindowSetDimensions(thumbBtn, 18, SCROLL_TRACK_H)
+			WindowClearAnchors(thumbBtn)
+			WindowAddAnchor(thumbBtn, "topleft", win, "topleft", 542, SCROLL_TRACK_Y)
+			StyleFlatBtn(thumbBtn, "default", "", 18, SCROLL_TRACK_H)
+			WindowSetAlpha(thumbBtn .. "BG", 0.45)
+		else
+			local ratio  = math.min(1.0, VISIBLE_ROWS / math.max(VISIBLE_ROWS + 1, totalFiltered))
+			local thumbH = math.max(32, math.min(SCROLL_TRACK_H - 16, math.floor(SCROLL_TRACK_H * ratio + 0.5)))
+			st.thumbHeight = thumbH
+			local travel = math.max(1, SCROLL_TRACK_H - thumbH)
+			local frac   = (st.scrollRow - 1) / math.max(1, maxRow - 1)
+			local thumbY = SCROLL_TRACK_Y + math.floor(travel * frac + 0.5)
+			WindowSetDimensions(thumbBtn, 18, thumbH)
+			WindowClearAnchors(thumbBtn)
+			WindowAddAnchor(thumbBtn, "topleft", win, "topleft", 542, thumbY)
+			StyleFlatBtn(thumbBtn, "primary", "=", 18, thumbH)
+		end
+	end
+	if DoesWindowNameExist(trackWin) then
+		WindowSetShowing(trackWin, true)
+	end
+end
+
+function Shopkeeper.ScrollByRows(win, deltaRows)
+	local st = Shopkeeper.OpenWindows[win]
+	if not st then return end
+	local maxRow = math.max(1, (tonumber(st.totalFiltered) or 0) - VISIBLE_ROWS + 1)
+	local nextRow = math.max(1, math.min(maxRow, (tonumber(st.scrollRow) or 1) + (tonumber(deltaRows) or 0)))
+	if nextRow ~= st.scrollRow then
+		st.scrollRow = nextRow
+		Shopkeeper.RenderItemRows(win, true)
+	else
+		Shopkeeper.UpdateScrollbarVisuals(win, st)
+	end
+end
+
+function Shopkeeper.OnScrollUp()
+	local dlg = ResolveDialogAndState()
+	if dlg then Shopkeeper.ScrollByRows(dlg, -1) end
+end
+
+function Shopkeeper.OnScrollDown()
+	local dlg = ResolveDialogAndState()
+	if dlg then Shopkeeper.ScrollByRows(dlg, 1) end
+end
+
+function Shopkeeper.OnMouseWheel(x, y, delta)
+	local dlg = ResolveDialogAndState()
+	if not dlg then return end
+	local d = tonumber(delta) or 0
+	if d > 0 then
+		Shopkeeper.ScrollByRows(dlg, -1)
+	elseif d < 0 then
+		Shopkeeper.ScrollByRows(dlg, 1)
+	end
+end
+
+function Shopkeeper.OnScrollTrackClick()
+	local dlg, st = ResolveDialogAndState()
+	if not dlg or not st then return end
+	local maxRow = math.max(1, (tonumber(st.totalFiltered) or 0) - VISIBLE_ROWS + 1)
+	if maxRow <= 1 then return end
+	Shopkeeper.ScrollByRows(dlg, (st.scrollRow <= math.ceil(maxRow / 2)) and VISIBLE_ROWS or -VISIBLE_ROWS)
+end
+
+function Shopkeeper.OnScrollThumbDown()
+	local _, st = ResolveDialogAndState()
+	if not st then return end
+	st.thumbDragging     = true
+	st.thumbDragStartY   = (SystemData and SystemData.MousePosition and tonumber(SystemData.MousePosition.y)) or 0
+	st.thumbDragStartRow = tonumber(st.scrollRow) or 1
+end
+
+function Shopkeeper.OnScrollThumbUp()
+	for _, st in pairs(Shopkeeper.OpenWindows) do
+		st.thumbDragging = false
+	end
+end
+
+function Shopkeeper.RenderItemRows(win, scrollOnly)
 	local st = Shopkeeper.OpenWindows[win]
 	if not st or not DoesWindowNameExist(win) then return end
 
@@ -358,36 +930,48 @@ function Shopkeeper.RenderItemRows(win)
 	local priCol  = T.TextPrimary   or { r = 241, g = 245, b = 249 }
 	local secCol  = T.TextSecondary or { r = 156, g = 172, b = 194 }
 
-	local scrollWin   = win .. "ScrollWin"
-	local scrollChild = scrollWin .. "ScrollChild"
-	local qLower      = string.lower(st.searchQuery or "")
+	local qLower = string.lower(st.searchQuery or "")
 
-	local visIdx = 0
-	local prevRow = nil
-
+	local filtered = {}
 	for idx = 1, #st.items do
 		local it = st.items[idx]
 		if it and it.totalQuantity > 0 then
 			local match = (qLower == "") or (string.find(string.lower(it.name or ""), qLower, 1, true) ~= nil)
 			if match then
-				visIdx = visIdx + 1
-				local rowName = scrollChild .. "Row" .. tostring(visIdx)
-				if visIdx > st.rowPoolCount then
-					CreateWindowFromTemplate(rowName, "ShopItemTemplate", scrollChild)
-					st.rowPoolCount = visIdx
-				end
+				filtered[#filtered + 1] = idx
+			end
+		end
+	end
+
+	local totalFiltered = #filtered
+	st.totalFiltered    = totalFiltered
+	local maxFirst      = math.max(1, totalFiltered - VISIBLE_ROWS + 1)
+	st.maxScrollRow     = maxFirst
+	local firstPos      = math.max(1, math.min(maxFirst, tonumber(st.scrollRow) or 1))
+	st.scrollRow        = firstPos
+	st.slotToItemIdx    = st.slotToItemIdx or {}
+
+	for slot = 1, VISIBLE_ROWS do
+		local rowName = win .. "Row" .. tostring(slot)
+		local listPos = firstPos + slot - 1
+		local idx     = filtered[listPos]
+		local it      = idx and st.items[idx] or nil
+		st.slotToItemIdx[slot] = idx
+
+		if DoesWindowNameExist(rowName) then
+			if it then
 				WindowSetId(rowName, idx)
-				WindowClearAnchors(rowName)
-				if not prevRow then
-					WindowAddAnchor(rowName, "topleft", scrollChild, "topleft", 0, 0)
-				else
-					WindowAddAnchor(rowName, "bottomleft", prevRow, "topleft", 0, 2)
+				for b = 1, #ROW_BTN_SUFFIXES do
+					local bName = rowName .. ROW_BTN_SUFFIXES[b]
+					if DoesWindowNameExist(bName) then
+						WindowSetId(bName, idx)
+					end
 				end
-				prevRow = rowName
+
 				WindowSetShowing(rowName, true)
 
 				local cartQ = st.cart[idx] or 0
-				local bgCol = (cartQ > 0) and selBg or ((visIdx % 2 == 1) and oddBg or evenBg)
+				local bgCol = (cartQ > 0) and selBg or ((listPos % 2 == 1) and oddBg or evenBg)
 				local bdCol = (cartQ > 0) and selBdr or rowBdr
 
 				WindowSetTintColor(rowName .. "Border", bdCol.r, bdCol.g, bdCol.b)
@@ -405,39 +989,39 @@ function Shopkeeper.RenderItemRows(win)
 					})
 				end
 
-				WindowSetScale(rowName .. "Name", 0.78)
-				LabelSetTextColor(rowName .. "Name", priCol.r, priCol.g, priCol.b)
+				local nameSc = 0.78
+				WindowSetScale(rowName .. "Name", nameSc)
+				WindowSetDimensions(rowName .. "Name", math.floor(224 / nameSc + 0.5), math.floor(20 / nameSc + 0.5))
 				LabelSetText(rowName .. "Name", W(it.name or ""))
+				ForceLabelColor(rowName .. "Name", priCol.r, priCol.g, priCol.b)
 
-				WindowSetScale(rowName .. "CostStock", 0.70)
-				LabelSetTextColor(rowName .. "CostStock", secCol.r, secCol.g, secCol.b)
+				local costSc = 0.68
+				WindowSetScale(rowName .. "CostStock", costSc)
+				WindowSetDimensions(rowName .. "CostStock", math.floor(224 / costSc + 0.5), math.floor(18 / costSc + 0.5))
 				LabelSetText(
 					rowName .. "CostStock",
-					W(string.format("単価: %s GP  |  在庫: %d 個  [右クリック:自動売買登録]", FormatGold(it.price), it.totalQuantity))
+					W(string.format("単価: %s GP  |  在庫: %d 個", FormatGold(it.price), it.totalQuantity))
 				)
+				ForceLabelColor(rowName .. "CostStock", secCol.r, secCol.g, secCol.b)
 
-				StyleFlatBtn(rowName .. "BtnZero", "default", "0", 26, 24)
-				StyleFlatBtn(rowName .. "BtnM10", "default", "-10", 32, 24)
-				StyleFlatBtn(rowName .. "BtnM1", "default", "-1", 26, 24)
-				StyleFlatBtn(rowName .. "BtnQty", cartQ > 0 and "primary" or "default", tostring(cartQ), 56, 24)
-				StyleFlatBtn(rowName .. "BtnP1", "default", "+1", 26, 24)
-				StyleFlatBtn(rowName .. "BtnP10", "default", "+10", 32, 24)
-				StyleFlatBtn(rowName .. "BtnMax", "default", "全", 34, 24)
+				StyleFlatBtn(rowName .. "BtnZero", "default", "0", 26, 24, function() Shopkeeper.AdjustCartItem(win, idx, 0, 0) end)
+				StyleFlatBtn(rowName .. "BtnM10", "default", "-10", 32, 24, function() Shopkeeper.AdjustCartItem(win, idx, -10) end)
+				StyleFlatBtn(rowName .. "BtnM1", "default", "-1", 26, 24, function() Shopkeeper.AdjustCartItem(win, idx, -1) end)
+				StyleFlatBtn(rowName .. "BtnQty", cartQ > 0 and "primary" or "default", tostring(cartQ), 56, 24, Shopkeeper.OnRowInputQty)
+				StyleFlatBtn(rowName .. "BtnP1", "default", "+1", 26, 24, function() Shopkeeper.AdjustCartItem(win, idx, 1) end)
+				StyleFlatBtn(rowName .. "BtnP10", "default", "+10", 32, 24, function() Shopkeeper.AdjustCartItem(win, idx, 10) end)
+				StyleFlatBtn(rowName .. "BtnMax", "default", "全", 34, 24, function() Shopkeeper.AdjustCartItem(win, idx, 0, it.totalQuantity) end)
+			else
+				WindowSetShowing(rowName, false)
 			end
 		end
 	end
 
-	for k = visIdx + 1, st.rowPoolCount do
-		local rName = scrollChild .. "Row" .. tostring(k)
-		if DoesWindowNameExist(rName) then
-			WindowSetShowing(rName, false)
-		end
+	Shopkeeper.UpdateScrollbarVisuals(win, st)
+
+	if not scrollOnly then
+		Shopkeeper.UpdateTotalSummary(win)
 	end
-
-	WindowSetDimensions(scrollChild, 530, math.max(46, visIdx * 46))
-	ScrollWindowUpdateScrollRect(scrollWin)
-
-	Shopkeeper.UpdateTotalSummary(win)
 end
 
 function Shopkeeper.UpdateTotalSummary(win)
@@ -460,8 +1044,9 @@ function Shopkeeper.UpdateTotalSummary(win)
 		or (T.TextSecondary or { r = 156, g = 172, b = 194 })
 
 	local myGold = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.Gold)) or 0
-	WindowSetScale(win .. "TotalLbl", 0.80)
-	LabelSetTextColor(win .. "TotalLbl", col.r, col.g, col.b)
+	local totSc = 0.78
+	WindowSetScale(win .. "TotalLbl", totSc)
+	WindowSetDimensions(win .. "TotalLbl", math.floor(380 / totSc + 0.5), math.floor(24 / totSc + 0.5))
 	LabelSetText(
 		win .. "TotalLbl",
 		W(string.format(
@@ -472,10 +1057,11 @@ function Shopkeeper.UpdateTotalSummary(win)
 			FormatGold(myGold)
 		))
 	)
+	ForceLabelColor(win .. "TotalLbl", col.r, col.g, col.b)
 end
 
 ----------------------------------------------------------------
--- 3. Row Interaction, Search & Agent Integration
+-- 4. Row Interaction, Search & Agent Integration
 ----------------------------------------------------------------
 function Shopkeeper.AdjustCartItem(win, itemIdx, delta, setExact)
 	local st = Shopkeeper.OpenWindows[win]
@@ -486,8 +1072,11 @@ function Shopkeeper.AdjustCartItem(win, itemIdx, delta, setExact)
 	local nxt = (setExact ~= nil) and setExact or (cur + delta)
 	nxt = math.max(0, math.min(it.totalQuantity, math.floor(tonumber(nxt) or 0)))
 	st.cart[itemIdx] = nxt
+	if it.id and it.id ~= 0 then
+		st.cartById[it.id] = nxt
+	end
 
-	local shop = WindowData and WindowData.ShopData and WindowData.ShopData[st.merchantId]
+	local shop = ResolveShopTable(st.merchantId)
 	if shop and shop.SellItems and shop.SellItems[itemIdx] then
 		shop.SellItems[itemIdx].buyQuantity = nxt
 	elseif shop and shop.Items and shop.Items[itemIdx] then
@@ -495,6 +1084,11 @@ function Shopkeeper.AdjustCartItem(win, itemIdx, delta, setExact)
 	end
 
 	Shopkeeper.RenderItemRows(win)
+end
+
+-- BUG-416: Absorb OnLButtonDblClk on stepper/scroll buttons so the paired OnLButtonUp fires exactly once
+-- and prevent bubbling to parent ShopItemTemplate.OnItemDoubleClick or inherited ArtemisFlatButtonTemplate
+function Shopkeeper.OnButtonDblClkAbsorb()
 end
 
 function Shopkeeper.OnRowZero()
@@ -626,6 +1220,7 @@ end
 function Shopkeeper.OnClearAllCart()
 	local dlg, st = ResolveDialogAndState()
 	if not dlg or not st then return end
+	st.cartById = {}
 	for idx = 1, #st.items do
 		st.cart[idx] = 0
 	end
@@ -635,8 +1230,14 @@ end
 function Shopkeeper.ApplyAgentToState(st, profileIdx, silentIfZero)
 	if not st or not Artemis.Agents or not Artemis.Agents.ComputeVendorCartQuantities then return 0 end
 	local newCart, matchedCount = Artemis.Agents.ComputeVendorCartQuantities(st.isSelling, st.items, profileIdx)
+	st.cartById = {}
 	for idx = 1, #st.items do
-		st.cart[idx] = newCart[idx] or 0
+		local q  = newCart[idx] or 0
+		local it = st.items[idx]
+		st.cart[idx] = q
+		if it and it.id and it.id ~= 0 then
+			st.cartById[it.id] = q
+		end
 	end
 	Shopkeeper.RenderItemRows(st.win)
 	if matchedCount > 0 then
@@ -728,37 +1329,62 @@ function Shopkeeper.OnOpenAgentHubTooltip()
 end
 
 ----------------------------------------------------------------
--- 4. Atomic C++ AcceptOffer Submission
+-- 5. Atomic C++ AcceptOffer Submission (SHOP_OFFER_ACCEPT)
 ----------------------------------------------------------------
 function Shopkeeper.OnAcceptOffer()
 	local dlg, st = ResolveDialogAndState()
-	if not dlg or not st or not st.merchantId or st.merchantId == 0 then return end
+	if not dlg or not st then return end
 
-	local shop = WindowData and WindowData.ShopData and WindowData.ShopData[st.merchantId]
-	if not shop then
-		DestroyWindow(dlg)
-		return
+	WindowData = WindowData or {}
+	WindowData.ShopData = WindowData.ShopData or {}
+	if type(WindowData.ShopData.OfferIds) ~= "table" then
+		WindowData.ShopData.OfferIds = {}
+	else
+		for k in pairs(WindowData.ShopData.OfferIds) do
+			WindowData.ShopData.OfferIds[k] = nil
+		end
+	end
+	if type(WindowData.ShopData.OfferQuantities) ~= "table" then
+		WindowData.ShopData.OfferQuantities = {}
+	else
+		for k in pairs(WindowData.ShopData.OfferQuantities) do
+			WindowData.ShopData.OfferQuantities[k] = nil
+		end
 	end
 
-	local reqIds  = {}
-	local reqQtys = {}
-	local count   = 0
+	local sellIndex = 1
 	for idx = 1, #st.items do
 		local q  = tonumber(st.cart[idx]) or 0
 		local it = st.items[idx]
 		if it and q > 0 and it.id and it.id ~= 0 then
-			count = count + 1
-			reqIds[count]  = it.id
-			reqQtys[count] = q
+			WindowData.ShopData.OfferIds[sellIndex]        = it.id
+			WindowData.ShopData.OfferQuantities[sellIndex] = q
+			sellIndex = sellIndex + 1
+		end
+	end
+	WindowData.ShopData.OfferAccepted = (sellIndex > 1)
+
+	-- Also mirror to per-merchant table if any caller/mock inspected WindowData.ShopData[merchantId]
+	if st.merchantId and type(WindowData.ShopData[st.merchantId]) == "table" then
+		WindowData.ShopData[st.merchantId].OfferIds        = WindowData.ShopData.OfferIds
+		WindowData.ShopData[st.merchantId].OfferQuantities = WindowData.ShopData.OfferQuantities
+		WindowData.ShopData[st.merchantId].OfferAccepted   = (sellIndex > 1)
+	end
+
+	if sellIndex > 1 then
+		st.offerAccepted = true
+		if Artemis and Artemis.RareDropAlert and Artemis.RareDropAlert.NotifyTradeOrShopActivity then
+			pcall(Artemis.RareDropAlert.NotifyTradeOrShopActivity, "shop", 3.5)
+		end
+		if BroadcastEvent and SystemData and SystemData.Events and SystemData.Events.SHOP_OFFER_ACCEPT then
+			BroadcastEvent(SystemData.Events.SHOP_OFFER_ACCEPT)
 		end
 	end
 
-	if count > 0 then
-		shop.OfferIds        = reqIds
-		shop.OfferQuantities = reqQtys
-		shop.OfferAccepted   = true
-		BroadcastEvent(SystemData.Events.SHOP_OFFER_ACCEPT)
-	else
+	if DoesWindowNameExist(dlg) then
+		if WindowAssignFocus and DoesWindowNameExist(dlg .. "SearchEdit") then
+			pcall(WindowAssignFocus, dlg .. "SearchEdit", false)
+		end
 		DestroyWindow(dlg)
 	end
 end

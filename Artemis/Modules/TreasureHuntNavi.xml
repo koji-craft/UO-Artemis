@@ -13,6 +13,18 @@
 			</Anchors>
 		</Window>
 
+		<!-- BUG-039: Dedicated L_BUTTON_UP_PROCESSED listener isolated from window resize handler -->
+		<Window name="TreasureHuntNaviDigClickListener" movable="false" handleinput="false" savesettings="false" layer="background">
+			<Size>
+				<AbsPoint x="1" y="1" />
+			</Size>
+			<Anchors>
+				<Anchor point="topleft" relativePoint="topleft" relativeTo="Root">
+					<AbsPoint x="-120" y="-120" />
+				</Anchor>
+			</Anchors>
+		</Window>
+
 		<!-- Invisible 1x1 World-Attached Probe for Real-Time Camera Zoom Measurement -->
 		<Window name="TreasureHuntNaviPlayerProbe" movable="false" handleinput="false" savesettings="false" layer="background">
 			<Size>
@@ -23,26 +35,26 @@
 		<!-- Reusable Isometric Tile Marker Template (3-Category Ground Markers: Treasure / Nest / Fishing) -->
 		<Window name="TreasureHuntNaviMarkerTemplate" movable="false" handleinput="false" savesettings="false" layer="background">
 			<Size>
-				<AbsPoint x="68" y="42" />
+				<AbsPoint x="64" y="64" />
 			</Size>
 			<Windows>
 				<DynamicImage name="$parentTile" texture="ui_iso_tile_marker" handleinput="false" popable="false" filtering="true">
 					<Size>
-						<AbsPoint x="44" y="22" />
+						<AbsPoint x="64" y="64" />
 					</Size>
 					<Anchors>
-						<Anchor point="top" relativePoint="top" relativeTo="$parent">
-							<AbsPoint x="0" y="2" />
+						<Anchor point="center" relativePoint="center" relativeTo="$parent">
+							<AbsPoint x="0" y="0" />
 						</Anchor>
 					</Anchors>
 					<TexCoords x="0" y="0" />
 				</DynamicImage>
 				<Label name="$parentLabel" font="UO_DefaultText" maxchars="24" textalign="center" handleinput="false" wordwrap="false" popable="false">
 					<Size>
-						<AbsPoint x="68" y="18" />
+						<AbsPoint x="88" y="16" />
 					</Size>
 					<Anchors>
-						<Anchor point="bottom" relativePoint="bottom" relativeTo="$parent">
+						<Anchor point="center" relativePoint="center" relativeTo="$parent">
 							<AbsPoint x="0" y="0" />
 						</Anchor>
 					</Anchors>
@@ -64,7 +76,7 @@
 			<Windows>
 				<DynamicImage name="$parentHoverTile" texture="ui_iso_tile_marker" handleinput="false" popable="false" filtering="true">
 					<Size>
-						<AbsPoint x="44" y="22" />
+						<AbsPoint x="64" y="64" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
@@ -79,44 +91,44 @@
 		<!-- Active Target Tile Ground Beacon Effect (Click-Through) -->
 		<Window name="TreasureHuntNaviGroundEffect" movable="false" handleinput="false" savesettings="false" layer="background">
 			<Size>
-				<AbsPoint x="180" y="120" />
+				<AbsPoint x="188" y="148" />
 			</Size>
 			<Windows>
 				<DynamicImage name="$parentTileOutline" texture="ui_iso_tile_marker" handleinput="false" popable="false" filtering="true">
 					<Size>
-						<AbsPoint x="44" y="22" />
+						<AbsPoint x="64" y="64" />
 					</Size>
 					<Anchors>
 						<Anchor point="center" relativePoint="center" relativeTo="$parent">
-							<AbsPoint x="0" y="12" />
+							<AbsPoint x="0" y="0" />
 						</Anchor>
 					</Anchors>
 					<TexCoords x="0" y="0" />
 				</DynamicImage>
 				<DynamicImage name="$parentTileInner" texture="ui_iso_tile_marker" handleinput="false" popable="false" filtering="true">
 					<Size>
-						<AbsPoint x="28" y="14" />
+						<AbsPoint x="40" y="40" />
 					</Size>
 					<Anchors>
 						<Anchor point="center" relativePoint="center" relativeTo="$parent">
-							<AbsPoint x="0" y="12" />
+							<AbsPoint x="0" y="0" />
 						</Anchor>
 					</Anchors>
 					<TexCoords x="0" y="0" />
 				</DynamicImage>
 				<FullResizeImage name="$parentBadgeBg" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
 					<Size>
-						<AbsPoint x="172" y="36" />
+						<AbsPoint x="184" y="34" />
 					</Size>
 					<Anchors>
 						<Anchor point="top" relativePoint="top" relativeTo="$parent">
-							<AbsPoint x="0" y="10" />
+							<AbsPoint x="0" y="4" />
 						</Anchor>
 					</Anchors>
 				</FullResizeImage>
 				<Label name="$parentLabel" font="UO_DefaultText" maxchars="36" textalign="center" handleinput="false" wordwrap="false" popable="false">
 					<Size>
-						<AbsPoint x="168" y="18" />
+						<AbsPoint x="180" y="17" />
 					</Size>
 					<Anchors>
 						<Anchor point="top" relativePoint="top" relativeTo="$parentBadgeBg">
@@ -127,7 +139,7 @@
 				</Label>
 				<Label name="$parentCoordLabel" font="UO_DefaultText" maxchars="40" textalign="center" handleinput="false" wordwrap="false" popable="false">
 					<Size>
-						<AbsPoint x="168" y="17" />
+						<AbsPoint x="180" y="15" />
 					</Size>
 					<Anchors>
 						<Anchor point="bottom" relativePoint="bottom" relativeTo="$parentBadgeBg">
@@ -182,7 +194,7 @@
 		<!-- Page-Switched 5-Row Map List Area Template (Wheel Page Turn, Zero Scrollbar) -->
 		<Window name="TreasureHuntNaviListAreaTemplate" movable="false" handleinput="true" savesettings="false">
 			<Size>
-				<AbsPoint x="796" y="166" />
+				<AbsPoint x="544" y="138" />
 			</Size>
 			<EventHandlers>
 				<EventHandler event="OnMouseWheel" function="TreasureHuntNavi.OnListMouseWheel" />
@@ -190,9 +202,9 @@
 		</Window>
 
 		<!-- Row Left-Side Select Button Template (Inherits ArtemisFlatButtonTemplate + Wheel Page Turn) -->
-		<Button name="TreasureHuntNaviRowSelectBtnTemplate" inherits="ArtemisFlatButtonTemplate" layer="popup" handleinput="true" draganddrop="true" font="UO_DefaultText" textalign="center">
+		<Button name="TreasureHuntNaviRowSelectBtnTemplate" inherits="ArtemisFlatButtonTemplate" layer="popup" handleinput="true" draganddrop="false" font="UO_DefaultText" textalign="center">
 			<Size>
-				<AbsPoint x="598" y="28" />
+				<AbsPoint x="452" y="24" />
 			</Size>
 			<EventHandlers>
 				<EventHandler event="OnLButtonDown" function="Artemis.UI.OnButtonLButtonDown" />
@@ -204,5 +216,23 @@
 				<EventHandler event="OnMouseWheel" function="TreasureHuntNavi.OnListMouseWheel" />
 			</EventHandlers>
 		</Button>
+		<!-- Click-Through Neon Runway Direction Guide Overlay & Dot Template (Zero Input Interception) -->
+		<DynamicImage name="TreasureHuntNaviRunwayDotTemplate" texture="ui_neon_guide_dot" handleinput="false" popable="false" filtering="true" layer="background">
+			<Size>
+				<AbsPoint x="20" y="20" />
+			</Size>
+			<TexCoords x="0" y="0" />
+		</DynamicImage>
+
+		<Window name="TreasureHuntNaviRunwayOverlay" movable="false" handleinput="false" savesettings="false" layer="background">
+			<Size>
+				<AbsPoint x="4096" y="2160" />
+			</Size>
+			<Anchors>
+				<Anchor point="topleft" relativePoint="topleft" relativeTo="Root">
+					<AbsPoint x="0" y="0" />
+				</Anchor>
+			</Anchors>
+		</Window>
 	</Windows>
 </Interface>

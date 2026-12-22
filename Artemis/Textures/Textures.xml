@@ -69,6 +69,7 @@
 
 		<!-- ARTEMIS PATTERN-B PLAYER STATUS HUD & TARGET HUD Textures -->
 		<Texture name="hud_pat_b_base"             file="Textures/StatusHUD/hud_pat_b_base.dds" />
+		<Texture name="hud_pat_b_medallion_ring"   file="Textures/StatusHUD/hud_pat_b_medallion_ring.dds" />
 		<Texture name="hud_pat_b_outer_frame"      file="Textures/StatusHUD/hud_pat_b_outer_frame.dds" />
 		<Texture name="hud_pat_b_hp_frame"         file="Textures/StatusHUD/hud_pat_b_hp_frame.dds" />
 		<Texture name="hud_pat_b_ms_frame"         file="Textures/StatusHUD/hud_pat_b_ms_frame.dds" />
@@ -87,6 +88,60 @@
 		<Texture name="target_hud_hp_fill"         file="Textures/StatusHUD/target_hud_hp_fill.dds" />
 		<Texture name="target_hud_hp_poison"       file="Textures/StatusHUD/target_hud_hp_poison.dds" />
 		<Texture name="target_hud_hp_mortal"       file="Textures/StatusHUD/target_hud_hp_mortal.dds" />
+
+		<!-- ARTEMIS MAGERY 3D CASTING CIRCLES (BUG-153 / BUG-154 / BUG-157) -->
+		<Texture name="artemis_cast_eb"            file="Textures/FieldVFX/artemis_cast_eb.dds" />
+		<Texture name="artemis_cast_eb_se"         file="Textures/FieldVFX/artemis_cast_eb_se.dds" />
+		<Texture name="artemis_cast_eb_ne"         file="Textures/FieldVFX/artemis_cast_eb_ne.dds" />
+		<Texture name="artemis_cast_fs"            file="Textures/FieldVFX/artemis_cast_fs.dds" />
+		<Texture name="artemis_cast_fs_se"         file="Textures/FieldVFX/artemis_cast_fs_se.dds" />
+		<Texture name="artemis_cast_fs_ne"         file="Textures/FieldVFX/artemis_cast_fs_ne.dds" />
+		<Texture name="artemis_cast_ex"            file="Textures/FieldVFX/artemis_cast_ex.dds" />
+		<Texture name="artemis_cast_ex_se"         file="Textures/FieldVFX/artemis_cast_ex_se.dds" />
+		<Texture name="artemis_cast_ex_ne"         file="Textures/FieldVFX/artemis_cast_ex_ne.dds" />
+		<Texture name="artemis_cast_subring"       file="Textures/FieldVFX/artemis_cast_subring.dds" />
+		<Texture name="artemis_cast_subring_se"    file="Textures/FieldVFX/artemis_cast_subring_se.dds" />
+		<Texture name="artemis_cast_subring_ne"    file="Textures/FieldVFX/artemis_cast_subring_ne.dds" />
+		<Texture name="artemis_cast_charge"        file="Textures/FieldVFX/artemis_cast_charge.dds" />
+		<Texture name="artemis_cast_charge_se"     file="Textures/FieldVFX/artemis_cast_charge_se.dds" />
+		<Texture name="artemis_cast_charge_ne"     file="Textures/FieldVFX/artemis_cast_charge_ne.dds" />
+		<Texture name="artemis_eq_charge_circle"   file="Textures/FieldVFX/artemis_eq_charge_circle.dds" />
+		<Texture name="artemis_eq_charge_stream"   file="Textures/FieldVFX/artemis_eq_charge_stream.dds" />
+		<Texture name="artemis_eq_pillar_cage"     file="Textures/FieldVFX/artemis_eq_pillar_cage.dds" />
+		<Texture name="artemis_eq_shockwave"       file="Textures/FieldVFX/artemis_eq_shockwave.dds" />
+		<Texture name="artemis_eq_dust_cloud"      file="Textures/FieldVFX/artemis_eq_dust_cloud.dds" />
+		<Texture name="artemis_zoltraak_core_orb"  file="Textures/FieldVFX/artemis_zoltraak_core_orb.dds" />
+		<Texture name="artemis_zoltraak_beam"      file="Textures/FieldVFX/artemis_zoltraak_beam.dds" />
+		<Texture name="artemis_zoltraak_impact"    file="Textures/FieldVFX/artemis_zoltraak_impact.dds" />
+		<Texture name="artemis_eb_zoltraak_impact" file="Textures/FieldVFX/artemis_eb_zoltraak_impact.dds" />
+		<Texture name="artemis_eb_wave_beam"       file="Textures/FieldVFX/artemis_eb_wave_beam.dds" />
+		<Texture name="artemis_eb_wave_impact"     file="Textures/FieldVFX/artemis_eb_wave_impact.dds" />
+		<Texture name="artemis_vfx_recall_seal"    file="Textures/FieldVFX/artemis_vfx_recall_seal.dds" />
+		<Texture name="artemis_vfx_recall_pillar"  file="Textures/FieldVFX/artemis_vfx_recall_pillar.dds" />
+		<Texture name="artemis_vfx_meteor_fall"    file="Textures/FieldVFX/artemis_vfx_meteor_fall.dds" />
+		<Texture name="artemis_vfx_meteor_impact"  file="Textures/FieldVFX/artemis_vfx_meteor_impact.dds" />
+		<Texture name="artemis_fs_pillar"          file="Textures/FieldVFX/artemis_fs_pillar.dds" />
+		<Texture name="artemis_ex_countdown"       file="Textures/FieldVFX/artemis_ex_countdown.dds" />
+		<Texture name="artemis_ex_detonate"        file="Textures/FieldVFX/artemis_ex_detonate.dds" />
+		<Texture name="artemis_vfx_ma_bolt"        file="Textures/FieldVFX/artemis_vfx_ma_bolt.dds" />
+		<Texture name="artemis_vfx_harm_frost"     file="Textures/FieldVFX/artemis_vfx_harm_frost.dds" />
+		<Texture name="artemis_vfx_fb_orb"         file="Textures/FieldVFX/artemis_vfx_fb_orb.dds" />
+		<Texture name="artemis_vfx_fb_impact"      file="Textures/FieldVFX/artemis_vfx_fb_impact.dds" />
+		<Texture name="artemis_vfx_lt_bolt"        file="Textures/FieldVFX/artemis_vfx_lt_bolt.dds" />
+		<Texture name="artemis_evade_parry_flash"  file="Textures/FieldVFX/artemis_evade_parry_flash.dds" />
+		<Texture name="artemis_evade_cast_dome"    file="Textures/FieldVFX/artemis_evade_cast_dome.dds" />
+		<Texture name="artemis_bard_mastery_aura"  file="Textures/FieldVFX/artemis_bard_mastery_aura.dds" />
+		<Texture name="artemis_cast_floor_glow"    file="Textures/FieldVFX/artemis_cast_floor_glow.dds" />
+
+		<!-- ARTEMIS GPU SCREEN OVERLAY FX (PROP-001: 512x512 32-bit BGRA, white-base tintable) -->
+		<Texture name="artemis_vignette_soft"      file="Textures/OverlayFX/artemis_vignette_soft.dds" />
+		<Texture name="artemis_vignette_frost"     file="Textures/OverlayFX/artemis_vignette_frost.dds" />
+		<Texture name="artemis_compass_ring"       file="Textures/OverlayFX/artemis_compass_ring.dds" />
+		<Texture name="artemis_compass_arc"        file="Textures/OverlayFX/artemis_compass_arc.dds" />
+		<Texture name="artemis_weather_snow"       file="Textures/OverlayFX/artemis_weather_snow.dds" />
+		<Texture name="artemis_weather_rain"       file="Textures/OverlayFX/artemis_weather_rain.dds" />
+		<Texture name="artemis_weather_sunbeam"    file="Textures/OverlayFX/artemis_weather_sunbeam.dds" />
+		<Texture name="artemis_weather_tone"       file="Textures/OverlayFX/artemis_weather_tone.dds" />
 
 
 		<!-- MAP Textures -->
@@ -123,12 +178,15 @@
 		<Texture name="profileButton" file="Textures/profileButton.dds"/>
 		<Texture name="backpack_2d" file="Textures/buttons/backpack.dds"/>
 		<Texture name="spm_book_2d" file="Textures/buttons/spm_book_2d.dds"/>
+		<Texture name="mastery_book_2d" file="Textures/buttons/mastery_book_2d.dds"/>
 		<Texture name="slot_grad_bg" file="Textures/buttons/slot_grad_neutral.dds"/>
+		<Texture name="artemis_hotbar_spot_aa" file="Textures/buttons/artemis_hotbar_spot_aa.dds"/>
 		<Texture name="Seal_IMG" file="Textures/seal.dds"/>
 		<Texture name="Line_IMG" file="Textures/line.dds"/>
 
 		<!-- BUFF DEBUFF Textures -->
 		<Texture name="AdvancedBuffDockspot" file="Textures/advancedBuffDockspot.dds"/>
+		<Texture name="ArtemisBuffArrowDock" file="Textures/StatusHUD/artemis_buff_arrow_dock.dds"/>
 		<Texture name="AdvancedBuffButton" file="Textures/advancedBuffButton.dds"/>
 
 		<!-- CONTAINERS Textures -->
@@ -157,6 +215,13 @@
 		<Texture name="ui_icon_chat_alpha"    file="Textures/HeaderIcons/ui_icon_chat_alpha.dds" />
 		<Texture name="ui_icon_chat_settings" file="Textures/HeaderIcons/ui_icon_chat_settings.dds" />
 		<Texture name="ui_icon_chat_split"    file="Textures/HeaderIcons/ui_icon_chat_split.dds" />
+		<Texture name="ui_icon_chat_copy"     file="Textures/HeaderIcons/ui_icon_chat_copy.dds" />
+		<Texture name="ui_icon_rail_ui"       file="Textures/HeaderIcons/ui_icon_rail_ui.dds" />
+		<Texture name="ui_icon_rail_skill"    file="Textures/HeaderIcons/ui_icon_rail_skill.dds" />
+		<Texture name="ui_icon_rail_uo"       file="Textures/HeaderIcons/ui_icon_rail_uo.dds" />
+		<Texture name="ui_icon_rail_pro"      file="Textures/HeaderIcons/ui_icon_rail_pro.dds" />
+		<Texture name="ui_icon_rail_prm"      file="Textures/HeaderIcons/ui_icon_rail_prm.dds" />
+		<Texture name="ui_icon_rail_tools"    file="Textures/HeaderIcons/ui_icon_rail_tools.dds" />
 		<Texture name="ui_icon_sysmon_tacho"  file="Textures/HeaderIcons/ui_icon_sysmon_tacho.dds" />
 		<Texture name="ui_icon_sysmon_add"    file="Textures/HeaderIcons/ui_icon_sysmon_add.dds" />
 		<Texture name="ui_icon_sysmon_layout" file="Textures/HeaderIcons/ui_icon_sysmon_layout.dds" />
@@ -188,12 +253,40 @@
 		<Texture name="focus_target_arrow_right"     file="Textures/HeaderIcons/ui_icon_focus_arrow_right.dds" />
 		<Texture name="focus_target_arrow_tint"      file="Textures/HeaderIcons/ui_icon_focus_arrow_tint.dds" />
 		<Texture name="focus_target_arrow_right_tint" file="Textures/HeaderIcons/ui_icon_focus_arrow_right_tint.dds" />
+		<Texture name="ui_icon_cb_crest"              file="Textures/HeaderIcons/ui_icon_cb_crest.dds" />
+		<Texture name="ui_icon_cb_pd"                 file="Textures/HeaderIcons/ui_icon_cb_pd.dds" />
+		<Texture name="ui_icon_cb_spellbar"           file="Textures/HeaderIcons/ui_icon_cb_spellbar.dds" />
+		<Texture name="ui_icon_cb_agent"              file="Textures/HeaderIcons/ui_icon_cb_agent.dds" />
+		<Texture name="ui_icon_cb_inbox"              file="Textures/HeaderIcons/ui_icon_cb_inbox.dds" />
+		<Texture name="ui_icon_cb_debug"              file="Textures/HeaderIcons/ui_icon_cb_debug.dds" />
+		<Texture name="ui_icon_cb_logout"             file="Textures/HeaderIcons/ui_icon_cb_logout.dds" />
+		<Texture name="ui_icon_cb_fun"                file="Textures/HeaderIcons/ui_icon_cb_fun.dds" />
+		<Texture name="ui_icon_cb_reload"             file="Textures/HeaderIcons/ui_icon_cb_reload.dds" />
+		<Texture name="ui_icon_cb_clock"              file="Textures/HeaderIcons/ui_icon_cb_clock.dds" />
+		<Texture name="ui_icon_cb_sysinfo"            file="Textures/HeaderIcons/ui_icon_cb_sysinfo.dds" />
+		<Texture name="ui_icon_cb_guild"              file="Textures/HeaderIcons/ui_icon_cb_guild.dds" />
+		<Texture name="ui_icon_cb_objhandle"          file="Textures/HeaderIcons/ui_icon_cb_objhandle.dds" />
+		<Texture name="ui_icon_corpse"                file="Textures/HeaderIcons/ui_icon_corpse.dds" />
+		<Texture name="ui_icon_agent_organize"        file="Textures/HeaderIcons/ui_icon_agent_organize.dds" />
+		<Texture name="ui_icon_agent_loot"            file="Textures/HeaderIcons/ui_icon_agent_loot.dds" />
+		<Texture name="ui_icon_agent_restock"         file="Textures/HeaderIcons/ui_icon_agent_restock.dds" />
+		<Texture name="ui_icon_agent_filter"          file="Textures/HeaderIcons/ui_icon_agent_filter.dds" />
+
+		<!-- ARTEMIS CHRONO-ASTROLABE & CELESTIAL MOON ATLAS (512x256 32-bit BGRA) -->
+		<Texture name="ui_chrono_celestial_atlas"     file="Textures/ChronoClock/ui_chrono_celestial_atlas.dds" />
+
+		<!-- ARTEMIS DARK-FANTASY CONTROLBAR DOCK FRAME TEXTURES (32-bit BGRA) -->
+		<Texture name="cb_frame_cap_left"             file="Textures/ControlBar/cb_frame_cap_left.dds" />
+		<Texture name="cb_frame_mid"                  file="Textures/ControlBar/cb_frame_mid.dds" />
+		<Texture name="cb_frame_cap_right"            file="Textures/ControlBar/cb_frame_cap_right.dds" />
 
 		<!-- ARTEMIS SYSTEM MONITOR TEXTURES (32-bit BGRA) -->
 		<Texture name="ui_gauge_tacho_fps"      file="Textures/SystemMonitor/ui_gauge_tacho_fps.dds" />
 		<Texture name="ui_gauge_tacho_wd"       file="Textures/SystemMonitor/ui_gauge_tacho_wd.dds" />
+		<Texture name="ui_gauge_tacho_va"       file="Textures/SystemMonitor/ui_gauge_tacho_va.dds" />
 		<Texture name="ui_gauge_tacho_fps_ring" file="Textures/SystemMonitor/ui_gauge_tacho_fps_ring.dds" />
 		<Texture name="ui_gauge_tacho_wd_ring"  file="Textures/SystemMonitor/ui_gauge_tacho_wd_ring.dds" />
+		<Texture name="ui_gauge_tacho_va_ring"  file="Textures/SystemMonitor/ui_gauge_tacho_va_ring.dds" />
 		<Texture name="ui_gauge_needle_atlas"   file="Textures/SystemMonitor/ui_gauge_needle_atlas.dds" />
 
 		<!-- ARTEMIS 3D CHARACTER PROPERTY / STAT ICONS (64x64 32-bit BGRA) -->
@@ -234,6 +327,12 @@
 
 		<!-- ARTEMIS OPEN BOOK UI & STRIPE OVERLAY TEXTURES (32-bit BGRA) -->
 		<Texture name="artemis_white_fill"     file="Textures/BookUI/artemis_white_fill.dds" />
+		<Texture name="artemis_chat_scroll"    file="Textures/BookUI/artemis_chat_scroll.dds" />
+		<Texture name="artemis_hud_ring_aa"    file="Textures/BookUI/artemis_hud_ring_aa.dds" />
+		<Texture name="artemis_hud_circle_aa"  file="Textures/BookUI/artemis_hud_circle_aa.dds" />
+		<Texture name="artemis_hud_bar_grad"   file="Textures/UI/artemis_hud_bar_grad.dds" />
+		<Texture name="artemis_hud_steel_frame"    file="Textures/UI/artemis_hud_steel_frame.dds" />
+		<Texture name="artemis_hud_medallion_ring" file="Textures/UI/artemis_hud_medallion_ring.dds" />
 		<Texture name="artemis_stripe_overlay" file="Textures/BookUI/artemis_stripe_overlay.dds" />
 		<Texture name="artemis_stripe_tall"    file="Textures/BookUI/artemis_stripe_tall.dds" />
 		<Texture name="artemis_book_runebook"  file="Textures/BookUI/artemis_book_runebook.dds" />
@@ -246,6 +345,10 @@
 		<Texture name="artemis_book_weaving"   file="Textures/BookUI/artemis_book_weaving.dds" />
 		<Texture name="artemis_book_mysticism" file="Textures/BookUI/artemis_book_mysticism.dds" />
 		<Texture name="artemis_book_mastery"   file="Textures/BookUI/artemis_book_mastery.dds" />
+		<Texture name="artemis_book_journal"   file="Textures/BookUI/artemis_book_journal.dds" />
+		<Texture name="artemis_book_classic"   file="Textures/BookUI/artemis_book_classic.dds" />
+		<Texture name="artemis_book_curl_l"    file="Textures/BookUI/artemis_book_curl_l.dds" />
+		<Texture name="artemis_book_curl_r"    file="Textures/BookUI/artemis_book_curl_r.dds" />
 
 		<!-- GUMPS Textures -->
 		<Texture name="Legacy_Buttons" file="Textures/legacy-buttons.dds" />
@@ -311,6 +414,22 @@
 		<Texture name="ui_icon_treasure_hunt_navi" file="Icons/TestUI/testui_70_treasure_hunt_navi.dds"/>
 		<Texture name="ui_icon_oneon_referee" file="Icons/TestUI/testui_71_oneon_referee.dds"/>
 		<Texture name="ui_iso_tile_marker" file="Icons/TestUI/testui_40_iso_marker.dds"/>
+		<Texture name="ui_neon_guide_dot"     file="Textures/ui_neon_guide_dot.dds"/>
+		<Texture name="ui_dh_ripple_ring"     file="Textures/ui_dh_ripple_ring.dds"/>
+		<Texture name="ui_dh_en_dome"         file="Textures/ui_dh_en_dome.dds"/>
+		<Texture name="ui_dh3_inner"          file="Textures/ui_dh3_inner.dds"/>
+		<Texture name="ui_dh3_edge"           file="Textures/ui_dh3_edge.dds"/>
+		<Texture name="ui_dh3_center"         file="Textures/ui_dh3_center.dds"/>
+		<Texture name="ui_dig4_outer"         file="Textures/ui_dig4_outer.dds"/>
+		<Texture name="ui_dig4_center"        file="Textures/ui_dig4_center.dds"/>
+		<Texture name="artemis_pd_stone_arch"          file="Textures/Paperdoll/artemis_pd_stone_arch.dds"/>
+		<Texture name="artemis_pd_bg_glow"             file="Textures/Paperdoll/artemis_pd_bg_glow.dds"/>
+		<Texture name="artemis_pd_glass_case"          file="Textures/Paperdoll/artemis_pd_glass_case.dds"/>
+		<Texture name="artemis_pd_glass_case_front"    file="Textures/Paperdoll/artemis_pd_glass_case_front.dds"/>
+		<Texture name="artemis_pd_acrylic_led"         file="Textures/Paperdoll/artemis_pd_acrylic_led.dds"/>
+		<Texture name="artemis_pd_acrylic_led_front"   file="Textures/Paperdoll/artemis_pd_acrylic_led_front.dds"/>
+		<Texture name="artemis_pd_crystal_quartz"      file="Textures/Paperdoll/artemis_pd_crystal_quartz.dds"/>
+		<Texture name="artemis_pd_crystal_quartz_front" file="Textures/Paperdoll/artemis_pd_crystal_quartz_front.dds"/>
 
 		<!-- ARTEMIS ONEON REFEREE HUD / BUBBLE / FX TEXTURES (32-bit BGRA) -->
 		<Texture name="oneon_hud_bar_frame" file="Textures/OneOnReferee/oneon_hud_bar_frame.dds"/>
@@ -320,6 +439,31 @@
 		<Texture name="oneon_bubble_elec"   file="Textures/OneOnReferee/oneon_bubble_elec.dds"/>
 		<Texture name="oneon_fx_winner"     file="Textures/OneOnReferee/oneon_fx_winner.dds"/>
 		<Texture name="oneon_fx_tombstone"  file="Textures/OneOnReferee/oneon_fx_tombstone.dds"/>
+
+		<!-- ARTEMIS ILLUSTRATED JEWELRY BOX CUSTOM SKINS (BUG-320: 768x668 32-bit BGRA) -->
+		<Texture name="artemis_jbox_skin_a" file="Textures/JewelryBox/jewelry_box_skin_a_mahogany.dds"/>
+		<Texture name="artemis_jbox_skin_b" file="Textures/JewelryBox/jewelry_box_skin_b_sapphire.dds"/>
+		<Texture name="artemis_jbox_skin_c" file="Textures/JewelryBox/jewelry_box_skin_c_emerald.dds"/>
+
+		<!-- ARTEMIS UNIFIED LEADING SYMBOL MINI-ICONS (BUG-364: 32x32 white-base tintable 32-bit BGRA) -->
+		<Texture name="ui_sym_star"         file="Textures/SymbolIcons/ui_sym_star.dds"/>
+		<Texture name="ui_sym_star_outline" file="Textures/SymbolIcons/ui_sym_star_outline.dds"/>
+		<Texture name="ui_sym_check_on"     file="Textures/SymbolIcons/ui_sym_check_on.dds"/>
+		<Texture name="ui_sym_check_off"    file="Textures/SymbolIcons/ui_sym_check_off.dds"/>
+		<Texture name="ui_sym_dot_on"       file="Textures/SymbolIcons/ui_sym_dot_on.dds"/>
+		<Texture name="ui_sym_dot_off"      file="Textures/SymbolIcons/ui_sym_dot_off.dds"/>
+		<Texture name="ui_sym_section"      file="Textures/SymbolIcons/ui_sym_section.dds"/>
+		<Texture name="ui_sym_diamond"      file="Textures/SymbolIcons/ui_sym_diamond.dds"/>
+		<Texture name="ui_sym_arrow_left"   file="Textures/SymbolIcons/ui_sym_arrow_left.dds"/>
+		<Texture name="ui_sym_arrow_right"  file="Textures/SymbolIcons/ui_sym_arrow_right.dds"/>
+		<Texture name="ui_sym_arrow_up"     file="Textures/SymbolIcons/ui_sym_arrow_up.dds"/>
+		<Texture name="ui_sym_arrow_down"   file="Textures/SymbolIcons/ui_sym_arrow_down.dds"/>
+		<Texture name="ui_sym_gear"         file="Textures/SymbolIcons/ui_sym_gear.dds"/>
+		<Texture name="ui_sym_warn"         file="Textures/SymbolIcons/ui_sym_warn.dds"/>
+		<Texture name="ui_sym_edit"         file="Textures/SymbolIcons/ui_sym_edit.dds"/>
+		<Texture name="ui_sym_heart"        file="Textures/SymbolIcons/ui_sym_heart.dds"/>
+		<Texture name="ui_sym_bolt"         file="Textures/SymbolIcons/ui_sym_bolt.dds"/>
+		<Texture name="ui_sym_close"        file="Textures/SymbolIcons/ui_sym_close.dds"/>
 	</Assets>
 	<Windows>
 		<Window name="QuestMarker" handleinput="false" layer="background">

@@ -2,7 +2,7 @@
 <Interface xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../Interface.xsd">
 	<Windows>
 		<!-- Warm Antique Parchment Circle / Page Tab Button -->
-		<Button name="SpellbookTabButton" drawchildrenfirst="true" layer="overlay" handleinput="true" font="UO_DefaultText" textalign="center">
+		<Button name="SpellbookTabButton" drawchildrenfirst="true" layer="popup" handleinput="true" font="UO_DefaultText" textalign="center">
 			<Size>
 				<AbsPoint x="25" y="21" />
 			</Size>
@@ -97,7 +97,7 @@
 		</Button>
 
 		<!-- Compact Mastery Book Spell Entry Row (Full-Row Clickable & Draggable, Pooled) -->
-		<Button name="SpellbookSpellDef" drawchildrenfirst="true" handleinput="true" font="UO_DefaultText" textalign="topleft">
+		<Button name="SpellbookSpellDef" drawchildrenfirst="true" handleinput="true" draganddrop="true" font="UO_DefaultText" textalign="topleft">
 			<Size>
 				<AbsPoint x="252" y="54" />
 			</Size>
@@ -207,7 +207,7 @@
 		</Button>
 
 		<!-- Main Spellbook Entry Row (1..8 per Spread, Full-Row Clickable & Draggable) -->
-		<Button name="SpellbookButtonDef" font="UO_DefaultText" textalign="topleft" drawchildrenfirst="true" handleinput="true">
+		<Button name="SpellbookButtonDef" font="UO_DefaultText" textalign="topleft" drawchildrenfirst="true" handleinput="true" draganddrop="true">
 			<Size>
 				<AbsPoint x="274" y="68" />
 			</Size>
@@ -316,7 +316,7 @@
 		</Button>
 
 		<!-- High-Resolution 760x500 Top-Down Open-Book Spellbook Window -->
-		<Window name="Spellbook" movable="true" popable="true">
+		<Window name="Spellbook" movable="true" popable="true" handleinput="true" draganddrop="true">
 			<Size>
 				<AbsPoint x="760" y="500" />
 			</Size>
@@ -393,7 +393,7 @@
 					</Anchors>
 					<Color r="48" g="22" b="4" a="255" />
 				</Label>
-				<DynamicImage name="$parentSquareIcon" texturescale="0.3125" filtering="true" handleinput="true" layer="popup">
+				<DynamicImage name="$parentSquareIcon" texturescale="1.0" filtering="true" handleinput="true" draganddrop="true" layer="popup">
 					<Size>
 						<AbsPoint x="20" y="20" />
 					</Size>
@@ -583,11 +583,17 @@
 				</ScrollWindow>
 
 				<!-- Standard Spellbook Dual-Page Container (Buttons 1..4 on Left Page, 5..8 on Right Page) -->
-				<Window name="$parentTabWindow" moveable="false" layer="overlay" handleinput="false">
+				<Window name="$parentTabWindow" movable="false" layer="default" handleinput="true" draganddrop="true">
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" />
 						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent" />
 					</Anchors>
+					<EventHandlers>
+						<EventHandler event="OnLButtonDown" function="Spellbook.OnTabWindowLButtonDown" />
+						<EventHandler event="OnLButtonUp" function="Spellbook.OnTabWindowLButtonUp" />
+						<EventHandler event="OnRButtonUp" function="Spellbook.OnHeaderRButtonUp" />
+						<EventHandler event="OnMouseWheel" function="Spellbook.OnMouseWheel" />
+					</EventHandlers>
 					<Windows>
 						<Button name="$parentButton1" inherits="SpellbookButtonDef" id="1">
 							<Anchors>

@@ -72,16 +72,16 @@
           </Anchors>
         </FullResizeImage>
 
-        <!-- Per-Theme Subtle Horizontal Stripe Layer over SlotBg -->
-        <FullResizeImage name="$parentSlotBgStripe" inherits="ArtemisSlotStripeTemplate" handleinput="false" layer="background">
+        <!-- Per-Theme Horizontal Stripe Layer (disabled in BUG-134 modern dark flat slots) -->
+        <FullResizeImage name="$parentSlotBgStripe" inherits="ArtemisSlotStripeTemplate" handleinput="false" layer="background" showing="false">
           <Anchors>
             <Anchor point="topleft" relativePoint="topleft" relativeTo="$parentSlotBg" />
             <Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parentSlotBg" />
           </Anchors>
         </FullResizeImage>
 
-        <!-- Radial Spotlight Gradient Backdrop (42x42, same as Paperdoll & SA Grid) -->
-        <DynamicImage name="$parentSquareIconBG" texture="slot_grad_bg" texturescale="0.65625" handleinput="false" layer="background">
+        <!-- Radial Spotlight Gradient Backdrop (BUG-134/BUG-138/BUG-140: a="255" + texturescale="1.0" so Lua WindowSetAlpha controls exact opacity) -->
+        <DynamicImage name="$parentSquareIconBG" texture="artemis_hotbar_spot_aa" filtering="true" texturescale="1.0" handleinput="false" layer="background">
           <Size>
             <AbsPoint x="42" y="42" />
           </Size>
@@ -91,7 +91,7 @@
             </Anchor>
           </Anchors>
           <TexCoords x="0" y="0" />
-          <Color r="187" g="203" b="227" a="255" />
+          <Color r="255" g="255" b="255" a="255" />
         </DynamicImage>
 
         <!-- Main Action / Item / Spell Icon (42x42 inside the 1px border) -->

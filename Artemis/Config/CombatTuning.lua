@@ -72,15 +72,15 @@ Artemis.Config = {
 		BtnDangerBG      = { r = 124, g = 28,  b = 38,  a = 0.95 },
 		BtnDangerBorder  = { r = 248, g = 113, b = 113, a = 1.00 },
 
-		-- Status Gauge Bars
+		-- Status Gauge Bars (Matched to Default UI HealthBarColor & PartyBars)
 		GaugeBG        = { r = 10,  g = 14,  b = 20,  a = 0.92 },
 		GaugeBorder    = { r = 38,  g = 48,  b = 66,  a = 0.95 },
-		HPNormal       = { r = 34,  g = 197, b = 94,  a = 0.95 }, -- Emerald Green
-		HPPoisoned     = { r = 163, g = 230, b = 53,  a = 0.95 }, -- Toxic Lime
-		HPYellow       = { r = 245, g = 158, b = 11,  a = 0.95 }, -- Amber / Invul / Paralyzed
-		HPLow          = { r = 239, g = 68,  b = 68,  a = 0.95 }, -- Crimson Alert
-		ManaBar        = { r = 56,  g = 189, b = 248, a = 0.95 }, -- Sky Cyan
-		StamBar        = { r = 250, g = 204, b = 21,  a = 0.95 }, -- Golden Yellow
+		HPNormal       = { r = 255, g = 0,   b = 0,   a = 0.95 }, -- Default UI Red
+		HPPoisoned     = { r = 0,   g = 255, b = 0,   a = 0.95 }, -- Default UI Poison Green
+		HPYellow       = { r = 255, g = 255, b = 0,   a = 0.95 }, -- Default UI Invul / Cursed Yellow
+		HPLow          = { r = 255, g = 0,   b = 0,   a = 0.95 }, -- Default UI Red
+		ManaBar        = { r = 0,   g = 124, b = 246, a = 0.95 }, -- Default UI Mana Blue
+		StamBar        = { r = 255, g = 255, b = 0,   a = 0.95 }, -- Default UI Stamina Yellow
 
 		-- Typography
 		TextPrimary    = { r = 241, g = 245, b = 249 },

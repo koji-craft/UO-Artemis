@@ -1,0 +1,436 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Interface xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../Interface.xsd">
+	<Windows>
+		<!-- Brightness Segment Button Template (84x26, clean flat with bottom accent bar) -->
+		<Button name="ArtemisHueBrightBtnTemplate" layer="popup" handleinput="true">
+			<Size>
+				<AbsPoint x="84" y="26" />
+			</Size>
+			<Windows>
+				<FullResizeImage name="$parentBG" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+						<Anchor point="bottomright" relativePoint="bottomright" />
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentAccent" inherits="ArtemisOverlayRectTemplate" layer="default" handleinput="false">
+					<Size><AbsPoint x="84" y="2" /></Size>
+					<Anchors><Anchor point="bottomleft" relativePoint="bottomleft" /></Anchors>
+				</FullResizeImage>
+				<Label name="$parentLabel" font="UO_Chat_UMEGOTHIC_11pt" maxchars="32" textalign="center" wordwrap="false" handleinput="false">
+					<Size><AbsPoint x="80" y="18" /></Size>
+					<Anchors>
+						<Anchor point="center" relativePoint="center">
+							<AbsPoint x="0" y="1" />
+						</Anchor>
+					</Anchors>
+				</Label>
+			</Windows>
+			<EventHandlers>
+				<EventHandler event="OnLButtonUp" function="HuePickerWindow.OnBrightnessClick" />
+				<EventHandler event="OnMouseOver" function="HuePickerWindow.OnButtonTooltip" />
+			</EventHandlers>
+		</Button>
+
+		<!-- 200-Color Grid Swatch Template (18x18) -->
+		<Button name="ArtemisHueSwatchTemplate" layer="popup" handleinput="true">
+			<Size>
+				<AbsPoint x="18" y="18" />
+			</Size>
+			<Windows>
+				<FullResizeImage name="$parentFill" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="1" y="1" />
+						</Anchor>
+						<Anchor point="bottomright" relativePoint="bottomright">
+							<AbsPoint x="-1" y="-1" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentSelTop" inherits="ArtemisOverlayRectTemplate" layer="popup" handleinput="false">
+					<Size><AbsPoint x="18" y="2" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft" /></Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentSelBot" inherits="ArtemisOverlayRectTemplate" layer="popup" handleinput="false">
+					<Size><AbsPoint x="18" y="2" /></Size>
+					<Anchors><Anchor point="bottomleft" relativePoint="bottomleft" /></Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentSelLeft" inherits="ArtemisOverlayRectTemplate" layer="popup" handleinput="false">
+					<Size><AbsPoint x="2" y="18" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft" /></Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentSelRight" inherits="ArtemisOverlayRectTemplate" layer="popup" handleinput="false">
+					<Size><AbsPoint x="2" y="18" /></Size>
+					<Anchors><Anchor point="topright" relativePoint="topright" /></Anchors>
+				</FullResizeImage>
+			</Windows>
+			<EventHandlers>
+				<EventHandler event="OnLButtonUp" function="HuePickerWindow.OnSwatchClick" />
+				<EventHandler event="OnMouseOver" function="HuePickerWindow.OnSwatchMouseOver" />
+				<EventHandler event="OnMouseOverEnd" function="HuePickerWindow.OnSwatchMouseOverEnd" />
+			</EventHandlers>
+		</Button>
+
+		<!-- Popular Preset Chip Template (214x24) -->
+		<Button name="ArtemisHuePresetChipTemplate" layer="popup" handleinput="true">
+			<Size>
+				<AbsPoint x="214" y="24" />
+			</Size>
+			<Windows>
+				<FullResizeImage name="$parentBG" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+						<Anchor point="bottomright" relativePoint="bottomright" />
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentAccent" inherits="ArtemisOverlayRectTemplate" layer="default" handleinput="false">
+					<Size><AbsPoint x="3" y="24" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft" /></Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentDotBorder" inherits="ArtemisOverlayRectTemplate" layer="default" handleinput="false">
+					<Size><AbsPoint x="14" y="14" /></Size>
+					<Anchors>
+						<Anchor point="left" relativePoint="left">
+							<AbsPoint x="8" y="0" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentDot" inherits="ArtemisOverlayRectTemplate" layer="popup" handleinput="false">
+					<Size><AbsPoint x="12" y="12" /></Size>
+					<Anchors>
+						<Anchor point="left" relativePoint="left">
+							<AbsPoint x="9" y="0" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+				<Label name="$parentName" font="UO_Chat_UMEGOTHIC_11pt" maxchars="48" textalign="left" wordwrap="false" handleinput="false">
+					<Size><AbsPoint x="142" y="18" /></Size>
+					<Anchors>
+						<Anchor point="left" relativePoint="left">
+							<AbsPoint x="28" y="1" />
+						</Anchor>
+					</Anchors>
+				</Label>
+				<Label name="$parentCode" font="UO_Chat_UMEGOTHIC_11pt" maxchars="16" textalign="right" wordwrap="false" handleinput="false">
+					<Size><AbsPoint x="40" y="18" /></Size>
+					<Anchors>
+						<Anchor point="right" relativePoint="right">
+							<AbsPoint x="-8" y="1" />
+						</Anchor>
+					</Anchors>
+				</Label>
+			</Windows>
+			<EventHandlers>
+				<EventHandler event="OnLButtonUp" function="HuePickerWindow.OnPresetClick" />
+				<EventHandler event="OnMouseOver" function="HuePickerWindow.OnPresetMouseOver" />
+				<EventHandler event="OnMouseOverEnd" function="HuePickerWindow.OnPresetMouseOverEnd" />
+			</EventHandlers>
+		</Button>
+
+		<!-- C++ Native Entry Point: HuePickerWindow -->
+		<Window name="HuePickerWindow" movable="true" layer="popup" savesettings="false">
+			<Size>
+				<AbsPoint x="468" y="556" />
+			</Size>
+			<Anchors>
+				<Anchor point="center" relativePoint="center" />
+			</Anchors>
+			<EventHandlers>
+				<EventHandler event="OnInitialize" function="HuePickerWindow.Initialize" />
+				<EventHandler event="OnShutdown" function="HuePickerWindow.Shutdown" />
+			</EventHandlers>
+			<Windows>
+				<!-- Main Frame Background & Borders -->
+				<FullResizeImage name="$parentBG" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+						<Anchor point="bottomright" relativePoint="bottomright" />
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentBorderTop" inherits="ArtemisOverlayRectTemplate" layer="popup" handleinput="false">
+					<Size><AbsPoint x="468" y="2" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft" /></Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentBorderBot" inherits="ArtemisOverlayRectTemplate" layer="popup" handleinput="false">
+					<Size><AbsPoint x="468" y="2" /></Size>
+					<Anchors><Anchor point="bottomleft" relativePoint="bottomleft" /></Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentBorderLeft" inherits="ArtemisOverlayRectTemplate" layer="popup" handleinput="false">
+					<Size><AbsPoint x="2" y="556" /></Size>
+					<Anchors><Anchor point="topleft" relativePoint="topleft" /></Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentBorderRight" inherits="ArtemisOverlayRectTemplate" layer="popup" handleinput="false">
+					<Size><AbsPoint x="2" y="556" /></Size>
+					<Anchors><Anchor point="topright" relativePoint="topright" /></Anchors>
+				</FullResizeImage>
+
+				<!-- Title Bar -->
+				<FullResizeImage name="$parentHeaderBG" inherits="ArtemisOverlayRectTemplate" layer="default" handleinput="false">
+					<Size><AbsPoint x="464" y="34" /></Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="2" y="2" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentHeaderDot" inherits="ArtemisOverlayRectTemplate" layer="popup" handleinput="false">
+					<Size><AbsPoint x="8" y="8" /></Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="14" y="15" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+				<Label name="$parentTitle" font="UO_DefaultText" maxchars="64" textalign="left" wordwrap="false" handleinput="false">
+					<Size><AbsPoint x="360" y="22" /></Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="28" y="9" />
+						</Anchor>
+					</Anchors>
+				</Label>
+				<Button name="$parentCloseBtn" layer="popup" handleinput="true">
+					<Size><AbsPoint x="24" y="22" /></Size>
+					<Anchors>
+						<Anchor point="topright" relativePoint="topright">
+							<AbsPoint x="-10" y="8" />
+						</Anchor>
+					</Anchors>
+					<Windows>
+						<FullResizeImage name="$parentBG" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" />
+								<Anchor point="bottomright" relativePoint="bottomright" />
+							</Anchors>
+						</FullResizeImage>
+						<Label name="$parentLabel" font="UO_DefaultText" maxchars="8" textalign="center" wordwrap="false" handleinput="false">
+							<Size><AbsPoint x="24" y="20" /></Size>
+							<Anchors><Anchor point="center" relativePoint="center" /></Anchors>
+						</Label>
+					</Windows>
+					<EventHandlers>
+						<EventHandler event="OnLButtonUp" function="HuePickerWindow.OnCloseClick" />
+						<EventHandler event="OnMouseOver" function="HuePickerWindow.OnButtonTooltip" />
+					</EventHandlers>
+				</Button>
+
+				<!-- Live Preview Card -->
+				<Window name="$parentPreviewCard" layer="default" handleinput="false">
+					<Size><AbsPoint x="440" y="56" /></Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="14" y="46" />
+						</Anchor>
+					</Anchors>
+					<Windows>
+						<FullResizeImage name="$parentBG" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" />
+								<Anchor point="bottomright" relativePoint="bottomright" />
+							</Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="$parentSwatchBorder" inherits="ArtemisOverlayRectTemplate" layer="default" handleinput="false">
+							<Size><AbsPoint x="42" y="42" /></Size>
+							<Anchors>
+								<Anchor point="left" relativePoint="left">
+									<AbsPoint x="10" y="0" />
+								</Anchor>
+							</Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="$parentSwatch" inherits="ArtemisOverlayRectTemplate" layer="popup" handleinput="false">
+							<Size><AbsPoint x="38" y="38" /></Size>
+							<Anchors>
+								<Anchor point="left" relativePoint="left">
+									<AbsPoint x="12" y="0" />
+								</Anchor>
+							</Anchors>
+						</FullResizeImage>
+						<Label name="$parentHueCode" font="UO_DefaultText" maxchars="96" textalign="left" wordwrap="false" handleinput="false">
+							<Size><AbsPoint x="272" y="20" /></Size>
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft">
+									<AbsPoint x="62" y="9" />
+								</Anchor>
+							</Anchors>
+						</Label>
+						<Label name="$parentHueDesc" font="UO_Chat_UMEGOTHIC_11pt" maxchars="96" textalign="left" wordwrap="false" handleinput="false">
+							<Size><AbsPoint x="272" y="18" /></Size>
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft">
+									<AbsPoint x="62" y="31" />
+								</Anchor>
+							</Anchors>
+						</Label>
+					</Windows>
+				</Window>
+
+				<!-- Eyedropper Button -->
+				<Button name="$parentEyedropperBtn" layer="popup" handleinput="true">
+					<Size><AbsPoint x="92" y="32" /></Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="352" y="58" />
+						</Anchor>
+					</Anchors>
+					<Windows>
+						<FullResizeImage name="$parentBG" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" />
+								<Anchor point="bottomright" relativePoint="bottomright" />
+							</Anchors>
+						</FullResizeImage>
+						<FullResizeImage name="$parentAccent" inherits="ArtemisOverlayRectTemplate" layer="default" handleinput="false">
+							<Size><AbsPoint x="92" y="2" /></Size>
+							<Anchors><Anchor point="bottomleft" relativePoint="bottomleft" /></Anchors>
+						</FullResizeImage>
+						<Label name="$parentLabel" font="UO_Chat_UMEGOTHIC_11pt" maxchars="32" textalign="center" wordwrap="false" handleinput="false">
+							<Size><AbsPoint x="88" y="20" /></Size>
+							<Anchors><Anchor point="center" relativePoint="center" /></Anchors>
+						</Label>
+					</Windows>
+					<EventHandlers>
+						<EventHandler event="OnLButtonUp" function="HuePickerWindow.OnEyedropperClick" />
+						<EventHandler event="OnMouseOver" function="HuePickerWindow.OnButtonTooltip" />
+					</EventHandlers>
+				</Button>
+
+				<!-- Brightness 5-Step Label & Segment Container -->
+				<Label name="$parentBrightLabel" font="UO_Chat_UMEGOTHIC_11pt" maxchars="64" textalign="left" wordwrap="false" handleinput="false">
+					<Size><AbsPoint x="220" y="18" /></Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="14" y="110" />
+						</Anchor>
+					</Anchors>
+				</Label>
+				<Label name="$parentBrightHint" font="UO_Chat_UMEGOTHIC_11pt" maxchars="64" textalign="right" wordwrap="false" handleinput="false">
+					<Size><AbsPoint x="220" y="18" /></Size>
+					<Anchors>
+						<Anchor point="topright" relativePoint="topright">
+							<AbsPoint x="-14" y="110" />
+						</Anchor>
+					</Anchors>
+				</Label>
+				<Window name="$parentBrightBar" layer="default" handleinput="true">
+					<Size><AbsPoint x="440" y="26" /></Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="14" y="130" />
+						</Anchor>
+					</Anchors>
+				</Window>
+
+				<!-- 200-Color Palette Grid Container (20 cols x 10 rows of 18x18 + 2px gap = 400x200 inside 440x212) -->
+				<Window name="$parentPaletteFrame" layer="default" handleinput="true">
+					<Size><AbsPoint x="440" y="212" /></Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="14" y="164" />
+						</Anchor>
+					</Anchors>
+					<Windows>
+						<FullResizeImage name="$parentBG" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" />
+								<Anchor point="bottomright" relativePoint="bottomright" />
+							</Anchors>
+						</FullResizeImage>
+					</Windows>
+				</Window>
+
+				<!-- Popular Presets Section -->
+				<Label name="$parentPresetLabel" font="UO_Chat_UMEGOTHIC_11pt" maxchars="64" textalign="left" wordwrap="false" handleinput="false">
+					<Size><AbsPoint x="240" y="18" /></Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="14" y="384" />
+						</Anchor>
+					</Anchors>
+				</Label>
+				<Label name="$parentPresetHint" font="UO_Chat_UMEGOTHIC_11pt" maxchars="64" textalign="right" wordwrap="false" handleinput="false">
+					<Size><AbsPoint x="190" y="18" /></Size>
+					<Anchors>
+						<Anchor point="topright" relativePoint="topright">
+							<AbsPoint x="-14" y="384" />
+						</Anchor>
+					</Anchors>
+				</Label>
+				<Window name="$parentPresetContainer" layer="default" handleinput="true">
+					<Size><AbsPoint x="440" y="106" /></Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="14" y="404" />
+						</Anchor>
+					</Anchors>
+				</Window>
+
+				<!-- Footer Divider & Actions -->
+				<FullResizeImage name="$parentFooterLine" inherits="ArtemisOverlayRectTemplate" layer="default" handleinput="false">
+					<Size><AbsPoint x="440" y="1" /></Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="14" y="514" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+				<Label name="$parentFooterHint" font="UO_Chat_UMEGOTHIC_11pt" maxchars="96" textalign="left" wordwrap="false" handleinput="false">
+					<Size><AbsPoint x="244" y="20" /></Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="14" y="524" />
+						</Anchor>
+					</Anchors>
+				</Label>
+				<Button name="$parentResetHueBtn" layer="popup" handleinput="true">
+					<Size><AbsPoint x="92" y="26" /></Size>
+					<Anchors>
+						<Anchor point="topright" relativePoint="topright">
+							<AbsPoint x="-112" y="520" />
+						</Anchor>
+					</Anchors>
+					<Windows>
+						<FullResizeImage name="$parentBG" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" />
+								<Anchor point="bottomright" relativePoint="bottomright" />
+							</Anchors>
+						</FullResizeImage>
+						<Label name="$parentLabel" font="UO_Chat_UMEGOTHIC_11pt" maxchars="32" textalign="center" wordwrap="false" handleinput="false">
+							<Size><AbsPoint x="88" y="20" /></Size>
+							<Anchors><Anchor point="center" relativePoint="center" /></Anchors>
+						</Label>
+					</Windows>
+					<EventHandlers>
+						<EventHandler event="OnLButtonUp" function="HuePickerWindow.OnResetHueClick" />
+						<EventHandler event="OnMouseOver" function="HuePickerWindow.OnButtonTooltip" />
+					</EventHandlers>
+				</Button>
+				<Button name="$parentCancelBtn" layer="popup" handleinput="true">
+					<Size><AbsPoint x="92" y="26" /></Size>
+					<Anchors>
+						<Anchor point="topright" relativePoint="topright">
+							<AbsPoint x="-14" y="520" />
+						</Anchor>
+					</Anchors>
+					<Windows>
+						<FullResizeImage name="$parentBG" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" />
+								<Anchor point="bottomright" relativePoint="bottomright" />
+							</Anchors>
+						</FullResizeImage>
+						<Label name="$parentLabel" font="UO_Chat_UMEGOTHIC_11pt" maxchars="32" textalign="center" wordwrap="false" handleinput="false">
+							<Size><AbsPoint x="88" y="20" /></Size>
+							<Anchors><Anchor point="center" relativePoint="center" /></Anchors>
+						</Label>
+					</Windows>
+					<EventHandlers>
+						<EventHandler event="OnLButtonUp" function="HuePickerWindow.OnCloseClick" />
+						<EventHandler event="OnMouseOver" function="HuePickerWindow.OnButtonTooltip" />
+					</EventHandlers>
+				</Button>
+			</Windows>
+		</Window>
+	</Windows>
+</Interface>

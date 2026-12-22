@@ -8,16 +8,71 @@
 ----------------------------------------------------------------
 
 Artemis = Artemis or {}
+Artemis.Version     = "1.0.0"
+Artemis.Build       = "2026.12.24"
+Artemis.VersionFull = "v" .. Artemis.Version .. " (Build " .. Artemis.Build .. ")"
 Interface = Interface or {}
 Interface.DebugMode = false
 Interface.LoadedSettings = true
 Interface.TimeSinceLogin = 0
 Interface.DeltaTime = 0
+-- [BUG-405] Initialize saved action target IDs to 0 (prevents nil ~= 0 first-use bugs)
+Interface.DefaultPet1    = Interface.DefaultPet1    or 0
+Interface.DefaultPet2    = Interface.DefaultPet2    or 0
+Interface.DefaultPet3    = Interface.DefaultPet3    or 0
+Interface.DefaultPet4    = Interface.DefaultPet4    or 0
+Interface.DefaultPet5    = Interface.DefaultPet5    or 0
+Interface.DefaultObject1 = Interface.DefaultObject1 or 0
+Interface.DefaultObject2 = Interface.DefaultObject2 or 0
+Interface.DefaultObject3 = Interface.DefaultObject3 or 0
+Interface.DefaultObject4 = Interface.DefaultObject4 or 0
+Interface.DefaultObject5 = Interface.DefaultObject5 or 0
+Interface.TrapBoxID      = Interface.TrapBoxID      or 0
+Interface.LootBoxID      = Interface.LootBoxID      or 0
+
+function Interface.LoadSavedActionTargets()
+	local loadNum = (Interface and Interface.LoadNumber)
+		or (Artemis and Artemis.DataStore and Artemis.DataStore.LoadNumber)
+	if type(loadNum) ~= "function" then return end
+	for i = 1, 5 do
+		local pk = "DefaultPet" .. tostring(i)
+		local okP, pv = pcall(loadNum, pk, 0)
+		Interface[pk] = (okP and tonumber(pv)) or 0
+		local okKey = "DefaultObject" .. tostring(i)
+		local okO, ov = pcall(loadNum, okKey, 0)
+		Interface[okKey] = (okO and tonumber(ov)) or 0
+	end
+	local okT, tv = pcall(loadNum, "TrapBoxID", 0)
+	Interface.TrapBoxID = (okT and tonumber(tv)) or 0
+	local okL, lv = pcall(loadNum, "LootBoxID", 0)
+	Interface.LootBoxID = (okL and tonumber(lv)) or 0
+end
 
 ----------------------------------------------------------------
 -- 1. Instant UI Hot-Swap & Reload API
 ----------------------------------------------------------------
 function Artemis.PreSaveSanitize()
+	-- R-01-87: Ensure playerId is purged from C++ g_OpenPaperdollsMap before any save/reload/logout
+	if ClosePaperdoll and WindowData and WindowData.PlayerStatus then
+		local pid = tonumber(WindowData.PlayerStatus.PlayerId) or 0
+		if pid > 0 then
+			pcall(ClosePaperdoll, pid)
+		end
+	end
+	-- BUG-458: Sync SkillsTrackerWindow live open state & position ONLY when visible and NOT shutting down.
+	-- Never overwrite ShowTracker with false here (boot before restore / shutdown after destroy would wipe saved true).
+	if not (Interface and Interface.IsShuttingDown) and DoesWindowNameExist and Artemis and Artemis.DataStore and Artemis.DataStore.SaveBoolean then
+		local trkOpen = DoesWindowNameExist("SkillsTrackerWindow") and WindowGetShowing("SkillsTrackerWindow") == true
+		if trkOpen then
+			pcall(Artemis.DataStore.SaveBoolean, "ShowTracker", true)
+			if Interface and Interface.SaveBoolean and Interface.SaveBoolean ~= Artemis.DataStore.SaveBoolean then
+				pcall(Interface.SaveBoolean, "ShowTracker", true)
+			end
+			if WindowUtils and WindowUtils.SaveWindowPosition then
+				pcall(WindowUtils.SaveWindowPosition, "SkillsTrackerWindow")
+			end
+		end
+	end
 	if BuffDebuff and BuffDebuff.SaveStateToSettings and not BuffDebuff.IsShuttingDown and BuffDebuff.TableOrder and #BuffDebuff.TableOrder > 0 then
 		pcall(BuffDebuff.SaveStateToSettings)
 	end
@@ -27,11 +82,30 @@ function Artemis.PreSaveSanitize()
 end
 
 function Artemis.ReloadUI()
+	-- BUG-189: Mark one-shot buff restore permission strictly for intentional /reloadui
+	if BuffDebuff and BuffDebuff.MarkReloadRestoreAllowed then
+		pcall(BuffDebuff.MarkReloadRestoreAllowed)
+	end
 	Artemis.PreSaveSanitize()
 	if InterfaceCore and InterfaceCore.ReloadUI then
 		InterfaceCore.ReloadUI()
 	elseif BroadcastEvent and SystemData and SystemData.Events and SystemData.Events.RELOAD_INTERFACE then
 		BroadcastEvent(SystemData.Events.RELOAD_INTERFACE)
+	end
+end
+
+-- BUG-189: Also hook InterfaceCore.ReloadUI so chat '/reloadui' sets one-shot buff restore flag & saves state
+if InterfaceCore and type(InterfaceCore.ReloadUI) == "function" and not InterfaceCore._ArtemisReloadHooked then
+	InterfaceCore._ArtemisReloadHooked = true
+	local _origInterfaceCoreReloadUI = InterfaceCore.ReloadUI
+	InterfaceCore.ReloadUI = function(...)
+		if BuffDebuff and BuffDebuff.MarkReloadRestoreAllowed then
+			pcall(BuffDebuff.MarkReloadRestoreAllowed)
+		end
+		if BuffDebuff and BuffDebuff.SaveStateToSettings and not BuffDebuff.IsShuttingDown then
+			pcall(BuffDebuff.SaveStateToSettings)
+		end
+		return _origInterfaceCoreReloadUI(...)
 	end
 end
 
@@ -78,12 +152,12 @@ function Artemis.InitializeViewportAndEngineFixes()
 
 	-- Keep LegacyContainers=true in C++ while Artemis is active so every open container
 	-- always has both freeformcontainer_texture<id> AND WindowData.ContainerWindow[id] ready for instant 4-mode switching!
+	-- NOTE (R-01-73): Never call UserSettingsChanged() here during login initialization; if C++ LoadCharacterSettings
+	-- failed or is still initializing, flushing settings here would overwrite the character profile XML with defaults.
+	-- NOTE (BUG-022): Do NOT overwrite SystemData.Settings.Resolution.enableVSync here so the user's saved VSync choice in UserSettings.xml is preserved across logins & /reloadui.
 	if SystemData and SystemData.Settings and SystemData.Settings.Interface then
 		if not SystemData.Settings.Interface.LegacyContainers then
 			SystemData.Settings.Interface.LegacyContainers = true
-			if UserSettingsChanged then
-				pcall(UserSettingsChanged)
-			end
 		end
 	end
 
@@ -105,9 +179,40 @@ function Artemis.InitializeViewportAndEngineFixes()
 end
 
 ----------------------------------------------------------------
+-- 2B. BUG-045: Generic Extension Registry (defined in Core/SafeCall.lua before ProModules/*)
+----------------------------------------------------------------
+Artemis.Extensions = Artemis.Extensions or {}
+
+----------------------------------------------------------------
 -- 3. Root Event Handlers & C++ Callbacks
 ----------------------------------------------------------------
+-- BUG-086 / BUG-344: Safe one-time V2 migration of UO Particle Filter to 1 (Self: stops other players' EQ screen shake
+-- while keeping DH chest trap particles & player's own UO spells visible). Preserves explicit user choices 2 (Party) / 4 (No Loc).
+-- Must ONLY run inside Interface.RetrieveCharacterSettings() AFTER character settings load (respects BUG-022 & R-01-73).
+function Artemis.ApplyInitialParticleFilterDefaultOnce()
+	local DS = Artemis and Artemis.DataStore
+	if not DS or not DS.LoadBoolean or not DS.SaveBoolean then return end
+	if DS.LoadBoolean("Artemis_ParticleFilterMigratedV2", false) then return end
+	local res = SystemData and SystemData.Settings and SystemData.Settings.Resolution
+	if not res then return end
+
+	local cur = tonumber(res.particleFilter)
+	if cur == nil or cur == 3 or cur == 0 then
+		res.particleFilter = 1
+		if Login and type(Login.org_UserSettingsChanged) == "function" then
+			pcall(Login.org_UserSettingsChanged)
+		elseif type(UserSettingsChanged) == "function" then
+			pcall(UserSettingsChanged)
+		end
+	end
+	DS.SaveBoolean("Artemis_ParticleFilterMigratedV1", true)
+	DS.SaveBoolean("Artemis_ParticleFilterMigratedV2", true)
+end
+
 function Interface.RetrieveCharacterSettings()
+	if Artemis.ApplyInitialParticleFilterDefaultOnce then
+		pcall(Artemis.ApplyInitialParticleFilterDefaultOnce)
+	end
 	if Artemis.Theme and Artemis.Theme.LoadSavedSettings then
 		pcall(Artemis.Theme.LoadSavedSettings)
 		local curSig = Artemis.Theme.GetSettingsSignature and Artemis.Theme.GetSettingsSignature() or nil
@@ -124,6 +229,9 @@ function Interface.RetrieveCharacterSettings()
 	if Artemis.OneOnReferee and Artemis.OneOnReferee.OnCharacterSettingsReady then
 		pcall(Artemis.OneOnReferee.OnCharacterSettingsReady)
 	end
+	if Artemis.Extensions and Artemis.Extensions.RunHook then
+		Artemis.Extensions.RunHook("OnCharacterSettingsReady")
+	end
 	if ChatWindow and ChatWindow.OnCharacterSettingsUpdated then
 		pcall(ChatWindow.OnCharacterSettingsUpdated)
 	end
@@ -131,22 +239,81 @@ function Interface.RetrieveCharacterSettings()
 		pcall(SkillsWindow.OnCharacterSettingsUpdated)
 	end
 	if HotbarSystem then
+		if HotbarSystem.PurgeInternalTempHotbars then
+			pcall(HotbarSystem.PurgeInternalTempHotbars)
+		end
 		if SystemData and SystemData.Hotbar and SystemData.Hotbar.HotbarIds and HotbarSystem.SpawnNewHotbar then
 			for _, hotbarId in pairs(SystemData.Hotbar.HotbarIds) do
 				local hid = tonumber(hotbarId)
-				if hid and not DoesWindowNameExist("Hotbar" .. tostring(hid)) then
-					pcall(HotbarSystem.SpawnNewHotbar, hid)
+				local isTemp = HotbarSystem.IsInternalTempHotbar and HotbarSystem.IsInternalTempHotbar(hid)
+				if hid and not isTemp then
+					local barWin = "Hotbar" .. tostring(hid)
+					if SystemData.Hotbar[hid] ~= nil then
+						if not DoesWindowNameExist(barWin) then
+							pcall(HotbarSystem.SpawnNewHotbar, hid)
+						end
+					elseif DoesWindowNameExist(barWin) then
+						-- BUG-190: Purge orphaned zombie hotbar window whose C++ SystemData.Hotbar[hid] is nil
+						pcall(DestroyWindow, barWin)
+					end
 				end
 			end
 		end
 		if HotbarSystem.EnsureDefaultHotbar then
 			pcall(HotbarSystem.EnsureDefaultHotbar)
 		end
+		if HotbarSystem.ApplyAllHotbarsVisibility then
+			pcall(HotbarSystem.ApplyAllHotbarsVisibility)
+		end
+	end
+	if Artemis.LayoutTemplates and Artemis.LayoutTemplates.EnsureInitialCharacterProfile then
+		pcall(Artemis.LayoutTemplates.EnsureInitialCharacterProfile)
+	end
+	if PartyWindow and PartyWindow.OnCharacterSettingsUpdated then
+		pcall(PartyWindow.OnCharacterSettingsUpdated)
+	end
+	if MobilesOnScreen then
+		if MobilesOnScreen.OnCharacterSettingsUpdated then
+			pcall(MobilesOnScreen.OnCharacterSettingsUpdated)
+		end
+		if MobilesOnScreen.ScanAndDockMobiles then
+			pcall(MobilesOnScreen.ScanAndDockMobiles, true)
+		end
+	end
+	if PetWindow and PetWindow.UpdatePet then
+		pcall(PetWindow.UpdatePet)
+	end
+	-- [BUG-405] Restore DefaultPet1..5, DefaultObject1..5, TrapBoxID, LootBoxID BEFORE ContainerManager.OnCharacterSettingsReady
+	-- so LoginSubBagScan accurately skips the player's saved TrapBoxID.
+	if Interface and Interface.LoadSavedActionTargets then
+		pcall(Interface.LoadSavedActionTargets)
+	end
+	-- [BUG-388] Re-evaluate PD & Backpack open states after CHARACTER_SETTINGS_UPDATED finishes loading UIVariables
+	if Artemis.PaperdollManager and Artemis.PaperdollManager.OnCharacterSettingsReady then
+		pcall(Artemis.PaperdollManager.OnCharacterSettingsReady)
+	end
+	if Artemis.ContainerManager and Artemis.ContainerManager.OnCharacterSettingsReady then
+		pcall(Artemis.ContainerManager.OnCharacterSettingsReady)
 	end
 	Artemis.PreSaveSanitize()
 end
 
 function Interface.UpdateWindowsSettings()
+	-- [BUG-403] Suppress early WINDOWS_SETTINGS_UPDATED coordinate flush before initial profile check finishes
+	local initDone = (not Artemis or not Artemis.LayoutTemplates) or (Artemis.LayoutTemplates._InitialProfileCheckedThisBoot == true)
+	if not initDone and not (Interface and Interface.IsShuttingDown) then
+		Artemis.PreSaveSanitize()
+		return
+	end
+	if Hotbar and Hotbar.SaveAllHotbarPositions then
+		pcall(Hotbar.SaveAllHotbarPositions)
+	end
+	if ChatWindow and ChatWindow.SaveSettings then
+		pcall(ChatWindow.SaveSettings)
+	end
+	if PartyWindow and PartyWindow.SaveAllPositionsIfVisible then
+		pcall(PartyWindow.SaveAllPositionsIfVisible)
+	end
 	if WindowUtils and WindowUtils.SendWindowSettings then
 		pcall(WindowUtils.SendWindowSettings)
 	end
@@ -163,6 +330,47 @@ function Interface.ItemUseRequest()
 		if Artemis and Artemis.TreasureHuntNavi and Artemis.TreasureHuntNavi.TrackItemUseForBooks then
 			pcall(Artemis.TreasureHuntNavi.TrackItemUseForBooks, usedId)
 		end
+		if Artemis and Artemis.TreasureHuntNavi and Artemis.TreasureHuntNavi.OnDigToolItemUsed then
+			pcall(Artemis.TreasureHuntNavi.OnDigToolItemUsed, usedId)
+		end
+		if MapWindow and MapWindow.DeathLocation and MapWindow.ClearDeathLocation then
+			local ps = WindowData and WindowData.PlayerStatus
+			local pl = WindowData and WindowData.PlayerLocation
+			local dl = MapWindow.DeathLocation
+			local curHp = tonumber(ps and ps.CurrentHealth) or 0
+			local maxHp = tonumber(ps and ps.MaxHealth) or 0
+			local engineDead = (IsPlayerDead and select(2, pcall(IsPlayerDead)) == true) or false
+			if curHp > 0 and maxHp > 0 and not engineDead and pl and pl.x and pl.y and dl.x and dl.y and (pl.facet or 0) == (dl.facet or 0) then
+				local dist = math.max(
+					math.abs((tonumber(pl.x) or 0) - (tonumber(dl.x) or 0)),
+					math.abs((tonumber(pl.y) or 0) - (tonumber(dl.y) or 0))
+				)
+				if dist <= 10 then
+					local needUnreg = false
+					if WindowData and WindowData.ObjectInfo and not WindowData.ObjectInfo[usedId] and RegisterWindowData then
+						pcall(RegisterWindowData, WindowData.ObjectInfo.Type, usedId)
+						needUnreg = true
+					end
+					local objInfo  = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[usedId]
+					local objType  = tonumber(objInfo and objInfo.objectType) or 0
+					local cData    = WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[usedId]
+					local openInfo = ContainerWindow and ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[usedId]
+					local isCorpse = (objType == 8198)
+						or (cData and cData.isCorpse == true)
+						or (openInfo and openInfo.isCorpse == true)
+					if needUnreg and UnregisterWindowData then
+						pcall(UnregisterWindowData, WindowData.ObjectInfo.Type, usedId)
+					end
+					local inBp = (ContainerWindow and ContainerWindow.IsInPlayerBackpackHierarchy and ContainerWindow.IsInPlayerBackpackHierarchy(usedId)) == true
+					if isCorpse then
+						dl.corpseInteracted = true
+						pcall(MapWindow.ClearDeathLocation)
+					elseif not inBp and objType == 0 then
+						dl.corpseInteracted = true
+					end
+				end
+			end
+		end
 	end
 end
 
@@ -172,15 +380,28 @@ function Interface.SpellUseRequest()
 		if OverheadText and OverheadText.OnPlayerSpellRequest then
 			pcall(OverheadText.OnPlayerSpellRequest, Interface.LastSpell)
 		end
+		if Artemis and Artemis.AutoTarget and Artemis.AutoTarget.OnSpellCast and not Artemis.AutoTarget.PendingCast then
+			pcall(Artemis.AutoTarget.OnSpellCast, Interface.LastSpell)
+		end
 	end
 end
 
 function Interface.SkillUseRequest()
 	-- Post-action notification from C++; never call UserActionUseSkill here to avoid recursion
+	local skId = GameData and GameData.UseRequests and tonumber(GameData.UseRequests.UseSkill)
+	if skId and skId >= 0 and HotbarSystem and HotbarSystem.OnSkillRequested then
+		pcall(HotbarSystem.OnSkillRequested, skId, nil, true)
+	end
+	if skId == 14 and Artemis and Artemis.FieldEffect and Artemis.FieldEffect.OnSkillUsed then
+		pcall(Artemis.FieldEffect.OnSkillUsed, skId, nil)
+	end
 end
 
 function Interface.VirtueUseRequest()
 	-- Post-action notification from C++; never call UserActionUseVirtue here to avoid recursion
+	if HotbarSystem and HotbarSystem.OnVirtueUseRequest then
+		pcall(HotbarSystem.OnVirtueUseRequest)
+	end
 end
 
 function Interface.OnDebugPrint()
@@ -199,6 +420,7 @@ end
 -- 4. Main Play Window Set Startup (Called by InterfaceCore.lua)
 ----------------------------------------------------------------
 function Interface.CreatePlayWindowSet()
+	Interface.IsShuttingDown = false
 	Artemis.SafeCall("SanitizeOnBoot", Artemis.PreSaveSanitize)
 	Artemis.SafeCall("EngineFixes", Artemis.InitializeViewportAndEngineFixes)
 
@@ -221,10 +443,7 @@ function Interface.CreatePlayWindowSet()
 	WindowRegisterEventHandler("Root", SystemData.Events.SKILL_USE_REQUEST, "Interface.SkillUseRequest")
 	WindowRegisterEventHandler("Root", SystemData.Events.VIRTUE_USE_REQUEST, "Interface.VirtueUseRequest")
 	WindowRegisterEventHandler("Root", SystemData.Events.DEBUGPRINT_TO_CONSOLE, "Interface.OnDebugPrint")
-	if SystemData and SystemData.Events and SystemData.Events.OBJECT_DELAY_TIME and Artemis.ActionGate then
-		ArtemisActionGate = Artemis.ActionGate
-		WindowRegisterEventHandler("Root", SystemData.Events.OBJECT_DELAY_TIME, "ArtemisActionGate.OnObjectDelayEvent")
-	end
+	-- BUG-302: OBJECT_DELAY_TIME handler is centralized solely in Core/ActionGateEngine.lua (removed duplicate Root registration)
 
 	-- Register standard C++ client window toggle shortcuts not handled by HotbarManager
 	if SystemData and SystemData.Events then
@@ -262,6 +481,10 @@ function Interface.CreatePlayWindowSet()
 				return Artemis.SettingsMenu.Toggle()
 			elseif wndName == "MainMenuWindow" and Artemis and Artemis.MainMenu and Artemis.MainMenu.Toggle then
 				return Artemis.MainMenu.Toggle()
+			elseif (wndName == "VendorSearch" or wndName == "ArtemisVendorSearchWindow") and Artemis and Artemis.VendorSearch and Artemis.VendorSearch.Toggle then
+				return Artemis.VendorSearch.Toggle()
+			elseif wndName == "CharacterSheet" and PaperdollWindow and PaperdollWindow.ToggleCharacterSheet then
+				return PaperdollWindow.ToggleCharacterSheet()
 			end
 			return origToggleWindowByName(wndName, ...)
 		end
@@ -270,6 +493,9 @@ function Interface.CreatePlayWindowSet()
 	-- Initialize Kernel Subsystems (DebugConsole is built lazily on first open)
 	if Artemis.DataStore and Artemis.DataStore.Initialize then
 		Artemis.SafeCall("DataStore.Init", Artemis.DataStore.Initialize)
+	end
+	if Interface and Interface.LoadSavedActionTargets then
+		Artemis.SafeCall("ActionTargets.Load", Interface.LoadSavedActionTargets)
 	end
 	if Artemis.Theme and Artemis.Theme.LoadSavedSettings then
 		Artemis.SafeCall("Theme.LoadSaved", Artemis.Theme.LoadSavedSettings)
@@ -282,11 +508,32 @@ function Interface.CreatePlayWindowSet()
 	if Artemis.ControlBar and Artemis.ControlBar.Initialize then
 		Artemis.SafeCall("ControlBar.Init", Artemis.ControlBar.Initialize)
 	end
+	if Artemis.MessageConsole and Artemis.MessageConsole.Initialize then
+		Artemis.SafeCall("MessageConsole.Init", Artemis.MessageConsole.Initialize)
+	end
 	if Artemis.SystemMonitor and Artemis.SystemMonitor.Initialize then
 		Artemis.SafeCall("SystemMonitor.Init", Artemis.SystemMonitor.Initialize)
 	end
+	if Artemis.SystemInfo and Artemis.SystemInfo.Initialize then
+		Artemis.SafeCall("SystemInfo.Init", Artemis.SystemInfo.Initialize)
+	end
+	if Artemis.ChronoClock and Artemis.ChronoClock.Initialize then
+		Artemis.SafeCall("ChronoClock.Init", Artemis.ChronoClock.Initialize)
+	end
+	if Artemis.LapTimer and Artemis.LapTimer.Initialize then
+		Artemis.SafeCall("LapTimer.Init", Artemis.LapTimer.Initialize)
+	end
 	if Artemis.ContainerFilter and Artemis.ContainerFilter.Initialize then
 		Artemis.SafeCall("ContainerFilter.Init", Artemis.ContainerFilter.Initialize)
+	end
+	if Artemis.ContainerSearch and Artemis.ContainerSearch.Initialize then
+		Artemis.SafeCall("ContainerSearch.Init", Artemis.ContainerSearch.Initialize)
+	end
+	if Artemis.RareDropAlert and Artemis.RareDropAlert.Initialize then
+		Artemis.SafeCall("RareDropAlert.Init", Artemis.RareDropAlert.Initialize)
+	end
+	if Artemis.JewelryBoxFilter and Artemis.JewelryBoxFilter.Initialize then
+		Artemis.SafeCall("JewelryBoxFilter.Init", Artemis.JewelryBoxFilter.Initialize)
 	end
 	if Artemis.ContainerManager and Artemis.ContainerManager.Initialize then
 		Artemis.SafeCall("ContainerManager.Init", Artemis.ContainerManager.Initialize)
@@ -299,6 +546,9 @@ function Interface.CreatePlayWindowSet()
 	end
 	if Artemis.TargetFilter and Artemis.TargetFilter.Initialize then
 		Artemis.SafeCall("TargetFilter.Init", Artemis.TargetFilter.Initialize)
+	end
+	if Artemis.MonsterNameReplacer and Artemis.MonsterNameReplacer.Initialize then
+		Artemis.SafeCall("MonsterNameReplacer.Init", Artemis.MonsterNameReplacer.Initialize)
 	end
 	if Artemis.CombatHUD and Artemis.CombatHUD.Initialize then
 		Artemis.SafeCall("CombatHUD.Init", Artemis.CombatHUD.Initialize)
@@ -333,6 +583,9 @@ function Interface.CreatePlayWindowSet()
 	if Artemis.Entertainment and Artemis.Entertainment.Initialize then
 		Artemis.SafeCall("Entertainment.Init", Artemis.Entertainment.Initialize)
 	end
+	if Artemis.AutoTarget and Artemis.AutoTarget.Initialize then
+		Artemis.SafeCall("AutoTarget.Init", Artemis.AutoTarget.Initialize)
+	end
 	if Artemis.HotbarManager and Artemis.HotbarManager.Initialize then
 		Artemis.SafeCall("HotbarManager.Init", Artemis.HotbarManager.Initialize)
 	end
@@ -365,6 +618,12 @@ function Interface.CreatePlayWindowSet()
 	if Artemis.TreasureHuntNavi and Artemis.TreasureHuntNavi.Initialize then
 		Artemis.SafeCall("TreasureHuntNavi.Init", Artemis.TreasureHuntNavi.Initialize)
 	end
+	if Artemis.NinjaBeltCrafter and Artemis.NinjaBeltCrafter.Initialize then
+		Artemis.SafeCall("NinjaBeltCrafter.Init", Artemis.NinjaBeltCrafter.Initialize)
+	end
+	if Artemis.ChatCopy and Artemis.ChatCopy.Initialize then
+		Artemis.SafeCall("ChatCopyOverlay.Init", Artemis.ChatCopy.Initialize)
+	end
 	if Artemis.OneOnReferee and Artemis.OneOnReferee.Initialize then
 		Artemis.SafeCall("OneOnReferee.Init", Artemis.OneOnReferee.Initialize)
 	end
@@ -373,6 +632,24 @@ function Interface.CreatePlayWindowSet()
 	end
 	if Artemis.AnimalLore and Artemis.AnimalLore.Initialize then
 		Artemis.SafeCall("AnimalLore.Init", Artemis.AnimalLore.Initialize)
+	end
+	if Artemis.VendorSearch and Artemis.VendorSearch.Initialize then
+		Artemis.SafeCall("VendorSearch.Init", Artemis.VendorSearch.Initialize)
+	end
+	if Artemis.EquipPropCopy and Artemis.EquipPropCopy.Initialize then
+		Artemis.SafeCall("EquipPropCopy.Init", Artemis.EquipPropCopy.Initialize)
+	end
+	if Artemis.ArcaneEquip and Artemis.ArcaneEquip.Initialize then
+		Artemis.SafeCall("ArcaneEquip.Init", Artemis.ArcaneEquip.Initialize)
+	end
+	if Artemis.FieldEffect and Artemis.FieldEffect.Initialize then
+		Artemis.SafeCall("FieldEffect.Init", Artemis.FieldEffect.Initialize)
+	end
+	if Artemis.CombatVignetteAndCompass and Artemis.CombatVignetteAndCompass.Initialize then
+		Artemis.SafeCall("CombatVignetteAndCompass.Init", Artemis.CombatVignetteAndCompass.Initialize)
+	end
+	if Artemis.WorldAtmosphere and Artemis.WorldAtmosphere.Initialize then
+		Artemis.SafeCall("WorldAtmosphere.Init", Artemis.WorldAtmosphere.Initialize)
 	end
 	if Artemis.LayoutTemplates and Artemis.LayoutTemplates.Initialize then
 		Artemis.SafeCall("LayoutTemplates.Init", Artemis.LayoutTemplates.Initialize)
@@ -389,12 +666,24 @@ function Interface.CreatePlayWindowSet()
 	if Artemis.TestStudio and Artemis.TestStudio.Initialize then
 		Artemis.SafeCall("TestStudio.Init", Artemis.TestStudio.Initialize)
 	end
-	if Artemis.Theme and Artemis.Theme.ApplyAllLiveWindows then
-		Artemis.SafeCall("Theme.ApplyOnBoot", Artemis.Theme.ApplyAllLiveWindows)
+	if Artemis.Extensions and Artemis.Extensions.RunHook then
+		Artemis.Extensions.RunHook("Initialize")
+	end
+	if Artemis.Theme and Artemis.Theme.GetSettingsSignature then
+		Artemis.Theme._LastAppliedSignature = Artemis.Theme.GetSettingsSignature()
 	end
 
-	-- Register GenericGump UTF-8 label fixer and GumpsParsing on FastTick
+	-- Register GenericGump UTF-8 label fixer and GumpsParsing on frame (when pending) + FastTick
 	if Artemis.Scheduler and GenericGump and GenericGump.FixGarbledLabels then
+		Artemis.Scheduler.Register("GenericGumpFrame", "frame", function()
+			if GenericGump.HasPendingLabels or (GenericGump.LastGump and GenericGump.LastGump ~= "") or (GenericGump.PendingRefreshedGumps and #GenericGump.PendingRefreshedGumps > 0) then
+				if GumpsParsing and GumpsParsing.CheckGumpType then
+					GumpsParsing.CheckGumpType(0)
+				elseif GenericGump.HasPendingLabels then
+					GenericGump.FixGarbledLabels()
+				end
+			end
+		end)
 		Artemis.Scheduler.Register("GenericGumpFix", "fast", function()
 			if GumpsParsing and GumpsParsing.CheckGumpType then
 				GumpsParsing.CheckGumpType(0)
@@ -423,6 +712,28 @@ function Interface.CreatePlayWindowSet()
 	SyncSystemClock()
 	if Artemis.Scheduler then
 		Artemis.Scheduler.Register("SystemClockSync", "slow", SyncSystemClock)
+		-- BUG-290: 1-shot safety net in case CHARACTER_SETTINGS_UPDATED is delayed or missed on brand-new character login
+		if Artemis.Scheduler.After then
+			Artemis.Scheduler.After(1.2, function()
+				if Artemis.LayoutTemplates
+					and not Artemis.LayoutTemplates._InitialProfileCheckedThisBoot
+					and Artemis.LayoutTemplates.EnsureInitialCharacterProfile then
+					if HotbarSystem and HotbarSystem.EnsureDefaultHotbar and not DoesWindowNameExist("Hotbar1") then
+						pcall(HotbarSystem.EnsureDefaultHotbar)
+					end
+					pcall(Artemis.LayoutTemplates.EnsureInitialCharacterProfile)
+				end
+				-- BUG-458 / BUG-466: Only run once playerId > 0 so early boot never prematurely locks charSettingsSynced
+				local pidBoot = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
+				if pidBoot > 0 and SkillsWindow then
+					if SkillsWindow.OnCharacterSettingsUpdated and not SkillsWindow._CharSettingsSynced then
+						pcall(SkillsWindow.OnCharacterSettingsUpdated)
+					elseif SkillsWindow.TryRestoreTracker then
+						pcall(SkillsWindow.TryRestoreTracker, "boot_1.2s")
+					end
+				end
+			end)
+		end
 	end
 
 	Artemis.Log("Artemis v" .. tostring(Artemis.Version) .. " Kernel & Combat HUD initialized.")
@@ -431,7 +742,68 @@ end
 ----------------------------------------------------------------
 -- 5. Per-Frame Update & Shutdown (Called by InterfaceCore.lua)
 ----------------------------------------------------------------
+Artemis.LOGOUT_TRACE_FILE          = "logs/artemis_logout_trace.txt"
+Artemis.LOGOUT_TRACE_FILE_FALLBACK = "UserInterface/Artemis/artemis_logout_trace.txt"
+Artemis._LogoutTraceLines          = Artemis._LogoutTraceLines or {}
+
+function Artemis.FlushLogoutTrace()
+	if not (TextLogCreate and TextLogSetIncrementalSaving and TextLogAddEntry and TextLogDestroy) then
+		return
+	end
+	if type(Artemis._LogoutTraceLines) ~= "table" or #Artemis._LogoutTraceLines == 0 then
+		return
+	end
+	local function flushFile(logName, filePath)
+		if not filePath or filePath == "" then return end
+		pcall(TextLogDestroy, logName)
+		pcall(TextLogCreate, logName, 256)
+		if TextLogSetShowTimestamp then pcall(TextLogSetShowTimestamp, logName, false) end
+		if TextLogSetShowLogName then pcall(TextLogSetShowLogName, logName, false) end
+		if TextLogSetShowFilterName then pcall(TextLogSetShowFilterName, logName, false) end
+		pcall(TextLogSetEnabled, logName, true)
+		pcall(TextLogClear, logName)
+		pcall(TextLogSetIncrementalSaving, logName, true, filePath)
+		for i = 1, #Artemis._LogoutTraceLines do
+			pcall(TextLogAddEntry, logName, 1, StringToWString(Artemis._LogoutTraceLines[i]))
+		end
+		pcall(TextLogSetEnabled, logName, false)
+		pcall(TextLogDestroy, logName)
+	end
+
+	flushFile("ArtemisLogoutTraceL", Artemis.LOGOUT_TRACE_FILE)
+	flushFile("ArtemisLogoutTraceU", Artemis.LOGOUT_TRACE_FILE_FALLBACK)
+end
+
+function Artemis.WriteLogoutTrace(stepTag, resetLog, flushNow)
+	if not (TextLogCreate and TextLogSetIncrementalSaving and TextLogAddEntry and TextLogDestroy) then
+		return
+	end
+	if resetLog then
+		Artemis._LogoutTraceLines = {}
+	end
+	local tsStr = "00:00:00"
+	if GetCurrentDateTime then
+		local ok, _, yyyy, mm, dd, h, m, s = pcall(GetCurrentDateTime)
+		if ok then
+			tsStr = string.format("%04d-%02d-%02d %02d:%02d:%02d", 1900 + (tonumber(yyyy) or 0), 1 + (tonumber(mm) or 0), tonumber(dd) or 1, tonumber(h) or 0, tonumber(m) or 0, tonumber(s) or 0)
+		end
+	end
+	local line = string.format("[%s] %s", tsStr, tostring(stepTag or ""))
+	Artemis._LogoutTraceLines[#Artemis._LogoutTraceLines + 1] = line
+	if #Artemis._LogoutTraceLines > 160 then
+		table.remove(Artemis._LogoutTraceLines, 1)
+	end
+	-- During Interface.Shutdown(), buffer in memory (O(1)) and flush once at INTERFACE_SHUTDOWN_DONE
+	-- instead of rewriting two files synchronously on every step (O(N^2)).
+	if flushNow == true or not (Interface and Interface.IsShuttingDown) then
+		Artemis.FlushLogoutTrace()
+	end
+end
+
 function Interface.Update(timePassed)
+	if Interface.IsShuttingDown then
+		return
+	end
 	local dt = tonumber(timePassed) or 0
 	Interface.DeltaTime = dt
 	Interface.TimeSinceLogin = Interface.TimeSinceLogin + dt
@@ -468,6 +840,12 @@ function Interface.Update(timePassed)
 	if Artemis.OneOnReferee and Artemis.OneOnReferee.Update then
 		pcall(Artemis.OneOnReferee.Update, dt)
 	end
+	if Artemis.VendorSearch and Artemis.VendorSearch.Update then
+		pcall(Artemis.VendorSearch.Update, dt)
+	end
+	if Artemis.Extensions and Artemis.Extensions.RunHook then
+		Artemis.Extensions.RunHook("Update", dt)
+	end
 
 	if ChatTS and ChatTS.OnSourceChatLogUpdated then
 		pcall(ChatTS.OnSourceChatLogUpdated)
@@ -475,77 +853,218 @@ function Interface.Update(timePassed)
 end
 
 function Interface.Shutdown()
-	Artemis.PreSaveSanitize()
+	Interface.IsShuttingDown = true
+	if BuffDebuff then
+		BuffDebuff.IsShuttingDown = true
+	end
+	local alreadyFlushedByLogout = (Artemis.SmartLogout and Artemis.SmartLogout._PendingLogoutCommitted == true)
+	Artemis.WriteLogoutTrace("INTERFACE_SHUTDOWN_BEGIN|flushed=" .. tostring(alreadyFlushedByLogout), not alreadyFlushedByLogout)
+
+	local function RunShutdownStep(stepName, fn)
+		if type(fn) ~= "function" then return end
+		Artemis.WriteLogoutTrace("SHUTDOWN_STEP|" .. stepName .. "|BEGIN")
+		local ok, err = pcall(fn)
+		if ok then
+			Artemis.WriteLogoutTrace("SHUTDOWN_STEP|" .. stepName .. "|END")
+		else
+			Artemis.WriteLogoutTrace("SHUTDOWN_STEP|" .. stepName .. "|ERR|" .. tostring(err))
+		end
+	end
+
+	-- 1. Stop Scheduler & ActionGate first so no frame/fast/slow callbacks fire during teardown
+	if Artemis.Scheduler and Artemis.Scheduler.Shutdown then
+		RunShutdownStep("Scheduler.Shutdown", Artemis.Scheduler.Shutdown)
+	end
+	if Artemis.ActionGate and Artemis.ActionGate.StopAll then
+		RunShutdownStep("ActionGate.StopAll", function() Artemis.ActionGate.StopAll("interface_shutdown") end)
+	end
+	if Artemis.Extensions and Artemis.Extensions.RunHook then
+		RunShutdownStep("Extensions.Shutdown", function() Artemis.Extensions.RunHook("Shutdown") end)
+	end
+
+	-- 2. Detach world-object windows (OverheadText pool & FieldEffect probes) while all Root children are still 100% alive!
+	if OverheadText and OverheadText.PrepareForShutdown then
+		RunShutdownStep("OverheadText.PrepareForShutdown", OverheadText.PrepareForShutdown)
+	end
+	if Artemis.FieldEffect and Artemis.FieldEffect.Shutdown then
+		RunShutdownStep("FieldEffect.Shutdown", Artemis.FieldEffect.Shutdown)
+	end
+	if Artemis.CombatVignetteAndCompass and Artemis.CombatVignetteAndCompass.Shutdown then
+		RunShutdownStep("CombatVignetteAndCompass.Shutdown", Artemis.CombatVignetteAndCompass.Shutdown)
+	end
+	if Artemis.WorldAtmosphere and Artemis.WorldAtmosphere.Shutdown then
+		RunShutdownStep("WorldAtmosphere.Shutdown", Artemis.WorldAtmosphere.Shutdown)
+	end
+
+	-- 3. Save settings (skip redundant save if SmartLogout.TriggerLogout already flushed moments ago)
+	if not alreadyFlushedByLogout then
+		-- [BUG-388] One-way protection for live open PD / Backpack on disconnect / non-SmartLogout exit
+		RunShutdownStep("PreserveLivePdBpOpenState", function()
+			if Artemis and Artemis.DataStore and Artemis.DataStore.SaveBoolean then
+				local pid = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
+				if pid > 0 then
+					local pdWin = "PaperdollWindow" .. tostring(pid)
+					if DoesWindowNameExist(pdWin) and WindowGetShowing(pdWin) then
+						Artemis.DataStore.SaveBoolean("PaperdollOpen", true)
+					end
+				end
+				local bpId = (ContainerWindow and tonumber(ContainerWindow.PlayerBackpack)) or 0
+				if bpId > 0 then
+					local bpWin = "ContainerWindow_" .. tostring(bpId)
+					if DoesWindowNameExist(bpWin) and WindowGetShowing(bpWin) then
+						Artemis.DataStore.SaveBoolean("Artemis_BackpackOpen", true)
+						Artemis.DataStore.SaveBoolean("BackpackOpen", true)
+					end
+				end
+				-- [BUG-460] One-way protection for live open SkillsTrackerWindow on non-SmartLogout exit
+				if DoesWindowNameExist("SkillsTrackerWindow") and WindowGetShowing("SkillsTrackerWindow") then
+					Artemis.DataStore.SaveBoolean("ShowTracker", true)
+					if Interface and Interface.SaveBoolean and Interface.SaveBoolean ~= Artemis.DataStore.SaveBoolean then
+						Interface.SaveBoolean("ShowTracker", true)
+					end
+				end
+			end
+		end)
+		if Hotbar and Hotbar.SaveAllHotbarPositions then
+			RunShutdownStep("Hotbar.SaveAllHotbarPositions", Hotbar.SaveAllHotbarPositions)
+		end
+		if ChatWindow and ChatWindow.SaveSettings then
+			RunShutdownStep("ChatWindow.SaveSettings", ChatWindow.SaveSettings)
+		end
+		RunShutdownStep("Artemis.PreSaveSanitize", Artemis.PreSaveSanitize)
+	end
+
 	if DamageWindow and DamageWindow.Shutdown then
-		pcall(DamageWindow.Shutdown)
+		RunShutdownStep("DamageWindow.Shutdown", DamageWindow.Shutdown)
 	end
 	if ObjectHandleWindow and ObjectHandleWindow.DestroyObjectHandles then
-		pcall(ObjectHandleWindow.DestroyObjectHandles)
+		RunShutdownStep("ObjectHandleWindow.DestroyObjectHandles", ObjectHandleWindow.DestroyObjectHandles)
 	end
 	if Artemis.CombatHUD and Artemis.CombatHUD.Shutdown then
-		pcall(Artemis.CombatHUD.Shutdown)
+		RunShutdownStep("CombatHUD.Shutdown", Artemis.CombatHUD.Shutdown)
 	end
 	if Artemis.PetWindow and Artemis.PetWindow.Shutdown then
-		pcall(Artemis.PetWindow.Shutdown)
+		RunShutdownStep("PetWindow.Shutdown", Artemis.PetWindow.Shutdown)
 	end
 	if Artemis.PartyWindow and Artemis.PartyWindow.Shutdown then
-		pcall(Artemis.PartyWindow.Shutdown)
+		RunShutdownStep("PartyWindow.Shutdown", Artemis.PartyWindow.Shutdown)
 	end
 	if Artemis.MobilesOnScreen and Artemis.MobilesOnScreen.Shutdown then
-		pcall(Artemis.MobilesOnScreen.Shutdown)
+		RunShutdownStep("MobilesOnScreen.Shutdown", Artemis.MobilesOnScreen.Shutdown)
+	end
+	if Artemis.AutoTarget and Artemis.AutoTarget.Shutdown then
+		RunShutdownStep("AutoTarget.Shutdown", Artemis.AutoTarget.Shutdown)
 	end
 	if Artemis.SmartTarget and Artemis.SmartTarget.Shutdown then
-		pcall(Artemis.SmartTarget.Shutdown)
+		RunShutdownStep("SmartTarget.Shutdown", Artemis.SmartTarget.Shutdown)
 	end
 	if Artemis.TargetFilter and Artemis.TargetFilter.Shutdown then
-		pcall(Artemis.TargetFilter.Shutdown)
+		RunShutdownStep("TargetFilter.Shutdown", Artemis.TargetFilter.Shutdown)
+	end
+	if Artemis.MonsterNameReplacer and Artemis.MonsterNameReplacer.Shutdown then
+		RunShutdownStep("MonsterNameReplacer.Shutdown", Artemis.MonsterNameReplacer.Shutdown)
+	end
+	if Artemis.JewelryBoxFilter and Artemis.JewelryBoxFilter.Shutdown then
+		RunShutdownStep("JewelryBoxFilter.Shutdown", Artemis.JewelryBoxFilter.Shutdown)
+	end
+	if Artemis.ContainerSearch and Artemis.ContainerSearch.Shutdown then
+		RunShutdownStep("ContainerSearch.Shutdown", Artemis.ContainerSearch.Shutdown)
 	end
 	if Artemis.ContainerFilter and Artemis.ContainerFilter.Shutdown then
-		pcall(Artemis.ContainerFilter.Shutdown)
+		RunShutdownStep("ContainerFilter.Shutdown", Artemis.ContainerFilter.Shutdown)
 	end
 	if Artemis.Entertainment and Artemis.Entertainment.Shutdown then
-		pcall(Artemis.Entertainment.Shutdown)
+		RunShutdownStep("Entertainment.Shutdown", Artemis.Entertainment.Shutdown)
 	end
 	if Artemis.Agents and Artemis.Agents.Shutdown then
-		pcall(Artemis.Agents.Shutdown)
+		RunShutdownStep("Agents.Shutdown", Artemis.Agents.Shutdown)
 	end
 	if Artemis.MacroStudio and Artemis.MacroStudio.Shutdown then
-		pcall(Artemis.MacroStudio.Shutdown)
+		RunShutdownStep("MacroStudio.Shutdown", Artemis.MacroStudio.Shutdown)
 	end
 	if Artemis.ActionEditor and Artemis.ActionEditor.Close then
-		pcall(Artemis.ActionEditor.Close)
+		RunShutdownStep("ActionEditor.Close", Artemis.ActionEditor.Close)
 	end
 	if SkillsWindow and SkillsWindow.Shutdown then
-		pcall(SkillsWindow.Shutdown)
+		RunShutdownStep("SkillsWindow.Shutdown", SkillsWindow.Shutdown)
 	end
 	if Artemis.SmartLogout and Artemis.SmartLogout.Shutdown then
-		pcall(Artemis.SmartLogout.Shutdown)
+		RunShutdownStep("SmartLogout.Shutdown", Artemis.SmartLogout.Shutdown)
+	end
+	if Artemis.MessageConsole and Artemis.MessageConsole.Shutdown then
+		RunShutdownStep("MessageConsole.Shutdown", Artemis.MessageConsole.Shutdown)
+	end
+	if Artemis.SystemInfo and Artemis.SystemInfo.Shutdown then
+		RunShutdownStep("SystemInfo.Shutdown", Artemis.SystemInfo.Shutdown)
+	end
+	if Artemis.ChronoClock and Artemis.ChronoClock.Shutdown then
+		RunShutdownStep("ChronoClock.Shutdown", Artemis.ChronoClock.Shutdown)
+	end
+	if Artemis.LapTimer and Artemis.LapTimer.Shutdown then
+		RunShutdownStep("LapTimer.Shutdown", Artemis.LapTimer.Shutdown)
+	end
+	if Artemis.RareDropAlert and Artemis.RareDropAlert.Shutdown then
+		RunShutdownStep("RareDropAlert.Shutdown", Artemis.RareDropAlert.Shutdown)
 	end
 	if Artemis.VeteranReward and Artemis.VeteranReward.Shutdown then
-		pcall(Artemis.VeteranReward.Shutdown)
+		RunShutdownStep("VeteranReward.Shutdown", Artemis.VeteranReward.Shutdown)
 	end
 	if Artemis.AnimalLore and Artemis.AnimalLore.Shutdown then
-		pcall(Artemis.AnimalLore.Shutdown)
+		RunShutdownStep("AnimalLore.Shutdown", Artemis.AnimalLore.Shutdown)
+	end
+	if Artemis.VendorSearch and Artemis.VendorSearch.Shutdown then
+		RunShutdownStep("VendorSearch.Shutdown", Artemis.VendorSearch.Shutdown)
+	end
+	if Artemis.EquipPropCopy and Artemis.EquipPropCopy.Shutdown then
+		RunShutdownStep("EquipPropCopy.Shutdown", Artemis.EquipPropCopy.Shutdown)
+	end
+	if Artemis.ArcaneEquip and Artemis.ArcaneEquip.Shutdown then
+		RunShutdownStep("ArcaneEquip.Shutdown", Artemis.ArcaneEquip.Shutdown)
 	end
 	if Artemis.TreasureHuntNavi and Artemis.TreasureHuntNavi.Shutdown then
-		pcall(Artemis.TreasureHuntNavi.Shutdown)
+		RunShutdownStep("TreasureHuntNavi.Shutdown", Artemis.TreasureHuntNavi.Shutdown)
+	end
+	if Artemis.ChatCopy and Artemis.ChatCopy.Shutdown then
+		RunShutdownStep("ChatCopyOverlay.Shutdown", Artemis.ChatCopy.Shutdown)
 	end
 	if Artemis.OneOnReferee and Artemis.OneOnReferee.Shutdown then
-		pcall(Artemis.OneOnReferee.Shutdown)
+		RunShutdownStep("OneOnReferee.Shutdown", Artemis.OneOnReferee.Shutdown)
 	end
 	if Artemis.LayoutTemplates and Artemis.LayoutTemplates.Shutdown then
-		pcall(Artemis.LayoutTemplates.Shutdown)
+		RunShutdownStep("LayoutTemplates.Shutdown", Artemis.LayoutTemplates.Shutdown)
 	end
 	if HotbarSystem and HotbarSystem.Shutdown then
-		pcall(HotbarSystem.Shutdown)
+		RunShutdownStep("HotbarSystem.Shutdown", HotbarSystem.Shutdown)
 	end
 	if EquipmentData and EquipmentData.Shutdown then
-		pcall(EquipmentData.Shutdown)
+		RunShutdownStep("EquipmentData.Shutdown", EquipmentData.Shutdown)
 	end
 	if ChatTS and ChatTS.Shutdown then
-		pcall(ChatTS.Shutdown)
+		RunShutdownStep("ChatTS.Shutdown", ChatTS.Shutdown)
 	end
 	if Artemis.DataStore and Artemis.DataStore.Shutdown then
-		pcall(Artemis.DataStore.Shutdown)
+		RunShutdownStep("DataStore.Shutdown", Artemis.DataStore.Shutdown)
 	end
+
+	-- R-01-82: Neutralize all remaining Source/ & UO_ChatWindow/Source/ XML OnShutdown callbacks
+	-- so C++ RootWindow->Destroy() (0x8db4db) executes ZERO Lua teardown code on half-destroyed sibling windows!
+	local noop = function() end
+	local shutdownTables = {
+		ChatWindow,
+		ChatOptionsWindow,
+		ChatFiltersWindow,
+		ChatFontWindow,
+		DebugWindow,
+		ResizeWindow,
+		LegacyRunebook,
+		BookTemplate,
+		PropertiesInfo,
+	}
+	for _, tbl in ipairs(shutdownTables) do
+		if type(tbl) == "table" and type(tbl.Shutdown) == "function" then
+			tbl.Shutdown = noop
+		end
+	end
+
+	Artemis.WriteLogoutTrace("INTERFACE_SHUTDOWN_DONE|AWAITING_CPP_ROOT_DESTROY", false, true)
 end

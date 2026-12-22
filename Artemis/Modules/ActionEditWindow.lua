@@ -28,6 +28,37 @@ local function W(str)
 	return StringToWString(tostring(str or ""))
 end
 
+local function SanitizeSingleLine(str)
+	if ActionsWindow and ActionsWindow.SanitizeSingleLineUtf8 then
+		return ActionsWindow.SanitizeSingleLineUtf8(str)
+	end
+	local s = tostring(str or "")
+	if s == "" then return "" end
+	s = string.gsub(s, "<[bB][rR]%s*/?>", " ")
+	s = string.gsub(s, "<[pP]%s*/?>", " ")
+	s = string.gsub(s, "<[^>]+>", "")
+	s = string.gsub(s, "\226\128\168", " ")
+	s = string.gsub(s, "\226\128\169", " ")
+	s = string.gsub(s, "[\r\n\t]+", " ")
+	s = string.gsub(s, "%s+", " ")
+	s = string.gsub(s, "^%s+", "")
+	s = string.gsub(s, "%s+$", "")
+	return s
+end
+
+local function SetSingleLineLabel(lblName, text, maxW, maxScale, minScale)
+	local clean = SanitizeSingleLine(text)
+	if DoesWindowNameExist(lblName) and LabelSetWordWrap then
+		pcall(LabelSetWordWrap, lblName, false)
+	end
+	local UI = Artemis and Artemis.UI
+	if UI and UI.FitTextToWidth and DoesWindowNameExist(lblName) then
+		UI.FitTextToWidth(lblName, clean, maxW or 440, maxScale or 0.74, minScale or 0.56)
+	elseif UI and UI.SetText then
+		UI.SetText(lblName, clean)
+	end
+end
+
 local function AcquireObjInfo(objectId)
 	local oid = tonumber(objectId) or 0
 	if oid <= 0 then return end
@@ -76,7 +107,9 @@ function MacroWindow.IsInternalRunnerMacro(macroIndex)
 	local barId = SystemData and SystemData.MacroSystem and SystemData.MacroSystem.STATIC_MACRO_ID or 1000
 	local nameW = UserActionMacroGetName and UserActionMacroGetName(barId, macroIndex)
 	if not nameW or nameW == L"" then return false end
-	if nameW == L"AttackAll_Auto" or wstring.find(nameW, L"^__Artemis") or wstring.find(nameW, L"^SmartTarget_") then
+	if nameW == L"AttackAll_Auto" or nameW == L"ArcaneEquip_Auto" or nameW == L"WWA_Auto"
+		or nameW == L"NinjaRange_Auto" or nameW == L"Fukiya_Auto" or nameW == L"ShurikenBelt_Auto"
+		or wstring.find(nameW, L"^__Artemis") or wstring.find(nameW, L"^SmartTarget_") then
 		return true
 	end
 	return false
@@ -227,13 +260,14 @@ MacroPickerWindow.MacroIcons = {
 	857408, 857409, 857410, 857411, 857412, 857413, 857414, 857415,
 	857416, 857417, 857418, 857419, 857420, 857421, 857422, 857423,
 	857424, 857425, 857426, 857427, 857428, 857429,
+	890085, 890087, 890088, 890089, 890090, 890091, 890092, 890093, 890095, 890096, 890097, 890098,
 }
 
 ----------------------------------------------------------------
 -- 2. ActionEditWindow Data Tables & Constants
 ----------------------------------------------------------------
 AE.WIN = "ArtemisActionEditWindow"
-AE.MAX_EQUIP_SLOTS = 12
+AE.MAX_EQUIP_SLOTS = 20
 AE.DELAY_PRESETS   = { 0.2, 0.5, 1.0, 1.5, 2.0, 3.0, 5.0 }
 AE.ResourceCsvLoaded = false
 
@@ -460,9 +494,9 @@ function AE.EnsureWindowBuilt()
 		x         = 12,
 		y         = 36,
 		width     = 444,
-		height    = 36,
-		fontScale = 0.78,
-		wordWrap  = true,
+		height    = 22,
+		fontScale = 0.74,
+		wordWrap  = false,
 		color     = { r = 195, g = 215, b = 240 },
 	})
 
@@ -535,16 +569,16 @@ function AE.EnsureWindowBuilt()
 	})
 
 	for i = 1, AE.MAX_EQUIP_SLOTS do
-		local col  = (i - 1) % 6
-		local row  = math.floor((i - 1) / 6)
-		local cx   = 12 + col * 74
+		local col  = (i - 1) % 10
+		local row  = math.floor((i - 1) / 10)
+		local cx   = 12 + col * 44
 		local cy   = 104 + row * 56
 		local idx  = i
 		local card = win .. "EqCard" .. i
 		UI.CreateCard(win, card, {
 			x       = cx,
 			y       = cy,
-			width   = 68,
+			width   = 42,
 			height  = 50,
 			tooltip = "右クリックでリストから除外",
 			onDrop  = function() AE.HandleItemDrop() end,
@@ -553,7 +587,7 @@ function AE.EnsureWindowBuilt()
 		})
 		local spr = win .. "EqSpr" .. i
 		CreateWindowFromTemplate(spr, "ArtemisItemSpriteTemplate", card)
-		WindowSetDimensions(spr, 42, 42)
+		WindowSetDimensions(spr, 36, 36)
 		WindowClearAnchors(spr)
 		WindowAddAnchor(spr, "center", card, "center", 0, 0)
 	end
@@ -626,8 +660,10 @@ function AE.EnsureWindowBuilt()
 		text      = "採集ツール未登録",
 		x         = 90,
 		y         = 112,
-		width     = 360,
-		fontScale = 0.80,
+		width     = 352,
+		height    = 20,
+		fontScale = 0.72,
+		wordWrap  = false,
 		color     = { r = 220, g = 230, b = 245 },
 	})
 	for i = 1, 3 do
@@ -734,7 +770,21 @@ function AE.RefreshEquipMode()
 			Artemis.UI.ApplyStyle(card .. "Border", { r = 42, g = 56, b = 76, a = 0.85 })
 		end
 	end
-	Artemis.UI.SetText(win .. "Subtitle", string.format("装備するアイテムを登録します（現在 %d / %d 点・枠の右クリックで個別解除）", math.min(count, AE.MAX_EQUIP_SLOTS), AE.MAX_EQUIP_SLOTS))
+	SetSingleLineLabel(
+		win .. "Subtitle",
+		string.format("装備するアイテムを登録します（現在 %d / %d 点・枠の右クリックで個別解除）", math.min(count, AE.MAX_EQUIP_SLOTS), AE.MAX_EQUIP_SLOTS),
+		440,
+		0.74,
+		0.56
+	)
+end
+
+local function NotifyArcaneEquipStep2Edited(hotbarId, itemIndex, subIndex, editAction, removedOid)
+	local staticMacroId = (SystemData and SystemData.MacroSystem and SystemData.MacroSystem.STATIC_MACRO_ID) or 1000
+	if (tonumber(hotbarId) or 0) == staticMacroId and (tonumber(subIndex) or 0) == 2
+		and Artemis and Artemis.ArcaneEquip and Artemis.ArcaneEquip.OnStep2Edited then
+		pcall(Artemis.ArcaneEquip.OnStep2Edited, itemIndex, editAction, removedOid)
+	end
 end
 
 function AE.RemoveEquipAtSlot(slotIdx)
@@ -742,6 +792,7 @@ function AE.RemoveEquipAtSlot(slotIdx)
 	local oid = ActionEditWindow.Equip.RegisteredObjects[slotIdx]
 	if not oid or oid == 0 then return end
 	UserActionEquipItemsRemoveItem(AE.State.hotbarId, AE.State.itemIndex, AE.State.subIndex, oid)
+	NotifyArcaneEquipStep2Edited(AE.State.hotbarId, AE.State.itemIndex, AE.State.subIndex, "remove", oid)
 	NotifySlotModified(AE.State.hotbarId, AE.State.itemIndex, AE.State.subIndex)
 	AE.RefreshEquipMode()
 end
@@ -750,6 +801,7 @@ function AE.AddCurrentlyEquipped()
 	if not AE.State or AE.State.mode ~= "equip" then return end
 	if UserActionEquipItemsAddEquippedItems then
 		UserActionEquipItemsAddEquippedItems(AE.State.hotbarId, AE.State.itemIndex, AE.State.subIndex)
+		NotifyArcaneEquipStep2Edited(AE.State.hotbarId, AE.State.itemIndex, AE.State.subIndex, "add_equipped", nil)
 		NotifySlotModified(AE.State.hotbarId, AE.State.itemIndex, AE.State.subIndex)
 		AE.RefreshEquipMode()
 	end
@@ -757,12 +809,28 @@ end
 
 function AE.ClearAllEquipped()
 	if not AE.State or AE.State.mode ~= "equip" then return end
-	for _, oid in pairs(ActionEditWindow.Equip.RegisteredObjects) do
-		if oid and oid ~= 0 then
-			UserActionEquipItemsRemoveItem(AE.State.hotbarId, AE.State.itemIndex, AE.State.subIndex, oid)
+	local hbId = AE.State.hotbarId
+	local idx  = AE.State.itemIndex
+	local sIdx = AE.State.subIndex
+	if UserActionEquipItemsGetNumItems and UserActionEquipItemsGetItem and UserActionEquipItemsRemoveItem then
+		for _ = 1, 4 do
+			local count = tonumber(UserActionEquipItemsGetNumItems(hbId, idx, sIdx)) or 0
+			if count <= 0 then break end
+			for i = count - 1, 0, -1 do
+				local oid = tonumber(UserActionEquipItemsGetItem(hbId, idx, sIdx, i)) or 0
+				if oid ~= 0 and oid ~= -1 then
+					UserActionEquipItemsRemoveItem(hbId, idx, sIdx, oid)
+				end
+			end
 		end
 	end
-	NotifySlotModified(AE.State.hotbarId, AE.State.itemIndex, AE.State.subIndex)
+	for _, oid in pairs(ActionEditWindow.Equip.RegisteredObjects) do
+		if oid and oid ~= 0 then
+			UserActionEquipItemsRemoveItem(hbId, idx, sIdx, oid)
+		end
+	end
+	NotifyArcaneEquipStep2Edited(hbId, idx, sIdx, "clear", nil)
+	NotifySlotModified(hbId, idx, sIdx)
 	AE.RefreshEquipMode()
 end
 
@@ -847,9 +915,9 @@ function AE.RefreshResourceMode()
 		ApplyItemSprite(win .. "ResSpr", oid)
 		local item = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[oid]
 		local itemName = (item and item.name and ((Artemis and Artemis.S and Artemis.S(item.name)) or WStringToString(item.name))) or ("Tool ID: " .. tostring(oid))
-		Artemis.UI.SetText(win .. "ResToolLbl", "登録ツール: " .. itemName)
+		SetSingleLineLabel(win .. "ResToolLbl", "登録ツール: " .. SanitizeSingleLine(itemName), 352, 0.72, 0.56)
 	else
-		Artemis.UI.SetText(win .. "ResToolLbl", "採集ツール未登録（上の枠へ斧・つるはし・釣り竿等をドロップ）")
+		SetSingleLineLabel(win .. "ResToolLbl", "採集ツール未登録（上の枠へ斧・つるはし・釣り竿等をドロップ）", 352, 0.72, 0.56)
 	end
 
 	local catList = ActionEditWindow.ResourceCategory[cat]
@@ -893,6 +961,7 @@ function AE.HandleItemDrop()
 	if st.mode == "equip" then
 		if DragSlotDropObjectToSource() then
 			if UserActionEquipItemsAddItem(st.hotbarId, st.itemIndex, st.subIndex, itemId, itemType) then
+				NotifyArcaneEquipStep2Edited(st.hotbarId, st.itemIndex, st.subIndex, "add", nil)
 				NotifySlotModified(st.hotbarId, st.itemIndex, st.subIndex)
 				AE.RefreshEquipMode()
 			end
@@ -933,6 +1002,11 @@ function AE.OnConfirm()
 		local wText = Artemis.UI.GetEditBoxText(AE.WIN .. "Edit")
 		if type(wText) ~= "wstring" then
 			wText = W(tostring(wText or ""))
+		end
+		-- BUG-475: Preserve string literals in Lua `script ` commands by converting " -> ' before XML sanitize
+		local rawUtf8 = (Artemis and Artemis.S and Artemis.S(wText)) or (WStringToString and WStringToString(wText)) or ""
+		if string.find(string.lower(rawUtf8), "^%s*/?script%s+") and string.find(rawUtf8, '"', 1, true) then
+			wText = W(string.gsub(rawUtf8, '"', "'"))
 		end
 		if Interface and Interface.SanitizeWStringForXml then
 			wText = Interface.SanitizeWStringForXml(wText, 240)
@@ -1035,7 +1109,7 @@ function ActionEditWindow.OpenEditWindow(actionType, anchorWindow, hotbarId, ite
 			local tidW = GetStringFromTid(actionData.paramInfoTid)
 			if tidW and tidW ~= L"" then hint = (Artemis and Artemis.S and Artemis.S(tidW)) or WStringToString(tidW) end
 		end
-		UI.SetText(win .. "Subtitle", hint)
+		SetSingleLineLabel(win .. "Subtitle", hint, 440, 0.74, 0.56)
 		local curW = (UserActionSpeechGetText and UserActionSpeechGetText(hotbarId, itemIndex, subIndex)) or L""
 		WindowSetShowing(win .. "Edit", true)
 		WindowSetShowing(win .. "BtnCancel", true)
@@ -1050,7 +1124,7 @@ function ActionEditWindow.OpenEditWindow(actionType, anchorWindow, hotbarId, ite
 	elseif actionType == SystemData.UserAction.TYPE_DELAY then
 		AE.State.mode = "delay"
 		UI.SetText(win .. "Title", "マクロ待機時間 (Delay) 設定")
-		UI.SetText(win .. "Subtitle", "待機する秒数（0.1〜60.0 秒）を入力するか、プリセットを選択してください。")
+		SetSingleLineLabel(win .. "Subtitle", "待機する秒数（0.1〜60.0 秒）を入力するか、プリセットを選択してください。", 440, 0.74, 0.56)
 		local curDelay = tonumber(UserActionDelayGetDelay and UserActionDelayGetDelay(hotbarId, itemIndex, subIndex)) or 1.0
 		if curDelay <= 0 then curDelay = 1.0 end
 		WindowSetShowing(win .. "Edit", true)
@@ -1067,7 +1141,11 @@ function ActionEditWindow.OpenEditWindow(actionType, anchorWindow, hotbarId, ite
 
 	elseif actionType == SystemData.UserAction.TYPE_EQUIP_ITEMS then
 		AE.State.mode = "equip"
-		UI.SetText(win .. "Title", "装備登録 (Equip Items)")
+		local staticMacroId = (SystemData and SystemData.MacroSystem and SystemData.MacroSystem.STATIC_MACRO_ID) or 1000
+		local isArcaneStep2 = (hotbarId == staticMacroId and subIndex == 2
+			and Artemis and Artemis.ArcaneEquip and Artemis.ArcaneEquip.IsRunnerMacroIndex
+			and Artemis.ArcaneEquip.IsRunnerMacroIndex(itemIndex)) == true
+		UI.SetText(win .. "Title", isArcaneStep2 and "神秘装備対応・一括装備登録" or "装備登録 (Equip Items)")
 		WindowSetShowing(win .. "DropCard", true)
 		WindowSetShowing(win .. "DropHint", true)
 		WindowSetShowing(win .. "BtnAddEq", true)
@@ -1080,7 +1158,7 @@ function ActionEditWindow.OpenEditWindow(actionType, anchorWindow, hotbarId, ite
 	elseif actionType == SystemData.UserAction.TYPE_UNEQUIP_ITEMS then
 		AE.State.mode = "unequip"
 		UI.SetText(win .. "Title", "装備解除スロット選択 (Unequip)")
-		UI.SetText(win .. "Subtitle", "外したい装備部位をクリックして選択してください（複数選択可）。")
+		SetSingleLineLabel(win .. "Subtitle", "外したい装備部位をクリックして選択してください（複数選択可）。", 440, 0.74, 0.56)
 		for i = 1, #ActionEditWindow.UnEquip.Slots do
 			WindowSetShowing(win .. "SlotBtn" .. i, true)
 		end
@@ -1093,7 +1171,7 @@ function ActionEditWindow.OpenEditWindow(actionType, anchorWindow, hotbarId, ite
 	elseif actionType == SystemData.UserAction.TYPE_ARM_DISARM then
 		AE.State.mode = "arm"
 		UI.SetText(win .. "Title", "装備脱着スロット選択 (Arm / Disarm)")
-		UI.SetText(win .. "Subtitle", "脱着する装備部位を1つクリックして選択してください。")
+		SetSingleLineLabel(win .. "Subtitle", "脱着する装備部位を1つクリックして選択してください。", 440, 0.74, 0.56)
 		for i = 1, #ActionEditWindow.UnEquip.Slots do
 			WindowSetShowing(win .. "SlotBtn" .. i, true)
 		end
@@ -1106,7 +1184,7 @@ function ActionEditWindow.OpenEditWindow(actionType, anchorWindow, hotbarId, ite
 		AE.State.mode = "resource"
 		AE.EnsureResourceCsv()
 		UI.SetText(win .. "Title", "採集リソース指定 (Target By Resource)")
-		UI.SetText(win .. "Subtitle", "使用する採集ツールをドロップし、採取対象の資源種別を選択してください。")
+		SetSingleLineLabel(win .. "Subtitle", "使用する採集ツールをドロップし、採取対象の資源種別を選択してください。", 440, 0.74, 0.56)
 		WindowSetShowing(win .. "DropCard", true)
 		WindowSetShowing(win .. "DropHint", true)
 		WindowSetShowing(win .. "ResToolCard", true)

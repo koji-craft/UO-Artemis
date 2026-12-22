@@ -1,20 +1,23 @@
 ----------------------------------------------------------------
--- Artemis Flexible Container & Loot Filter Engine + Settings UI
+-- Artemis Appraisal-Linked Container & Loot Filter Engine (v2 / BUG-061)
 -- File: Modules/ContainerFilter.lua
 --
 -- Features:
---   1. Built-in Default Preset (12 curated rules for Corpses, Treasure
---      Chests, Publish 121 DH Hidden Chests & Dragon's Nests, Imbuing
---      Materials, Skill Jewelry, Luck Gear, and Town Stealable Rares)
---      + 3 user-customizable Preset Slots & 1-click Reset.
---   2. Flexible Rule Conditions (Equipment Slot Scope, 15 Property
---      Metrics & Thresholds, Max Magic Property Count 1..4 for Imbuing,
---      Imbued/Crafted Exclusions, Drop AF Grades, Special Loot Types,
---      Name+OPL Freeword Search, Custom Short Badge & 256-Color Picker).
---   3. Header [減光] (Dim Unmatched) & [抽出] (Filter Config) integration
---      with ContainerWindow + Ctrl+Shift Empty-Box Mode sync.
---   4. Zero-Leak Throttled Async OPL Queue (8 items / 50ms FastTick +
---      immediate UnregisterWindowData) & O(1) Revision-Keyed Eval Cache.
+--   1. Unified Appraisal Engine linkage (shares Modules/EntertainmentHub.lua
+--      AppraiseFromLines — zero duplicate OPL parsing).
+--   2. Simple 1-screen modern flat settings UI (all 7 themes, JP/EN):
+--      - Section 1: Equipment & Accessory Appraisal Rank thresholds + Imbue Base
+--      - Section 2: Guaranteed Drops (5 checkboxes)
+--      - Section 3: 2 Keyword Learning Lists (Highlight KW / Exclude Dim)
+--                   with manual input + [Target Add] + chip removal
+--      - Section 4: Scope (Corpse / World Chest / Player Bag) + Safe Dimming
+--                   + Loot Container Tooltip Hint toggle
+--   3. Safe Dimming 6-tier priority (unknown first-seen event items stay 100%
+--      normal visibility — neither glaring nor dimmed).
+--   4. Alt + Right-Click instant learning mini-menu (zero conflict with fast
+--      right-click loot or Shift + Right-click UO context menu).
+--   5. Zero-leak throttled async OPL queue (8 items / 50ms FastTick + immediate
+--      UnregisterWindowData) & bounded O(1) revision-keyed cache (max 512).
 --
 -- IMPORTANT:
 --   All Japanese / non-ASCII strings MUST go through Artemis.W(...).
@@ -26,979 +29,748 @@ Artemis.ContainerFilter = Artemis.ContainerFilter or {}
 
 local CF = Artemis.ContainerFilter
 
+CF.WIN_NAME         = "ArtemisContainerFilterWindow"
+CF.QUICK_MENU_NAME  = "ArtemisContainerFilterQuickMenu"
+CF.TARGET_EVT_WIN   = "ArtemisContainerFilterTargetEvt"
+CF.MAX_CACHE_SIZE   = 512
+CF.MAX_INFLIGHT_OPL = 10
+CF.OPL_TICK_BUDGET  = 4
+CF.OPL_TIMEOUT_SEC  = 3.0
+CF.OPL_MAX_RETRIES  = 2
+CF.FALLBACK_TTL_SEC = 6.0
+
 local function W(s)
-	if type(s) == "wstring" then
-		return s
-	end
-	if Artemis and Artemis.W then
-		return Artemis.W(tostring(s or ""))
-	end
+	if type(s) == "wstring" then return s end
+	if Artemis and Artemis.W then return Artemis.W(tostring(s or "")) end
 	return StringToWString(tostring(s or ""))
 end
 
 local function S(ws)
-	if type(ws) == "string" then
-		return ws
-	end
-	if not ws then
-		return ""
-	end
+	if type(ws) == "string" then return ws end
+	if not ws then return "" end
+	if Artemis and Artemis.S then return Artemis.S(ws) end
 	if WStringToString then
 		local ok, res = pcall(WStringToString, ws)
-		if ok and type(res) == "string" then
-			return res
-		end
+		if ok and type(res) == "string" then return res end
 	end
 	return tostring(ws)
 end
 
-----------------------------------------------------------------
--- 1. 256-Color HSV + Grayscale Palette (16x16 Grid)
-----------------------------------------------------------------
-local function HsvToRgb(h, s, v)
-	if s <= 0 then
-		local gray = math.floor(v * 255 + 0.5)
-		return gray, gray, gray
-	end
-	local hh = (h % 1.0) * 6.0
-	local i  = math.floor(hh)
-	local f  = hh - i
-	local p  = v * (1.0 - s)
-	local q  = v * (1.0 - s * f)
-	local t  = v * (1.0 - s * (1.0 - f))
-	local r, g, b
-	if i == 0 then     r, g, b = v, t, p
-	elseif i == 1 then r, g, b = q, v, p
-	elseif i == 2 then r, g, b = p, v, t
-	elseif i == 3 then r, g, b = p, q, v
-	elseif i == 4 then r, g, b = t, p, v
-	else               r, g, b = v, p, q
-	end
-	return math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5), math.floor(b * 255 + 0.5)
+local function IsEn()
+	return (Artemis and Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
 end
 
-CF.Palette256 = {}
-do
-	-- Row 1 (indices 1..16): High-contrast grayscale + tactical metallic accents
-	for x = 1, 16 do
-		local v = 0.18 + ((x - 1) / 15.0) * 0.82
-		local g = math.floor(v * 255 + 0.5)
-		CF.Palette256[x] = { r = g, g = g, b = g }
-	end
-	-- Rows 2..16 (indices 17..256): 15 Hue bands x 16 Saturation/Brightness steps
-	local idx = 17
-	for hueRow = 0, 14 do
-		local h = hueRow / 15.0
-		for col = 0, 15 do
-			local s, v
-			if col < 5 then
-				-- Pastel -> Vivid
-				s = 0.35 + (col / 5.0) * 0.65
-				v = 1.00
-			elseif col < 11 then
-				-- Full Vivid Spectrum
-				s = 1.00
-				v = 1.00 - ((col - 5) / 6.0) * 0.32
-			else
-				-- Deep Rich Jewel Tones
-				s = 0.92
-				v = 0.64 - ((col - 11) / 5.0) * 0.32
-			end
-			local r, g, b = HsvToRgb(h, s, v)
-			CF.Palette256[idx] = { r = r, g = g, b = b }
-			idx = idx + 1
-		end
-	end
-	-- Curated crisp overrides on key preset slots so default preset colors pop cleanly
-	CF.Palette256[18]  = { r = 255, g = 59,  b = 59  } -- 18: Vivid Crimson Red (KW)
-	CF.Palette256[34]  = { r = 255, g = 128, b = 24  } -- 34: Legendary Orange (LEG)
-	CF.Palette256[50]  = { r = 255, g = 212, b = 52  } -- 50: Royal Gold (AF)
-	CF.Palette256[53]  = { r = 255, g = 238, b = 82  } -- 53: Bright Yellow (MAJ)
-	CF.Palette256[82]  = { r = 158, g = 255, b = 59  } -- 82: Vivid Lime (LK+)
-	CF.Palette256[114] = { r = 60,  g = 236, b = 138 } -- 114: Emerald Mint (S30+)
-	CF.Palette256[146] = { r = 44,  g = 232, b = 216 } -- 146: Aqua Turquoise (MAP)
-	CF.Palette256[162] = { r = 56,  g = 224, b = 255 } -- 162: Sky Cyan (SS10)
-	CF.Palette256[178] = { r = 104, g = 184, b = 255 } -- 178: Ice Blue (RARE)
-	CF.Palette256[210] = { r = 200, g = 108, b = 255 } -- 210: Dragon Violet (NEST)
-	CF.Palette256[226] = { r = 255, g = 72,  b = 232 } -- 226: Electric Magenta (S45+)
-	CF.Palette256[242] = { r = 255, g = 78,  b = 186 } -- 242: Scroll Hot Pink (SCR)
+local function TrimStr(str)
+	return (tostring(str or ""):gsub("^%s+", ""):gsub("%s+$", ""))
 end
 
-function CF.GetPaletteColor(colorIdx)
-	local idx = math.max(1, math.min(256, math.floor(tonumber(colorIdx) or 50)))
-	return CF.Palette256[idx] or CF.Palette256[50]
+local function NotifyToast(msgJP, msgEN)
+	local txt = IsEn() and (msgEN or msgJP) or msgJP
+	if Artemis and Artemis.Toast and Artemis.Toast.Show then
+		pcall(Artemis.Toast.Show, txt)
+	elseif PrintWStringToChatWindow then
+		pcall(PrintWStringToChatWindow, W("[Artemis] " .. txt), SystemData.ChatLogFilters.SYSTEM)
+	end
 end
 
 ----------------------------------------------------------------
--- 2. Rule Definitions, Metrics, Subtypes & Default Preset
+-- 1. State, Defaults & V2 Persistence (CF_V2_* — no legacy clash)
 ----------------------------------------------------------------
-CF.RULE_KINDS = {
-	{ id = "stat_threshold", label = "装備プロパ数値条件" },
-	{ id = "artifact",       label = "AF・ドロップ等級"   },
-	{ id = "special_loot",   label = "特殊戦利品・地図・盗み" },
-	{ id = "keyword",        label = "フリーワード検索"   },
-	{ id = "exceptional",    label = "高品質 (Exceptional)" },
+CF.Enabled            = true
+CF.DimUnmatched       = true
+CF.SafeDimming        = true
+CF.ShowTooltipHint    = true
+CF.ApplyToCorpse      = true
+CF.ApplyToWorldChest  = true
+CF.ApplyToPlayerBag   = false
+CF.ApplyToSubBags     = false -- legacy alias synced with ApplyToPlayerBag
+CF.ApplyToSecure      = false -- BUG-455: house secures / lockdowns (default OFF)
+
+CF.EquipMinGrade      = "S"         -- "OFF" | "SS" | "S" | "A"
+CF.JewelryMinRank     = "S"         -- "OFF" | "SS" | "S" | "A"
+CF.HighlightImbueBase = true
+
+CF.Drops = {
+	artifact  = true,
+	scrolls   = true,
+	maps      = true,
+	dragon    = true,
+	stealable = true,
 }
 
-CF.SLOTS = {
-	{ id = "any",          label = "全対象" },
-	{ id = "accessory",    label = "アクセ(指・腕)" },
-	{ id = "weapon",       label = "武器" },
-	{ id = "armor_shield", label = "防具・盾" },
-	{ id = "talisman",     label = "タリスマン" },
-}
+CF.HighlightKeywords  = CF.HighlightKeywords or {}
+CF.ExcludeKeywords    = CF.ExcludeKeywords or {}
+CF.ContainerOverrides = CF.ContainerOverrides or {}
+CF.ConfigRevision     = CF.ConfigRevision or 1
 
-CF.METRICS = {
-	{ id = "skill_total",  label = "スキル合計",       step = 5,  defVal = 30 },
-	{ id = "skill_single", label = "単一スキル最大値", step = 5,  defVal = 15 },
-	{ id = "ssi",          label = "速度 (SSI)",       step = 5,  defVal = 10 },
-	{ id = "fc",           label = "FC (詠唱速度)",    step = 1,  defVal = 1  },
-	{ id = "fcr",          label = "CR (詠唱回復)",    step = 1,  defVal = 3  },
-	{ id = "lmc",          label = "マナコスト軽減",   step = 2,  defVal = 8  },
-	{ id = "lrc",          label = "秘薬コスト軽減",   step = 5,  defVal = 20 },
-	{ id = "hci",          label = "命中 (HCI)",       step = 5,  defVal = 15 },
-	{ id = "dci",          label = "回避 (DCI)",       step = 5,  defVal = 15 },
-	{ id = "di",           label = "武器ダメ (DI)",    step = 10, defVal = 40 },
-	{ id = "sdi",          label = "魔法ダメ (SDI)",   step = 5,  defVal = 15 },
-	{ id = "luck",         label = "幸運 (Luck)",      step = 20, defVal = 140 },
-	{ id = "stamina",      label = "スタミナ増加",     step = 2,  defVal = 8  },
-	{ id = "resist_total", label = "抵抗合計",         step = 5,  defVal = 55 },
-	{ id = "slayer",       label = "特効 (Slayer)",    step = 1,  defVal = 1  },
-}
+-- Bounded O(1) caches & zero-leak async OPL queue
+CF.EvalCache          = CF.EvalCache or {}
+CF.EvalCacheCount     = CF.EvalCacheCount or 0
+CF.ParsedCache        = CF.ParsedCache or {}
+CF.ParsedCacheCount   = CF.ParsedCacheCount or 0
+CF.OplQueueList       = CF.OplQueueList or {}
+CF.OplQueueHead       = CF.OplQueueHead or 1
+CF.OplQueueTail       = CF.OplQueueTail or 0
+CF.OplQueueMap        = CF.OplQueueMap or {}
+CF.PendingRegOpl      = CF.PendingRegOpl or {}
+CF.DirtyContainers    = CF.DirtyContainers or {}
+CF._TargetAddMode     = nil
+CF._QuickMenuState    = nil
+CF.UIControls         = CF.UIControls or {}
 
-CF.ARTIFACT_SUBS = {
-	{ id = "fixed_af",  label = "固定AF / AF強度付き (盗みレア含む)" },
-	{ id = "legendary", label = "ドロップ等級：伝説級 (Legendary)"   },
-	{ id = "major",     label = "ドロップ等級：上級 (Major)"         },
-	{ id = "greater",   label = "ドロップ等級：中級 (Greater/Lesser)" },
-	{ id = "minor",     label = "ドロップ等級：初級 (Minor)"         },
-}
+local EQUIP_GRADE_VAL  = { OFF = 99, SS = 4, S = 3, A = 2, B = 1, C = 0 }
+local JEWEL_RANK_VAL   = { OFF = 99, SS = 4, S = 3, A = 2, B = 1, C = 0 }
+local LEGACY_GRADE_MAP = { MYTHIC = "SS", LEGENDARY = "S", HIGH = "A", MID = "B", LOW = "C" }
 
-CF.SPECIAL_SUBS = {
-	{ id = "scrolls",        label = "パワスク・超越スク・ピンクチラシ" },
-	{ id = "maps_nest",      label = "宝の地図・竜の巣の地図・SOSボトル" },
-	{ id = "dragon_event",   label = "竜の巣卵・アンブラスケイル・DH戦利品" },
-	{ id = "stealable_rare", label = "街コンテナ盗み・内装レア候補"     },
-}
-
-local function LookupLabel(list, id)
-	for i = 1, #list do
-		if list[i].id == id then
-			return list[i].label, i
-		end
-	end
-	return tostring(id or ""), 1
-end
-
-function CF.BuildDefaultRules()
-	return {
-		{
-			enabled = false, kind = "keyword", slot = "any", metric = "skill_total",
-			sub = "fixed_af", minVal = 1, maxProps = 0,
-			excludeImbued = false, excludeCrafted = false, excludeShardBound = false,
-			keywords = "", badge = "KW", colorIdx = 18,
-		},
-		{
-			enabled = true, kind = "artifact", slot = "any", metric = "skill_total",
-			sub = "fixed_af", minVal = 1, maxProps = 0,
-			excludeImbued = false, excludeCrafted = false, excludeShardBound = false,
-			keywords = "", badge = "AF", colorIdx = 50,
-		},
-		{
-			enabled = true, kind = "artifact", slot = "any", metric = "skill_total",
-			sub = "legendary", minVal = 1, maxProps = 0,
-			excludeImbued = true, excludeCrafted = true, excludeShardBound = false,
-			keywords = "", badge = "LEG", colorIdx = 34,
-		},
-		{
-			enabled = true, kind = "artifact", slot = "any", metric = "skill_total",
-			sub = "major", minVal = 1, maxProps = 0,
-			excludeImbued = true, excludeCrafted = true, excludeShardBound = false,
-			keywords = "", badge = "MAJ", colorIdx = 53,
-		},
-		{
-			enabled = true, kind = "special_loot", slot = "any", metric = "skill_total",
-			sub = "scrolls", minVal = 1, maxProps = 0,
-			excludeImbued = false, excludeCrafted = false, excludeShardBound = false,
-			keywords = "", badge = "SCR", colorIdx = 242,
-		},
-		{
-			enabled = true, kind = "special_loot", slot = "any", metric = "skill_total",
-			sub = "maps_nest", minVal = 1, maxProps = 0,
-			excludeImbued = false, excludeCrafted = false, excludeShardBound = false,
-			keywords = "", badge = "MAP", colorIdx = 146,
-		},
-		{
-			enabled = true, kind = "special_loot", slot = "any", metric = "skill_total",
-			sub = "dragon_event", minVal = 1, maxProps = 0,
-			excludeImbued = false, excludeCrafted = false, excludeShardBound = false,
-			keywords = "", badge = "NEST", colorIdx = 210,
-		},
-		{
-			enabled = true, kind = "stat_threshold", slot = "accessory", metric = "skill_total",
-			sub = "fixed_af", minVal = 45, maxProps = 0,
-			excludeImbued = false, excludeCrafted = false, excludeShardBound = false,
-			keywords = "", badge = "S45+", colorIdx = 226,
-		},
-		{
-			enabled = true, kind = "stat_threshold", slot = "accessory", metric = "ssi",
-			sub = "fixed_af", minVal = 10, maxProps = 2,
-			excludeImbued = true, excludeCrafted = true, excludeShardBound = false,
-			keywords = "", badge = "SS10", colorIdx = 162,
-		},
-		{
-			enabled = true, kind = "stat_threshold", slot = "accessory", metric = "skill_total",
-			sub = "fixed_af", minVal = 30, maxProps = 0,
-			excludeImbued = false, excludeCrafted = false, excludeShardBound = false,
-			keywords = "", badge = "S30+", colorIdx = 114,
-		},
-		{
-			enabled = true, kind = "stat_threshold", slot = "any", metric = "luck",
-			sub = "fixed_af", minVal = 140, maxProps = 0,
-			excludeImbued = false, excludeCrafted = false, excludeShardBound = false,
-			keywords = "", badge = "LK+", colorIdx = 82,
-		},
-		{
-			enabled = true, kind = "special_loot", slot = "any", metric = "skill_total",
-			sub = "stealable_rare", minVal = 1, maxProps = 0,
-			excludeImbued = false, excludeCrafted = false, excludeShardBound = false,
-			keywords = "", badge = "RARE", colorIdx = 178,
-		},
-	}
-end
-
-function CF.FormatRuleSummary(rule)
-	if not rule then return "" end
-	local kind = rule.kind or "stat_threshold"
-	if kind == "keyword" then
-		local kw = tostring(rule.keywords or "")
-		if kw == "" then
-			return "フリーワード: (未入力 — 右欄で指定)"
-		end
-		return "検索: " .. kw
-	elseif kind == "artifact" then
-		local subLbl = LookupLabel(CF.ARTIFACT_SUBS, rule.sub)
-		local slotSuffix = (rule.slot and rule.slot ~= "any") and (" [" .. LookupLabel(CF.SLOTS, rule.slot) .. "]") or ""
-		local ex = rule.excludeImbued and " (天然)" or ""
-		return subLbl .. slotSuffix .. ex
-	elseif kind == "special_loot" then
-		return LookupLabel(CF.SPECIAL_SUBS, rule.sub)
-	elseif kind == "exceptional" then
-		local slotLbl = LookupLabel(CF.SLOTS, rule.slot or "any")
-		return "高品質 (Exceptional) [" .. slotLbl .. "]"
-	else
-		local slotLbl = LookupLabel(CF.SLOTS, rule.slot or "any")
-		local metLbl  = LookupLabel(CF.METRICS, rule.metric or "skill_total")
-		local cond
-		if rule.metric == "slayer" then
-			cond = metLbl .. " 付き"
-		else
-			cond = string.format("%s >= %d", metLbl, tonumber(rule.minVal) or 1)
-		end
-		local mp = tonumber(rule.maxProps) or 0
-		local mpStr = (mp > 0) and string.format(" (%dプロパ以内)", mp) or ""
-		local exStr = rule.excludeImbued and " [天然]" or ""
-		return string.format("[%s] %s%s%s", slotLbl, cond, mpStr, exStr)
-	end
-end
-
-----------------------------------------------------------------
--- 3. State, Hex-Safe Serialization & Persistence (3 Presets)
-----------------------------------------------------------------
-CF.MAX_RULES        = 24
-CF.PRESET_COUNT     = 3
-CF.ActivePresetIdx  = 1
-CF.Presets          = { nil, nil, nil }
-CF.Rules            = {}
-
-CF.Enabled               = true
-CF.ApplyToCorpse         = true
-CF.ApplyToWorldChest     = true
-CF.ApplyToSubBags        = false
-CF.ExcludePlayerBackpack = true
-CF.DimUnmatched          = true
-
--- Per-container runtime override: [containerId] = true (force ON) | false (force OFF)
-CF.ContainerOverrides = {}
-
--- Caches & Async OPL Queue
-CF.ConfigRevision  = 1
-CF.ParsedCache     = {} -- [objectId] = { oplCount = N, lastSeen = t, ... }
-CF.EvalCache       = {} -- [objectId] = { rev = N, oplCount = N, matched = bool, r, g, b, badgeW, ruleSummary }
-CF.OplQueueMap     = {} -- [objectId] = containerId
-CF.OplQueueList    = {}
-CF.OplQueueHead    = 1
-CF.OplQueueTail    = 0
-CF.PendingRegOpl   = {} -- [objectId] = expireTime
-CF.DirtyContainers = {} -- [containerId] = true
-CF.LastSweepTime   = 0
-
-local function ToHex(str)
-	str = tostring(str or "")
-	if str == "" then return "-" end
-	return (string.gsub(str, ".", function(c)
-		return string.format("%02X", string.byte(c))
-	end))
-end
-
-local function FromHex(hex)
-	hex = tostring(hex or "")
-	if hex == "" or hex == "-" then return "" end
-	if (#hex % 2) ~= 0 then return "" end
-	local ok, res = pcall(function()
-		return (string.gsub(hex, "%x%x", function(cc)
-			return string.char(tonumber(cc, 16) or 32)
-		end))
-	end)
-	return ok and res or ""
-end
-
-local function CloneRule(r)
-	return {
-		enabled           = (r.enabled ~= false),
-		kind              = tostring(r.kind or "stat_threshold"),
-		slot              = tostring(r.slot or "any"),
-		metric            = tostring(r.metric or "skill_total"),
-		sub               = tostring(r.sub or "fixed_af"),
-		minVal            = math.max(0, math.min(9999, math.floor(tonumber(r.minVal) or 1))),
-		maxProps          = math.max(0, math.min(5, math.floor(tonumber(r.maxProps) or 0))),
-		excludeImbued     = (r.excludeImbued == true),
-		excludeCrafted    = (r.excludeCrafted == true),
-		excludeShardBound = (r.excludeShardBound == true),
-		keywords          = tostring(r.keywords or ""),
-		badge             = tostring(r.badge or "HIT"),
-		colorIdx          = math.max(1, math.min(256, math.floor(tonumber(r.colorIdx) or 50))),
-		_kwTokens         = nil,
-		_badgeW           = nil,
-	}
-end
-
-local function CloneRuleList(list)
+local function SerializeWordList(list)
 	local out = {}
-	if type(list) == "table" then
-		for i = 1, math.min(CF.MAX_RULES, #list) do
-			out[i] = CloneRule(list[i])
+	for i = 1, #(list or {}) do
+		local w = TrimStr(list[i]):gsub("\n", " "):gsub("|", "/")
+		if w ~= "" then out[#out + 1] = w end
+	end
+	return table.concat(out, "|")
+end
+
+local function DeserializeWordList(raw)
+	local out, seen = {}, {}
+	local s = tostring(raw or "")
+	if s == "" then return out end
+	for tok in string.gmatch(s, "([^|]+)") do
+		local w = TrimStr(tok)
+		local low = string.lower(w)
+		if w ~= "" and not seen[low] then
+			seen[low] = true
+			out[#out + 1] = w
 		end
 	end
 	return out
 end
 
-local function SerializeRules(rules)
-	local parts = {}
-	for i = 1, math.min(CF.MAX_RULES, #rules) do
-		local r = rules[i]
-		parts[i] = table.concat({
-			r.enabled and "1" or "0",
-			tostring(r.kind or "stat_threshold"),
-			tostring(r.slot or "any"),
-			tostring(r.metric or "skill_total"),
-			tostring(r.sub or "fixed_af"),
-			tostring(math.floor(tonumber(r.minVal) or 1)),
-			tostring(math.floor(tonumber(r.maxProps) or 0)),
-			r.excludeImbued and "1" or "0",
-			r.excludeCrafted and "1" or "0",
-			r.excludeShardBound and "1" or "0",
-			tostring(math.floor(tonumber(r.colorIdx) or 50)),
-			ToHex(r.badge or ""),
-			ToHex(r.keywords or ""),
-		}, ",")
-	end
-	return table.concat(parts, ";")
-end
-
-local function DeserializeRules(raw)
-	if type(raw) == "wstring" then raw = S(raw) end
-	if type(raw) ~= "string" or raw == "" then
-		return nil
-	end
-	local list = {}
-	for entry in string.gmatch(raw, "([^;]+)") do
-		local fields = {}
-		for f in string.gmatch(entry .. ",", "([^,]*),") do
-			fields[#fields + 1] = f
-		end
-		if #fields >= 13 then
-			list[#list + 1] = CloneRule({
-				enabled           = (fields[1] == "1"),
-				kind              = fields[2],
-				slot              = fields[3],
-				metric            = fields[4],
-				sub               = fields[5],
-				minVal            = tonumber(fields[6]) or 1,
-				maxProps          = tonumber(fields[7]) or 0,
-				excludeImbued     = (fields[8] == "1"),
-				excludeCrafted    = (fields[9] == "1"),
-				excludeShardBound = (fields[10] == "1"),
-				colorIdx          = tonumber(fields[11]) or 50,
-				badge             = FromHex(fields[12]),
-				keywords          = FromHex(fields[13]),
-			})
-		end
-		if #list >= CF.MAX_RULES then break end
-	end
-	return (#list > 0) and list or nil
-end
-
-function CF.BumpRevisionAndRefreshContainers()
-	CF.ConfigRevision = (CF.ConfigRevision or 1) + 1
-	CF.EvalCache = {}
-	for i = 1, #CF.Rules do
-		CF.Rules[i]._kwTokens = nil
-		CF.Rules[i]._badgeW   = nil
-	end
-	if ContainerWindow and ContainerWindow.RefreshAllFilteredContainers then
-		ContainerWindow.RefreshAllFilteredContainers()
-	end
-end
-
 function CF.SaveSettings()
-	if not Interface then return end
-	CF.Presets[CF.ActivePresetIdx] = CloneRuleList(CF.Rules)
-
-	if Interface.SaveBoolean then
-		Interface.SaveBoolean("Artemis_CF_Enabled",       CF.Enabled == true)
-		Interface.SaveBoolean("Artemis_CF_Corpse",        CF.ApplyToCorpse == true)
-		Interface.SaveBoolean("Artemis_CF_WorldChest",    CF.ApplyToWorldChest == true)
-		Interface.SaveBoolean("Artemis_CF_SubBags",       CF.ApplyToSubBags == true)
-		Interface.SaveBoolean("Artemis_CF_ExclBackpack",  CF.ExcludePlayerBackpack == true)
-		Interface.SaveBoolean("Artemis_CF_DimUnmatched",  CF.DimUnmatched == true)
+	local DS = Artemis and Artemis.DataStore
+	if not DS then return end
+	if DS.SaveBoolean then
+		DS.SaveBoolean("CF_V2_Enabled",            CF.Enabled == true)
+		DS.SaveBoolean("CF_V2_DimUnmatched",       CF.DimUnmatched == true)
+		DS.SaveBoolean("CF_V2_SafeDimming",        CF.SafeDimming == true)
+		DS.SaveBoolean("CF_V2_ShowTooltipHint",    CF.ShowTooltipHint == true)
+		DS.SaveBoolean("CF_V2_ApplyToCorpse",      CF.ApplyToCorpse == true)
+		DS.SaveBoolean("CF_V2_ApplyToWorldChest",  CF.ApplyToWorldChest == true)
+		DS.SaveBoolean("CF_V2_ApplyToPlayerBag",   CF.ApplyToPlayerBag == true)
+		DS.SaveBoolean("CF_V2_ApplyToSecure",      CF.ApplyToSecure == true)
+		DS.SaveBoolean("CF_V2_HighlightImbueBase", CF.HighlightImbueBase == true)
+		DS.SaveBoolean("CF_V2_Drop_artifact",      CF.Drops.artifact == true)
+		DS.SaveBoolean("CF_V2_Drop_scrolls",       CF.Drops.scrolls == true)
+		DS.SaveBoolean("CF_V2_Drop_maps",          CF.Drops.maps == true)
+		DS.SaveBoolean("CF_V2_Drop_dragon",        CF.Drops.dragon == true)
+		DS.SaveBoolean("CF_V2_Drop_stealable",     CF.Drops.stealable == true)
 	end
-	if Interface.SaveNumber then
-		Interface.SaveNumber("Artemis_CF_ActivePreset", CF.ActivePresetIdx)
-	end
-	if Interface.SaveString then
-		for p = 1, CF.PRESET_COUNT do
-			if CF.Presets[p] then
-				Interface.SaveString("Artemis_CF_Preset_" .. tostring(p), SerializeRules(CF.Presets[p]))
-			end
-		end
+	if DS.SaveString then
+		DS.SaveString("CF_V2_EquipMinGrade",  tostring(CF.EquipMinGrade or "S"))
+		DS.SaveString("CF_V2_JewelryMinRank", tostring(CF.JewelryMinRank or "S"))
+		DS.SaveString("CF_V2_HighlightWords", SerializeWordList(CF.HighlightKeywords))
+		DS.SaveString("CF_V2_ExcludeWords",   SerializeWordList(CF.ExcludeKeywords))
 	end
 end
 
 function CF.LoadSettings()
-	if Interface and Interface.LoadBoolean then
-		CF.Enabled               = Interface.LoadBoolean("Artemis_CF_Enabled", true)
-		CF.ApplyToCorpse         = Interface.LoadBoolean("Artemis_CF_Corpse", true)
-		CF.ApplyToWorldChest     = Interface.LoadBoolean("Artemis_CF_WorldChest", true)
-		CF.ApplyToSubBags        = Interface.LoadBoolean("Artemis_CF_SubBags", false)
-		CF.ExcludePlayerBackpack = Interface.LoadBoolean("Artemis_CF_ExclBackpack", true)
-		CF.DimUnmatched          = Interface.LoadBoolean("Artemis_CF_DimUnmatched", true)
+	local DS = Artemis and Artemis.DataStore
+	if not DS then return end
+	if DS.LoadBoolean then
+		CF.Enabled            = DS.LoadBoolean("CF_V2_Enabled", true)
+		CF.DimUnmatched       = DS.LoadBoolean("CF_V2_DimUnmatched", true)
+		CF.SafeDimming        = DS.LoadBoolean("CF_V2_SafeDimming", true)
+		CF.ShowTooltipHint    = DS.LoadBoolean("CF_V2_ShowTooltipHint", true)
+		CF.ApplyToCorpse      = DS.LoadBoolean("CF_V2_ApplyToCorpse", true)
+		CF.ApplyToWorldChest  = DS.LoadBoolean("CF_V2_ApplyToWorldChest", true)
+		CF.ApplyToPlayerBag   = DS.LoadBoolean("CF_V2_ApplyToPlayerBag", false)
+		CF.ApplyToSubBags     = CF.ApplyToPlayerBag
+		CF.ApplyToSecure      = DS.LoadBoolean("CF_V2_ApplyToSecure", false)
+		CF.HighlightImbueBase = DS.LoadBoolean("CF_V2_HighlightImbueBase", true)
+		CF.Drops.artifact     = DS.LoadBoolean("CF_V2_Drop_artifact", true)
+		CF.Drops.scrolls      = DS.LoadBoolean("CF_V2_Drop_scrolls", true)
+		CF.Drops.maps         = DS.LoadBoolean("CF_V2_Drop_maps", true)
+		CF.Drops.dragon       = DS.LoadBoolean("CF_V2_Drop_dragon", true)
+		CF.Drops.stealable    = DS.LoadBoolean("CF_V2_Drop_stealable", true)
 	end
-	if Interface and Interface.LoadNumber then
-		local p = tonumber(Interface.LoadNumber("Artemis_CF_ActivePreset", 1)) or 1
-		CF.ActivePresetIdx = math.max(1, math.min(CF.PRESET_COUNT, math.floor(p)))
+	if DS.LoadString then
+		local eg = DS.LoadString("CF_V2_EquipMinGrade", "S")
+		if LEGACY_GRADE_MAP[eg] then eg = LEGACY_GRADE_MAP[eg] end
+		CF.EquipMinGrade = EQUIP_GRADE_VAL[eg] and eg or "S"
+		local jr = DS.LoadString("CF_V2_JewelryMinRank", "S")
+		CF.JewelryMinRank = JEWEL_RANK_VAL[jr] and jr or "S"
+		CF.HighlightKeywords = DeserializeWordList(DS.LoadString("CF_V2_HighlightWords", ""))
+		CF.ExcludeKeywords   = DeserializeWordList(DS.LoadString("CF_V2_ExcludeWords", ""))
 	end
-	for p = 1, CF.PRESET_COUNT do
-		local loaded = nil
-		if Interface and Interface.LoadString then
-			local raw = Interface.LoadString("Artemis_CF_Preset_" .. tostring(p), "")
-			loaded = DeserializeRules(raw)
+end
+
+function CF.BumpRevisionAndRefresh()
+	CF.ConfigRevision = (CF.ConfigRevision or 1) + 1
+	CF.EvalCache      = {}
+	CF.EvalCacheCount = 0
+	CF.SaveSettings()
+	if ContainerWindow and ContainerWindow.RefreshAllFilteredContainers then
+		pcall(ContainerWindow.RefreshAllFilteredContainers)
+	end
+	if DoesWindowNameExist(CF.WIN_NAME) and WindowGetShowing(CF.WIN_NAME) then
+		CF.RefreshWindowUI()
+	end
+end
+
+----------------------------------------------------------------
+-- 2. Keyword Normalization & Learning API
+----------------------------------------------------------------
+function CF.NormalizeItemKeyword(rawName)
+	local s = TrimStr(S(rawName))
+	if s == "" then return "" end
+	-- Strip leading [KW] / [除外] / [済] badges
+	s = s:gsub("^%[[^%]]+%]%s*", "")
+	-- Strip leading numeric stack prefix (e.g. "25 ", "1,000 ", "2個 ")
+	s = s:gsub("^[%d,]+%s+", "")
+	s = s:gsub("^[%d,]+個%s*", "")
+	-- Strip trailing "(...)" quantity or charge hints only if empty after strip is avoided
+	s = TrimStr(s)
+	return s
+end
+
+local function IndexOfKeyword(list, kw)
+	local target = string.lower(TrimStr(kw))
+	if target == "" then return nil end
+	for i = 1, #(list or {}) do
+		if string.lower(list[i]) == target then return i end
+	end
+	return nil
+end
+
+local function MatchesAnyKeyword(list, nameLow, linesLow)
+	if not list or #list == 0 then return nil end
+	for i = 1, #list do
+		local kw = string.lower(list[i])
+		if kw ~= "" then
+			if nameLow and string.find(nameLow, kw, 1, true) then
+				return list[i]
+			end
+			if linesLow then
+				for l = 1, #linesLow do
+					if string.find(linesLow[l], kw, 1, true) then
+						return list[i]
+					end
+				end
+			end
 		end
-		CF.Presets[p] = loaded or CF.BuildDefaultRules()
 	end
-	CF.Rules = CloneRuleList(CF.Presets[CF.ActivePresetIdx])
+	return nil
 end
 
-function CF.SwitchPreset(presetIdx)
-	local p = math.max(1, math.min(CF.PRESET_COUNT, math.floor(tonumber(presetIdx) or 1)))
-	CF.Presets[CF.ActivePresetIdx] = CloneRuleList(CF.Rules)
-	CF.ActivePresetIdx = p
-	CF.Rules = CloneRuleList(CF.Presets[p] or CF.BuildDefaultRules())
-	CF.SelectedRuleIdx = math.max(1, math.min(#CF.Rules, CF.SelectedRuleIdx or 1))
-	CF.SaveSettings()
-	CF.BumpRevisionAndRefreshContainers()
-	CF.RefreshWindowUI()
+function CF.GetItemKeywordState(itemName, linesLow)
+	local norm = CF.NormalizeItemKeyword(itemName)
+	local low  = string.lower(norm)
+	local ex   = MatchesAnyKeyword(CF.ExcludeKeywords, low, linesLow)
+	if ex then return "exclude", ex end
+	local hi   = MatchesAnyKeyword(CF.HighlightKeywords, low, linesLow)
+	if hi then return "highlight", hi end
+	return "none", nil
 end
 
-function CF.ResetCurrentPresetToDefault()
-	CF.Rules = CF.BuildDefaultRules()
-	CF.Presets[CF.ActivePresetIdx] = CloneRuleList(CF.Rules)
-	CF.SelectedRuleIdx = 1
-	CF.RulePage = 1
-	CF.SaveSettings()
-	CF.BumpRevisionAndRefreshContainers()
-	CF.RefreshWindowUI()
-end
-
-function CF.ToggleDimUnmatched()
-	CF.DimUnmatched = not CF.DimUnmatched
-	CF.SaveSettings()
-	if ContainerWindow and ContainerWindow.RefreshAllFilteredContainers then
-		ContainerWindow.RefreshAllFilteredContainers()
+function CF.AddHighlightKeyword(rawName, silent)
+	local kw = CF.NormalizeItemKeyword(rawName)
+	if kw == "" then return false end
+	-- Remove from exclude if present
+	local exIdx = IndexOfKeyword(CF.ExcludeKeywords, kw)
+	if exIdx then table.remove(CF.ExcludeKeywords, exIdx) end
+	if not IndexOfKeyword(CF.HighlightKeywords, kw) then
+		CF.HighlightKeywords[#CF.HighlightKeywords + 1] = kw
 	end
-	CF.RefreshWindowUI()
-	return CF.DimUnmatched
+	CF.BumpRevisionAndRefresh()
+	if not silent then
+		NotifyToast("★ 強調ワードへ登録しました: " .. kw, "Added to Highlight list: " .. kw)
+	end
+	return true
 end
 
-function CF.ToggleContainerOverride(containerId)
-	containerId = tonumber(containerId) or 0
-	if containerId == 0 then return end
-	local cur = CF.ShouldFilterContainer(containerId)
-	CF.ContainerOverrides[containerId] = (not cur)
-	if ContainerWindow and ContainerWindow.RefreshAllFilteredContainers then
-		ContainerWindow.RefreshAllFilteredContainers()
+function CF.RemoveHighlightKeyword(kw, silent)
+	local idx = IndexOfKeyword(CF.HighlightKeywords, kw)
+	if not idx then return false end
+	local removed = table.remove(CF.HighlightKeywords, idx)
+	CF.BumpRevisionAndRefresh()
+	if not silent then
+		NotifyToast("★ 強調ワードから削除しました: " .. removed, "Removed from Highlight list: " .. removed)
 	end
-	return CF.ContainerOverrides[containerId]
+	return true
+end
+
+function CF.AddExcludeKeyword(rawName, silent)
+	local kw = CF.NormalizeItemKeyword(rawName)
+	if kw == "" then return false end
+	-- Remove from highlight if present
+	local hiIdx = IndexOfKeyword(CF.HighlightKeywords, kw)
+	if hiIdx then table.remove(CF.HighlightKeywords, hiIdx) end
+	if not IndexOfKeyword(CF.ExcludeKeywords, kw) then
+		CF.ExcludeKeywords[#CF.ExcludeKeywords + 1] = kw
+	end
+	CF.BumpRevisionAndRefresh()
+	if not silent then
+		NotifyToast("● 除外(暗転)ワードへ登録しました: " .. kw, "Added to Exclude (Dim) list: " .. kw)
+	end
+	return true
+end
+
+function CF.RemoveExcludeKeyword(kw, silent)
+	local idx = IndexOfKeyword(CF.ExcludeKeywords, kw)
+	if not idx then return false end
+	local removed = table.remove(CF.ExcludeKeywords, idx)
+	CF.BumpRevisionAndRefresh()
+	if not silent then
+		NotifyToast("除外ワードから削除しました: " .. removed, "Removed from Exclude list: " .. removed)
+	end
+	return true
 end
 
 ----------------------------------------------------------------
--- 4. OPL Cliloc TID Tables & Single-Pass Item Property Parser
+-- 3. Guaranteed Drop & Common Junk Classifiers (Safe Dimming)
 ----------------------------------------------------------------
-local SKILL_TIDS = {
-	[1060451] = true, [1060452] = true, [1060453] = true, [1060454] = true, [1060455] = true,
-	[1063468] = true, [1063469] = true, [1063470] = true, [1063471] = true,
-	[1063472] = true, [1063473] = true, [1063474] = true, [1063475] = true,
+local DROP_ARTIFACT_KWS = {
+	"artifact rarity", "artifact level",
+	"アーティファクト強度", "アーティファクトレベル", "アーティファクト レベル",
+}
+-- BUG-457: Random loot intensity tiers (kept separate for ContainerSearch artifactOnly & isJunk compatibility;
+-- Loot Filter delegates them to Section 1 appraisal rank instead of unconditional [AF] highlight)
+local DROP_HIGH_TIER_KWS = {
+	"legendary artifact", "major artifact", "greater artifact", "minor artifact",
+	"mythic artifact",
+	"伝説級", "神話級",
+	"上級アーティファクト", "中級アーティファクト",
+	"アーティファクト（上級）", "アーティファクト（中級）",
+	"アーティファクト (上級)", "アーティファクト (中級)",
+	"アーティファクト(上級)", "アーティファクト(中級)",
+}
+local DROP_SCROLL_KWS = {
+	"power scroll", "scroll of transcendence", "scroll of alacrity", "mastery primer",
+	"パワースクロール", "超越のスクロール", "活性のスクロール", "マスタリー入門書", "マスタリーの書",
+}
+local DROP_MAP_KWS = {
+	"treasure map", "dragon's nest", "dragon nest", "message in a bottle", "a tattered",
+	"宝の地図", "竜の巣", "ドラゴンの巣", "ボトル入りメッセージ", "s.o.s",
+}
+local DROP_DRAGON_KWS = {
+	"dragon egg", "umbrascale", "dragon's egg", "scale of the",
+	"竜の卵", "ドラゴンの卵", "アンブラスケイル", "隠し宝箱",
+}
+local DROP_STEALABLE_KWS = {
+	"stealable", "rarity:", "tokuno", "peerless", "artifact",
+	"秘宝", "盗みレア", "希少度", "トクノ",
 }
 
-local METRIC_TID_MAP = {
-	[1060486] = "ssi",     [1075629] = "ssi",
-	[1060413] = "fc",
-	[1060412] = "fcr",
-	[1060433] = "lmc",
-	[1060434] = "lrc",
-	[1060415] = "hci",
-	[1060408] = "dci",
-	[1060401] = "di",      [1060402] = "di",
-	[1060483] = "sdi",
-	[1060436] = "luck",
-	[1060484] = "stamina",
-	[1060448] = "res_phys",
-	[1060447] = "res_fire",
-	[1060445] = "res_cold",
-	[1060449] = "res_pois",
-	[1060446] = "res_ener",
+-- Known common junk items (safe to dim under Safe Dimming). Gold Coin (3821) is NEVER in this list!
+local COMMON_JUNK_KWS = {
+	"bandage", "arrow", "crossbow bolt", "bolt", "feather", "shaft",
+	"cut up leather", "leather", "hides", "bone", "bones", "rib", "skull",
+	"lesser heal", "heal potion", "greater heal", "lesser cure", "cure potion", "greater cure",
+	"refresh potion", "total refresh", "agility potion", "strength potion", "night sight",
+	"explosion potion", "poison potion", "deadly poison",
+	"black pearl", "bloodmoss", "garlic", "ginseng", "mandrake root", "nightshade", "spider's silk", "sulfurous ash",
+	"batwing", "daemon blood", "grave dust", "nox crystal", "pig iron",
+	"amber", "amethyst", "citrine", "diamond", "emerald", "ruby", "sapphire", "star sapphire", "tourmaline",
+	"blank scroll", "scroll", "reagent", "ingot", "ore", "board", "log", "cloth", "wool", "yarn", "spool",
+	"empty bottle", "lockpick", "torch", "candle", "oil cloth", "kindling", "meat", "fish steak", "bread", "cheese", "apple", "pear",
+	"包帯", "矢", "ボルト", "羽根", "皮", "革", "骨", "ポーション", "秘薬",
+	"ブラックパール", "ブラッドモス", "ガーリック", "ジンセン", "マンドレイク", "ナイトシェイド", "スパイダーシルク", "サルファラスアッシュ",
+	"バットウィング", "デーモンブラッド", "グレイブダスト", "ノックスクリスタル", "ピッグアイアン",
+	"宝石", "アメジスト", "シトリン", "ダイアモンド", "ダイヤモンド", "エメラルド", "ルビー", "サファイア", "トルマリン", "アンバー",
+	"空のスクロール", "スクロール", "インゴット", "鉱石", "板", "丸太", "布", "羊毛", "空き瓶", "ロックピック", "たいまつ", "ろうそく", "肉", "魚", "パン",
 }
 
-local WEAPON_HINT_TIDS = {
-	[1061168] = true, [1061172] = true, [1061173] = true,
-	[1061174] = true, [1061175] = true, [1112075] = true,
-}
-
--- Base / Metadata OPL TIDs that do NOT count as Magic Item Properties (for 1..4 prop Imbuing checks)
-local NON_MAGIC_PROP_TIDS = {
-	[1050039] = true, [1072788] = true, [1072789] = true, -- Name / Weight
-	[1060639] = true, [1061170] = true,                   -- Durability / Str Req
-	[1061167] = true, [1061168] = true, [1061169] = true, -- Weapon Speed / Damage / Range
-	[1061171] = true, [1061172] = true, [1061173] = true, -- 2-Handed / Skill Required
-	[1061174] = true, [1061175] = true, [1112075] = true, -- Throwing
-	[1061682] = true, [1038021] = true, [1155536] = true, -- Insured / Blessed / Shard Bound
-	[1060636] = true, [1018303] = true, [1050043] = true, -- Exceptional / Crafted by
-	[1080418] = true,                                     -- Imbued
-	[1061078] = true, [1154693] = true,                   -- Artifact Rarity
-	[1073489] = true, [1073490] = true, [1073491] = true, [1073492] = true,
-	[1151478] = true, [1151479] = true, [1151480] = true, [1151481] = true,
-	[1154777] = true, [1154778] = true, [1154779] = true, [1154780] = true,
-	[1072376] = true, [1072377] = true, [1072378] = true, [1080240] = true, -- Set headers
-	[1049644] = true, [1072241] = true, [1153099] = true, -- Brittle / Contents / Gargoyle
-	[1075085] = true,                                     -- Elves only
-}
-
--- Common ObjectTypes for Special Loot & Equipment Slots
-local SCROLL_OBJTYPES = {
-	[5360] = true, -- Power Scroll / Scroll of Transcendence / Pink Scroll (0x14F0)
-}
-local MAP_OBJTYPES = {
-	[5355] = true, [5356] = true, -- Treasure Map / Dragon's Nest Map (0x14EB / 0x14EC)
-	[5358] = true, [3624] = true, -- Message in a Bottle / SOS
-}
-local ACCESSORY_OBJTYPES = {
-	[4234] = true, [7945] = true, [16913] = true, -- Rings (Gold / Silver / Gargish)
-	[4230] = true, [7942] = true, [16914] = true, -- Bracelets (Gold / Silver / Gargish)
-}
-local TALISMAN_OBJTYPES = {
-	[12120] = true, [12121] = true, [12122] = true, [12123] = true,
-}
-
-local STATIC_READY = false
-local KW_RING_1, KW_RING_2, KW_BRAC_1, KW_BRAC_2
-local KW_TALI_1, KW_TALI_2
-local KW_PS_1, KW_PS_2, KW_TRANS_1, KW_TRANS_2, KW_PINK_1, KW_PINK_2
-local KW_TMAP_1, KW_TMAP_2, KW_NESTMAP_1, KW_NESTMAP_2, KW_SOS_1, KW_SOS_2
-local KW_DRAGON_EGG_1, KW_DRAGON_EGG_2, KW_UMBRA_1, KW_UMBRA_2, KW_HEART_1
-local KW_SLAYER_1, KW_SLAYER_2
-local KW_AF_LEG_JP, KW_AF_MAJ_JP, KW_AF_GRT_JP, KW_AF_MIN_JP
-local KW_RARE_1, KW_RARE_2, KW_RARE_3
-
-local function EnsureFilterWStrings()
-	if STATIC_READY then return end
-	STATIC_READY = true
-
-	KW_RING_1 = W("指輪")
-	KW_RING_2 = W("ring")
-	KW_BRAC_1 = W("ブレスレット")
-	KW_BRAC_2 = W("bracelet")
-	KW_TALI_1 = W("タリスマン")
-	KW_TALI_2 = W("talisman")
-
-	KW_PS_1    = W("パワースクロール")
-	KW_PS_2    = W("power scroll")
-	KW_TRANS_1 = W("超越のスクロール")
-	KW_TRANS_2 = W("scroll of transcendence")
-	KW_PINK_1  = W("超越のチラシ")
-	KW_PINK_2  = W("alacrity")
-
-	KW_TMAP_1    = W("宝の地図")
-	KW_TMAP_2    = W("treasure map")
-	KW_NESTMAP_1 = W("竜の巣")
-	KW_NESTMAP_2 = W("dragon's nest")
-	KW_SOS_1     = W("救難信号")
-	KW_SOS_2     = W("message in a bottle")
-
-	KW_DRAGON_EGG_1 = W("ドラゴンの卵")
-	KW_DRAGON_EGG_2 = W("dragon egg")
-	KW_UMBRA_1      = W("アンブラスケイル")
-	KW_UMBRA_2      = W("umbrascale")
-	KW_HEART_1      = W("ドラゴンの心臓")
-
-	KW_SLAYER_1 = W("特効")
-	KW_SLAYER_2 = W("slayer")
-
-	KW_AF_LEG_JP = W("伝説級")
-	KW_AF_MAJ_JP = W("上級")
-	KW_AF_GRT_JP = W("中級")
-	KW_AF_MIN_JP = W("初級")
-
-	KW_RARE_1 = W("盗み")
-	KW_RARE_2 = W("artifact")
-	KW_RARE_3 = W("レア")
+local function ContainsAny(linesLow, kws)
+	for i = 1, #linesLow do
+		local ln = linesLow[i]
+		for k = 1, #kws do
+			if string.find(ln, kws[k], 1, true) then return true end
+		end
+	end
+	return false
 end
 
-local function ExtractSignedNumber(ws)
-	if not ws then return nil end
-	local s = S(ws)
-	local m = string.match(s, "([%+%-]?%d+%.?%d*)")
-	return m and tonumber(m) or nil
+local function IsGoldCoin(nameLow, objType)
+	if tonumber(objType) == 3821 then return true end
+	if nameLow and (string.find(nameLow, "gold coin", 1, true) or string.find(nameLow, "ゴールド", 1, true)) then
+		return true
+	end
+	return false
 end
 
-local function ContainsW(haystackLower, needle)
-	if not haystackLower or not needle or needle == L"" then return false end
-	return wstring.find(haystackLower, needle, 1, true) ~= nil
+local function IsProtectedOplObject(objectId)
+	if WindowData and WindowData.ItemProperties and WindowData.ItemProperties.CurrentHover == objectId then
+		return true
+	end
+	if Artemis and Artemis.TreasureHuntNavi and Artemis.TreasureHuntNavi.IsPinnedOplMap and Artemis.TreasureHuntNavi.IsPinnedOplMap(objectId) then
+		return true
+	end
+	return false
+end
+
+local function GetLiveOrCachedPropData(objectId)
+	local live = WindowData and WindowData.ItemProperties and WindowData.ItemProperties[objectId]
+	if live and type(live.PropertiesList) == "table" and #live.PropertiesList > 0 then
+		return live
+	end
+	local cacheTbl = ItemProperties and ItemProperties.CachedObjectProps
+	local cached = cacheTbl and cacheTbl[objectId]
+	if type(cached) == "table" then
+		local inner = (type(cached.data) == "table") and cached.data or cached
+		if type(inner.PropertiesList) == "table" and #inner.PropertiesList > 0 then
+			return inner
+		end
+	end
+	return nil
 end
 
 local function SafeUnregisterFilterOpl(objectId)
 	if not CF.PendingRegOpl[objectId] then return end
 	CF.PendingRegOpl[objectId] = nil
-	if ItemProperties and ItemProperties.GetCurrentWindow and WindowData and WindowData.ItemProperties then
-		-- Do not unregister if player is actively hovering this exact item for tooltip display
-		if WindowData.ItemProperties.CurrentHover == objectId then
-			return
-		end
-	end
-	if WindowData and WindowData.ItemProperties and UnregisterWindowData then
+	if IsProtectedOplObject(objectId) then return end
+	if UnregisterWindowData and WindowData and WindowData.ItemProperties then
 		pcall(UnregisterWindowData, WindowData.ItemProperties.Type, objectId)
 	end
 end
 
-local function ParseItemPropertiesOnce(objectId, itemInfo)
-	EnsureFilterWStrings()
-
-	local propData = WindowData and WindowData.ItemProperties and WindowData.ItemProperties[objectId]
-	local props    = propData and propData.PropertiesList
-	if type(props) ~= "table" or #props == 0 then
-		return nil
+local function EvictIfOverCap(tbl, countField)
+	if (CF[countField] or 0) <= CF.MAX_CACHE_SIZE then return end
+	-- Simple bounded eviction: drop oldest half to keep memory strictly bounded
+	local arr = {}
+	for k, v in pairs(tbl) do
+		arr[#arr + 1] = { k = k, t = (type(v) == "table" and tonumber(v.lastSeen)) or 0 }
 	end
-
-	local tidsList = propData.PropertiesTids
-	local objType  = tonumber(itemInfo and itemInfo.objectType) or 0
-	if objType == 0 and WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[objectId] then
-		objType = tonumber(WindowData.ObjectInfo[objectId].objectType) or 0
+	table.sort(arr, function(a, b) return a.t < b.t end)
+	local toDrop = math.floor(#arr / 2)
+	for i = 1, toDrop do
+		local dropKey = arr[i].k
+		tbl[dropKey] = nil
+		if countField == "ParsedCacheCount" and Artemis and Artemis.ContainerSearch and Artemis.ContainerSearch.EvictItemIndex then
+			Artemis.ContainerSearch.EvictItemIndex(dropKey)
+		end
 	end
+	CF[countField] = #arr - toDrop
+end
 
-	local nameW = (itemInfo and itemInfo.name) or props[1] or L""
-	local nameLower = wstring.lower(nameW)
-	local linesLower = {}
-
+local function StoreFallbackParsedItem(objectId, now)
+	local existing = CF.ParsedCache[objectId]
+	if existing and (existing.oplCount or 0) > 0 and not existing.oplTimedOut then
+		return existing
+	end
+	local oInfo = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[objectId]
+	local rawName = (oInfo and oInfo.name and TrimStr(S(oInfo.name))) or ""
+	local nameLow = string.lower(rawName)
+	local objType = (oInfo and tonumber(oInfo.objectType)) or 0
+	local lines    = (rawName ~= "") and { rawName } or {}
+	local linesLow = (nameLow ~= "") and { nameLow } or {}
 	local parsed = {
-		oplCount        = #props,
-		lastSeen        = (Artemis.Scheduler and Artemis.Scheduler.TotalTime) or 0,
-		objType         = objType,
-		nameLower       = nameLower,
-		linesLower      = linesLower,
-		slot            = "other",
-		isImbued        = false,
-		isCrafted       = false,
-		isExceptional   = false,
-		isShardBound    = false,
-		afRarity        = 0,
-		dropGrade       = nil, -- "minor" | "greater" | "major" | "legendary"
-		hasSlayer       = false,
-		magicPropCount  = 0,
-		isScrollLoot    = SCROLL_OBJTYPES[objType] == true,
-		isMapOrNestLoot = false,
-		isDragonEvent   = false,
-		isStealableRare = false,
-		stats = {
-			skill_total  = 0,
-			skill_single = 0,
-			ssi          = 0,
-			fc           = 0,
-			fcr          = 0,
-			lmc          = 0,
-			lrc          = 0,
-			hci          = 0,
-			dci          = 0,
-			di           = 0,
-			sdi          = 0,
-			luck         = 0,
-			stamina      = 0,
-			resist_total = 0,
-			slayer       = 0,
-		},
+		objectId         = objectId,
+		oplCount         = 0,
+		oplTimedOut      = true,
+		fallbackExpireAt = (now or 0) + (CF.FALLBACK_TTL_SEC or 6.0),
+		name             = rawName,
+		nameLow          = nameLow,
+		lines            = lines,
+		linesLow         = linesLow,
+		objType          = objType,
+		isGold           = IsGoldCoin(nameLow, objType),
+		isEquip          = false,
+		appraiseRes      = nil,
+		dropArtifact     = false,
+		hasHighLootTier  = false,
+		dropScroll       = ContainsAny(linesLow, DROP_SCROLL_KWS),
+		dropMap          = ContainsAny(linesLow, DROP_MAP_KWS),
+		dropDragon       = ContainsAny(linesLow, DROP_DRAGON_KWS),
+		dropStealable    = false,
+		isJunk           = false,
+		lastSeen         = now or 0,
 	}
-
-	-- Initial slot guess by ObjectType & Name
-	if ACCESSORY_OBJTYPES[objType] or ContainsW(nameLower, KW_RING_1) or ContainsW(nameLower, KW_RING_2)
-		or ContainsW(nameLower, KW_BRAC_1) or ContainsW(nameLower, KW_BRAC_2) then
-		parsed.slot = "accessory"
-	elseif TALISMAN_OBJTYPES[objType] or ContainsW(nameLower, KW_TALI_1) or ContainsW(nameLower, KW_TALI_2) then
-		parsed.slot = "talisman"
+	if not CF.ParsedCache[objectId] then
+		CF.ParsedCacheCount = (CF.ParsedCacheCount or 0) + 1
 	end
-
-	if MAP_OBJTYPES[objType] or ContainsW(nameLower, KW_TMAP_1) or ContainsW(nameLower, KW_TMAP_2)
-		or ContainsW(nameLower, KW_NESTMAP_1) or ContainsW(nameLower, KW_NESTMAP_2)
-		or ContainsW(nameLower, KW_SOS_1) or ContainsW(nameLower, KW_SOS_2) then
-		parsed.isMapOrNestLoot = true
-	end
-	if ContainsW(nameLower, KW_PS_1) or ContainsW(nameLower, KW_PS_2)
-		or ContainsW(nameLower, KW_TRANS_1) or ContainsW(nameLower, KW_TRANS_2)
-		or ContainsW(nameLower, KW_PINK_1) or ContainsW(nameLower, KW_PINK_2) then
-		parsed.isScrollLoot = true
-	end
-	if ContainsW(nameLower, KW_DRAGON_EGG_1) or ContainsW(nameLower, KW_DRAGON_EGG_2)
-		or ContainsW(nameLower, KW_UMBRA_1) or ContainsW(nameLower, KW_UMBRA_2)
-		or ContainsW(nameLower, KW_HEART_1) then
-		parsed.isDragonEvent = true
-	end
-
-	local resistCount  = 0
-	local hasWeaponTid = false
-
-	for i = 1, #props do
-		local lineW = props[i] or L""
-		local lw    = wstring.lower(lineW)
-		linesLower[i] = lw
-		local tid   = tonumber(tidsList and tidsList[i]) or 0
-
-		if tid == 1080418 then
-			parsed.isImbued = true
-		elseif tid == 1050043 then
-			parsed.isCrafted = true
-		elseif tid == 1060636 or tid == 1018303 then
-			parsed.isExceptional = true
-		elseif tid == 1155536 then
-			parsed.isShardBound = true
-		elseif tid == 1061078 or tid == 1154693 then
-			parsed.afRarity = math.max(parsed.afRarity, ExtractSignedNumber(lineW) or 1)
-		elseif tid == 1073492 or tid == 1151481 or tid == 1154780 then
-			parsed.dropGrade = "legendary"
-		elseif tid == 1073491 or tid == 1154779 then
-			parsed.dropGrade = "major"
-		elseif tid == 1073490 or tid == 1151479 or tid == 1151480 or tid == 1154778 then
-			parsed.dropGrade = "greater"
-		elseif tid == 1073489 or tid == 1151478 or tid == 1154777 then
-			parsed.dropGrade = "minor"
-		elseif WEAPON_HINT_TIDS[tid] then
-			hasWeaponTid = true
-		elseif SKILL_TIDS[tid] then
-			local v = ExtractSignedNumber(lineW) or 0
-			if v > 0 then
-				parsed.stats.skill_total  = parsed.stats.skill_total + v
-				parsed.stats.skill_single = math.max(parsed.stats.skill_single, v)
-				parsed.magicPropCount     = parsed.magicPropCount + 1
-			end
-		elseif METRIC_TID_MAP[tid] then
-			local mKey = METRIC_TID_MAP[tid]
-			local v    = ExtractSignedNumber(lineW) or 0
-			if string.sub(mKey, 1, 4) == "res_" then
-				resistCount = resistCount + 1
-				parsed.stats.resist_total = parsed.stats.resist_total + v
-				if parsed.slot == "accessory" then
-					parsed.magicPropCount = parsed.magicPropCount + 1
-				end
-			else
-				parsed.stats[mKey] = (parsed.stats[mKey] or 0) + v
-				parsed.magicPropCount = parsed.magicPropCount + 1
-			end
-		elseif tid == 1060479 or tid == 1070855 or ContainsW(lw, KW_SLAYER_1) or ContainsW(lw, KW_SLAYER_2) then
-			parsed.hasSlayer    = true
-			parsed.stats.slayer = 1
-			parsed.magicPropCount = parsed.magicPropCount + 1
-		elseif i > 1 and tid ~= 0 and not NON_MAGIC_PROP_TIDS[tid] then
-			parsed.magicPropCount = parsed.magicPropCount + 1
-		end
-
-		-- Fallback JP text detection for Artifact Drop Grades & Dragon's Nest / Stealable rares
-		if not parsed.dropGrade and i > 1 then
-			if ContainsW(lw, KW_AF_LEG_JP) then
-				parsed.dropGrade = "legendary"
-			elseif ContainsW(lw, KW_AF_MAJ_JP) and ContainsW(lw, W("アーティファクト")) then
-				parsed.dropGrade = "major"
-			elseif ContainsW(lw, KW_AF_GRT_JP) and ContainsW(lw, W("アーティファクト")) then
-				parsed.dropGrade = "greater"
-			elseif ContainsW(lw, KW_AF_MIN_JP) and ContainsW(lw, W("アーティファクト")) then
-				parsed.dropGrade = "minor"
-			end
-		end
-		if not parsed.isMapOrNestLoot and (ContainsW(lw, KW_NESTMAP_1) or ContainsW(lw, KW_NESTMAP_2)) then
-			parsed.isMapOrNestLoot = true
-		end
-		if not parsed.isDragonEvent and (ContainsW(lw, KW_UMBRA_1) or ContainsW(lw, KW_UMBRA_2) or ContainsW(lw, KW_DRAGON_EGG_1)) then
-			parsed.isDragonEvent = true
-		end
-	end
-
-	if parsed.slot == "other" then
-		if hasWeaponTid then
-			parsed.slot = "weapon"
-		elseif resistCount >= 3 or parsed.stats.dci > 0 then
-			parsed.slot = "armor_shield"
-		end
-	end
-
-	-- Town / Dungeon Stealable Rare heuristic:
-	-- Items with Artifact Rarity >= 1, OR non-equipment decorative items carrying "レア" / "盗み" / Rare Hue + Weight
-	if parsed.afRarity >= 1 then
-		parsed.isStealableRare = true
-	elseif parsed.slot == "other" and not parsed.isScrollLoot and not parsed.isMapOrNestLoot then
-		local hue = itemInfo and itemInfo.hue
-		local hasCustomHue = type(hue) == "table" and ((tonumber(hue.r) or 0) > 0 or (tonumber(hue.g) or 0) > 0 or (tonumber(hue.b) or 0) > 0)
-		for i = 1, #linesLower do
-			if ContainsW(linesLower[i], KW_RARE_1) or ContainsW(linesLower[i], KW_RARE_2) or ContainsW(linesLower[i], KW_RARE_3) then
-				parsed.isStealableRare = true
-				break
-			end
-		end
-		if not parsed.isStealableRare and hasCustomHue and #props <= 3 and objType ~= 3821 then
-			-- Colored decorative town container spawn (excluding gold coins 3821)
-			parsed.isStealableRare = true
-		end
-	end
-
 	CF.ParsedCache[objectId] = parsed
+	EvictIfOverCap(CF.ParsedCache, "ParsedCacheCount")
 	return parsed
 end
 
 ----------------------------------------------------------------
--- 5. Rule Matcher & Container Scope Gate
+-- 3b. Talisman Craft Bonus Extractor (BUG-392: 2-Layer Hybrid)
+--   Layer 1: OPL TID direct lookup via PropertiesTidsParams
+--            1072394 (~1_NAME~ Bonus: ~2_val~%)
+--            1072395 (~1_NAME~ Exceptional Bonus: ~2_val~%)
+--            1151214 / 1151215 (Set-bonus totals)
+--            Explicitly ignores 1072793 (Bow Velocity / 遠距離ボーナス).
+--   Layer 2: Strict 11-craft whitelist OPL text fallback
+--   Non-talismans return nil (0 bytes cache overhead).
 ----------------------------------------------------------------
-local function GetRuleKeywordTokens(rule)
-	if rule._kwTokens ~= nil then
-		return rule._kwTokens or nil
-	end
-	local raw = tostring(rule.keywords or "")
-	if raw == "" then
-		rule._kwTokens = false
-		return nil
-	end
-	local tokens = {}
-	for tok in string.gmatch(raw, "([^,|%s]+)") do
-		if tok ~= "" then
-			tokens[#tokens + 1] = wstring.lower(W(tok))
+local TALISMAN_CRAFT_BY_TID = {
+	[1044060] = "alchemy",      [1002000] = "alchemy",
+	[1044067] = "blacksmithy",  [1002047] = "blacksmithy",
+	[1044068] = "fletching",    [1002049] = "fletching",
+	[1044071] = "carpentry",    [1002054] = "carpentry",
+	[1044072] = "cartography",  [1002057] = "cartography",
+	[1044073] = "cooking",      [1002063] = "cooking",
+	[1044083] = "inscription",  [1002090] = "inscription",
+	[1044094] = "tailoring",    [1002155] = "tailoring",
+	[1044097] = "tinkering",    [1002162] = "tinkering",
+	[1072392] = "masonry",
+	[1072393] = "glassblowing",
+}
+
+local TALISMAN_CRAFT_BY_NAME = {
+	["alchemy"] = "alchemy", ["錬金術"] = "alchemy",
+	["blacksmithy"] = "blacksmithy", ["blacksmithing"] = "blacksmithy", ["鍛冶"] = "blacksmithy",
+	["fletching"] = "fletching", ["bowcraft"] = "fletching", ["bowcrafting"] = "fletching",
+	["bowcraft/fletching"] = "fletching", ["弓矢工"] = "fletching", ["弓細工"] = "fletching",
+	["carpentry"] = "carpentry", ["大工"] = "carpentry",
+	["cartography"] = "cartography", ["測量"] = "cartography", ["地図作成"] = "cartography",
+	["cooking"] = "cooking", ["調理"] = "cooking", ["料理"] = "cooking",
+	["inscription"] = "inscription", ["書写"] = "inscription",
+	["tailoring"] = "tailoring", ["裁縫"] = "tailoring",
+	["tinkering"] = "tinkering", ["細工"] = "tinkering",
+	["masonry"] = "masonry", ["石工"] = "masonry",
+	["glassblowing"] = "glassblowing", ["ガラス細工"] = "glassblowing",
+}
+
+local function ResolveTalismanCraftKey(rawToken)
+	if rawToken == nil then return nil end
+	local s = TrimStr(S(rawToken))
+	if s == "" then return nil end
+	if string.sub(s, 1, 1) == "#" then
+		local tid = tonumber(string.sub(s, 2))
+		if tid and TALISMAN_CRAFT_BY_TID[tid] then
+			return TALISMAN_CRAFT_BY_TID[tid]
 		end
 	end
-	rule._kwTokens = (#tokens > 0) and tokens or false
-	return (#tokens > 0) and tokens or nil
+	local numTid = tonumber(s)
+	if numTid and TALISMAN_CRAFT_BY_TID[numTid] then
+		return TALISMAN_CRAFT_BY_TID[numTid]
+	end
+	local low = string.lower(s)
+	if TALISMAN_CRAFT_BY_NAME[low] then
+		return TALISMAN_CRAFT_BY_NAME[low]
+	end
+	local head = TrimStr(string.gsub(low, "%s*%[.*%]%s*$", ""))
+	if head ~= "" and TALISMAN_CRAFT_BY_NAME[head] then
+		return TALISMAN_CRAFT_BY_NAME[head]
+	end
+	local inner = TrimStr(string.match(low, "%[(.-)%]") or "")
+	if inner ~= "" and TALISMAN_CRAFT_BY_NAME[inner] then
+		return TALISMAN_CRAFT_BY_NAME[inner]
+	end
+	return nil
 end
 
-local function MatchesSingleRule(rule, p)
-	if not rule or not rule.enabled then
-		return false
+local function RecordTalismanCraft(res, craftKey, isHq, pct)
+	if not craftKey or not pct or pct < 1 or pct > 100 then return res end
+	if not res then
+		res = { skill = craftKey, bonus = 0, hq = 0, bySkill = {} }
 	end
-	if rule.excludeImbued and p.isImbued then
-		return false
+	local entry = res.bySkill[craftKey]
+	if not entry then
+		entry = { bonus = 0, hq = 0 }
+		res.bySkill[craftKey] = entry
 	end
-	if rule.excludeCrafted and p.isCrafted then
-		return false
+	if isHq then
+		if pct > entry.hq then entry.hq = pct end
+	else
+		if pct > entry.bonus then entry.bonus = pct end
 	end
-	if rule.excludeShardBound and p.isShardBound then
-		return false
+	local curTop = res.bySkill[res.skill]
+	local curSum = curTop and ((curTop.bonus or 0) + (curTop.hq or 0)) or 0
+	local newSum = (entry.bonus or 0) + (entry.hq or 0)
+	if newSum > curSum then
+		res.skill = craftKey
+		res.bonus = entry.bonus or 0
+		res.hq    = entry.hq or 0
+	elseif craftKey == res.skill then
+		res.bonus = entry.bonus or 0
+		res.hq    = entry.hq or 0
 	end
+	return res
+end
 
-	local kind = rule.kind or "stat_threshold"
-	if kind ~= "keyword" and kind ~= "special_loot" then
-		if rule.slot and rule.slot ~= "any" and p.slot ~= rule.slot then
-			return false
-		end
-	end
-
-	if kind == "keyword" then
-		local tokens = GetRuleKeywordTokens(rule)
-		if not tokens then return false end
-		for t = 1, #tokens do
-			local kw = tokens[t]
-			if ContainsW(p.nameLower, kw) then
-				return true
-			end
-			for l = 1, #p.linesLower do
-				if ContainsW(p.linesLower[l], kw) then
-					return true
+local function ExtractTalismanCraft(propData, lines)
+	local res = nil
+	-- Layer 1: Direct PropertiesTidsParams lookup (O(1) TID match, locale-independent)
+	local params = propData and propData.PropertiesTidsParams
+	if type(params) == "table" and #params > 0 then
+		for i = 1, #params do
+			local pStr = S(params[i])
+			if string.sub(pStr, 1, 1) == "@" then
+				local tidNum = tonumber(string.sub(pStr, 2))
+				if tidNum == 1072394 or tidNum == 1151214 or tidNum == 1072395 or tidNum == 1151215 then
+					local isHq = (tidNum == 1072395 or tidNum == 1151215)
+					local cKey = ResolveTalismanCraftKey(params[i + 1])
+					local valRaw = string.gsub(S(params[i + 2]), "[^%d]", "")
+					local pct = tonumber(valRaw) or 0
+					if cKey and pct >= 1 and pct <= 100 then
+						res = RecordTalismanCraft(res, cKey, isHq, pct)
+					end
 				end
 			end
 		end
-		return false
-
-	elseif kind == "artifact" then
-		local sub = rule.sub or "fixed_af"
-		if sub == "fixed_af" then
-			return p.afRarity >= math.max(1, tonumber(rule.minVal) or 1)
-		else
-			return p.dropGrade == sub
-		end
-
-	elseif kind == "special_loot" then
-		local sub = rule.sub or "scrolls"
-		if sub == "scrolls" then
-			return p.isScrollLoot == true
-		elseif sub == "maps_nest" then
-			return p.isMapOrNestLoot == true
-		elseif sub == "dragon_event" then
-			return p.isDragonEvent == true
-		elseif sub == "stealable_rare" then
-			return p.isStealableRare == true
-		end
-		return false
-
-	elseif kind == "exceptional" then
-		return p.isExceptional == true
-
-	else -- "stat_threshold"
-		local maxP = tonumber(rule.maxProps) or 0
-		if maxP > 0 and p.magicPropCount > maxP then
-			return false
-		end
-		local metric = rule.metric or "skill_total"
-		if metric == "slayer" then
-			return p.hasSlayer == true
-		end
-		local val = tonumber(p.stats[metric]) or 0
-		return val >= (tonumber(rule.minVal) or 1)
 	end
+	-- Layer 2: Strict 11-craft whitelist OPL text fallback (if TID params unavailable)
+	if not res and type(lines) == "table" then
+		for i = 2, #lines do
+			local ln = lines[i]
+			if ln and ln ~= "" then
+				local low = string.lower(ln)
+				if string.find(low, "bonus", 1, true) or string.find(ln, "ボーナス", 1, true) then
+					local norm = string.gsub(string.gsub(ln, "：", ":"), "％", "%")
+					local normLow = string.lower(norm)
+					local skRaw, valStr = string.match(norm, "^(.-)%s*高品質ボーナス%s*:?%s*(%d+)%s*%%")
+					local isHq = false
+					if skRaw and valStr then
+						isHq = true
+					else
+						skRaw, valStr = string.match(normLow, "^(.-)%s+exceptional%s+bonus%s*:?%s*(%d+)%s*%%")
+						if skRaw and valStr then
+							isHq = true
+						else
+							skRaw, valStr = string.match(norm, "^(.-)%s*ボーナス%s*:?%s*(%d+)%s*%%")
+							if not (skRaw and valStr) then
+								skRaw, valStr = string.match(normLow, "^(.-)%s+bonus%s*:?%s*(%d+)%s*%%")
+							end
+						end
+					end
+					if skRaw and valStr then
+						local cKey = ResolveTalismanCraftKey(skRaw)
+						local pct = tonumber(valStr) or 0
+						if cKey and pct >= 1 and pct <= 100 then
+							res = RecordTalismanCraft(res, cKey, isHq, pct)
+						end
+					end
+				end
+			end
+		end
+	end
+	return res
 end
 
+local function ParseItemPropertiesOnce(objectId, itemInfo, overridePropData)
+	local propData = overridePropData or GetLiveOrCachedPropData(objectId)
+	if not propData or type(propData.PropertiesList) ~= "table" or #propData.PropertiesList == 0 then
+		return nil
+	end
+
+	local lines = {}
+	local linesLow = {}
+	for i = 1, #propData.PropertiesList do
+		local rawProp = propData.PropertiesList[i]
+		if rawProp ~= nil then
+			if type(rawProp) == "wstring" and WindowUtils and WindowUtils.translateMarkup then
+				local okTr, trW = pcall(WindowUtils.translateMarkup, rawProp)
+				if okTr and trW ~= nil then
+					rawProp = trW
+				end
+			end
+			local s = S(rawProp)
+			if s ~= "" then
+				-- Strip any residual <BASEFONT ...> / HTML markup tags and split embedded newlines
+				s = string.gsub(s, "<[^>]+>", "")
+				s = string.gsub(s, "\r\n", "\n")
+				s = string.gsub(s, "\r", "\n")
+				for part in string.gmatch(s, "[^\n]+") do
+					local clean = TrimStr(part)
+					if clean ~= "" then
+						lines[#lines + 1]       = clean
+						linesLow[#linesLow + 1] = string.lower(clean)
+					end
+				end
+			end
+		end
+	end
+	if #lines == 0 then return nil end
+
+	local objType = (itemInfo and tonumber(itemInfo.objectType))
+		or (WindowData.ObjectInfo and WindowData.ObjectInfo[objectId] and tonumber(WindowData.ObjectInfo[objectId].objectType))
+		or 0
+	local hueId = (itemInfo and tonumber(itemInfo.hueId)) or 0
+
+	-- Share EntertainmentHub's Appraisal Engine directly (zero duplicate logic!)
+	local appraiseRes = nil
+	local Ent = Artemis and (Artemis.Entertainment or Artemis.EntertainmentHub)
+	local hasAppraiser = (Ent ~= nil and Ent.AppraiseFromLines ~= nil)
+	if hasAppraiser then
+		local okA, resA = pcall(Ent.AppraiseFromLines, lines, objectId, objType, hueId)
+		if okA and resA then appraiseRes = resA end
+	end
+
+	local nameLow = linesLow[1] or ""
+	local isGold  = IsGoldCoin(nameLow, objType)
+	local isEquip = appraiseRes and (
+		appraiseRes.catKey == "weapon"
+		or appraiseRes.catKey == "weapon_1h"
+		or appraiseRes.catKey == "weapon_2h"
+		or appraiseRes.catKey == "armor"
+		or appraiseRes.catKey == "shield"
+		or appraiseRes.catKey == "jewelry"
+	) or false
+
+	-- Drop flags (BUG-487: exclude shard-bound-only random magic items from [AF]; delegate them to appraisal rank)
+	local dropArtifact    = ContainsAny(linesLow, DROP_ARTIFACT_KWS) or (appraiseRes and appraiseRes.isArtifact == true) or false
+	local hasHighLootTier = ContainsAny(linesLow, DROP_HIGH_TIER_KWS)
+	local dropScroll      = ContainsAny(linesLow, DROP_SCROLL_KWS)
+	local dropMap         = ContainsAny(linesLow, DROP_MAP_KWS)
+	local dropDragon      = ContainsAny(linesLow, DROP_DRAGON_KWS)
+	local dropStealable   = ContainsAny(linesLow, DROP_STEALABLE_KWS)
+
+	local isJunk = (not isGold) and (not dropArtifact) and (not hasHighLootTier) and (not dropScroll) and (not dropMap) and (not dropDragon) and (
+		(isEquip and ((appraiseRes and appraiseRes.propCount or 0) == 0))
+		or ContainsAny(linesLow, COMMON_JUNK_KWS)
+	)
+
+	local talismanCraft = ExtractTalismanCraft(propData, lines)
+
+	local parsed = {
+		objectId      = objectId,
+		oplCount      = #propData.PropertiesList,
+		name          = lines[1],
+		nameLow       = nameLow,
+		lines         = lines,
+		linesLow      = linesLow,
+		objType       = objType,
+		isGold        = isGold,
+		isEquip       = isEquip,
+		appraiseRes   = appraiseRes,
+		appraised     = hasAppraiser,
+		dropArtifact    = dropArtifact,
+		hasHighLootTier = hasHighLootTier,
+		dropScroll    = dropScroll,
+		dropMap       = dropMap,
+		dropDragon    = dropDragon,
+		dropStealable = dropStealable,
+		isJunk        = isJunk,
+		talismanCraft = talismanCraft,
+		lastSeen      = (Artemis.Scheduler and Artemis.Scheduler.TotalTime) or 0,
+	}
+
+	if not CF.ParsedCache[objectId] then
+		CF.ParsedCacheCount = (CF.ParsedCacheCount or 0) + 1
+	end
+	CF.ParsedCache[objectId] = parsed
+	EvictIfOverCap(CF.ParsedCache, "ParsedCacheCount")
+	return parsed
+end
+
+----------------------------------------------------------------
+-- 4. Container Scope & 6-Tier Safe Dimming Evaluation
+----------------------------------------------------------------
 function CF.ShouldFilterContainer(containerId)
 	containerId = tonumber(containerId) or 0
 	if containerId == 0 then return false end
 
-	-- Per-container runtime override takes highest precedence
 	if CF.ContainerOverrides[containerId] ~= nil then
 		return CF.ContainerOverrides[containerId] == true
 	end
+	if not CF.Enabled then return false end
 
-	if not CF.Enabled then
-		return false
-	end
-
-	-- Always exclude Primary Player Backpack & Bank Box unless explicitly overridden
-	if ContainerWindow and ContainerWindow.IsPlayerPrimaryBackpack and ContainerWindow.IsPlayerPrimaryBackpack(containerId) then
-		if CF.ExcludePlayerBackpack then
-			return false
-		end
-	end
+	-- Bank is always excluded unless explicitly overridden
 	if WindowData and WindowData.PlayerEquipmentSlot and EquipmentData and EquipmentData.EQPOS_BANK then
 		local bankSlot = WindowData.PlayerEquipmentSlot[EquipmentData.EQPOS_BANK]
-		if bankSlot and bankSlot.objectId == containerId then
-			return false
-		end
+		if bankSlot and bankSlot.objectId == containerId then return false end
 	end
 
 	local cData = WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[containerId]
@@ -1006,16 +778,72 @@ function CF.ShouldFilterContainer(containerId)
 		return CF.ApplyToCorpse == true
 	end
 
-	-- Distinguish player-carried sub-bags vs ground/world containers (Treasure Chests, DH, Dragon's Nest, Town boxes)
-	local carriedByPlayer = (DoesPlayerHaveItem and DoesPlayerHaveItem(containerId) == true) or false
-	if carriedByPlayer then
-		return CF.ApplyToSubBags == true
+	local isPlayerBag = (ContainerWindow and ContainerWindow.IsPlayerPrimaryBackpack and ContainerWindow.IsPlayerPrimaryBackpack(containerId) == true)
+		or (ContainerWindow and ContainerWindow.IsInPlayerBackpackHierarchy and ContainerWindow.IsInPlayerBackpackHierarchy(containerId) == true)
+		or (DoesPlayerHaveItem and DoesPlayerHaveItem(containerId) == true)
+	if isPlayerBag then
+		return CF.ApplyToPlayerBag == true
+	end
+	-- BUG-322: Never auto-dim Player Vendor / Mobile-owned containers as world chests (explicit ContainerSearch still works)
+	if ContainerWindow and ContainerWindow.IsVendorOrMobileContainer and ContainerWindow.IsVendorOrMobileContainer(containerId, cData) then
+		return false
+	end
+	-- BUG-324 / BUG-455: House secure / lockdown containers & nested sub-bags (default OFF; opt-in via CF.ApplyToSecure)
+	-- (Explicit manual override in CF.ContainerOverrides and ContainerSearch still work 100%; fast-loot hint/button protection stays unchanged)
+	if ContainerWindow and ContainerWindow.IsContainerSecuredOrProtected then
+		local isProt, hasOpl, isDragonNest = ContainerWindow.IsContainerSecuredOrProtected(containerId)
+		if isProt then
+			return CF.ApplyToSecure == true
+		end
+		if isDragonNest then
+			return CF.ApplyToWorldChest == true
+		end
+		if not hasOpl then
+			-- Fail-safe until container/parent OPL arrives; watch & auto-refresh once genuine world chest is confirmed
+			if ContainerWindow.WatchContainerProtOpl then
+				ContainerWindow.WatchContainerProtOpl(containerId)
+			end
+			return false
+		end
 	end
 	return CF.ApplyToWorldChest == true
 end
 
+-- Returns true ONLY for loot containers (Corpses / Treasure Chests / Dragon's Nests) — NEVER player backpack, bank, or house secures
+function CF.IsLootContainerForHint(containerId)
+	if not CF.ShowTooltipHint then return false end
+	containerId = tonumber(containerId) or 0
+	if containerId == 0 then return false end
+	if not CF.ShouldFilterContainer(containerId) then return false end
+
+	if ContainerWindow and ContainerWindow.IsPlayerPrimaryBackpack and ContainerWindow.IsPlayerPrimaryBackpack(containerId) then
+		return false
+	end
+	if ContainerWindow and ContainerWindow.IsInPlayerBackpackHierarchy and ContainerWindow.IsInPlayerBackpackHierarchy(containerId) then
+		return false
+	end
+	if ContainerWindow and ContainerWindow.PlayerBank and ContainerWindow.PlayerBank == containerId then
+		return false
+	end
+	if DoesPlayerHaveItem and DoesPlayerHaveItem(containerId) == true then
+		return false
+	end
+	if ContainerWindow and ContainerWindow.IsContainerSecuredOrProtected then
+		local isProt = ContainerWindow.IsContainerSecuredOrProtected(containerId)
+		if isProt then return false end
+	end
+	return true
+end
+
 local function EnqueueItemOpl(containerId, objectId)
 	if not objectId or objectId == 0 then return end
+	if CF.PendingRegOpl[objectId] then
+		if type(CF.PendingRegOpl[objectId]) == "table" and containerId and containerId ~= 0 then
+			CF.PendingRegOpl[objectId].cid = containerId
+		end
+		CF.OplQueueMap[objectId] = containerId
+		return
+	end
 	if CF.OplQueueMap[objectId] then
 		CF.OplQueueMap[objectId] = containerId
 		return
@@ -1025,23 +853,127 @@ local function EnqueueItemOpl(containerId, objectId)
 	CF.OplQueueList[CF.OplQueueTail] = objectId
 end
 
+-- [BUG-268] Public shared zero-leak OPL cache & queue API for ContainerSearch (100% shared cache, zero duplicate parsing)
+function CF.RequestItemOpl(objectId, containerId)
+	EnqueueItemOpl(tonumber(containerId) or 0, tonumber(objectId) or 0)
+end
+
+function CF.GetParsedItem(objectId, itemInfo, containerId, enqueueIfMissing)
+	objectId = tonumber(objectId) or 0
+	if objectId == 0 then return nil, false end
+
+	local now = (Artemis.Scheduler and Artemis.Scheduler.TotalTime) or 0
+	local propData = GetLiveOrCachedPropData(objectId)
+	local oplCount = (propData and propData.PropertiesList and #propData.PropertiesList) or 0
+
+	local parsed = CF.ParsedCache[objectId]
+	local Ent = Artemis and (Artemis.Entertainment or Artemis.EntertainmentHub)
+	local needAppraise = (parsed ~= nil and parsed.appraised == false and Ent ~= nil and Ent.AppraiseFromLines ~= nil)
+	if oplCount > 0 and (not parsed or parsed.oplTimedOut or parsed.oplCount ~= oplCount or needAppraise) then
+		local okP, resP = pcall(ParseItemPropertiesOnce, objectId, itemInfo, propData)
+		CF.OplQueueMap[objectId] = nil
+		SafeUnregisterFilterOpl(objectId)
+		parsed = okP and resP or nil
+	elseif parsed and parsed.oplTimedOut and now >= (parsed.fallbackExpireAt or 0) then
+		CF.ParsedCache[objectId] = nil
+		CF.EvalCache[objectId] = nil
+		CF.ParsedCacheCount = math.max(0, (CF.ParsedCacheCount or 1) - 1)
+		if Artemis and Artemis.ContainerSearch and Artemis.ContainerSearch.EvictItemIndex then
+			Artemis.ContainerSearch.EvictItemIndex(objectId)
+		end
+		parsed = nil
+	end
+
+	if not parsed then
+		if enqueueIfMissing ~= false then
+			EnqueueItemOpl(tonumber(containerId) or 0, objectId)
+		end
+		return nil, true
+	end
+
+	parsed.lastSeen = now
+	return parsed, false
+end
+
+local function ShortJewelryBadge(bestLabel, rank)
+	local rk = tostring(rank or "S")
+	if rk == "B" or rk == "C" then
+		return IsEn() and ("Rank" .. rk) or ("評価" .. rk)
+	end
+	if IsEn() then
+		if bestLabel == "対人" then return "PvP" .. rk end
+		if bestLabel == "戦士" then return "War" .. rk end
+		if bestLabel == "メイジ・テイマー" then return "MT" .. rk end
+		if bestLabel == "バード" then return "Brd" .. rk end
+		if bestLabel == "窃盗(+20)" then return "Stl" .. rk end
+		if bestLabel == "幸運" then return "Lck" .. rk end
+		if bestLabel == "命中盾" then return "HCI" .. rk end
+		if bestLabel == "メイジ" then return "Mag" .. rk end
+		if bestLabel == "テイマー" then return "Tam" .. rk end
+		return "Acc" .. rk
+	end
+	if bestLabel == "対人" then return "対人" .. rk end
+	if bestLabel == "戦士" then return "戦士" .. rk end
+	if bestLabel == "メイジ・テイマー" then return "魔テ" .. rk end
+	if bestLabel == "バード" then return "詩" .. rk end
+	if bestLabel == "窃盗(+20)" then return "盗" .. rk end
+	if bestLabel == "幸運" then return "幸" .. rk end
+	if bestLabel == "命中盾" then return "命中" .. rk end
+	if bestLabel == "メイジ" then return "メ" .. rk end
+	if bestLabel == "テイマー" then return "テ" .. rk end
+	return "飾" .. rk
+end
+
+local function StoreEval(objectId, res)
+	res.lastSeen = (Artemis.Scheduler and Artemis.Scheduler.TotalTime) or 0
+	if res.oplTimedOut == nil then
+		local p = CF.ParsedCache[objectId]
+		res.oplTimedOut = (p ~= nil and p.oplTimedOut == true)
+	end
+	if not CF.EvalCache[objectId] then
+		CF.EvalCacheCount = (CF.EvalCacheCount or 0) + 1
+	end
+	CF.EvalCache[objectId] = res
+	EvictIfOverCap(CF.EvalCache, "EvalCacheCount")
+	return res
+end
+
 function CF.EvaluateSlot(containerId, objectId, itemInfo)
 	if not objectId or objectId == 0 or not CF.ShouldFilterContainer(containerId) then
 		return nil
 	end
 
-	local propData = WindowData and WindowData.ItemProperties and WindowData.ItemProperties[objectId]
+	local now      = (Artemis.Scheduler and Artemis.Scheduler.TotalTime) or 0
+	local propData = GetLiveOrCachedPropData(objectId)
 	local oplCount = (propData and propData.PropertiesList and #propData.PropertiesList) or 0
 
-	local cached = CF.EvalCache[objectId]
-	if cached and cached.rev == CF.ConfigRevision and (oplCount == 0 or cached.oplCount == oplCount) then
-		return cached
+	local parsed = CF.ParsedCache[objectId]
+	local Ent = Artemis and (Artemis.Entertainment or Artemis.EntertainmentHub)
+	local needAppraise = (parsed ~= nil and parsed.appraised == false and Ent ~= nil and Ent.AppraiseFromLines ~= nil)
+	if oplCount > 0 and (not parsed or parsed.oplTimedOut or parsed.oplCount ~= oplCount or needAppraise) then
+		local okP, resP = pcall(ParseItemPropertiesOnce, objectId, itemInfo, propData)
+		CF.OplQueueMap[objectId] = nil
+		CF.EvalCache[objectId] = nil
+		SafeUnregisterFilterOpl(objectId)
+		parsed = okP and resP or nil
+	elseif parsed and parsed.oplTimedOut and now >= (parsed.fallbackExpireAt or 0) then
+		-- BUG-324: Expire timed-out fallback cache just like GetParsedItem so slots never lock permanently without highlight
+		CF.ParsedCache[objectId] = nil
+		CF.EvalCache[objectId] = nil
+		CF.ParsedCacheCount = math.max(0, (CF.ParsedCacheCount or 1) - 1)
+		if Artemis and Artemis.ContainerSearch and Artemis.ContainerSearch.EvictItemIndex then
+			Artemis.ContainerSearch.EvictItemIndex(objectId)
+		end
+		parsed = nil
 	end
 
-	local parsed = CF.ParsedCache[objectId]
-	if oplCount > 0 and (not parsed or parsed.oplCount ~= oplCount) then
-		parsed = ParseItemPropertiesOnce(objectId, itemInfo)
-		SafeUnregisterFilterOpl(objectId)
+	local cached = CF.EvalCache[objectId]
+	if cached and cached.rev == CF.ConfigRevision then
+		if not cached.oplTimedOut and (oplCount == 0 or cached.oplCount == oplCount) then
+			return cached
+		elseif cached.oplTimedOut and parsed and parsed.oplTimedOut and now < (parsed.fallbackExpireAt or 0) then
+			return cached
+		end
 	end
 
 	if not parsed then
@@ -1051,744 +983,1065 @@ function CF.EvaluateSlot(containerId, objectId, itemInfo)
 			oplCount = 0,
 			pending  = true,
 			matched  = false,
+			dimmed   = false,
 		}
 	end
 
 	parsed.lastSeen = (Artemis.Scheduler and Artemis.Scheduler.TotalTime) or 0
+	local rev = CF.ConfigRevision
 
-	for i = 1, #CF.Rules do
-		local rule = CF.Rules[i]
-		if MatchesSingleRule(rule, parsed) then
-			local col = CF.GetPaletteColor(rule.colorIdx)
-			if not rule._badgeW then
-				local bStr = tostring(rule.badge or "")
-				if bStr == "" then bStr = "★" end
-				rule._badgeW = W(bStr)
+	-- Priority 1: Exclude (Force Dim) Keyword — overrides everything
+	local exKw = MatchesAnyKeyword(CF.ExcludeKeywords, parsed.nameLow, parsed.linesLow)
+	if exKw then
+		return StoreEval(objectId, {
+			rev         = rev,
+			oplCount    = parsed.oplCount,
+			pending     = false,
+			matched     = false,
+			dimmed      = true,
+			excluded    = true,
+			badgeW      = W(IsEn() and "DIM" or "除外"),
+			appraiseRes = parsed.appraiseRes,
+		})
+	end
+
+	-- Priority 2: ★ Highlight Keyword (Crimson Red KW)
+	local hiKw = MatchesAnyKeyword(CF.HighlightKeywords, parsed.nameLow, parsed.linesLow)
+	if hiKw then
+		return StoreEval(objectId, {
+			rev         = rev,
+			oplCount    = parsed.oplCount,
+			pending     = false,
+			matched     = true,
+			dimmed      = false,
+			highlighted = true,
+			r = 255, g = 91, b = 110,
+			badgeW      = W("KW"),
+			appraiseRes = parsed.appraiseRes,
+		})
+	end
+
+	-- Priority 3: Guaranteed Drops (5 checkboxes)
+	if CF.Drops.maps and parsed.dropMap then
+		return StoreEval(objectId, {
+			rev = rev, oplCount = parsed.oplCount, pending = false, matched = true, dimmed = false,
+			r = 44, g = 232, b = 216, badgeW = W("MAP"), appraiseRes = parsed.appraiseRes,
+		})
+	end
+	if CF.Drops.scrolls and parsed.dropScroll then
+		return StoreEval(objectId, {
+			rev = rev, oplCount = parsed.oplCount, pending = false, matched = true, dimmed = false,
+			r = 255, g = 104, b = 196, badgeW = W("SCR"), appraiseRes = parsed.appraiseRes,
+		})
+	end
+	if CF.Drops.dragon and parsed.dropDragon then
+		return StoreEval(objectId, {
+			rev = rev, oplCount = parsed.oplCount, pending = false, matched = true, dimmed = false,
+			r = 200, g = 118, b = 255, badgeW = W("NEST"), appraiseRes = parsed.appraiseRes,
+		})
+	end
+	local isCursedEq = (parsed.appraiseRes and parsed.appraiseRes.isCursedEquip == true)
+	if CF.Drops.artifact and parsed.dropArtifact and not isCursedEq then
+		return StoreEval(objectId, {
+			rev = rev, oplCount = parsed.oplCount, pending = false, matched = true, dimmed = false,
+			r = 255, g = 212, b = 52, badgeW = W("AF"), appraiseRes = parsed.appraiseRes,
+		})
+	end
+	if CF.Drops.stealable and parsed.dropStealable and not isCursedEq then
+		return StoreEval(objectId, {
+			rev = rev, oplCount = parsed.oplCount, pending = false, matched = true, dimmed = false,
+			r = 104, g = 184, b = 255, badgeW = W("RARE"), appraiseRes = parsed.appraiseRes,
+		})
+	end
+
+	-- Priority 4: Equipment Appraisal (Weapon / Armor / Shield / Accessory)
+	if parsed.isEquip and parsed.appraiseRes then
+		local ar = parsed.appraiseRes
+		if ar.isCursedEquip then
+			return StoreEval(objectId, {
+				rev = rev, oplCount = parsed.oplCount, pending = false, matched = false,
+				dimmed = (CF.DimUnmatched == true), appraiseRes = ar,
+			})
+		end
+		if ar.catKey == "jewelry" then
+			local ce = ar.customEval
+			if CF.HighlightImbueBase and ce and ce.isBase then
+				return StoreEval(objectId, {
+					rev = rev, oplCount = parsed.oplCount, pending = false, matched = true, dimmed = false,
+					r = 255, g = 212, b = 52, badgeW = W("BASE"), appraiseRes = ar,
+				})
 			end
-			local res = {
-				rev         = CF.ConfigRevision,
-				oplCount    = parsed.oplCount,
-				pending     = false,
-				matched     = true,
-				r           = col.r,
-				g           = col.g,
-				b           = col.b,
-				badgeW      = rule._badgeW,
-				ruleIdx     = i,
-				ruleSummary = CF.FormatRuleSummary(rule),
-			}
-			CF.EvalCache[objectId] = res
-			return res
+			local reqJ = JEWEL_RANK_VAL[CF.JewelryMinRank or "S"] or 3
+			local gotJ = (ce and JEWEL_RANK_VAL[ce.bestRank or "C"]) or 0
+			if reqJ < 99 and gotJ >= reqJ then
+				return StoreEval(objectId, {
+					rev = rev, oplCount = parsed.oplCount, pending = false, matched = true, dimmed = false,
+					r = 56, g = 216, b = 255, badgeW = W(ShortJewelryBadge(ce.bestLabel, ce.bestRank)), appraiseRes = ar,
+				})
+			end
+			-- Low-rank accessory -> Dim
+			return StoreEval(objectId, {
+				rev = rev, oplCount = parsed.oplCount, pending = false, matched = false,
+				dimmed = (CF.DimUnmatched == true), appraiseRes = ar,
+			})
+		else
+			local reqE = EQUIP_GRADE_VAL[CF.EquipMinGrade or "S"] or 3
+			local ce = ar.customEval
+			local effGrade = (ce and ce.bestRank) or ar.grade or "C"
+			local gotE = EQUIP_GRADE_VAL[effGrade] or 0
+			if reqE < 99 and gotE >= reqE then
+				local r, g, b, bd
+				if effGrade == "SS" then
+					r, g, b = 255, 212, 52
+				elseif effGrade == "S" then
+					r, g, b = 255, 138, 36
+				else
+					r, g, b = 56, 216, 255
+				end
+				if effGrade == "B" or effGrade == "C" then
+					bd = IsEn() and ("Rank" .. effGrade) or ("評価" .. effGrade)
+				else
+					bd = (ce and ce.bestLabel) and ShortJewelryBadge(ce.bestLabel, effGrade) or tostring(effGrade)
+				end
+				return StoreEval(objectId, {
+					rev = rev, oplCount = parsed.oplCount, pending = false, matched = true, dimmed = false,
+					r = r, g = g, b = b, badgeW = W(bd), appraiseRes = ar,
+				})
+			end
+			-- Low-rank weapon/armor/shield -> Dim
+			return StoreEval(objectId, {
+				rev = rev, oplCount = parsed.oplCount, pending = false, matched = false,
+				dimmed = (CF.DimUnmatched == true), appraiseRes = ar,
+			})
 		end
 	end
 
-	local miss = {
-		rev      = CF.ConfigRevision,
-		oplCount = parsed.oplCount,
-		pending  = false,
-		matched  = false,
-	}
-	CF.EvalCache[objectId] = miss
-	return miss
+	-- Priority 5: Known common junk -> Dim (Gold Coin stays normal!)
+	if parsed.isGold then
+		return StoreEval(objectId, {
+			rev = rev, oplCount = parsed.oplCount, pending = false, matched = false, dimmed = false, protected = true,
+		})
+	end
+	if parsed.isJunk then
+		return StoreEval(objectId, {
+			rev = rev, oplCount = parsed.oplCount, pending = false, matched = false,
+			dimmed = (CF.DimUnmatched == true),
+		})
+	end
+
+	-- Priority 6: Unknown / First-Seen Event Item -> Safe Dimming protects at 100% normal brightness!
+	return StoreEval(objectId, {
+		rev       = rev,
+		oplCount  = parsed.oplCount,
+		pending   = false,
+		matched   = false,
+		dimmed    = (CF.DimUnmatched == true) and (CF.SafeDimming ~= true),
+		protected = (CF.SafeDimming == true),
+	})
+end
+
+function CF.ToggleContainerOverride(containerId)
+	containerId = tonumber(containerId) or 0
+	if containerId == 0 then return end
+	local cur = CF.ShouldFilterContainer(containerId)
+	CF.ContainerOverrides[containerId] = not cur
+	CF.BumpRevisionAndRefresh()
+end
+
+function CF.ToggleDimUnmatched()
+	CF.DimUnmatched = not CF.DimUnmatched
+	CF.BumpRevisionAndRefresh()
+end
+
+function CF.GetSummaryTooltip(containerId, isEn)
+	local active = CF.ShouldFilterContainer(containerId)
+	local hiCnt  = #(CF.HighlightKeywords or {})
+	local exCnt  = #(CF.ExcludeKeywords or {})
+	if isEn then
+		local st = active and (CF.SafeDimming and "ON (Safe Dim)" or "ON (Full Dim)") or "OFF (This Bag)"
+		local title = string.format("Loot Filter: %s | Hi %d / Dim %d", st, hiCnt, exCnt)
+		local body  = "Left-click: Toggle filter for this container\nRight-click: Open Loot Filter Settings\nAlt + Right-click on any item: Instant Dim / Highlight learn"
+		return title, body
+	end
+	local st = active and (CF.SafeDimming and "ON（安全減光）" or "ON（通常減光）") or "OFF（この袋は無効）"
+	local title = string.format("ルートフィルター: %s｜強調 %d件 / 除外 %d件", st, hiCnt, exCnt)
+	local body  = "・左クリック: この袋のフィルター適用を切替\n・右クリック: ルートフィルター設定を開く\n・アイテム上で Alt+右クリック: 暗くする・★強調を即学習"
+	return title, body
+end
+
+-- [BUG-321] Clear timed-out fallback cache entries so Search button can force clean re-fetch
+function CF.ClearTimedOutCache(targetObjectIds)
+	local cleared = 0
+	if type(targetObjectIds) == "table" then
+		for oid, _ in pairs(targetObjectIds) do
+			local p = CF.ParsedCache[oid]
+			if p and p.oplTimedOut then
+				CF.ParsedCache[oid] = nil
+				CF.EvalCache[oid] = nil
+				CF.ParsedCacheCount = math.max(0, (CF.ParsedCacheCount or 1) - 1)
+				if Artemis and Artemis.ContainerSearch and Artemis.ContainerSearch.EvictItemIndex then
+					Artemis.ContainerSearch.EvictItemIndex(oid)
+				end
+				cleared = cleared + 1
+			end
+		end
+	else
+		for oid, p in pairs(CF.ParsedCache) do
+			if p and p.oplTimedOut then
+				CF.ParsedCache[oid] = nil
+				CF.EvalCache[oid] = nil
+				CF.ParsedCacheCount = math.max(0, (CF.ParsedCacheCount or 1) - 1)
+				if Artemis and Artemis.ContainerSearch and Artemis.ContainerSearch.EvictItemIndex then
+					Artemis.ContainerSearch.EvictItemIndex(oid)
+				end
+				cleared = cleared + 1
+			end
+		end
+	end
+	return cleared
+end
+
+-- [BUG-321] Auto-recover timed-out/unparsed items immediately when hover/background OPL arrives
+function CF.NotifyLiveOplArrived(objectId, livePropData)
+	objectId = tonumber(objectId) or 0
+	if objectId == 0 then return false end
+	local propData = (type(livePropData) == "table" and type(livePropData.PropertiesList) == "table" and #livePropData.PropertiesList > 0)
+		and livePropData
+		or GetLiveOrCachedPropData(objectId)
+	if not propData then return false end
+	local oplCount = (propData.PropertiesList and #propData.PropertiesList) or 0
+	if oplCount <= 0 then return false end
+
+	local existing = CF.ParsedCache[objectId]
+	if existing and not existing.oplTimedOut and existing.oplCount == oplCount then
+		return false
+	end
+
+	CF.OplQueueMap[objectId] = nil
+	SafeUnregisterFilterOpl(objectId)
+	local oInfo = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[objectId]
+	local okP, resP = pcall(ParseItemPropertiesOnce, objectId, oInfo, propData)
+	if not okP or not resP then
+		return false
+	end
+	CF.EvalCache[objectId] = nil
+	-- BUG-324: Immediately redraw open container's Loot Filter visuals (SCR/AF/etc.) when hover/live OPL recovers an item
+	if ContainerWindow and ContainerWindow.RefreshContainerFilterVisuals and ContainerWindow.OpenContainers then
+		local refreshedCid = 0
+		if ContainerWindow.ResolveParentContainerId then
+			local pCid = tonumber(ContainerWindow.ResolveParentContainerId(objectId)) or 0
+			if pCid > 0 and ContainerWindow.OpenContainers[pCid] then
+				refreshedCid = pCid
+				pcall(ContainerWindow.RefreshContainerFilterVisuals, pCid)
+			end
+		end
+		if refreshedCid == 0 then
+			for openCid, _ in pairs(ContainerWindow.OpenContainers) do
+				local cData = WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[openCid]
+				if cData and cData.ContainedItems then
+					local maxK = math.max(tonumber(cData.numItems) or 0, #cData.ContainedItems)
+					for k = 1, maxK do
+						local ent = cData.ContainedItems[k]
+						if ent and tonumber(ent.objectId) == objectId then
+							pcall(ContainerWindow.RefreshContainerFilterVisuals, openCid)
+							refreshedCid = openCid
+							break
+						end
+					end
+				end
+				if refreshedCid ~= 0 then break end
+			end
+		end
+	end
+	if Artemis and Artemis.ContainerSearch and Artemis.ContainerSearch.OnItemOplRefreshed then
+		pcall(Artemis.ContainerSearch.OnItemOplRefreshed, objectId)
+	end
+	if Artemis and Artemis.RareDropAlert and Artemis.RareDropAlert.OnItemOplReady then
+		pcall(Artemis.RareDropAlert.OnItemOplReady, 0, objectId, propData)
+	end
+	return true
 end
 
 ----------------------------------------------------------------
--- 6. Throttled Zero-Leak Async OPL Queue & Periodic TTL Sweep
+-- 5. Throttled Zero-Leak Async OPL Queue & Periodic TTL Sweep
 ----------------------------------------------------------------
 function CF.ProcessOplQueue()
-	local now = (Artemis.Scheduler and Artemis.Scheduler.TotalTime) or 0
+	if CF.OplQueueHead > CF.OplQueueTail and next(CF.PendingRegOpl) == nil and next(CF.DirtyContainers) == nil then
+		return
+	end
 
-	-- 1. Check any registered pending OPL items that just arrived from C++
-	local anyPending = false
-	for oid, expAt in pairs(CF.PendingRegOpl) do
-		anyPending = true
-		local propData = WindowData and WindowData.ItemProperties and WindowData.ItemProperties[oid]
-		if propData and propData.PropertiesList and #propData.PropertiesList > 0 then
-			local cid = CF.OplQueueMap[oid]
-			CF.OplQueueMap[oid] = nil
+	local now          = (Artemis.Scheduler and Artemis.Scheduler.TotalTime) or 0
+	local maxInFlight  = CF.MAX_INFLIGHT_OPL or 10
+	local budget       = CF.OPL_TICK_BUDGET  or 4
+	local timeoutSec   = CF.OPL_TIMEOUT_SEC  or 3.0
+	local maxRetries   = CF.OPL_MAX_RETRIES  or 2
+	local anyZeroCidDirty = false
+	local inFlightCount   = 0
+
+	-- Pass 1: Collect completed in-flight OPLs and pace-retry expired ones within budget
+	for oid, entry in pairs(CF.PendingRegOpl) do
+		local expAt   = (type(entry) == "table" and entry.expAt) or tonumber(entry) or 0
+		local retries = (type(entry) == "table" and entry.retries) or 0
+		local cid     = (type(entry) == "table" and entry.cid) or CF.OplQueueMap[oid] or 0
+		local propData = GetLiveOrCachedPropData(oid)
+		if propData then
 			local objInfo = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[oid]
-			ParseItemPropertiesOnce(oid, objInfo)
-			CF.EvalCache[oid] = nil
+			local okP, resP = pcall(ParseItemPropertiesOnce, oid, objInfo, propData)
+			if Artemis and Artemis.RareDropAlert and Artemis.RareDropAlert.OnItemOplReady then
+				pcall(Artemis.RareDropAlert.OnItemOplReady, cid, oid, propData)
+			end
+			CF.OplQueueMap[oid] = nil
 			SafeUnregisterFilterOpl(oid)
+			if not okP or not resP then
+				StoreFallbackParsedItem(oid, now)
+			end
+			CF.EvalCache[oid] = nil
 			if cid and cid ~= 0 then
 				CF.DirtyContainers[cid] = true
+			else
+				anyZeroCidDirty = true
 			end
 		elseif now > expAt then
-			CF.OplQueueMap[oid] = nil
-			SafeUnregisterFilterOpl(oid)
+			if retries < maxRetries and RegisterWindowData and WindowData and WindowData.ItemProperties then
+				if budget > 0 then
+					if not IsProtectedOplObject(oid) and UnregisterWindowData then
+						pcall(UnregisterWindowData, WindowData.ItemProperties.Type, oid)
+					end
+					pcall(RegisterWindowData, WindowData.ItemProperties.Type, oid)
+					budget = budget - 1
+					if type(entry) == "table" then
+						entry.retries = retries + 1
+						entry.expAt   = now + timeoutSec
+						entry.cid     = cid
+					else
+						CF.PendingRegOpl[oid] = { expAt = now + timeoutSec, retries = 1, cid = cid }
+					end
+				end
+				inFlightCount = inFlightCount + 1
+			else
+				CF.OplQueueMap[oid] = nil
+				SafeUnregisterFilterOpl(oid)
+				StoreFallbackParsedItem(oid, now)
+				CF.EvalCache[oid] = nil
+				if cid and cid ~= 0 then
+					CF.DirtyContainers[cid] = true
+				else
+					anyZeroCidDirty = true
+				end
+			end
+		else
+			inFlightCount = inFlightCount + 1
 		end
 	end
 
-	-- 2. Register up to 8 new queued items per 50ms FastTick (zero stutter on 125-item chests)
-	local budget = 8
-	while budget > 0 and CF.OplQueueHead <= CF.OplQueueTail do
+	-- Pass 2: Drain queued OPLs using sliding window (cache hits parse immediately; new requests obey MAX_INFLIGHT_OPL & budget)
+	local cachedParseBudget = 16
+	while CF.OplQueueHead <= CF.OplQueueTail do
 		local oid = CF.OplQueueList[CF.OplQueueHead]
-		CF.OplQueueList[CF.OplQueueHead] = nil
-		CF.OplQueueHead = CF.OplQueueHead + 1
-
-		local cid = oid and CF.OplQueueMap[oid]
-		if oid and cid then
-			local propData = WindowData and WindowData.ItemProperties and WindowData.ItemProperties[oid]
-			if propData and propData.PropertiesList and #propData.PropertiesList > 0 then
-				CF.OplQueueMap[oid] = nil
+		if not oid or oid == 0 then
+			CF.OplQueueList[CF.OplQueueHead] = nil
+			CF.OplQueueHead = CF.OplQueueHead + 1
+		elseif CF.PendingRegOpl[oid] then
+			CF.OplQueueList[CF.OplQueueHead] = nil
+			CF.OplQueueHead = CF.OplQueueHead + 1
+		else
+			local cid = CF.OplQueueMap[oid] or 0
+			local propData = GetLiveOrCachedPropData(oid)
+			if propData then
+				CF.OplQueueList[CF.OplQueueHead] = nil
+				CF.OplQueueHead = CF.OplQueueHead + 1
 				local objInfo = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[oid]
-				ParseItemPropertiesOnce(oid, objInfo)
+				local okP, resP = pcall(ParseItemPropertiesOnce, oid, objInfo, propData)
+				CF.OplQueueMap[oid] = nil
+				SafeUnregisterFilterOpl(oid)
+				if not okP or not resP then
+					StoreFallbackParsedItem(oid, now)
+				end
 				CF.EvalCache[oid] = nil
-				CF.DirtyContainers[cid] = true
-			elseif not CF.PendingRegOpl[oid] and WindowData and WindowData.ItemProperties and RegisterWindowData then
-				local ok = pcall(RegisterWindowData, WindowData.ItemProperties.Type, oid)
-				if ok then
-					CF.PendingRegOpl[oid] = now + 2.5
-					anyPending = true
+				if Artemis and Artemis.RareDropAlert and Artemis.RareDropAlert.OnItemOplReady then
+					pcall(Artemis.RareDropAlert.OnItemOplReady, cid, oid, propData)
+				end
+				if cid ~= 0 then
+					CF.DirtyContainers[cid] = true
+				else
+					anyZeroCidDirty = true
+				end
+				cachedParseBudget = cachedParseBudget - 1
+				if cachedParseBudget <= 0 then
+					break
+				end
+			else
+				-- Requires a new network OPL registration: enforce sliding window cap & per-tick budget
+				if budget <= 0 or inFlightCount >= maxInFlight then
+					break
+				end
+				CF.OplQueueList[CF.OplQueueHead] = nil
+				CF.OplQueueHead = CF.OplQueueHead + 1
+				if RegisterWindowData and WindowData and WindowData.ItemProperties then
+					pcall(RegisterWindowData, WindowData.ItemProperties.Type, oid)
+					CF.PendingRegOpl[oid] = { expAt = now + timeoutSec, retries = 0, cid = cid }
 					budget = budget - 1
+					inFlightCount = inFlightCount + 1
 				else
 					CF.OplQueueMap[oid] = nil
+					StoreFallbackParsedItem(oid, now)
+					CF.EvalCache[oid] = nil
+					if cid ~= 0 then
+						CF.DirtyContainers[cid] = true
+					else
+						anyZeroCidDirty = true
+					end
 				end
 			end
 		end
 	end
-
 	if CF.OplQueueHead > CF.OplQueueTail then
 		CF.OplQueueHead = 1
 		CF.OplQueueTail = 0
+		CF.OplQueueList = {}
 	end
 
-	-- 3. Batch-refresh only containers whose newly parsed items completed this tick
+	local anyDirty = anyZeroCidDirty
+	local jbfCid = (Artemis and Artemis.JewelryBoxFilter and Artemis.JewelryBoxFilter.VIRTUAL_CID) or -9001
 	for cid, _ in pairs(CF.DirtyContainers) do
 		CF.DirtyContainers[cid] = nil
-		if ContainerWindow and ContainerWindow.RefreshContainerFilterVisuals then
-			ContainerWindow.RefreshContainerFilterVisuals(cid)
+		anyDirty = true
+		if cid == jbfCid then
+			if Artemis and Artemis.JewelryBoxFilter and Artemis.JewelryBoxFilter.OnOplUpdated then
+				pcall(Artemis.JewelryBoxFilter.OnOplUpdated)
+			end
+		elseif ContainerWindow and ContainerWindow.RefreshContainerFilterVisuals then
+			pcall(ContainerWindow.RefreshContainerFilterVisuals, cid)
 		end
+		if Artemis and Artemis.ContainerSearch and Artemis.ContainerSearch.OnOplArrived then
+			pcall(Artemis.ContainerSearch.OnOplArrived, cid)
+		end
+	end
+	if anyDirty and Artemis and Artemis.ContainerSearch and Artemis.ContainerSearch.OnOplBatchDone then
+		pcall(Artemis.ContainerSearch.OnOplBatchDone, anyZeroCidDirty)
 	end
 end
 
 function CF.SweepStaleCaches()
 	local now = (Artemis.Scheduler and Artemis.Scheduler.TotalTime) or 0
-	if (now - (CF.LastSweepTime or 0)) < 10.0 then
-		return
-	end
-	CF.LastSweepTime = now
-
+	local expiredTimedOut = nil
 	for oid, p in pairs(CF.ParsedCache) do
-		if (IsValidObject and not IsValidObject(oid)) or (now - (p.lastSeen or 0)) > 180.0 then
+		if not p or (now - (p.lastSeen or 0)) > 180 then
 			CF.ParsedCache[oid] = nil
-			CF.EvalCache[oid]   = nil
-			SafeUnregisterFilterOpl(oid)
+			CF.EvalCache[oid] = nil
+			CF.ParsedCacheCount = math.max(0, (CF.ParsedCacheCount or 1) - 1)
+			if Artemis and Artemis.ContainerSearch and Artemis.ContainerSearch.EvictItemIndex then
+				Artemis.ContainerSearch.EvictItemIndex(oid)
+			end
+		elseif p.oplTimedOut and now >= (p.fallbackExpireAt or 0) then
+			CF.ParsedCache[oid] = nil
+			CF.EvalCache[oid] = nil
+			CF.ParsedCacheCount = math.max(0, (CF.ParsedCacheCount or 1) - 1)
+			if Artemis and Artemis.ContainerSearch and Artemis.ContainerSearch.EvictItemIndex then
+				Artemis.ContainerSearch.EvictItemIndex(oid)
+			end
+			if not expiredTimedOut then expiredTimedOut = {} end
+			expiredTimedOut[oid] = true
 		end
 	end
-	for cid, _ in pairs(CF.ContainerOverrides) do
-		if not DoesWindowNameExist("ContainerWindow_" .. tostring(cid)) then
-			CF.ContainerOverrides[cid] = nil
-		end
-	end
-end
-
-----------------------------------------------------------------
--- 7. Settings Window UI & 256-Color Picker (Pooled 8 Rows)
-----------------------------------------------------------------
-CF.WIN_NAME     = "ArtemisContainerFilterWindow"
-CF.PAL_WIN_NAME = "ArtemisContainerFilterPaletteWindow"
-CF.ROWS_PER_PAGE = 8
-CF.RulePage      = 1
-CF.SelectedRuleIdx = 1
-CF.WindowScale   = 0.90
-CF.UIControls    = nil
-CF.PaletteCells  = nil
-
-local function SetBtnColors(btnName, bgCol, bdrCol, txtCol, txtStr)
-	local UI = Artemis and Artemis.UI
-	if not UI or not btnName or not DoesWindowNameExist(btnName) then return end
-	local meta = UI.Buttons and UI.Buttons[btnName]
-	if meta then
-		if bgCol then meta.bg = bgCol; meta.hasCustomBg = true end
-		if bdrCol then meta.border = bdrCol; meta.hasCustomBorder = true end
-		if txtCol then meta.textColor = txtCol end
-	end
-	if bgCol then UI.ApplyStyle(btnName .. "BG", bgCol) end
-	if bdrCol then UI.ApplyStyle(btnName .. "Border", bdrCol) end
-	if txtStr ~= nil then
-		UI.SetButtonText(btnName, txtStr, txtCol)
-	elseif txtCol and DoesWindowNameExist(btnName .. "Label") then
-		LabelSetTextColor(btnName .. "Label", txtCol.r or 240, txtCol.g or 245, txtCol.b or 255)
-	end
-end
-
-local function SetCardColors(cardName, bgCol, bdrCol)
-	local UI = Artemis and Artemis.UI
-	if not UI or not cardName or not DoesWindowNameExist(cardName) then return end
-	local meta = UI.Cards and UI.Cards[cardName]
-	if meta then
-		if bgCol then meta.bg = bgCol; meta.hasCustomBg = true end
-		if bdrCol then meta.border = bdrCol; meta.hasCustomBorder = true end
-	end
-	if bgCol then UI.ApplyStyle(cardName .. "BG", bgCol) end
-	if bdrCol then UI.ApplyStyle(cardName .. "Border", bdrCol) end
-end
-
-local function StyleTogglePill(btnName, active, activeCol, labelText)
-	if active then
-		local c = activeCol or { r = 36, g = 132, b = 168, a = 0.95 }
-		local bdr = {
-			r = math.min(255, (c.r or 36) + 55),
-			g = math.min(255, (c.g or 132) + 55),
-			b = math.min(255, (c.b or 168) + 55),
-			a = 1.0,
-		}
-		SetBtnColors(btnName, c, bdr, { r = 255, g = 255, b = 255 }, labelText)
-	else
-		SetBtnColors(btnName,
-			{ r = 24, g = 30, b = 42, a = 0.92 },
-			{ r = 56, g = 70, b = 94, a = 0.90 },
-			{ r = 152, g = 166, b = 186 },
-			labelText
-		)
-	end
-end
-
-function CF.OpenColorPalette(targetRuleIdx)
-	local UI = Artemis and Artemis.UI
-	if not UI then return end
-	CF.SelectedRuleIdx = targetRuleIdx or CF.SelectedRuleIdx or 1
-
-	if not DoesWindowNameExist(CF.PAL_WIN_NAME) then
-		local palW, palH = 356, 396
-		local pWin = UI.CreateWindow(CF.PAL_WIN_NAME, {
-			width   = palW,
-			height  = palH,
-			x       = 340,
-			y       = 200,
-			movable = true,
-			visible = false,
-			scale   = CF.WindowScale or 0.90,
-			bg      = { r = 12, g = 16, b = 24, a = 0.98 },
-			border  = { r = 82, g = 168, b = 224, a = 0.96 },
-			accent  = { r = 56, g = 189, b = 248, a = 1.0 },
-		})
-		UI.CreateCard(pWin, pWin .. "_Hdr", {
-			x = 2, y = 4, width = palW - 4, height = 28,
-			bg = { r = 20, g = 30, b = 46, a = 0.98 },
-			border = { r = 42, g = 60, b = 88, a = 0.90 },
-		})
-		UI.CreateLabel(pWin, pWin .. "_Title", {
-			text = "枠ハイライト色の選択 (256色)",
-			x = 12, y = 9, width = palW - 50, height = 20,
-			fontScale = 0.80, color = { r = 245, g = 212, b = 110 },
-		})
-		UI.CreateButton(pWin, pWin .. "_Close", {
-			text = "X", x = palW - 30, y = 7, width = 22, height = 20,
-			style = "danger", fontScale = 0.78,
-			onClick = function() WindowSetShowing(CF.PAL_WIN_NAME, false) end,
-		})
-
-		CF.PaletteCells = {}
-		local cellSz = 18
-		local step   = 20
-		local ox, oy = 18, 42
-		for idx = 1, 256 do
-			local col0 = (idx - 1) % 16
-			local row0 = math.floor((idx - 1) / 16)
-			local c = CF.GetPaletteColor(idx)
-			local cIdx = idx
-			local cell = UI.CreateButton(pWin, pWin .. "_C" .. idx, {
-				text      = "",
-				x         = ox + col0 * step,
-				y         = oy + row0 * step,
-				width     = cellSz,
-				height    = cellSz,
-				bg        = { r = c.r, g = c.g, b = c.b, a = 1.0 },
-				border    = { r = 24, g = 28, b = 36, a = 0.95 },
-				hoverBg   = { r = c.r, g = c.g, b = c.b, a = 1.0 },
-				onClick   = function()
-					local rule = CF.Rules[CF.SelectedRuleIdx]
-					if rule then
-						rule.colorIdx = cIdx
-						CF.SaveSettings()
-						CF.BumpRevisionAndRefreshContainers()
-						CF.RefreshWindowUI()
+	-- BUG-324: Auto re-enqueue expired timed-out items still visible inside open filtered containers
+	if expiredTimedOut and ContainerWindow and ContainerWindow.OpenContainers then
+		for openCid, _ in pairs(ContainerWindow.OpenContainers) do
+			if CF.ShouldFilterContainer(openCid) then
+				local cData = WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[openCid]
+				if cData and cData.ContainedItems then
+					local maxK = math.max(tonumber(cData.numItems) or 0, #cData.ContainedItems)
+					for k = 1, maxK do
+						local ent = cData.ContainedItems[k]
+						local oid = ent and tonumber(ent.objectId) or 0
+						if oid > 0 and expiredTimedOut[oid] then
+							EnqueueItemOpl(openCid, oid)
+						end
 					end
-					WindowSetShowing(CF.PAL_WIN_NAME, false)
-				end,
-			})
-			CF.PaletteCells[idx] = cell
+				end
+			end
 		end
-		UI.CreateLabel(pWin, pWin .. "_Hint", {
-			text = "クリックすると選択中ルールの枠色・バッジ色に即時反映されます",
-			x = 12, y = 368, width = palW - 24, height = 18,
-			align = "center", fontScale = 0.72, color = { r = 176, g = 192, b = 214 },
-		})
 	end
-
-	UI.SetWindowScale(CF.PAL_WIN_NAME, CF.WindowScale or 0.90, true)
-	WindowSetShowing(CF.PAL_WIN_NAME, true)
 end
 
-local function CycleListId(list, curId, delta)
-	local _, idx = LookupLabel(list, curId)
-	local nextIdx = ((idx - 1 + delta) % #list) + 1
-	return list[nextIdx].id
+----------------------------------------------------------------
+-- 6. Alt + Right-Click Instant Learning Mini-Menu
+----------------------------------------------------------------
+function CF.CloseQuickMenu()
+	CF._QuickMenuState = nil
+	if DoesWindowNameExist(CF.QUICK_MENU_NAME) then
+		WindowSetShowing(CF.QUICK_MENU_NAME, false)
+	end
 end
 
-local function EnsureSettingsWindow()
-	if CF.UIControls and DoesWindowNameExist(CF.WIN_NAME) then
-		return true
-	end
+local function EnsureQuickMenuWindow()
 	local UI = Artemis and Artemis.UI
 	if not UI then return false end
+	local win = CF.QUICK_MENU_NAME
+	if DoesWindowNameExist(win) then return true end
 
-	local W_TOTAL, H_TOTAL = 780, 568
-	local win = UI.CreateWindow(CF.WIN_NAME, {
-		width   = W_TOTAL,
-		height  = H_TOTAL,
-		x       = 160,
-		y       = 120,
-		movable = true,
-		visible = false,
-		scale   = CF.WindowScale or 0.90,
-		bg      = { r = 12, g = 16, b = 24, a = 0.96 },
-		border  = { r = 68, g = 148, b = 212, a = 0.95 },
-		accent  = { r = 56, g = 189, b = 248, a = 1.0 },
+	UI.CreateWindow({
+		name       = win,
+		width      = 274,
+		height     = 94,
+		point      = "topleft",
+		x          = 300,
+		y          = 300,
+		visible    = false,
+		movable    = false,
+		savePos    = false,
+		layer      = "popup",
+		showAccent = true,
+	})
+	CF._QuickLblTitle = UI.CreateLabel(win, win .. "Title", {
+		x = 10, y = 6, width = 230, height = 18,
+		font = "UO_Chat_UMEGOTHIC_11pt", fontScale = 0.86,
+		color = { r = 248, g = 224, b = 132 },
+		text = "",
+	})
+	UI.CreateButton(win, win .. "BtnClose", {
+		x = 246, y = 4, width = 22, height = 20,
+		text = "X", style = "danger", noStripe = true,
+		tooltip = "ミニメニューを閉じる",
+		onClick = function() CF.CloseQuickMenu() end,
+	})
+	CF._QuickBtn1 = UI.CreateButton(win, win .. "Btn1", {
+		x = 10, y = 28, width = 254, height = 26,
+		text = "", style = "default", noStripe = true, align = "left", labelX = 10,
+		font = "UO_Chat_UMEGOTHIC_11pt", fontScale = 0.88,
+		tooltip = "このアイテムのルートフィルター学習状態を即座に更新します",
+		onClick = function()
+			local st = CF._QuickMenuState
+			if st and st.act1 then st.act1() end
+			CF.CloseQuickMenu()
+		end,
+	})
+	CF._QuickBtn2 = UI.CreateButton(win, win .. "Btn2", {
+		x = 10, y = 58, width = 254, height = 26,
+		text = "", style = "default", noStripe = true, align = "left", labelX = 10,
+		font = "UO_Chat_UMEGOTHIC_11pt", fontScale = 0.88,
+		tooltip = "このアイテムのルートフィルター学習状態を即座に更新します",
+		onClick = function()
+			local st = CF._QuickMenuState
+			if st and st.act2 then st.act2() end
+			CF.CloseQuickMenu()
+		end,
+	})
+	return true
+end
+
+function CF.OpenQuickLearnMenu(containerId, objectId, rawItemName)
+	local kw = CF.NormalizeItemKeyword(rawItemName)
+	if kw == "" and WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[objectId] then
+		kw = CF.NormalizeItemKeyword(WindowData.ObjectInfo[objectId].name)
+	end
+	if kw == "" then
+		local parsed = CF.ParsedCache[objectId]
+		if parsed and parsed.name then kw = CF.NormalizeItemKeyword(parsed.name) end
+	end
+	if kw == "" then
+		NotifyToast("アイテム名を取得できませんでした。少し待ってから再試行してください。", "Could not read item name yet.")
+		return
+	end
+	if not EnsureQuickMenuWindow() then return end
+
+	local UI = Artemis.UI
+	local win = CF.QUICK_MENU_NAME
+	local state, matchedKw = CF.GetItemKeywordState(kw)
+	local en = IsEn()
+
+	local shortNm = kw
+	if #shortNm > 26 then shortNm = string.sub(shortNm, 1, 24) .. ".." end
+	UI.SetText(CF._QuickLblTitle, (en and "Learn: " or "対象: ") .. shortNm, { r = 248, g = 224, b = 132 })
+
+	local act1, act2
+	if state == "exclude" then
+		UI.SetButtonStyle(CF._QuickBtn1, "primary", en and "✕ Remove from Exclude (Restore)" or "✕ 除外を解除する（通常表示へ戻す）")
+		UI.SetButtonStyle(CF._QuickBtn2, "danger",  en and "★ Switch to Highlight List" or "★ 強調リストへ切り替える")
+		act1 = function() CF.RemoveExcludeKeyword(matchedKw or kw) end
+		act2 = function() CF.AddHighlightKeyword(kw) end
+	elseif state == "highlight" then
+		UI.SetButtonStyle(CF._QuickBtn1, "primary", en and "✕ Remove from Highlight" or "✕ 強調を解除する")
+		UI.SetButtonStyle(CF._QuickBtn2, "default", en and "● Switch to Exclude (Dim)" or "● 暗くする（除外）へ切り替える")
+		act1 = function() CF.RemoveHighlightKeyword(matchedKw or kw) end
+		act2 = function() CF.AddExcludeKeyword(kw) end
+	else
+		UI.SetButtonStyle(CF._QuickBtn1, "default", en and "● Dim this item (Add to Exclude)" or "● このアイテムを暗くする（除外へ追加）")
+		UI.SetButtonStyle(CF._QuickBtn2, "danger",  en and "★ Highlight this item (Add KW)" or "★ このアイテムを強調する（強調へ追加）")
+		act1 = function() CF.AddExcludeKeyword(kw) end
+		act2 = function() CF.AddHighlightKeyword(kw) end
+	end
+	CF._QuickMenuState = { kw = kw, act1 = act1, act2 = act2 }
+
+	local scale = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
+	local mx = (SystemData and SystemData.MousePosition and SystemData.MousePosition.x or 400) / scale
+	local my = (SystemData and SystemData.MousePosition and SystemData.MousePosition.y or 300) / scale
+	local sw = (SystemData and SystemData.screenResolution and SystemData.screenResolution.x or 1280) / scale
+	local sh = (SystemData and SystemData.screenResolution and SystemData.screenResolution.y or 720) / scale
+	local px = math.max(8, math.min(sw - 282, math.floor(mx + 12)))
+	local py = math.max(8, math.min(sh - 102, math.floor(my + 8)))
+
+	WindowClearAnchors(win)
+	WindowAddAnchor(win, "topleft", "Root", "topleft", px, py)
+	WindowSetShowing(win, true)
+end
+
+----------------------------------------------------------------
+-- 7. Target-Click Keyword Addition (🎯 指定で追加)
+----------------------------------------------------------------
+function CF.OnTargetAddReceived()
+	local mode = CF._TargetAddMode
+	if not mode then return end
+	CF._TargetAddMode = nil
+	local tid = SystemData and SystemData.RequestInfo and tonumber(SystemData.RequestInfo.ObjectId) or 0
+	if tid <= 0 then return end
+
+	local nm = ""
+	if WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[tid] and WindowData.ObjectInfo[tid].name then
+		nm = S(WindowData.ObjectInfo[tid].name)
+	end
+	if nm == "" and ItemProperties and ItemProperties.GetObjectProperties then
+		local ok, list = pcall(ItemProperties.GetObjectProperties, tid, nil, "ContainerFilter.TargetAdd")
+		if ok and type(list) == "table" and list[1] then nm = S(list[1]) end
+	end
+	if nm == "" then
+		NotifyToast("対象アイテム名を取得できませんでした。", "Could not read target item name.")
+		return
+	end
+	if mode == "highlight" then
+		CF.AddHighlightKeyword(nm)
+	else
+		CF.AddExcludeKeyword(nm)
+	end
+end
+
+function CF.StartTargetAddKeyword(mode)
+	CF._TargetAddMode = mode
+	if not DoesWindowNameExist(CF.TARGET_EVT_WIN) then
+		CreateWindowFromTemplate(CF.TARGET_EVT_WIN, "ArtemisSolidRectTemplate", "Root")
+		WindowSetShowing(CF.TARGET_EVT_WIN, false)
+		WindowRegisterEventHandler(CF.TARGET_EVT_WIN, SystemData.Events.TARGET_SEND_ID_CLIENT, "Artemis.ContainerFilter.OnTargetAddReceived")
+	end
+	if RequestTargetInfo then
+		pcall(RequestTargetInfo)
+		if mode == "highlight" then
+			NotifyToast("★ 強調リストへ追加するアイテムをクリックしてください。", "Click an item to add to the Highlight list.")
+		else
+			NotifyToast("● 除外(暗転)リストへ追加するアイテムをクリックしてください。", "Click an item to add to the Exclude (Dim) list.")
+		end
+	end
+end
+
+----------------------------------------------------------------
+-- 8. Simple 1-Screen Modern Flat Settings Window (BUG-061 Mock)
+----------------------------------------------------------------
+local MAX_CHIPS_PER_LIST = 6
+
+local function EnsureSettingsWindow()
+	local UI = Artemis and Artemis.UI
+	if not UI then return false end
+	local win = CF.WIN_NAME
+	if DoesWindowNameExist(win) then return true end
+
+	local W_WIN, H_WIN = 604, 628
+	UI.CreateWindow({
+		name       = win,
+		width      = W_WIN,
+		height     = H_WIN,
+		point      = "center",
+		x          = 0,
+		y          = 0,
+		visible    = false,
+		movable    = true,
+		savePos    = true,
+		showAccent = true,
 	})
 
-	local ui = { win = win, presetBtns = {}, scaleBtns = {}, rows = {} }
+	local ui = {}
 	CF.UIControls = ui
 
-	-- Custom Window Title Header Bar + Scale Pills + [X] Close Button
-	UI.CreateCard(win, win .. "_Hdr", {
-		x = 2, y = 4, width = W_TOTAL - 4, height = 28,
-		bg = { r = 18, g = 28, b = 44, a = 0.98 },
-		border = { r = 42, g = 62, b = 90, a = 0.90 },
+	-- Header
+	ui.lblTitle = UI.CreateLabel(win, win .. "Title", {
+		x = 14, y = 10, width = 396, height = 22,
+		font = "UO_DefaultText", fontScale = 0.88,
+		color = { r = 248, g = 232, b = 178 },
+		text = "ルートフィルター設定",
 	})
-	UI.CreateLabel(win, win .. "_HdrTitle", {
-		text = "コンテナ・戦利品フィルター設定 (Ctrl+Shift 空箱除外 ＆ コンテナ内抽出)",
-		x = 12, y = 9, width = W_TOTAL - 210, height = 20,
-		fontScale = 0.80, color = { r = 245, g = 212, b = 104 },
+	ui.btnMaster = UI.CreateButton(win, win .. "BtnMaster", {
+		x = 438, y = 8, width = 122, height = 24,
+		text = "フィルター: ON", style = "success", noStripe = true,
+		font = "UO_DefaultText", fontScale = 0.78,
+		tooltip = "ルートフィルター全体の ON / OFF を切り替えます",
+		onClick = function()
+			CF.Enabled = not CF.Enabled
+			CF.BumpRevisionAndRefresh()
+		end,
+	})
+	ui.btnClose = UI.CreateButton(win, win .. "BtnClose", {
+		x = W_WIN - 34, y = 8, width = 24, height = 24,
+		text = "X", style = "danger", noStripe = true,
+		tooltip = "設定ウィンドウを閉じます",
+		onClick = function() CF.CloseWindow() end,
 	})
 
-	local scales = { { pct = 80, s = 0.80 }, { pct = 90, s = 0.90 }, { pct = 100, s = 1.00 } }
-	for i = 1, #scales do
-		local sc = scales[i]
-		ui.scaleBtns[i] = UI.CreateButton(win, win .. "_Sc" .. sc.pct, {
-			text = tostring(sc.pct) .. "%",
-			x = W_TOTAL - 172 + (i - 1) * 44, y = 7, width = 40, height = 20,
-			fontScale = 0.72,
+	-- ============================================================
+	-- Section 1: 鑑定ランク基準（装備の自動ハイライト）
+	-- ============================================================
+	UI.CreateCard(win, win .. "CardSec1", {
+		x = 12, y = 40, width = 580, height = 116, noStripe = true,
+	})
+	ui.lblSec1 = UI.CreateLabel(win, win .. "Sec1", {
+		x = 22, y = 46, width = 556, height = 18,
+		font = "UO_DefaultText", fontScale = 0.82,
+		color = { r = 135, g = 212, b = 255 },
+		text = "① 鑑定ランク基準（装備の自動ハイライト）",
+	})
+	local y = 68
+	ui.lblEqCap = UI.CreateLabel(win, win .. "EqCap", {
+		x = 24, y = y + 3, width = 88, height = 18,
+		font = "UO_DefaultText", fontScale = 0.78,
+		text = "武器・防具",
+	})
+	local eqChoices = {
+		{ id = "OFF", lbl = "OFF",   bw = 104 },
+		{ id = "SS",  lbl = "SSのみ", bw = 104 },
+		{ id = "S",   lbl = "S以上",  bw = 104 },
+		{ id = "A",   lbl = "A以上",  bw = 104 },
+	}
+	ui.eqBtns = {}
+	local bx = 118
+	for i = 1, #eqChoices do
+		local c = eqChoices[i]
+		ui.eqBtns[c.id] = UI.CreateButton(win, win .. "Eq_" .. c.id, {
+			x = bx, y = y, width = c.bw, height = 24,
+			text = c.lbl, style = "default", noStripe = true,
+			font = "UO_DefaultText", fontScale = 0.78,
+			tooltip = "武器・防具をハイライトする最低鑑定ランクを設定します",
 			onClick = function()
-				CF.WindowScale = sc.s
-				UI.SetWindowScale(CF.WIN_NAME, sc.s, true)
-				if DoesWindowNameExist(CF.PAL_WIN_NAME) then
-					UI.SetWindowScale(CF.PAL_WIN_NAME, sc.s, true)
-				end
-				CF.RefreshWindowUI()
+				CF.EquipMinGrade = c.id
+				CF.BumpRevisionAndRefresh()
+			end,
+		})
+		bx = bx + c.bw + 6
+	end
+
+	y = 96
+	ui.lblJwCap = UI.CreateLabel(win, win .. "JwCap", {
+		x = 24, y = y + 3, width = 88, height = 18,
+		font = "UO_DefaultText", fontScale = 0.78,
+		text = "アクセサリ",
+	})
+	local jwChoices = {
+		{ id = "OFF", lbl = "OFF" },
+		{ id = "SS",  lbl = "SSのみ" },
+		{ id = "S",   lbl = "S以上" },
+		{ id = "A",   lbl = "A以上" },
+	}
+	ui.jwBtns = {}
+	bx = 118
+	for i = 1, #jwChoices do
+		local c = jwChoices[i]
+		local bw = 104
+		ui.jwBtns[c.id] = UI.CreateButton(win, win .. "Jw_" .. c.id, {
+			x = bx, y = y, width = bw, height = 24,
+			text = c.lbl, style = "default", noStripe = true,
+			font = "UO_DefaultText", fontScale = 0.78,
+			tooltip = "アクセサリ（職別・対人評価）をハイライトする最低ランクを設定します",
+			onClick = function()
+				CF.JewelryMinRank = c.id
+				CF.BumpRevisionAndRefresh()
+			end,
+		})
+		bx = bx + bw + 6
+	end
+
+	y = 124
+	ui.btnImbueBase = UI.CreateButton(win, win .. "ChkImbueBase", {
+		x = 22, y = y, width = 560, height = 24,
+		text = "[✓] 錬成ベース（アクセ SSI 10%・上限超え天然素材）を常に強調",
+		style = "default", flatNav = true, noStripe = true, align = "left", labelX = 12,
+		font = "UO_DefaultText", fontScale = 0.78,
+		tooltip = "未錬成の速度10%アクセや上限超え天然素材を常に金枠 [BASE] で強調します",
+		onClick = function()
+			CF.HighlightImbueBase = not CF.HighlightImbueBase
+			CF.BumpRevisionAndRefresh()
+		end,
+	})
+
+	-- ============================================================
+	-- Section 2: 確定ドロップ（5項目チェック）
+	-- ============================================================
+	UI.CreateCard(win, win .. "CardSec2", {
+		x = 12, y = 164, width = 580, height = 106, noStripe = true,
+	})
+	ui.lblSec2 = UI.CreateLabel(win, win .. "Sec2", {
+		x = 22, y = 170, width = 556, height = 18,
+		font = "UO_DefaultText", fontScale = 0.82,
+		color = { r = 135, g = 212, b = 255 },
+		text = "② 確定ドロップ（5項目チェック）",
+	})
+	y = 192
+	local dropDefs = {
+		{ key = "artifact",  lbl = "固有 AF",                    tip = "固有アーティファクト（AF強度・AFレベル付き）を金枠 [AF] で強調します（ランダム伝説級・シャード帰属のみのマジック品は①の鑑定ランクで判定）" },
+		{ key = "scrolls",   lbl = "パワスク・超越・チラシ",     tip = "パワースクロール・超越・活性・マスタリー入門書を桃枠 [SCR] で強調します" },
+		{ key = "maps",      lbl = "宝の地図・竜の巣・SOS",      tip = "宝の地図・竜の巣の地図・SOSボトルを水色枠 [MAP] で強調します" },
+		{ key = "dragon",    lbl = "竜の卵・アンブラ・DH",       tip = "竜の卵・アンブラスケイル・DH隠し宝箱ドロップを紫枠 [NEST] で強調します" },
+		{ key = "stealable", lbl = "盗みレア・秘宝アイテム",     tip = "町盗みレア・秘宝アイテムを青枠 [RARE] で強調します" },
+	}
+	ui.dropBtns = {}
+	for i = 1, #dropDefs do
+		local d = dropDefs[i]
+		local colIdx = (i - 1) % 2
+		local rowIdx = math.floor((i - 1) / 2)
+		ui.dropBtns[d.key] = UI.CreateButton(win, win .. "Drop_" .. d.key, {
+			x = 22 + colIdx * 282, y = y + rowIdx * 24, width = 276, height = 22,
+			text = "[✓] " .. d.lbl, style = "default", flatNav = true, noStripe = true, align = "left", labelX = 12,
+			font = "UO_DefaultText", fontScale = 0.78,
+			tooltip = d.tip,
+			onClick = function()
+				CF.Drops[d.key] = not CF.Drops[d.key]
+				CF.BumpRevisionAndRefresh()
 			end,
 		})
 	end
 
-	UI.CreateButton(win, win .. "_CloseBtn", {
-		text = "X", x = W_TOTAL - 32, y = 7, width = 24, height = 20,
-		style = "danger", fontScale = 0.78,
-		onClick = function() CF.CloseWindow() end,
+	-- ============================================================
+	-- Section 3: キーワード学習リスト（★強調 / ●除外）
+	-- ============================================================
+	UI.CreateCard(win, win .. "CardSec3", {
+		x = 12, y = 278, width = 580, height = 178, noStripe = true,
+	})
+	ui.lblSec3 = UI.CreateLabel(win, win .. "Sec3", {
+		x = 22, y = 284, width = 556, height = 18,
+		font = "UO_DefaultText", fontScale = 0.82,
+		color = { r = 135, g = 212, b = 255 },
+		text = "③ キーワード学習リスト（Alt+右クリックでも自動追記）",
 	})
 
-	-- Top Bar: Preset Switcher + Reset + Global Scope Toggles + Ctrl+Shift Empty-Box Mode
-	UI.CreateCard(win, win .. "_TopBar", {
-		x = 10, y = 36, width = W_TOTAL - 20, height = 74,
-		bg = { r = 18, g = 24, b = 36, a = 0.92 },
-		border = { r = 42, g = 58, b = 82, a = 0.85 },
+	-- 3A: Highlight List
+	y = 306
+	ui.lblHiTitle = UI.CreateLabel(win, win .. "HiTitle", {
+		x = 22, y = y + 3, width = 178, height = 18,
+		font = "UO_DefaultText", fontScale = 0.78,
+		color = { r = 255, g = 110, b = 128 },
+		text = "★ 強調ワード（赤枠 KW）",
 	})
-	UI.CreateLabel(win, win .. "_PreLbl", {
-		text = "プリセット:", x = 20, y = 44, width = 82, height = 20,
-		fontScale = 0.76, color = { r = 196, g = 212, b = 236 },
+	ui.edtHi = UI.CreateEditBox(win, win .. "EdtHi", {
+		x = 204, y = y, width = 148, height = 22, text = "",
+		template = "ArtemisCrispEditBoxTemplate", font = "UO_Chat_UMEGOTHIC_13pt",
 	})
-	for p = 1, CF.PRESET_COUNT do
-		local pIdx = p
-		ui.presetBtns[p] = UI.CreateButton(win, win .. "_Pre" .. p, {
-			text = "プリセット " .. p,
-			x = 104 + (p - 1) * 108, y = 41, width = 102, height = 24,
-			fontScale = 0.76,
-			onClick = function() CF.SwitchPreset(pIdx) end,
+	ui.btnHiAdd = UI.CreateButton(win, win .. "BtnHiAdd", {
+		x = 356, y = y, width = 48, height = 22,
+		text = "追加", style = "default", noStripe = true,
+		font = "UO_DefaultText", fontScale = 0.76,
+		tooltip = "入力欄の文字を ★強調ワードへ追加します",
+		onClick = function()
+			if ui.edtHi then
+				local txt = S(UI.GetEditBoxText(ui.edtHi))
+				if CF.AddHighlightKeyword(txt) then
+					UI.SetEditBoxText(ui.edtHi, "")
+				end
+			end
+		end,
+	})
+	ui.btnHiTarget = UI.CreateButton(win, win .. "BtnHiTgt", {
+		x = 408, y = y, width = 114, height = 22,
+		text = "+ 指定で追加", style = "primary", noStripe = true,
+		font = "UO_DefaultText", fontScale = 0.76,
+		tooltip = "ゲーム内のアイテムをターゲット指定して ★強調ワードへ登録します",
+		onClick = function() CF.StartTargetAddKeyword("highlight") end,
+	})
+	ui.btnHiClear = UI.CreateButton(win, win .. "BtnHiClr", {
+		x = 526, y = y, width = 56, height = 22,
+		text = "全消去", style = "default", noStripe = true,
+		font = "UO_DefaultText", fontScale = 0.74,
+		tooltip = "★強調ワードをすべて削除します",
+		onClick = function()
+			CF.HighlightKeywords = {}
+			CF.BumpRevisionAndRefresh()
+		end,
+	})
+
+	y = 332
+	ui.hiChips = {}
+	for i = 1, MAX_CHIPS_PER_LIST do
+		local cIdx = (i - 1) % 3
+		local rIdx = math.floor((i - 1) / 3)
+		ui.hiChips[i] = UI.CreateButton(win, win .. "HiChip" .. i, {
+			x = 22 + cIdx * 188, y = y + rIdx * 23, width = 182, height = 21,
+			text = "", style = "danger", noStripe = true, align = "left", labelX = 6,
+			font = "UO_DefaultText", fontScale = 0.74,
+			tooltip = "クリックでこの強調ワードを削除します",
+			onClick = function()
+				local kw = CF.HighlightKeywords[i]
+				if kw then CF.RemoveHighlightKeyword(kw) end
+			end,
 		})
 	end
-
-	ui.btnResetPreset = UI.CreateButton(win, win .. "_ResetDef", {
-		text = "初期プリセットに戻す",
-		x = W_TOTAL - 188, y = 41, width = 170, height = 24,
-		style = "danger", fontScale = 0.74,
-		tooltip = "選択中のプリセットを12項目の標準プリセット(狩り・トレハン・竜の巣・盗み)へ初期化します",
-		onClick = function() CF.ResetCurrentPresetToDefault() end,
+	ui.lblHiEmpty = UI.CreateLabel(win, win .. "HiEmpty", {
+		x = 26, y = y + 2, width = 548, height = 18,
+		font = "UO_DefaultText", fontScale = 0.76,
+		color = { r = 148, g = 160, b = 178 },
+		text = "（未登録 — アイテム上で Alt+右クリック または + 指定で追加）",
 	})
 
-	ui.btnMaster = UI.CreateButton(win, win .. "_Master", {
-		text = "全体: ON", x = 20, y = 74, width = 92, height = 26, fontScale = 0.75,
+	-- 3B: Exclude List
+	y = 382
+	ui.lblExTitle = UI.CreateLabel(win, win .. "ExTitle", {
+		x = 22, y = y + 3, width = 178, height = 18,
+		font = "UO_DefaultText", fontScale = 0.78,
+		color = { r = 180, g = 192, b = 210 },
+		text = "● 暗くする・除外ワード",
+	})
+	ui.edtEx = UI.CreateEditBox(win, win .. "EdtEx", {
+		x = 204, y = y, width = 148, height = 22, text = "",
+		template = "ArtemisCrispEditBoxTemplate", font = "UO_Chat_UMEGOTHIC_13pt",
+	})
+	ui.btnExAdd = UI.CreateButton(win, win .. "BtnExAdd", {
+		x = 356, y = y, width = 48, height = 22,
+		text = "追加", style = "default", noStripe = true,
+		font = "UO_DefaultText", fontScale = 0.76,
+		tooltip = "入力欄の文字を ●除外(暗転)ワードへ追加します",
 		onClick = function()
-			CF.Enabled = not CF.Enabled
-			CF.SaveSettings(); CF.BumpRevisionAndRefreshContainers(); CF.RefreshWindowUI()
+			if ui.edtEx then
+				local txt = S(UI.GetEditBoxText(ui.edtEx))
+				if CF.AddExcludeKeyword(txt) then
+					UI.SetEditBoxText(ui.edtEx, "")
+				end
+			end
 		end,
 	})
-	ui.btnCorpse = UI.CreateButton(win, win .. "_ScopeCorpse", {
-		text = "死体: ON", x = 118, y = 74, width = 92, height = 26, fontScale = 0.74,
+	ui.btnExTarget = UI.CreateButton(win, win .. "BtnExTgt", {
+		x = 408, y = y, width = 114, height = 22,
+		text = "+ 指定で追加", style = "primary", noStripe = true,
+		font = "UO_DefaultText", fontScale = 0.76,
+		tooltip = "ゲーム内のアイテムをターゲット指定して ●除外(暗転)ワードへ登録します",
+		onClick = function() CF.StartTargetAddKeyword("exclude") end,
+	})
+	ui.btnExClear = UI.CreateButton(win, win .. "BtnExClr", {
+		x = 526, y = y, width = 56, height = 22,
+		text = "全消去", style = "default", noStripe = true,
+		font = "UO_DefaultText", fontScale = 0.74,
+		tooltip = "●除外ワードをすべて削除します",
+		onClick = function()
+			CF.ExcludeKeywords = {}
+			CF.BumpRevisionAndRefresh()
+		end,
+	})
+
+	y = 408
+	ui.exChips = {}
+	for i = 1, MAX_CHIPS_PER_LIST do
+		local cIdx = (i - 1) % 3
+		local rIdx = math.floor((i - 1) / 3)
+		ui.exChips[i] = UI.CreateButton(win, win .. "ExChip" .. i, {
+			x = 22 + cIdx * 188, y = y + rIdx * 23, width = 182, height = 21,
+			text = "", style = "default", noStripe = true, align = "left", labelX = 6,
+			font = "UO_DefaultText", fontScale = 0.74,
+			tooltip = "クリックでこの除外ワードを削除します",
+			onClick = function()
+				local kw = CF.ExcludeKeywords[i]
+				if kw then CF.RemoveExcludeKeyword(kw) end
+			end,
+		})
+	end
+	ui.lblExEmpty = UI.CreateLabel(win, win .. "ExEmpty", {
+		x = 26, y = y + 2, width = 548, height = 18,
+		font = "UO_DefaultText", fontScale = 0.76,
+		color = { r = 148, g = 160, b = 178 },
+		text = "（未登録 — 煩わしい定例イベント品上で Alt+右クリック して除外登録）",
+	})
+
+	-- ============================================================
+	-- Section 4: 適用対象 ＆ 安全減光ルール
+	-- ============================================================
+	UI.CreateCard(win, win .. "CardSec4", {
+		x = 12, y = 464, width = 580, height = 130, noStripe = true,
+	})
+	ui.lblSec4 = UI.CreateLabel(win, win .. "Sec4", {
+		x = 22, y = 470, width = 556, height = 18,
+		font = "UO_DefaultText", fontScale = 0.82,
+		color = { r = 135, g = 212, b = 255 },
+		text = "④ 適用対象 ＆ 安全減光ルール",
+	})
+	y = 492
+	ui.btnScopeCorpse = UI.CreateButton(win, win .. "ScopeCorpse", {
+		x = 22, y = y, width = 276, height = 22,
+		text = "[✓] 死体", style = "default", flatNav = true, noStripe = true, align = "left", labelX = 12,
+		font = "UO_DefaultText", fontScale = 0.78,
+		tooltip = "死体コンテナにルートフィルターを適用します（既定 ON）",
 		onClick = function()
 			CF.ApplyToCorpse = not CF.ApplyToCorpse
-			CF.SaveSettings(); CF.BumpRevisionAndRefreshContainers(); CF.RefreshWindowUI()
+			CF.BumpRevisionAndRefresh()
 		end,
 	})
-	ui.btnWorldChest = UI.CreateButton(win, win .. "_ScopeChest", {
-		text = "宝箱・竜の巣・街箱: ON", x = 216, y = 74, width = 166, height = 26, fontScale = 0.74,
+	ui.btnScopeChest = UI.CreateButton(win, win .. "ScopeChest", {
+		x = 306, y = y, width = 276, height = 22,
+		text = "[✓] 宝箱・竜の巣", style = "default", flatNav = true, noStripe = true, align = "left", labelX = 12,
+		font = "UO_DefaultText", fontScale = 0.78,
+		tooltip = "トレハン宝箱・DH隠し宝箱・竜の巣・街箱に適用します（既定 ON）",
 		onClick = function()
 			CF.ApplyToWorldChest = not CF.ApplyToWorldChest
-			CF.SaveSettings(); CF.BumpRevisionAndRefreshContainers(); CF.RefreshWindowUI()
+			CF.BumpRevisionAndRefresh()
 		end,
 	})
-	ui.btnSubBag = UI.CreateButton(win, win .. "_ScopeBag", {
-		text = "サブ袋: OFF", x = 388, y = 74, width = 96, height = 26, fontScale = 0.74,
+	y = 517
+	ui.btnScopeBag = UI.CreateButton(win, win .. "ScopeBag", {
+		x = 22, y = y, width = 276, height = 22,
+		text = "[ ] 自分の鞄", style = "default", flatNav = true, noStripe = true, align = "left", labelX = 12,
+		font = "UO_DefaultText", fontScale = 0.78,
+		tooltip = "自分のバックパック・小袋にも適用します（既定 OFF）",
 		onClick = function()
-			CF.ApplyToSubBags = not CF.ApplyToSubBags
-			CF.SaveSettings(); CF.BumpRevisionAndRefreshContainers(); CF.RefreshWindowUI()
+			CF.ApplyToPlayerBag = not CF.ApplyToPlayerBag
+			CF.ApplyToSubBags   = CF.ApplyToPlayerBag
+			CF.BumpRevisionAndRefresh()
 		end,
 	})
-	ui.btnDim = UI.CreateButton(win, win .. "_DimBtn", {
-		text = "条件外を減光: ON", x = 490, y = 74, width = 128, height = 26, fontScale = 0.74,
-		onClick = function() CF.ToggleDimUnmatched() end,
-	})
-	ui.btnEmptyBox = UI.CreateButton(win, win .. "_EmptyMode", {
-		text = "空箱: 非表示", x = 624, y = 74, width = 136, height = 26, fontScale = 0.73,
-		tooltip = "Ctrl+Shift時の空箱 (0 Items確定コンテナ) の表示方式を切り替えます",
+	ui.btnScopeSecure = UI.CreateButton(win, win .. "ScopeSecure", {
+		x = 306, y = y, width = 276, height = 22,
+		text = "[ ] 家のセキュア・ロックダウン", style = "default", flatNav = true, noStripe = true, align = "left", labelX = 12,
+		font = "UO_DefaultText", fontScale = 0.78,
+		tooltip = "家のセキュア・ロックダウン箱（中の小袋含む）にもルートフィルターを適用します（既定 OFF／高速ルート保護は維持）",
 		onClick = function()
-			if ObjectHandleWindow and ObjectHandleWindow.GetEmptyContainerMode and ObjectHandleWindow.SetEmptyContainerMode then
-				local cur = ObjectHandleWindow.GetEmptyContainerMode()
-				local nxt = (cur == "hide" and "dim") or (cur == "dim" and "normal") or "hide"
-				ObjectHandleWindow.SetEmptyContainerMode(nxt)
-			end
+			CF.ApplyToSecure = not CF.ApplyToSecure
+			CF.BumpRevisionAndRefresh()
+		end,
+	})
+
+	y = 543
+	ui.btnSafeDim = UI.CreateButton(win, win .. "ChkSafeDim", {
+		x = 22, y = y, width = 560, height = 22,
+		text = "[✓] 安全減光モード（未知の初見イベント品は暗転しない）",
+		style = "default", flatNav = true, noStripe = true, align = "left", labelX = 12,
+		font = "UO_DefaultText", fontScale = 0.78,
+		tooltip = "ON時は低ランク装備・雑品・除外登録品のみ暗転し、未知のイベント品は100%通常表示で保護します",
+		onClick = function()
+			CF.SafeDimming = not CF.SafeDimming
+			CF.BumpRevisionAndRefresh()
+		end,
+	})
+
+	y = 567
+	ui.btnTipHint = UI.CreateButton(win, win .. "ChkTipHint", {
+		x = 22, y = y, width = 560, height = 22,
+		text = "[✓] 死体・宝箱のツールチップ末尾に操作ヒントを1行表示",
+		style = "default", flatNav = true, noStripe = true, align = "left", labelX = 12,
+		font = "UO_DefaultText", fontScale = 0.78,
+		tooltip = "死体・宝箱・竜の巣のアイテムツールチップ末尾に [Alt+右クリック: 暗くする / ★強調] を1行表示します（自バッグでは非表示）",
+		onClick = function()
+			CF.ShowTooltipHint = not CF.ShowTooltipHint
+			CF.SaveSettings()
 			CF.RefreshWindowUI()
 		end,
 	})
 
-	-- Left Pane: Priority Rule List (Pooled 8 rows)
-	local LX, LY, LW, LH = 10, 118, 426, 440
-	UI.CreateCard(win, win .. "_LeftPane", {
-		x = LX, y = LY, width = LW, height = LH,
-		bg = { r = 15, g = 20, b = 30, a = 0.94 },
-		border = { r = 42, g = 56, b = 78, a = 0.85 },
-	})
-	UI.CreateLabel(win, win .. "_LeftHdr", {
-		text = "優先度順ルール一覧 (上にある条件ほど優先適用)",
-		x = LX + 10, y = LY + 8, width = 300, height = 20,
-		fontScale = 0.75, color = { r = 152, g = 212, b = 255 },
-	})
-	ui.btnAddRule = UI.CreateButton(win, win .. "_AddRule", {
-		text = "＋ ルール追加", x = LX + LW - 114, y = LY + 5, width = 106, height = 24,
-		style = "success", fontScale = 0.74,
-		onClick = function()
-			if #CF.Rules >= CF.MAX_RULES then return end
-			local insertPos = math.min(#CF.Rules + 1, (CF.SelectedRuleIdx or #CF.Rules) + 1)
-			table.insert(CF.Rules, insertPos, CloneRule({
-				enabled = true, kind = "stat_threshold", slot = "accessory", metric = "skill_total",
-				minVal = 35, maxProps = 0, excludeImbued = false, badge = "NEW", colorIdx = 162,
-			}))
-			CF.SelectedRuleIdx = insertPos
-			CF.RulePage = math.floor((insertPos - 1) / CF.ROWS_PER_PAGE) + 1
-			CF.SaveSettings(); CF.BumpRevisionAndRefreshContainers(); CF.RefreshWindowUI()
-		end,
+	ui.lblFooterNote = UI.CreateLabel(win, win .. "FooterNote", {
+		x = 16, y = 600, width = 572, height = 20,
+		font = "UO_DefaultText", fontScale = 0.74,
+		color = { r = 132, g = 218, b = 178 },
+		text = "※ 通常右クリック＝高速ルート / Shift+右＝標準メニュー / Alt+右＝暗くする・★強調",
 	})
 
-	for r = 1, CF.ROWS_PER_PAGE do
-		local rowY    = LY + 34 + (r - 1) * 46
-		local slotIdx = r
-		local rPrefix = win .. "_Row" .. r
-		local rowBg = UI.CreateCard(win, rPrefix .. "_Bg", {
-			x = LX + 6, y = rowY, width = LW - 12, height = 42,
-			bg = { r = 22, g = 28, b = 42, a = 0.92 },
-			border = { r = 46, g = 58, b = 82, a = 0.85 },
-		})
-		local btnToggle = UI.CreateButton(win, rPrefix .. "_On", {
-			text = "ON", x = LX + 12, y = rowY + 8, width = 40, height = 26, fontScale = 0.72,
-			onClick = function()
-				local idx = (CF.RulePage - 1) * CF.ROWS_PER_PAGE + slotIdx
-				local rule = CF.Rules[idx]
-				if rule then
-					rule.enabled = not rule.enabled
-					CF.SelectedRuleIdx = idx
-					CF.SaveSettings(); CF.BumpRevisionAndRefreshContainers(); CF.RefreshWindowUI()
-				end
-			end,
-		})
-		local btnSwatch = UI.CreateButton(win, rPrefix .. "_Col", {
-			text = "", x = LX + 56, y = rowY + 8, width = 26, height = 26,
-			tooltip = "クリックして256色パレットから枠色を変更",
-			onClick = function()
-				local idx = (CF.RulePage - 1) * CF.ROWS_PER_PAGE + slotIdx
-				if CF.Rules[idx] then CF.OpenColorPalette(idx) end
-			end,
-		})
-		local btnSelect = UI.CreateButton(win, rPrefix .. "_Sel", {
-			text = "", x = LX + 86, y = rowY + 5, width = 248, height = 32,
-			fontScale = 0.71, align = "left",
-			bg = { r = 26, g = 34, b = 50, a = 0.65 },
-			onClick = function()
-				local idx = (CF.RulePage - 1) * CF.ROWS_PER_PAGE + slotIdx
-				if CF.Rules[idx] then
-					CF.SelectedRuleIdx = idx
-					CF.RefreshWindowUI()
-				end
-			end,
-		})
-		local btnUp = UI.CreateButton(win, rPrefix .. "_Up", {
-			text = "▲", x = LX + 338, y = rowY + 8, width = 24, height = 26, fontScale = 0.70,
-			onClick = function()
-				local idx = (CF.RulePage - 1) * CF.ROWS_PER_PAGE + slotIdx
-				if idx > 1 and CF.Rules[idx] then
-					CF.Rules[idx], CF.Rules[idx - 1] = CF.Rules[idx - 1], CF.Rules[idx]
-					CF.SelectedRuleIdx = idx - 1
-					CF.RulePage = math.floor((CF.SelectedRuleIdx - 1) / CF.ROWS_PER_PAGE) + 1
-					CF.SaveSettings(); CF.BumpRevisionAndRefreshContainers(); CF.RefreshWindowUI()
-				end
-			end,
-		})
-		local btnDn = UI.CreateButton(win, rPrefix .. "_Dn", {
-			text = "▼", x = LX + 364, y = rowY + 8, width = 24, height = 26, fontScale = 0.70,
-			onClick = function()
-				local idx = (CF.RulePage - 1) * CF.ROWS_PER_PAGE + slotIdx
-				if idx < #CF.Rules and CF.Rules[idx] then
-					CF.Rules[idx], CF.Rules[idx + 1] = CF.Rules[idx + 1], CF.Rules[idx]
-					CF.SelectedRuleIdx = idx + 1
-					CF.RulePage = math.floor((CF.SelectedRuleIdx - 1) / CF.ROWS_PER_PAGE) + 1
-					CF.SaveSettings(); CF.BumpRevisionAndRefreshContainers(); CF.RefreshWindowUI()
-				end
-			end,
-		})
-		local btnDel = UI.CreateButton(win, rPrefix .. "_Del", {
-			text = "×", x = LX + 392, y = rowY + 8, width = 24, height = 26,
-			style = "danger", fontScale = 0.74,
-			onClick = function()
-				local idx = (CF.RulePage - 1) * CF.ROWS_PER_PAGE + slotIdx
-				if #CF.Rules > 1 and CF.Rules[idx] then
-					table.remove(CF.Rules, idx)
-					CF.SelectedRuleIdx = math.max(1, math.min(#CF.Rules, idx))
-					local maxPg = math.max(1, math.ceil(#CF.Rules / CF.ROWS_PER_PAGE))
-					if CF.RulePage > maxPg then CF.RulePage = maxPg end
-					CF.SaveSettings(); CF.BumpRevisionAndRefreshContainers(); CF.RefreshWindowUI()
-				end
-			end,
-		})
-
-		ui.rows[r] = {
-			bg = rowBg, btnToggle = btnToggle, btnSwatch = btnSwatch,
-			btnSelect = btnSelect, btnUp = btnUp, btnDn = btnDn, btnDel = btnDel,
-		}
-	end
-
-	-- Pager at bottom of Left Pane
-	ui.btnPrevPg = UI.CreateButton(win, win .. "_PrevPg", {
-		text = "◀ 前ページ", x = LX + 12, y = LY + LH - 32, width = 96, height = 24, fontScale = 0.73,
-		onClick = function()
-			if CF.RulePage > 1 then CF.RulePage = CF.RulePage - 1; CF.RefreshWindowUI() end
-		end,
-	})
-	ui.lblPage = UI.CreateLabel(win, win .. "_PgLbl", {
-		text = "1 / 2", x = LX + 120, y = LY + LH - 29, width = 180, height = 20,
-		align = "center", fontScale = 0.75, color = { r = 196, g = 212, b = 232 },
-	})
-	ui.btnNextPg = UI.CreateButton(win, win .. "_NextPg", {
-		text = "次ページ ▶", x = LX + LW - 108, y = LY + LH - 32, width = 96, height = 24, fontScale = 0.73,
-		onClick = function()
-			local maxPg = math.max(1, math.ceil(#CF.Rules / CF.ROWS_PER_PAGE))
-			if CF.RulePage < maxPg then CF.RulePage = CF.RulePage + 1; CF.RefreshWindowUI() end
-		end,
-	})
-
-	-- Right Pane: Selected Rule Live Editor
-	local RX, RY, RW, RH = 444, 118, 326, 440
-	UI.CreateCard(win, win .. "_RightPane", {
-		x = RX, y = RY, width = RW, height = RH,
-		bg = { r = 16, g = 22, b = 34, a = 0.95 },
-		border = { r = 56, g = 112, b = 168, a = 0.90 },
-	})
-	ui.lblEditTitle = UI.CreateLabel(win, win .. "_EditHdr", {
-		text = "選択ルールの詳細編集 (#1)",
-		x = RX + 12, y = RY + 8, width = RW - 24, height = 22,
-		fontScale = 0.78, color = { r = 255, g = 222, b = 128 },
-	})
-
-	-- 1) Rule Kind Selector
-	UI.CreateLabel(win, win .. "_KindCap", {
-		text = "条件タイプ:", x = RX + 12, y = RY + 39, width = 90, height = 20,
-		fontScale = 0.73, color = { r = 178, g = 194, b = 216 },
-	})
-	local function StepKind(delta)
-		local r = CF.Rules[CF.SelectedRuleIdx]
-		if r then
-			r.kind = CycleListId(CF.RULE_KINDS, r.kind, delta)
-			CF.SaveSettings(); CF.BumpRevisionAndRefreshContainers(); CF.RefreshWindowUI()
-		end
-	end
-	ui.btnKindPrev = UI.CreateButton(win, win .. "_KindP", { text = "◀", x = RX + 102, y = RY + 35, width = 28, height = 26, fontScale = 0.73, onClick = function() StepKind(-1) end })
-	ui.btnKindVal  = UI.CreateButton(win, win .. "_KindV", { text = "",  x = RX + 132, y = RY + 35, width = 152, height = 26, fontScale = 0.73, onClick = function() StepKind(1)  end })
-	ui.btnKindNext = UI.CreateButton(win, win .. "_KindN", { text = "▶", x = RX + 286, y = RY + 35, width = 28, height = 26, fontScale = 0.73, onClick = function() StepKind(1)  end })
-
-	-- 2) Target Slot Selector
-	UI.CreateLabel(win, win .. "_SlotCap", {
-		text = "対象部位:", x = RX + 12, y = RY + 73, width = 90, height = 20,
-		fontScale = 0.73, color = { r = 178, g = 194, b = 216 },
-	})
-	local function StepSlot(delta)
-		local r = CF.Rules[CF.SelectedRuleIdx]
-		if r then
-			r.slot = CycleListId(CF.SLOTS, r.slot, delta)
-			CF.SaveSettings(); CF.BumpRevisionAndRefreshContainers(); CF.RefreshWindowUI()
-		end
-	end
-	ui.btnSlotPrev = UI.CreateButton(win, win .. "_SlotP", { text = "◀", x = RX + 102, y = RY + 69, width = 28, height = 26, fontScale = 0.73, onClick = function() StepSlot(-1) end })
-	ui.btnSlotVal  = UI.CreateButton(win, win .. "_SlotV", { text = "",  x = RX + 132, y = RY + 69, width = 152, height = 26, fontScale = 0.73, onClick = function() StepSlot(1)  end })
-	ui.btnSlotNext = UI.CreateButton(win, win .. "_SlotN", { text = "▶", x = RX + 286, y = RY + 69, width = 28, height = 26, fontScale = 0.73, onClick = function() StepSlot(1)  end })
-
-	-- 3) Primary Metric / Subtype Selector
-	ui.lblMetricCap = UI.CreateLabel(win, win .. "_MetCap", {
-		text = "判定項目:", x = RX + 12, y = RY + 107, width = 90, height = 20,
-		fontScale = 0.73, color = { r = 178, g = 194, b = 216 },
-	})
-	local function StepMetricOrSub(delta)
-		local r = CF.Rules[CF.SelectedRuleIdx]
-		if not r then return end
-		if r.kind == "artifact" then
-			r.sub = CycleListId(CF.ARTIFACT_SUBS, r.sub, delta)
-		elseif r.kind == "special_loot" then
-			r.sub = CycleListId(CF.SPECIAL_SUBS, r.sub, delta)
-		elseif r.kind == "stat_threshold" then
-			r.metric = CycleListId(CF.METRICS, r.metric, delta)
-			for i = 1, #CF.METRICS do
-				if CF.METRICS[i].id == r.metric then
-					r.minVal = CF.METRICS[i].defVal or r.minVal
-					break
-				end
-			end
-		end
-		CF.SaveSettings(); CF.BumpRevisionAndRefreshContainers(); CF.RefreshWindowUI()
-	end
-	ui.btnMetPrev = UI.CreateButton(win, win .. "_MetP", { text = "◀", x = RX + 102, y = RY + 103, width = 28, height = 26, fontScale = 0.73, onClick = function() StepMetricOrSub(-1) end })
-	ui.btnMetVal  = UI.CreateButton(win, win .. "_MetV", { text = "",  x = RX + 132, y = RY + 103, width = 152, height = 26, fontScale = 0.71, onClick = function() StepMetricOrSub(1)  end })
-	ui.btnMetNext = UI.CreateButton(win, win .. "_MetN", { text = "▶", x = RX + 286, y = RY + 103, width = 28, height = 26, fontScale = 0.73, onClick = function() StepMetricOrSub(1)  end })
-
-	-- 4) Numeric Threshold Stepper
-	UI.CreateLabel(win, win .. "_ValCap", {
-		text = "しきい値 (>=", x = RX + 12, y = RY + 143, width = 92, height = 20,
-		fontScale = 0.73, color = { r = 178, g = 194, b = 216 },
-	})
-	local function AdjustMinVal(delta)
-		local r = CF.Rules[CF.SelectedRuleIdx]
-		if not r then return end
-		r.minVal = math.max(0, math.min(999, (tonumber(r.minVal) or 1) + delta))
-		CF.SaveSettings(); CF.BumpRevisionAndRefreshContainers(); CF.RefreshWindowUI()
-	end
-	ui.btnValM10 = UI.CreateButton(win, win .. "_VM10", { text = "-10", x = RX + 102, y = RY + 139, width = 36, height = 26, fontScale = 0.72, onClick = function() AdjustMinVal(-10) end })
-	ui.btnValM1  = UI.CreateButton(win, win .. "_VM1",  { text = "-1",  x = RX + 140, y = RY + 139, width = 30, height = 26, fontScale = 0.72, onClick = function() AdjustMinVal(-1)  end })
-	ui.lblValNum = UI.CreateLabel(win,  win .. "_VNum", {
-		text = "30", x = RX + 172, y = RY + 142, width = 68, height = 22,
-		align = "center", fontScale = 0.85, color = { r = 114, g = 238, b = 255 },
-	})
-	ui.btnValP1  = UI.CreateButton(win, win .. "_VP1",  { text = "+1",  x = RX + 242, y = RY + 139, width = 30, height = 26, fontScale = 0.72, onClick = function() AdjustMinVal(1)   end })
-	ui.btnValP10 = UI.CreateButton(win, win .. "_VP10", { text = "+10", x = RX + 274, y = RY + 139, width = 40, height = 26, fontScale = 0.72, onClick = function() AdjustMinVal(10)  end })
-
-	-- 5) Max Magic Property Count (for Imbuing Material extraction!)
-	UI.CreateLabel(win, win .. "_MpCap", {
-		text = "プロパ数上限:", x = RX + 12, y = RY + 179, width = 96, height = 20,
-		fontScale = 0.73, color = { r = 178, g = 194, b = 216 },
-	})
-	ui.btnMaxProps = UI.CreateButton(win, win .. "_MpBtn", {
-		text = "制限なし", x = RX + 110, y = RY + 175, width = 204, height = 26, fontScale = 0.73,
-		onClick = function()
-			local r = CF.Rules[CF.SelectedRuleIdx]
-			if r then
-				r.maxProps = ((tonumber(r.maxProps) or 0) + 1) % 5
-				CF.SaveSettings(); CF.BumpRevisionAndRefreshContainers(); CF.RefreshWindowUI()
-			end
-		end,
-	})
-
-	-- 6) Exclusions (Imbued / Crafted)
-	ui.btnExImbued = UI.CreateButton(win, win .. "_ExImb", {
-		text = "練成品を除外", x = RX + 12, y = RY + 210, width = 146, height = 26, fontScale = 0.72,
-		onClick = function()
-			local r = CF.Rules[CF.SelectedRuleIdx]
-			if r then
-				r.excludeImbued = not r.excludeImbued
-				CF.SaveSettings(); CF.BumpRevisionAndRefreshContainers(); CF.RefreshWindowUI()
-			end
-		end,
-	})
-	ui.btnExCraft = UI.CreateButton(win, win .. "_ExCrf", {
-		text = "PC作成品を除外", x = RX + 166, y = RY + 210, width = 148, height = 26, fontScale = 0.72,
-		onClick = function()
-			local r = CF.Rules[CF.SelectedRuleIdx]
-			if r then
-				r.excludeCrafted = not r.excludeCrafted
-				CF.SaveSettings(); CF.BumpRevisionAndRefreshContainers(); CF.RefreshWindowUI()
-			end
-		end,
-	})
-
-	-- 7) Freeword Input Box (matches Name + all OPL lines)
-	UI.CreateLabel(win, win .. "_KwCap", {
-		text = "検索語句 (カンマ区切り複数OR・名前＋OPL全文対象):",
-		x = RX + 12, y = RY + 246, width = RW - 24, height = 18,
-		fontScale = 0.70, color = { r = 178, g = 194, b = 216 },
-	})
-	local function ApplyKeywordInput()
-		local r = CF.Rules[CF.SelectedRuleIdx]
-		if r and ui.edtKeyword and DoesWindowNameExist(ui.edtKeyword .. "Input") then
-			r.keywords  = S(TextEditBoxGetText(ui.edtKeyword .. "Input"))
-			r._kwTokens = nil
-			if r.keywords ~= "" and r.kind == "keyword" then
-				r.enabled = true
-			end
-			CF.SaveSettings(); CF.BumpRevisionAndRefreshContainers(); CF.RefreshWindowUI()
-		end
-	end
-	ui.edtKeyword = UI.CreateEditBox(win, win .. "_KwBox", {
-		text = "", x = RX + 12, y = RY + 266, width = 232, height = 28,
-		onEnter = ApplyKeywordInput,
-	})
-	ui.btnApplyKw = UI.CreateButton(win, win .. "_KwApply", {
-		text = "語句適用", x = RX + 248, y = RY + 266, width = 66, height = 28,
-		style = "primary", fontScale = 0.73,
-		onClick = ApplyKeywordInput,
-	})
-
-	-- 8) Short Slot Badge & 256-Color Picker
-	UI.CreateLabel(win, win .. "_BdgCap", {
-		text = "枠左上バッジ:", x = RX + 12, y = RY + 308, width = 96, height = 20,
-		fontScale = 0.73, color = { r = 178, g = 194, b = 216 },
-	})
-	local function ApplyBadgeInput()
-		local r = CF.Rules[CF.SelectedRuleIdx]
-		if r and ui.edtBadge and DoesWindowNameExist(ui.edtBadge .. "Input") then
-			local txt = S(TextEditBoxGetText(ui.edtBadge .. "Input"))
-			if txt ~= "" then
-				r.badge   = txt
-				r._badgeW = nil
-				CF.SaveSettings(); CF.BumpRevisionAndRefreshContainers(); CF.RefreshWindowUI()
-			end
-		end
-	end
-	ui.edtBadge = UI.CreateEditBox(win, win .. "_BdgBox", {
-		text = "", x = RX + 110, y = RY + 304, width = 86, height = 28,
-		onEnter = ApplyBadgeInput,
-	})
-	ui.btnApplyBdg = UI.CreateButton(win, win .. "_BdgApply", {
-		text = "反映", x = RX + 200, y = RY + 304, width = 52, height = 28, fontScale = 0.73,
-		onClick = ApplyBadgeInput,
-	})
-
-	ui.btnPickColor = UI.CreateButton(win, win .. "_PickCol", {
-		text = "ハイライト枠色を変更 (256色パレット)",
-		x = RX + 12, y = RY + 342, width = RW - 24, height = 30, fontScale = 0.75,
-		onClick = function() CF.OpenColorPalette(CF.SelectedRuleIdx) end,
-	})
-
-	UI.CreateLabel(win, win .. "_FooterTip", {
-		text = "ヒント: 開いたコンテナ右上の [減光] で条件外の暗転を1クリック切替、[抽出] 右クリックで袋ごとの個別ON/OFFができます。",
-		x = RX + 12, y = RY + 382, width = RW - 24, height = 52,
-		wordWrap = true, fontScale = 0.70, color = { r = 152, g = 172, b = 196 },
-	})
-
-	WindowSetShowing(CF.WIN_NAME, false)
 	return true
 end
 
@@ -1796,109 +2049,83 @@ function CF.RefreshWindowUI()
 	local UI = Artemis and Artemis.UI
 	local ui = CF.UIControls
 	if not UI or not ui or not DoesWindowNameExist(CF.WIN_NAME) then return end
+	local en = IsEn()
 
-	-- Scale buttons
-	local scPcts = { 0.80, 0.90, 1.00 }
-	for i = 1, 3 do
-		StyleTogglePill(ui.scaleBtns[i], math.abs((CF.WindowScale or 0.90) - scPcts[i]) < 0.02)
+	UI.SetButtonStyle(ui.btnMaster, CF.Enabled and "success" or "default",
+		CF.Enabled and (en and "Filter: ON" or "フィルター: ON") or (en and "Filter: OFF" or "フィルター: OFF"))
+
+	for id, btn in pairs(ui.eqBtns or {}) do
+		local active = (CF.EquipMinGrade == id)
+		local lbl = id
+		if id == "SS" then lbl = en and "SS Only" or "SSのみ"
+		elseif id == "S" then lbl = en and "S+" or "S以上"
+		elseif id == "A" then lbl = en and "A+" or "A以上" end
+		UI.SetButtonStyle(btn, active and "primary" or "default", lbl)
+	end
+	for id, btn in pairs(ui.jwBtns or {}) do
+		local active = (CF.JewelryMinRank == id)
+		local lbl = id
+		if id == "SS" then lbl = en and "SS Only" or "SSのみ"
+		elseif id == "S" then lbl = en and "S+" or "S以上"
+		elseif id == "A" then lbl = en and "A+" or "A以上" end
+		UI.SetButtonStyle(btn, active and "primary" or "default", lbl)
 	end
 
-	-- Preset buttons
-	for p = 1, CF.PRESET_COUNT do
-		StyleTogglePill(ui.presetBtns[p], CF.ActivePresetIdx == p, { r = 52, g = 128, b = 204, a = 0.96 })
+	-- BUG-069: Calm flatNav checkboxes (no full-blue flood) with crisp [✓] / [ ]
+	local function ChkPrefix(b) return b and "[✓] " or "[ ] " end
+	UI.SetButtonStyle(ui.btnImbueBase, CF.HighlightImbueBase and "primary" or "default",
+		ChkPrefix(CF.HighlightImbueBase) .. (en and "Always highlight Imbue Base (SSI 10% / Over-cap natural)" or "錬成ベース（アクセ SSI 10%・上限超え天然素材）を常に強調"))
+
+	local dropLabels = {
+		artifact  = en and "Unique Artifacts" or "固有 AF",
+		scrolls   = en and "Power Scrolls / SoT / Primers" or "パワスク・超越・チラシ",
+		maps      = en and "Treasure Maps / Dragon Nests / SOS" or "宝の地図・竜の巣・SOS",
+		dragon    = en and "Dragon Eggs / Umbrascale / DH" or "竜の卵・アンブラ・DH",
+		stealable = en and "Stealable Rares / Treasures" or "盗みレア・秘宝アイテム",
+	}
+	for k, btn in pairs(ui.dropBtns or {}) do
+		local on = (CF.Drops[k] == true)
+		UI.SetButtonStyle(btn, on and "primary" or "default", ChkPrefix(on) .. dropLabels[k])
 	end
 
-	-- Global scope buttons
-	StyleTogglePill(ui.btnMaster,     CF.Enabled,           { r = 32, g = 148, b = 96,  a = 0.96 }, CF.Enabled and "全体: ON" or "全体: OFF")
-	StyleTogglePill(ui.btnCorpse,     CF.ApplyToCorpse,     nil, CF.ApplyToCorpse and "死体: ON" or "死体: OFF")
-	StyleTogglePill(ui.btnWorldChest, CF.ApplyToWorldChest, nil, CF.ApplyToWorldChest and "宝箱・竜の巣・街箱: ON" or "宝箱・竜の巣・街箱: OFF")
-	StyleTogglePill(ui.btnSubBag,     CF.ApplyToSubBags,    nil, CF.ApplyToSubBags and "サブ袋: ON" or "サブ袋: OFF")
-	StyleTogglePill(ui.btnDim,        CF.DimUnmatched,      { r = 168, g = 104, b = 28, a = 0.96 }, CF.DimUnmatched and "条件外を減光: ON" or "条件外を減光: OFF")
-
-	local empMode = (ObjectHandleWindow and ObjectHandleWindow.GetEmptyContainerMode and ObjectHandleWindow.GetEmptyContainerMode()) or "hide"
-	local empTxt  = (empMode == "hide" and "空箱: 非表示") or (empMode == "dim" and "空箱: 減光") or "空箱: 通常"
-	StyleTogglePill(ui.btnEmptyBox, empMode == "hide", { r = 38, g = 132, b = 156, a = 0.95 }, empTxt)
-
-	-- Left Pane Rule Rows
-	local maxPg = math.max(1, math.ceil(#CF.Rules / CF.ROWS_PER_PAGE))
-	if CF.RulePage > maxPg then CF.RulePage = maxPg end
-	UI.SetText(ui.lblPage, string.format("ページ %d / %d  (全 %d ルール)", CF.RulePage, maxPg, #CF.Rules))
-
-	for r = 1, CF.ROWS_PER_PAGE do
-		local idx  = (CF.RulePage - 1) * CF.ROWS_PER_PAGE + r
-		local rule = CF.Rules[idx]
-		local row  = ui.rows[r]
-		local show = (rule ~= nil)
-		WindowSetShowing(row.bg,        show)
-		WindowSetShowing(row.btnToggle, show)
-		WindowSetShowing(row.btnSwatch, show)
-		WindowSetShowing(row.btnSelect, show)
-		WindowSetShowing(row.btnUp,     show)
-		WindowSetShowing(row.btnDn,     show)
-		WindowSetShowing(row.btnDel,    show)
-
-		if rule then
-			local isSel = (idx == CF.SelectedRuleIdx)
-			if isSel then
-				SetCardColors(row.bg, { r = 34, g = 48, b = 74, a = 0.96 }, { r = 92, g = 188, b = 255, a = 1.0 })
-			else
-				SetCardColors(row.bg, { r = 20, g = 26, b = 38, a = 0.90 }, { r = 42, g = 54, b = 74, a = 0.85 })
+	-- Highlight chips
+	local nHi = #(CF.HighlightKeywords or {})
+	WindowSetShowing(ui.lblHiEmpty, nHi == 0)
+	for i = 1, MAX_CHIPS_PER_LIST do
+		local kw = CF.HighlightKeywords[i]
+		local btn = ui.hiChips[i]
+		WindowSetShowing(btn, kw ~= nil)
+		if kw then
+			local disp = (#kw > 18) and (string.sub(kw, 1, 16) .. "..") or kw
+			if i == MAX_CHIPS_PER_LIST and nHi > MAX_CHIPS_PER_LIST then
+				disp = string.format("+%d more", nHi - MAX_CHIPS_PER_LIST + 1)
 			end
-
-			StyleTogglePill(row.btnToggle, rule.enabled, { r = 32, g = 148, b = 96, a = 0.95 }, rule.enabled and "ON" or "OFF")
-
-			local col = CF.GetPaletteColor(rule.colorIdx)
-			SetBtnColors(row.btnSwatch, { r = col.r, g = col.g, b = col.b, a = 1.0 }, { r = 220, g = 230, b = 245, a = 0.85 })
-
-			local summary = string.format("#%d [%s] %s", idx, tostring(rule.badge or "★"), CF.FormatRuleSummary(rule))
-			local txtCol  = rule.enabled and { r = 238, g = 244, b = 252 } or { r = 124, g = 134, b = 150 }
-			SetBtnColors(row.btnSelect, { r = 26, g = 34, b = 50, a = 0.65 }, { r = 46, g = 60, b = 86, a = 0.80 }, txtCol, summary)
+			UI.SetButtonStyle(btn, "danger", disp .. " ×")
 		end
 	end
 
-	-- Right Pane Selected Rule Editor
-	local sel = CF.Rules[CF.SelectedRuleIdx]
-	if not sel then return end
-
-	UI.SetText(ui.lblEditTitle, string.format("選択ルールの詳細編集 (#%d / [%s])", CF.SelectedRuleIdx, tostring(sel.badge or "★")))
-	UI.SetButtonText(ui.btnKindVal, LookupLabel(CF.RULE_KINDS, sel.kind))
-	UI.SetButtonText(ui.btnSlotVal, LookupLabel(CF.SLOTS, sel.slot or "any"))
-
-	if sel.kind == "artifact" then
-		UI.SetText(ui.lblMetricCap, "AF等級:")
-		UI.SetButtonText(ui.btnMetVal, LookupLabel(CF.ARTIFACT_SUBS, sel.sub))
-	elseif sel.kind == "special_loot" then
-		UI.SetText(ui.lblMetricCap, "戦利品種別:")
-		UI.SetButtonText(ui.btnMetVal, LookupLabel(CF.SPECIAL_SUBS, sel.sub))
-	elseif sel.kind == "stat_threshold" then
-		UI.SetText(ui.lblMetricCap, "判定項目:")
-		UI.SetButtonText(ui.btnMetVal, LookupLabel(CF.METRICS, sel.metric))
-	else
-		UI.SetText(ui.lblMetricCap, "判定項目:")
-		UI.SetButtonText(ui.btnMetVal, "— (不要)")
+	-- Exclude chips
+	local nEx = #(CF.ExcludeKeywords or {})
+	WindowSetShowing(ui.lblExEmpty, nEx == 0)
+	for i = 1, MAX_CHIPS_PER_LIST do
+		local kw = CF.ExcludeKeywords[i]
+		local btn = ui.exChips[i]
+		WindowSetShowing(btn, kw ~= nil)
+		if kw then
+			local disp = (#kw > 18) and (string.sub(kw, 1, 16) .. "..") or kw
+			if i == MAX_CHIPS_PER_LIST and nEx > MAX_CHIPS_PER_LIST then
+				disp = string.format("+%d more", nEx - MAX_CHIPS_PER_LIST + 1)
+			end
+			UI.SetButtonStyle(btn, "default", disp .. " ×")
+		end
 	end
 
-	UI.SetText(ui.lblValNum, tostring(tonumber(sel.minVal) or 1))
-	local mp = tonumber(sel.maxProps) or 0
-	StyleTogglePill(ui.btnMaxProps, mp > 0, { r = 42, g = 128, b = 168, a = 0.95 },
-		mp == 0 and "制限なし (全プロパ数)" or string.format("%d プロパ以内 (錬成素材向け)", mp))
-
-	StyleTogglePill(ui.btnExImbued, sel.excludeImbued == true,  { r = 148, g = 74, b = 42, a = 0.95 })
-	StyleTogglePill(ui.btnExCraft,  sel.excludeCrafted == true, { r = 148, g = 74, b = 42, a = 0.95 })
-
-	if ui.edtKeyword and DoesWindowNameExist(ui.edtKeyword .. "Input") then
-		TextEditBoxSetText(ui.edtKeyword .. "Input", W(tostring(sel.keywords or "")))
-	end
-	if ui.edtBadge and DoesWindowNameExist(ui.edtBadge .. "Input") then
-		TextEditBoxSetText(ui.edtBadge .. "Input", W(tostring(sel.badge or "")))
-	end
-
-	local c = CF.GetPaletteColor(sel.colorIdx)
-	SetBtnColors(ui.btnPickColor,
-		{ r = math.floor(c.r * 0.42), g = math.floor(c.g * 0.42), b = math.floor(c.b * 0.42), a = 0.95 },
-		{ r = c.r, g = c.g, b = c.b, a = 1.0 },
-		{ r = 255, g = 255, b = 255 }
-	)
+	UI.SetButtonStyle(ui.btnScopeCorpse, CF.ApplyToCorpse and "primary" or "default", ChkPrefix(CF.ApplyToCorpse) .. (en and "Corpses" or "死体"))
+	UI.SetButtonStyle(ui.btnScopeChest,  CF.ApplyToWorldChest and "primary" or "default", ChkPrefix(CF.ApplyToWorldChest) .. (en and "Chests & Nests" or "宝箱・竜の巣"))
+	UI.SetButtonStyle(ui.btnScopeBag,    CF.ApplyToPlayerBag and "primary" or "default", ChkPrefix(CF.ApplyToPlayerBag) .. (en and "My Backpack" or "自分の鞄"))
+	UI.SetButtonStyle(ui.btnScopeSecure, CF.ApplyToSecure and "primary" or "default", ChkPrefix(CF.ApplyToSecure) .. (en and "House Secures / Lockdowns" or "家のセキュア・ロックダウン"))
+	UI.SetButtonStyle(ui.btnSafeDim,     CF.SafeDimming and "primary" or "default", ChkPrefix(CF.SafeDimming) .. (en and "Safe Dimming (Keep unknown event items 100% visible)" or "安全減光モード（未知の初見イベント品は暗転しない）"))
+	UI.SetButtonStyle(ui.btnTipHint,     CF.ShowTooltipHint and "primary" or "default", ChkPrefix(CF.ShowTooltipHint) .. (en and "Show 1-line Alt+Right-click hint on Corpse/Chest tooltips" or "死体・宝箱のツールチップ末尾に操作ヒントを1行表示"))
 end
 
 function CF.OpenWindow()
@@ -1908,12 +2135,13 @@ function CF.OpenWindow()
 end
 
 function CF.CloseWindow()
+	if Artemis.UI and Artemis.UI.BlurWindowEditBoxes then
+		Artemis.UI.BlurWindowEditBoxes(CF.WIN_NAME)
+	end
 	if DoesWindowNameExist(CF.WIN_NAME) then
 		WindowSetShowing(CF.WIN_NAME, false)
 	end
-	if DoesWindowNameExist(CF.PAL_WIN_NAME) then
-		WindowSetShowing(CF.PAL_WIN_NAME, false)
-	end
+	CF.CloseQuickMenu()
 end
 
 function CF.ToggleWindow()
@@ -1925,7 +2153,7 @@ function CF.ToggleWindow()
 end
 
 ----------------------------------------------------------------
--- 8. Module Lifecycle (Boot / Shutdown)
+-- 9. Module Lifecycle (Boot / Shutdown)
 ----------------------------------------------------------------
 function CF.Initialize()
 	CF.LoadSettings()

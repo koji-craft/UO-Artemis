@@ -2,19 +2,19 @@
 -- UO-CAH Reference Static Dictionary for Animal Lore & Selection
 -- File: Config/PetLoreCAHData.lua
 --
--- Snapshot Reference: UO-CAH (uo-cah.com), 2026-11 (Publish 118.1)
+-- Snapshot Reference: UO-CAH (uo-cah.com), 2026-12 (Publish 124)
 -- Pure constant tables loaded once at boot (zero per-frame GC allocation).
 ----------------------------------------------------------------
 
 Artemis = Artemis or {}
 
 local CAH = {
-	SnapshotDate    = "2026-11",
-	SnapshotYearJP  = "2026年11月",
-	PublishRef      = "Publish 118.1",
+	SnapshotDate    = "2026-12",
+	SnapshotYearJP  = "2026年12月",
+	PublishRef      = "Publish 124",
 	SourceLabel     = "UO-CAH (uo-cah.com)",
-	CreditBadgeText = "参照: UO-CAH 2026-11時点",
-	CreditFullDesc  = "※非公式ファンサイト UO-CAH (uo-cah.com) の 2026年11月（Publish 118.1）時点取得データに基づくレア色・模様・野生個体値強度を同時表示します。",
+	CreditBadgeText = "参照: UO-CAH 2026-12時点",
+	CreditFullDesc  = "※非公式ファンサイト UO-CAH (uo-cah.com) の 2026年12月（Publish 124）時点取得データに基づくレア色・模様・野生個体値強度を同時表示します。",
 }
 
 ----------------------------------------------------------------
@@ -180,8 +180,8 @@ CAH.SpeciesTileArt = {
 	["gaman"]               = 10088,
 	["triton"]              = 8415,
 	["coconut crab"]        = 9743,
-	["ossein ram"]          = 8428,
-	["sabre-toothed tiger"] = 8413,
+	["ossein ram"]          = 8456,
+	["sabre-toothed tiger"] = 8473,
 	["high plains boura"]   = 18168,
 	["frenzied ostard"]     = 8503,
 	["najasaurus"]          = 8406,
@@ -193,6 +193,78 @@ CAH.SpeciesTileArt = {
 	["frost spider"]        = 9668,
 	["hell hound"]          = 8479,
 	["predator hellcat"]    = 8473,
+	-- General / Wild Animals & Common Tameables (BUG-261: UO official figurine TileArt IDs)
+	["brown bear"]          = 8399,
+	["black bear"]          = 8472,
+	["grizzly bear"]        = 8478,
+	["polar bear"]          = 8417,
+	["timber wolf"]         = 8482,
+	["grey wolf"]           = 8482,
+	["white wolf"]          = 8482,
+	["dire wolf"]           = 8482,
+	["greater mongbat"]     = 8441,
+	["mongbat"]             = 8441,
+	["cat"]                 = 8475,
+	["panther"]             = 8473,
+	["cougar"]              = 8473,
+	["dog"]                 = 8476,
+	["eagle"]               = 8477,
+	["llama"]               = 8438,
+	["gorilla"]             = 8437,
+	["pig"]                 = 8449,
+	["boar"]                = 8449,
+	["giant rat"]           = 8483,
+	["rat"]                 = 8483,
+	["slime"]               = 8424,
+	["great hart"]          = 8404,
+	["hind"]                = 8405,
+	["cow"]                 = 8451,
+	["bull"]                = 8431,
+	["sheep"]               = 8427,
+	["goat"]                = 8456,
+	["mountain goat"]       = 8456,
+	["rabbit"]              = 8485,
+	["chicken"]             = 8401,
+	["snake"]               = 8444,
+	["giant serpent"]       = 8444,
+	["alligator"]           = 8410,
+	["horse"]               = 8413,
+	-- Modern Mounts, Dragons & Pub 118.2 ~ Pub 124 Event Pets
+	["clydesdale"]          = 8413,
+	["palomino"]            = 8413,
+	["war horse"]           = 8413,
+	["pack horse"]          = 8413,
+	["dread warhorse"]      = 8481,
+	["fire steed"]          = 8481,
+	["silver steed"]        = 8413,
+	["shadowmane"]          = 8481,
+	["lasher"]              = 9678,
+	["windrunner"]          = 8503,
+	["eowmu"]               = 8503,
+	["vollem"]              = 11669,
+	["wild tiger"]          = 8473,
+	["moldering ursine"]    = 8478,
+	["flame of kindlehart"] = 8474,
+	["spritelight forager"] = 8404,
+	["bane dragon"]         = 8406,
+	["platinum drake"]      = 8406,
+	["crimson drake"]       = 8406,
+	["cold drake"]          = 8406,
+	["stygian drake"]       = 8406,
+	["swamp dragon"]        = 8406,
+	["dragon turtle hatchling"] = 8406,
+	["dragon wolf"]         = 8482,
+	["umbrascale hatchling"]= 8406,
+	["juvenile umbrascale"] = 8406,
+	["umbrascale ascendant"]= 8406,
+	["juvenile manticore"]  = 8473,
+	["archaeosaurus"]       = 8406,
+	["saurosaurus"]         = 8406,
+	["raptor"]              = 8503,
+	["myrmidex drone"]      = 9743,
+	["myrmidex larvae"]     = 9743,
+	["trapdoor spider"]     = 9668,
+	["blood fox"]           = 8482,
 }
 
 ----------------------------------------------------------------
@@ -311,11 +383,57 @@ CAH.SpeciesHues = {
 		[1157] = { name = "Crimson Red (真紅)",             tier = "Ultra Rare", odds = "極低確率" },
 	},
 	["nightmare"] = {
-		[0]    = { name = "Standard (標準ダーク)",          tier = "Common",     odds = "標準スポーン" },
-		[1107] = { name = "Ash Black (アッシュ黒)",         tier = "Common",     odds = "約 25%" },
-		[1108] = { name = "Obsidian Grey (オブシディアン)", tier = "Common",     odds = "約 25%" },
-		[1109] = { name = "Jet Black (ジェットブラック)",   tier = "Uncommon",   odds = "約 25%" },
-		[1175] = { name = "Pure Midnight (濃黒)",           tier = "Rare",       odds = "低確率" },
+		[0]    = { name = "Standard (標準ダーク)",                  tier = "Common",     odds = "標準スポーン" },
+		[1107] = { name = "Ash Black (アッシュ黒)",                 tier = "Common",     odds = "標準系" },
+		[1108] = { name = "Obsidian Grey (オブシディアン)",         tier = "Common",     odds = "標準系" },
+		[1109] = { name = "Jet Black (ジェットブラック)",           tier = "Uncommon",   odds = "標準系" },
+		[1175] = { name = "Pure Midnight (濃黒)",                   tier = "Rare",       odds = "低確率" },
+		[1910] = { name = "Shiny / Void (シャイニー・ヴォイド)",     tier = "Uncommon",   odds = "Pub 118.1 拡張色" },
+		[2764] = { name = "Shogun (ショーグン)",                    tier = "Uncommon",   odds = "Pub 118.1 拡張色" },
+		[1194] = { name = "Bloodwood (ブラッドウッド)",             tier = "Rare",       odds = "Pub 118.1 レア色" },
+		[2768] = { name = "Decay / Shattered Sanctum (ディケイ)",   tier = "Rare",       odds = "Pub 118.1 極レア" },
+		[2753] = { name = "Demonic Forces (デモニック)",            tier = "Ultra Rare", odds = "Pub 118.1 超レア" },
+		[1171] = { name = "Enchanted Origin (エンチャンテッド)",    tier = "Ultra Rare", odds = "Pub 118.1 幻レア" },
+	},
+	["clydesdale"] = {
+		[0]    = { name = "Original (通常色)",                      tier = "Common",     odds = "高確率 (Very Common)" },
+		[2761] = { name = "Clydesdale Coat A (#2761)",              tier = "Common",     odds = "標準 (Common)" },
+		[2763] = { name = "Clydesdale Coat B (#2763)",              tier = "Common",     odds = "標準 (Common)" },
+		[2500] = { name = "Ash Grey (#2500)",                       tier = "Uncommon",   odds = "やや稀 (Uncommon)" },
+		[2678] = { name = "Dapple Variant (#2678)",                 tier = "Uncommon",   odds = "やや稀 (Uncommon)" },
+		[2120] = { name = "Chestnut Variant (#2120)",               tier = "Uncommon",   odds = "やや稀 (Uncommon)" },
+		[2659] = { name = "Rare Clydesdale (#2659)",                tier = "Rare",       odds = "低確率 (Rare)" },
+		[2605] = { name = "Clydesdale Uber Rare (#2605)",           tier = "Ultra Rare", odds = "超低確率 (Uber / Very Rare)" },
+	},
+	["umbrascale hatchling"] = {
+		[2587] = { name = "Frost-Accent White (#2587)",             tier = "Common",     odds = "均等確率 (Pub 121)" },
+		[2781] = { name = "Twilight Orchid (#2781)",                tier = "Common",     odds = "均等確率 (Pub 121)" },
+		[2783] = { name = "Umbrascale Purple (#2783)",              tier = "Common",     odds = "均等確率 (Pub 121)" },
+		[2784] = { name = "Umbrascale Blue (#2784)",                tier = "Common",     odds = "均等確率 (Pub 121)" },
+		[2785] = { name = "Umbrascale Red (#2785)",                 tier = "Common",     odds = "均等確率 (Pub 121)" },
+	},
+	["juvenile umbrascale"] = {
+		[0]    = { name = "Original (通常色)",                      tier = "Common",     odds = "Pub 121 卵孵化" },
+		[1157] = { name = "Dark Red / Maroon (#1157)",              tier = "Uncommon",   odds = "Pub 121 卵孵化" },
+		[1194] = { name = "Bloodwood (#1194)",                      tier = "Rare",       odds = "Pub 121 卵孵化" },
+		[1755] = { name = "Gargoyle Skin (#1755)",                  tier = "Uncommon",   odds = "Pub 121 卵孵化" },
+		[2118] = { name = "Leather Red (#2118)",                    tier = "Uncommon",   odds = "Pub 121 卵孵化" },
+		[2206] = { name = "Daemon Bone Red (#2206)",                tier = "Uncommon",   odds = "Pub 121 卵孵化" },
+		[2715] = { name = "Blue Grey (#2715)",                      tier = "Uncommon",   odds = "Pub 121 卵孵化" },
+		[2749] = { name = "Crimson Umbrascale (#2749)",             tier = "Rare",       odds = "Pub 121 卵孵化" },
+		[2764] = { name = "Shogun (#2764)",                         tier = "Rare",       odds = "Pub 121 卵孵化" },
+		[2767] = { name = "Manticore Blue Green (#2767)",           tier = "Rare",       odds = "Pub 121 卵孵化" },
+		[2768] = { name = "Decayed Moss (#2768)",                   tier = "Rare",       odds = "Pub 121 卵孵化" },
+		[2772] = { name = "Royal Red (#2772)",                      tier = "Rare",       odds = "Pub 121 卵孵化" },
+		[2775] = { name = "Shadowy Void / Tenebris (#2775)",        tier = "Ultra Rare", odds = "Pub 121 超レア" },
+		[2781] = { name = "Twilight Orchid (#2781)",                tier = "Rare",       odds = "Pub 121 卵孵化" },
+		[2783] = { name = "Umbrascale Purple (#2783)",              tier = "Rare",       odds = "Pub 121 卵孵化" },
+		[2784] = { name = "Umbrascale Blue (#2784)",                tier = "Rare",       odds = "Pub 121 卵孵化" },
+		[2785] = { name = "Umbrascale Red (#2785)",                 tier = "Rare",       odds = "Pub 121 卵孵化" },
+	},
+	["spritelight forager"] = {
+		[0]    = { name = "Original (通常色)",                      tier = "Common",     odds = "均等確率 (Pub 123)" },
+		[2071] = { name = "Spritelight Uber-Rare (#2071)",          tier = "Ultra Rare", odds = "Pub 123 超低確率 (Uber Rare)" },
 	},
 	["white wyrm"] = {
 		[0]    = { name = "Pure White / Scaled (標準白)",   tier = "Common",     odds = "標準スポーン" },
@@ -331,12 +449,14 @@ CAH.GlobalHues = {
 	[1154] = { name = "Ice Blue (アイスブルー)",          tier = "Rare" },
 	[1157] = { name = "Blood / Crimson Red (真紅)",       tier = "Rare" },
 	[1161] = { name = "Blaze (ブレイズ炎色)",             tier = "Ultra Rare" },
+	[1171] = { name = "Enchanted Origin (エンチャンテッド)", tier = "Ultra Rare" },
 	[1175] = { name = "Abyssal Charcoal (濃黒灰)",        tier = "Rare" },
 	[1193] = { name = "Heartwood Green (ハートウッド緑)", tier = "Rare" },
 	[1194] = { name = "Bloodwood Red (ブラッドウッド赤)", tier = "Rare" },
-	[1266] = { name = " Royal Sapphire (サファイア青)",   tier = "Rare" },
+	[1266] = { name = "Royal Sapphire (サファイア青)",    tier = "Rare" },
 	[1281] = { name = "Paragon Gold (パラゴン金)",        tier = "Special" },
 	[1910] = { name = "Shadow / Void (ヴォイド暗色)",     tier = "Rare" },
+	[2071] = { name = "Spritelight Rare (#2071)",         tier = "Ultra Rare" },
 	[2075] = { name = "Void Glow (深淵色)",               tier = "Ultra Rare" },
 	[2213] = { name = "Valor Gold (ゴールド)",            tier = "Rare" },
 	[2219] = { name = "Valorite (ヴァロライト)",          tier = "Uncommon" },
@@ -347,6 +467,18 @@ CAH.GlobalHues = {
 	[2419] = { name = "Dull Copper (ダルカッパー)",       tier = "Uncommon" },
 	[2425] = { name = "Agapite (アガパイト)",             tier = "Uncommon" },
 	[2426] = { name = "Rose Agapite (ローズアガパイト)",  tier = "Uncommon" },
+	[2605] = { name = "Clydesdale Uber Rare (#2605)",     tier = "Ultra Rare" },
+	[2659] = { name = "Rare Clydesdale (#2659)",          tier = "Rare" },
+	[2753] = { name = "Demonic Forces (デモニック)",      tier = "Ultra Rare" },
+	[2764] = { name = "Shogun (ショーグン)",              tier = "Rare" },
+	[2767] = { name = "Manticore Blue Green (#2767)",     tier = "Rare" },
+	[2768] = { name = "Decay / Shattered Sanctum (#2768)", tier = "Rare" },
+	[2772] = { name = "Royal Red (#2772)",                tier = "Rare" },
+	[2775] = { name = "Shadowy Void / Tenebris (#2775)",  tier = "Ultra Rare" },
+	[2781] = { name = "Twilight Orchid (#2781)",          tier = "Rare" },
+	[2783] = { name = "Umbrascale Purple (#2783)",        tier = "Rare" },
+	[2784] = { name = "Umbrascale Blue (#2784)",          tier = "Rare" },
+	[2785] = { name = "Umbrascale Red (#2785)",           tier = "Rare" },
 }
 
 ----------------------------------------------------------------
@@ -373,7 +505,7 @@ CAH.WildRanges = {
 	["nightmare"] = {
 		labelJP = "Nightmare", shortJP = "Nightmare", cat = "mount", baseSlots = 2, maxSlots = 5, minTaming = 95.1,
 		tameHalveHits = false, tameHalveStats = false,
-		colorGuide = "毛並み4種(短毛#116/#178/#179・長毛フルたてがみ#177) / Ash Black・濃黒・Jet Black",
+		colorGuide = "毛並み4種(#116/#177長毛/#178/#179) / Pub 118.1 拡張色: Void(#1910)・Shogun・Bloodwood・Decay・Demonic・Enchanted(#1171)",
 		hits = { 298, 315 }, stam = { 86, 105 }, mana = { 86, 125 },
 		str  = { 496, 525 }, dex  = { 86, 105 }, int  = { 86, 125 },
 		phys = { 55, 65 }, fire = { 30, 40 }, cold = { 30, 40 }, pois = { 30, 40 }, ener = { 20, 30 },
@@ -702,12 +834,12 @@ CAH.WildRanges = {
 		phys = { 35, 45 }, fire = { 25, 35 }, cold = { 25, 35 }, pois = { 25, 35 }, ener = { 25, 35 },
 	},
 	["clydesdale"] = {
-		labelJP = "Clydesdale", shortJP = "Clydesdale", cat = "mount", baseSlots = 1, maxSlots = 5, minTaming = 29.1,
+		labelJP = "Clydesdale", shortJP = "Clydesdale", cat = "mount", baseSlots = 1, maxSlots = 5, minTaming = 94.0,
 		tameHalveHits = false, tameHalveStats = false,
-		colorGuide = "大型重挽馬（騎乗可・初期1スロットから5スロ育成可）",
-		hits = { 200, 260 }, stam = { 110, 140 }, mana = { 50, 90 },
-		str  = { 320, 400 }, dex  = { 110, 140 }, int  = { 50, 90 },
-		phys = { 45, 55 }, fire = { 25, 35 }, cold = { 35, 45 }, pois = { 25, 35 }, ener = { 25, 35 },
+		colorGuide = "Pub 120 魔法重挽馬（騎乗可・固有 Last Stand 持ち・初期1スロ→最大5スロ / レア色 #2659・超レア #2605）",
+		hits = { 151, 200 }, stam = { 131, 150 }, mana = { 101, 150 },
+		str  = { 302, 420 }, dex  = { 131, 185 }, int  = { 101, 150 },
+		phys = { 40, 50 }, fire = { 35, 45 }, cold = { 30, 40 }, pois = { 30, 40 }, ener = { 30, 40 },
 	},
 	["vollem"] = {
 		labelJP = "Vollem", shortJP = "Vollem", cat = "mount", baseSlots = 2, maxSlots = 5, minTaming = 0.0,
@@ -788,6 +920,79 @@ CAH.WildRanges = {
 		hits = { 180, 230 }, stam = { 120, 150 }, mana = { 80, 120 },
 		str  = { 240, 300 }, dex  = { 120, 150 }, int  = { 80, 120 },
 		phys = { 40, 50 }, fire = { 40, 55 }, cold = { 30, 40 }, pois = { 35, 45 }, ener = { 35, 45 },
+	},
+	-- Publish 118.2 ~ Publish 124 Modern Event & Bestiary Additions (UO-CAH 2026-12)
+	["umbrascale hatchling"] = {
+		labelJP = "Umbrascale Hatchling", shortJP = "Umbrascale Hatchling", cat = "dragon", baseSlots = 1, maxSlots = 3, minTaming = 84.0,
+		tameHalveHits = false, tameHalveStats = false,
+		colorGuide = "Pub 121 竜の卵孵化（初期1スロ→最大3スロ・炎100%・各色均等確率 #2781/#2783/#2784/#2785/#2587）",
+		hits = { 185, 185 }, stam = { 150, 150 }, mana = { 200, 200 },
+		str  = { 250, 250 }, dex  = { 165, 165 }, int  = { 200, 200 },
+		phys = { 55, 55 }, fire = { 65, 65 }, cold = { 30, 30 }, pois = { 25, 25 }, ener = { 50, 50 },
+	},
+	["juvenile umbrascale"] = {
+		labelJP = "Juvenile Umbrascale", shortJP = "Juvenile Umbrascale", cat = "dragon", baseSlots = 3, maxSlots = 5, minTaming = 94.0,
+		tameHalveHits = false, tameHalveStats = false,
+		colorGuide = "Pub 121 成熟卵孵化（騎乗可・固有包帯・炎50/エ50・初期3スロ→最大5スロ / Tenebris #2775 超レア）",
+		hits = { 450, 450 }, stam = { 150, 150 }, mana = { 300, 300 },
+		str  = { 760, 760 }, dex  = { 165, 165 }, int  = { 300, 300 },
+		phys = { 60, 60 }, fire = { 60, 60 }, cold = { 50, 50 }, pois = { 50, 50 }, ener = { 50, 50 },
+	},
+	["umbrascale ascendant"] = {
+		labelJP = "Umbrascale Ascendant", shortJP = "Umbrascale Ascendant", cat = "dragon", baseSlots = 4, maxSlots = 5, minTaming = 105.0,
+		tameHalveHits = false, tameHalveStats = false,
+		colorGuide = "Pub 121 上位アンブラスケイル（竜の巣マップ出現・初期4〜5スロ→最大5スロ）",
+		hits = { 458, 499 }, stam = { 99, 108 }, mana = { 388, 520 },
+		str  = { 858, 990 }, dex  = { 99, 108 }, int  = { 388, 520 },
+		phys = { 65, 75 }, fire = { 50, 60 }, cold = { 45, 55 }, pois = { 25, 35 }, ener = { 50, 60 },
+	},
+	["moldering ursine"] = {
+		labelJP = "Moldering Ursine", shortJP = "Moldering Ursine", cat = "mount", baseSlots = 2, maxSlots = 5, minTaming = 96.0,
+		tameHalveHits = false, tameHalveStats = false,
+		colorGuide = "Pub 118.2 Shattered Sanctum 騎乗熊（騎乗可・熊群れ本能・初期2スロ→最大5スロ）",
+		hits = { 400, 400 }, stam = { 150, 150 }, mana = { 200, 200 },
+		str  = { 500, 500 }, dex  = { 165, 165 }, int  = { 200, 200 },
+		phys = { 65, 65 }, fire = { 40, 40 }, cold = { 55, 55 }, pois = { 40, 40 }, ener = { 55, 55 },
+	},
+	["shadowmane"] = {
+		labelJP = "Shadowmane", shortJP = "Shadowmane", cat = "mount", baseSlots = 2, maxSlots = 5, minTaming = 94.0,
+		tameHalveHits = false, tameHalveStats = false,
+		colorGuide = "Pub 120 Riftborne 騎乗獣（騎乗可・高抵抗計280・初期2スロ→最大5スロ）",
+		hits = { 240, 240 }, stam = { 150, 150 }, mana = { 300, 300 },
+		str  = { 240, 240 }, dex  = { 180, 180 }, int  = { 300, 300 },
+		phys = { 65, 65 }, fire = { 60, 60 }, cold = { 55, 55 }, pois = { 50, 50 }, ener = { 50, 50 },
+	},
+	["flame of kindlehart"] = {
+		labelJP = "Flame of Kindlehart", shortJP = "Flame of Kindlehart", cat = "mount", baseSlots = 2, maxSlots = 5, minTaming = 88.0,
+		tameHalveHits = false, tameHalveStats = false,
+		colorGuide = "Pub 122 Kindlehart 炎獣（高炎抵抗90%・初期2スロ→最大5スロ）",
+		hits = { 410, 410 }, stam = { 150, 150 }, mana = { 300, 300 },
+		str  = { 460, 460 }, dex  = { 180, 180 }, int  = { 300, 300 },
+		phys = { 60, 60 }, fire = { 90, 90 }, cold = { 30, 30 }, pois = { 40, 40 }, ener = { 50, 50 },
+	},
+	["spritelight forager"] = {
+		labelJP = "Spritelight Forager", shortJP = "Spritelight Forager", cat = "mount", baseSlots = 2, maxSlots = 5, minTaming = 88.0,
+		tameHalveHits = false, tameHalveStats = false,
+		colorGuide = "Pub 123 Spritelight 騎乗獣（高毒抵抗90%・初期2スロ→最大5スロ / #2071 のみ超レア）",
+		hits = { 410, 410 }, stam = { 150, 150 }, mana = { 300, 300 },
+		str  = { 460, 460 }, dex  = { 180, 180 }, int  = { 300, 300 },
+		phys = { 60, 60 }, fire = { 40, 40 }, cold = { 30, 30 }, pois = { 90, 90 }, ener = { 50, 50 },
+	},
+	["juvenile manticore"] = {
+		labelJP = "Juvenile Manticore", shortJP = "Juvenile Manticore", cat = "dragon", baseSlots = 3, maxSlots = 5, minTaming = 102.0,
+		tameHalveHits = false, tameHalveStats = false,
+		colorGuide = "高抵抗マンティコア幼体（初期抵抗計290〜345・初期3スロ→最大5スロ）",
+		hits = { 451, 525 }, stam = { 151, 180 }, mana = { 301, 350 },
+		str  = { 551, 600 }, dex  = { 151, 180 }, int  = { 301, 350 },
+		phys = { 60, 75 }, fire = { 55, 65 }, cold = { 55, 65 }, pois = { 60, 70 }, ener = { 60, 70 },
+	},
+	["stygian drake"] = {
+		labelJP = "Stygian Drake", shortJP = "Stygian Drake", cat = "dragon", baseSlots = 4, maxSlots = 5, minTaming = 102.0,
+		tameHalveHits = false, tameHalveStats = false,
+		colorGuide = "ステジアンドレイク（初期4スロ→最大5スロ・カラーチャート対応）",
+		hits = { 478, 495 }, stam = { 88, 108 }, mana = { 436, 475 },
+		str  = { 796, 825 }, dex  = { 88, 108 }, int  = { 436, 475 },
+		phys = { 55, 65 }, fire = { 60, 70 }, cold = { 35, 45 }, pois = { 25, 35 }, ener = { 60, 70 },
 	},
 }
 
@@ -936,6 +1141,15 @@ local EXTRA_SPECIES_ALIASES = {
 	["トタテグモ"] = "trapdoor spider", ["トラップドアスパイダー"] = "trapdoor spider",
 	["ラプター"] = "raptor",
 	["ブラッドフォックス"] = "blood fox",
+	["アンブラスケイル幼竜"] = "umbrascale hatchling", ["アンブラスケイルハッチリング"] = "umbrascale hatchling",
+	["ジュブナイルアンブラスケイル"] = "juvenile umbrascale", ["アンブラスケイル"] = "juvenile umbrascale",
+	["アンブラスケイルアセンダント"] = "umbrascale ascendant",
+	["モルダリングアーサイン"] = "moldering ursine",
+	["シャドウメイン"] = "shadowmane",
+	["フレイムオブキンドルハート"] = "flame of kindlehart", ["キンドルハート"] = "flame of kindlehart",
+	["スプライトライトフォレジャー"] = "spritelight forager", ["スプライトライト"] = "spritelight forager",
+	["ジュブナイルマンティコア"] = "juvenile manticore", ["マンティコア"] = "juvenile manticore",
+	["スティジアンドレイク"] = "stygian drake", ["ステジアンドレイク"] = "stygian drake",
 }
 for al, sk in pairs(EXTRA_SPECIES_ALIASES) do
 	CAH.SpeciesAliases[al] = sk
@@ -950,17 +1164,20 @@ end
 local PRIORITY_SPECIES_ORDER = {
 	-- Page 1: Flagship Endgame Pets & Dragons
 	"cu sidhe",           "greater dragon",      "nightmare",          "rune beetle",
-	"triton",             "hiryu",               "lesser hiryu",       "reptalon",
-	"frost mite",         "white wyrm",          "shadow wyrm",        "frost dragon",
-	"bane dragon",        "dragon",              "platinum drake",     "cold drake",
-	"crimson drake",      "drake",               "phoenix",            "dragon turtle hatchling",
-	"dragon wolf",        "skree",               "najasaurus",         "dimetrosaur",
-	"gallusaurus",        "triceratops",         "saurosaurus",        "archaeosaurus",
+	"triton",             "juvenile umbrascale", "umbrascale ascendant","umbrascale hatchling",
+	"hiryu",              "lesser hiryu",        "reptalon",           "frost mite",
+	"white wyrm",         "shadow wyrm",         "frost dragon",       "bane dragon",
+	"juvenile manticore", "stygian drake",       "dragon",             "platinum drake",
+	"cold drake",         "crimson drake",       "drake",              "phoenix",
+	"dragon turtle hatchling", "dragon wolf",    "skree",              "najasaurus",
+	"dimetrosaur",        "gallusaurus",         "triceratops",        "saurosaurus",
+	"archaeosaurus",
 	-- Page 2: Mounts, Mystic Beasts & Beetles/Arachnids
-	"sabre-toothed tiger","wild tiger",          "ossein ram",         "lasher",
-	"windrunner",         "eowmu",               "dread warhorse",     "fire steed",
-	"silver steed",       "swamp dragon",        "bake kitsune",       "unicorn",
-	"kirin",              "vollem",              "clydesdale",         "palomino",
+	"clydesdale",         "spritelight forager", "flame of kindlehart","shadowmane",
+	"moldering ursine",   "sabre-toothed tiger", "wild tiger",         "ossein ram",
+	"lasher",             "windrunner",          "eowmu",              "dread warhorse",
+	"fire steed",         "silver steed",        "swamp dragon",       "bake kitsune",
+	"unicorn",            "kirin",               "vollem",             "palomino",
 	"frenzied ostard",    "forest ostard",       "desert ostard",      "savage ridgeback",
 	"ridgeback",          "ridable llama",       "war horse",          "horse",
 	"pack horse",         "pack llama",          "fire beetle",        "giant beetle",
@@ -1332,22 +1549,25 @@ function CAH.LookupAppearanceInfo(speciesKey, bodyId, hueId)
 		hueEntry = CAH.GlobalHues[hueId]
 	end
 
-	local colorName, tier, odds
+	local colorName, tier, odds, isKnownHue
 	if hueEntry then
-		colorName = hueEntry.name
-		tier      = hueEntry.tier or "Common"
-		odds      = hueEntry.odds or (hueId > 0 and "特殊スポーン色" or "標準")
+		colorName  = hueEntry.name
+		tier       = hueEntry.tier or "Common"
+		odds       = hueEntry.odds or (hueId > 0 and "特殊スポーン色" or "標準")
+		isKnownHue = true
 	elseif hueId == 0 then
-		colorName = "通常色 (Original Hue #0)"
-		tier      = "Common"
-		odds      = "標準"
+		colorName  = "通常色 (Original Hue #0)"
+		tier       = "Common"
+		odds       = "標準"
+		isKnownHue = true
 	else
-		colorName = "未登録特殊カラー (Hue #" .. tostring(hueId) .. ")"
-		tier      = "Rare"
-		odds      = "レア/特殊色"
+		colorName  = "未登録特殊カラー (Hue #" .. tostring(hueId) .. ")"
+		tier       = "Rare"
+		odds       = "辞書未登録の特殊色"
+		isKnownHue = false
 	end
 
-	return bodyDesc, colorName, tier, odds
+	return bodyDesc, colorName, tier, odds, isKnownHue
 end
 
 CAH._DBFallbackCache = {}

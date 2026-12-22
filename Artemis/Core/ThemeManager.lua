@@ -389,75 +389,306 @@ function TM.GetPreset(presetId)
 	return TM.Presets[presetId or TM.CurrentPresetId] or TM.Presets.blue
 end
 
--- O(1) Light-Parchment Ink Remapper:
--- Preserves dark ink colors (lum <= 95) as-is, and converts bright UI/chat/stat colors
--- designed for dark backgrounds into crisp Runebook-style dark espresso, sepia, amber,
--- forest-green, royal-sapphire, crimson, and facet-violet inks when IsLightTheme == true.
-function TM.AdaptRGB(r, g, b)
-	r = tonumber(r) or 240
-	g = tonumber(g) or 245
-	b = tonumber(b) or 250
-	if not (Artemis.Config and Artemis.Config.Theme and Artemis.Config.Theme.IsLightTheme) then
-		return r, g, b
-	end
-	local lum = 0.299 * r + 0.587 * g + 0.114 * b
-	if lum <= 95 then
-		return r, g, b
-	end
-	local maxC = math.max(r, g, b)
-	local minC = math.min(r, g, b)
-	local chroma = maxC - minC
-
-	-- Low-saturation white / silver / slate grays -> Active Light Theme's matched ink hierarchy
-	local T = (Artemis.Config and Artemis.Config.Theme) or {}
-	if chroma <= 36 then
-		local pri = T.TextPrimary   or { r = 38, g = 18, b = 4 }
-		local sec = T.TextSecondary or { r = 92, g = 58, b = 22 }
-		local bdr = T.WindowBorder  or { r = 146, g = 104, b = 48 }
-		if lum >= 205 then
-			return pri.r, pri.g, pri.b
-		elseif lum >= 150 then
-			return sec.r, sec.g, sec.b
-		else
-			return ClampByte(sec.r * 0.65 + bdr.r * 0.35),
-			       ClampByte(sec.g * 0.65 + bdr.g * 0.35),
-			       ClampByte(sec.b * 0.65 + bdr.b * 0.35)
-		end
-	end
-
-	-- Chromatic semantic colors -> rich dark inks legible on warm cream parchment
-	if r >= g and g >= b + 35 then
-		-- Yellow / Gold / Amber
-		return 142, 68, 0
-	elseif r > g + 35 and g > b + 25 then
-		-- Warm Orange / Copper
-		return 156, 58, 6
-	elseif r > g + 45 and r > b + 35 then
-		-- Red / Coral / Rose
-		return 162, 20, 20
-	elseif g >= r + 25 and g >= b - 15 then
-		-- Green / Mint / Emerald
-		return 14, 106, 28
-	elseif (b >= r + 35 and g >= r + 15) or (b >= g + 25 and b > r + 40) then
-		-- Cyan / Sky Blue / Royal Blue
-		return 8, 78, 158
-	elseif b >= g + 30 and r >= g + 20 then
-		-- Purple / Violet / Magenta
-		return 104, 14, 162
-	end
-
-	local scale = 68.0 / math.max(1.0, lum)
-	return ClampByte(r * scale), ClampByte(g * scale), ClampByte(b * scale)
-end
-
-function TM.AdaptColor(col)
+-- O(1) Surface & Border Remapper for Custom-Colored Cards / Rows / Wells:
+-- Converts dark navy/slate custom backgrounds designed for the default Blue theme
+-- into harmonious pastel inner surfaces on Light themes (Green/Red/Purple/Beige)
+-- or matched neutral surfaces on Obsidian/Umber themes, preventing "black boxes inside pastel windows".
+function TM.AdaptSurfaceColor(col, roleHint)
 	if type(col) ~= "table" then
 		return col
 	end
-	if not (Artemis.Config and Artemis.Config.Theme and Artemis.Config.Theme.IsLightTheme) then
+	local a = (col.a ~= nil) and tonumber(col.a) or 0.94
+	if a <= 0.05 then
 		return col
 	end
-	local ar, ag, ab = TM.AdaptRGB(col.r, col.g, col.b)
+
+	local T = (Artemis.Config and Artemis.Config.Theme) or {}
+	local r = tonumber(col.r) or 20
+	local g = tonumber(col.g) or 25
+	local b = tonumber(col.b) or 34
+	local lum = 0.299 * r + 0.587 * g + 0.114 * b
+
+	if T.IsLightTheme then
+		local maxC = math.max(r, g, b)
+		local minC = math.min(r, g, b)
+		local chroma = maxC - minC
+		local card = T.CardBG      or { r = 216, g = 225, b = 216 }
+		local inp  = T.InputBG     or { r = 242, g = 247, b = 242 }
+		local hdr  = T.HeaderBG    or card
+		local odd  = T.RowOddBG    or card
+		local btnN = T.BtnNormalBG or card
+
+		-- For interactive buttons: preserve vivid saturated active/selected pill colors (with lum <= 94 for crisp white text),
+		-- while converting unselected dark slate buttons into the active Pastel theme's light button surface.
+		if roleHint == "button" then
+			if chroma >= 55 then
+				if lum > 94 then
+					local scale = 92.0 / math.max(1.0, lum)
+					return {
+						r = ClampByte(r * scale),
+						g = ClampByte(g * scale),
+						b = ClampByte(b * scale),
+						a = math.max(0.95, a),
+					}
+				end
+				return col
+			end
+			if lum >= 115 then
+				return col
+			end
+			if chroma >= 18 then
+				if g >= r + 10 and g >= b - 12 then
+					return {
+						r = ClampByte(btnN.r * 0.40 + 184 * 0.60),
+						g = ClampByte(btnN.g * 0.40 + 238 * 0.60),
+						b = ClampByte(btnN.b * 0.40 + 196 * 0.60),
+						a = math.max(0.94, a),
+					}
+				elseif r >= b + 14 and g >= b then
+					return {
+						r = ClampByte(btnN.r * 0.30 + 248 * 0.70),
+						g = ClampByte(btnN.g * 0.30 + 224 * 0.70),
+						b = ClampByte(btnN.b * 0.30 + 154 * 0.70),
+						a = math.max(0.94, a),
+					}
+				end
+			end
+			return { r = btnN.r, g = btnN.g, b = btnN.b, a = math.max(0.92, a) }
+		end
+
+		-- Leave already-light surfaces (parchment, bright swatches, bright scrollbar thumbs) untouched
+		if lum >= 115 then
+			return col
+		end
+
+		-- Semantic tinted dark banners / row states / pill cards -> soft pastel tinted surfaces
+		if chroma >= 18 then
+			if g >= r + 10 and g >= b then
+				-- Dark emerald / arrival / completed / best-unit green -> soft pastel mint-emerald card
+				return {
+					r = ClampByte(card.r * 0.40 + 184 * 0.60),
+					g = ClampByte(card.g * 0.40 + 238 * 0.60),
+					b = ClampByte(card.b * 0.40 + 196 * 0.60),
+					a = math.max(0.92, a),
+				}
+			elseif r >= b + 14 and g >= b then
+				-- Dark amber / brown / warning banner -> warm pastel honey-gold card
+				return {
+					r = ClampByte(card.r * 0.30 + 248 * 0.70),
+					g = ClampByte(card.g * 0.30 + 224 * 0.70),
+					b = ClampByte(card.b * 0.30 + 154 * 0.70),
+					a = math.max(0.92, a),
+				}
+			elseif r > g + 18 and r > b + 14 then
+				-- Dark crimson / alert / Felucca card -> soft pastel rose-blush card
+				return {
+					r = ClampByte(card.r * 0.30 + 246 * 0.70),
+					g = ClampByte(card.g * 0.30 + 194 * 0.70),
+					b = ClampByte(card.b * 0.30 + 200 * 0.70),
+					a = math.max(0.92, a),
+				}
+			elseif b >= r + 52 and lum >= 28 then
+				-- Selected / hovered blue-cyan row highlight or badge -> crisp pastel selection highlight
+				local sh = T.SlotHoverBG or T.BtnHoverBG or T.BtnPrimaryBG or card
+				return {
+					r = ClampByte(sh.r * 0.84 + 255 * 0.16),
+					g = ClampByte(sh.g * 0.84 + 255 * 0.16),
+					b = ClampByte(sh.b * 0.84 + 255 * 0.16),
+					a = math.max(0.94, a),
+				}
+			end
+		end
+
+		if roleHint == "header" then
+			return { r = hdr.r, g = hdr.g, b = hdr.b, a = math.max(0.94, a) }
+		elseif lum <= 17 then
+			-- Deep recessed log box / focus well / track -> brightest clean pastel InputBG
+			return { r = inp.r, g = inp.g, b = inp.b, a = math.max(0.94, a) }
+		elseif lum <= 28 then
+			-- Standard dark card / row background -> pastel CardBG
+			return { r = card.r, g = card.g, b = card.b, a = math.max(0.92, a) }
+		else
+			-- Slightly raised dark row / panel -> pastel RowOddBG
+			return { r = odd.r, g = odd.g, b = odd.b, a = math.max(0.92, a) }
+		end
+	elseif T.PresetId == "obsidian" or T.PresetId == "umber" then
+		-- Harmonize hardcoded blue-navy dark cards & unselected buttons with neutral Obsidian / Umber dark palettes
+		if lum < 54 and b >= r + 8 and b >= g + 4 and (b - r) <= 36 then
+			if roleHint == "header" and T.HeaderBG then
+				return { r = T.HeaderBG.r, g = T.HeaderBG.g, b = T.HeaderBG.b, a = a }
+			elseif roleHint == "button" and T.BtnNormalBG then
+				return { r = T.BtnNormalBG.r, g = T.BtnNormalBG.g, b = T.BtnNormalBG.b, a = a }
+			elseif lum <= 16 and T.InputBG then
+				return { r = T.InputBG.r, g = T.InputBG.g, b = T.InputBG.b, a = a }
+			elseif T.CardBG then
+				return { r = T.CardBG.r, g = T.CardBG.g, b = T.CardBG.b, a = a }
+			end
+		end
+	end
+
+	return col
+end
+
+function TM.AdaptBorderColor(col)
+	if type(col) ~= "table" then
+		return col
+	end
+	local a = (col.a ~= nil) and tonumber(col.a) or 0.92
+	if a <= 0.05 then
+		return col
+	end
+
+	local T = (Artemis.Config and Artemis.Config.Theme) or {}
+	local r = tonumber(col.r) or 54
+	local g = tonumber(col.g) or 72
+	local b = tonumber(col.b) or 98
+	local lum = 0.299 * r + 0.587 * g + 0.114 * b
+
+	if T.IsLightTheme then
+		if b >= r + 40 and g >= r + 25 and lum >= 140 then
+			local hb = T.SlotHoverBorder or T.WindowAccent or T.WindowBorder or { r = 40, g = 110, b = 70 }
+			return { r = hb.r, g = hb.g, b = hb.b, a = math.max(0.95, a) }
+		elseif lum < 115 and b >= r then
+			local cb = T.CardBorder or T.WindowBorder or { r = 90, g = 120, b = 100 }
+			return { r = cb.r, g = cb.g, b = cb.b, a = a }
+		end
+	elseif T.PresetId == "obsidian" or T.PresetId == "umber" then
+		if lum < 105 and b >= r + 14 and g >= r + 4 then
+			local cb = T.CardBorder or T.WindowBorder
+			if cb then
+				return { r = cb.r, g = cb.g, b = cb.b, a = a }
+			end
+		end
+	end
+
+	return col
+end
+
+-- O(1) Light-Parchment & Pastel Ink Remapper with Local-Surface Contrast Guard:
+-- Checks the actual background surface behind the text (bgColorOpt) when available:
+-- 1) If the local surface behind the text is DARK (bgLum < 110), keeps text bright/light.
+-- 2) If the local surface is LIGHT/PASTEL (or IsLightTheme is active), converts bright UI colors
+--    into crisp dark inks and enforces a minimum luminance gap against the pastel background.
+function TM.AdaptRGB(r, g, b, bgColorOpt)
+	r = tonumber(r) or 240
+	g = tonumber(g) or 245
+	b = tonumber(b) or 250
+
+	local T = (Artemis.Config and Artemis.Config.Theme) or {}
+	local lum = 0.299 * r + 0.587 * g + 0.114 * b
+
+	-- Determine effective background luminance behind this label
+	local hasExplicitBg = (type(bgColorOpt) == "table" and bgColorOpt.r ~= nil)
+	local refBg = hasExplicitBg and bgColorOpt or (T.CardBG or T.WindowBG)
+	local bgLum = nil
+	if type(refBg) == "table" and refBg.r ~= nil then
+		bgLum = 0.299 * (tonumber(refBg.r) or 0) + 0.587 * (tonumber(refBg.g) or 0) + 0.114 * (tonumber(refBg.b) or 0)
+	end
+
+	-- Guard 1: If the surface directly behind this label is DARK (e.g. dark gauge or dark badge),
+	-- never invert text to dark ink! Ensure text is bright enough to read on dark.
+	if hasExplicitBg and bgLum and bgLum < 110 then
+		if lum < 130 then
+			local boost = 215.0 / math.max(1.0, lum)
+			return ClampByte(r * boost), ClampByte(g * boost), ClampByte(b * boost)
+		end
+		return r, g, b
+	end
+
+	local isLightSurface = (bgLum and bgLum >= 115) or (T.IsLightTheme == true)
+	if not isLightSurface then
+		return r, g, b
+	end
+
+	local presetId = tostring(T.PresetId or "")
+	local outR, outG, outB = r, g, b
+
+	if lum > 95 then
+		local maxC = math.max(r, g, b)
+		local minC = math.min(r, g, b)
+		local chroma = maxC - minC
+
+		local pri = T.TextPrimary   or { r = 38, g = 18, b = 4 }
+		local sec = T.TextSecondary or { r = 92, g = 58, b = 22 }
+		local bdr = T.WindowBorder  or { r = 146, g = 104, b = 48 }
+
+		-- Neutral white / silver / slate-blue UI labels -> Active Pastel Theme's matched dark ink hierarchy
+		local isSlateNeutral = (chroma <= 46)
+			or (b >= g and g >= r and (b - r) <= 64 and r >= 130 and g >= 145)
+		if isSlateNeutral then
+			if lum >= 200 then
+				outR, outG, outB = pri.r, pri.g, pri.b
+			elseif lum >= 155 then
+				outR, outG, outB = sec.r, sec.g, sec.b
+			else
+				outR = ClampByte(sec.r * 0.82 + bdr.r * 0.18)
+				outG = ClampByte(sec.g * 0.82 + bdr.g * 0.18)
+				outB = ClampByte(sec.b * 0.82 + bdr.b * 0.18)
+			end
+		elseif r >= g and g >= b + 35 then
+			-- Yellow / Gold / Amber -> Deep espresso-amber (extra dark on crimson/rose pastel)
+			if presetId == "crimson" then
+				outR, outG, outB = 96, 42, 0
+			else
+				outR, outG, outB = 122, 48, 0
+			end
+		elseif r > g + 35 and g > b + 25 then
+			-- Warm Orange / Copper -> Deep rust-mahogany
+			outR, outG, outB = 132, 36, 0
+		elseif r > g + 45 and r > b + 35 then
+			-- Red / Coral / Rose -> Deep garnet-crimson
+			if presetId == "crimson" then
+				outR, outG, outB = 108, 6, 12
+			else
+				outR, outG, outB = 146, 12, 18
+			end
+		elseif g >= r + 25 and g >= b - 15 then
+			-- Green / Mint / Emerald -> Deep forest/pine ink (shifted to deep teal-pine on green pastel)
+			if presetId == "jade" then
+				outR, outG, outB = 6, 62, 44
+			else
+				outR, outG, outB = 8, 86, 22
+			end
+		elseif (b >= r + 35 and g >= r + 15) or (b >= g + 25 and b > r + 40) then
+			-- Cyan / Sky Blue / Royal Blue -> Deep royal sapphire
+			outR, outG, outB = 8, 56, 136
+		elseif b >= g + 30 and r >= g + 20 then
+			-- Purple / Violet / Magenta -> Deep imperial plum
+			if presetId == "amethyst" then
+				outR, outG, outB = 56, 6, 98
+			else
+				outR, outG, outB = 86, 12, 138
+			end
+		else
+			local scale = 58.0 / math.max(1.0, lum)
+			outR, outG, outB = ClampByte(r * scale), ClampByte(g * scale), ClampByte(b * scale)
+		end
+	end
+
+	-- Guard 2: Enforce minimum relative luminance contrast against the pastel background surface
+	local checkBgLum = bgLum or 195
+	local outLum = 0.299 * outR + 0.587 * outG + 0.114 * outB
+	local minGap = (lum < 160) and 82 or 102
+	local maxAllowedLum = math.max(24, checkBgLum - minGap)
+	if outLum > maxAllowedLum and outLum > 1.0 then
+		local darken = maxAllowedLum / outLum
+		outR = ClampByte(outR * darken)
+		outG = ClampByte(outG * darken)
+		outB = ClampByte(outB * darken)
+	end
+
+	return outR, outG, outB
+end
+
+function TM.AdaptColor(col, bgColorOpt)
+	if type(col) ~= "table" then
+		return col
+	end
+	local hasExplicitBg = (type(bgColorOpt) == "table" and bgColorOpt.r ~= nil)
+	if not hasExplicitBg and not (Artemis.Config and Artemis.Config.Theme and Artemis.Config.Theme.IsLightTheme) then
+		return col
+	end
+	local ar, ag, ab = TM.AdaptRGB(col.r, col.g, col.b, bgColorOpt)
 	return { r = ar, g = ag, b = ab, a = col.a }
 end
 
@@ -644,6 +875,9 @@ function TM.ApplyAllLiveWindows()
 	if ChatFiltersWindow and ChatFiltersWindow.ApplyTheme then
 		pcall(ChatFiltersWindow.ApplyTheme)
 	end
+	if HuePickerWindow and HuePickerWindow.RefreshAllThemesAndLabels then
+		pcall(HuePickerWindow.RefreshAllThemesAndLabels)
+	end
 
 	-- 6. Update Skills Tracker HUD, Character Abilities & Active Object Handles
 	if SkillsTracker and SkillsTracker.ApplyTheme then
@@ -689,6 +923,9 @@ function TM.ApplyAllLiveWindows()
 	end
 	if SingleLineTextEntry and SingleLineTextEntry.ApplyModernStyle then
 		pcall(SingleLineTextEntry.ApplyModernStyle)
+	end
+	if TreasureHuntNavi and TreasureHuntNavi.ApplyTheme then
+		pcall(TreasureHuntNavi.ApplyTheme)
 	end
 	if DoesWindowNameExist("ItemPropertiesWindowBackground") then
 		local tipBg = T.TooltipBG or T.WindowBG

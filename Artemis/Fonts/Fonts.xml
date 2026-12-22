@@ -22,5 +22,9 @@
 		<Font name="UO_Chat_ArialUni_13pt_Clean" face="Arial Unicode MS" file="fonts/ARIALUNI.ttf" height="13" texsize="512" antialias="true" hinting="false" autohinting="true" outline="false" shadow="false" />
 		<Font name="UO_Chat_ArialUni_15pt_Clean" face="Arial Unicode MS" file="fonts/ARIALUNI.ttf" height="15" texsize="512" antialias="true" hinting="false" autohinting="true" outline="false" shadow="false" />
 		<Font name="UO_Chat_ArialUni_18pt_Clean" face="Arial Unicode MS" file="fonts/ARIALUNI.ttf" height="18" texsize="512" antialias="true" hinting="false" autohinting="true" outline="false" shadow="false" />
+
+		<!-- CC-Matched Open Book Fonts (Arial Unicode MS, shadowless crisp ink matching unifont1.mul) -->
+		<Font name="UO_Book_CCMatch_12pt" face="Arial Unicode MS" file="fonts/ARIALUNI.ttf" height="12" texsize="512" antialias="true" hinting="false" autohinting="true" outline="false" shadow="false" />
+		<Font name="UO_Book_CCMatch_14pt" face="Arial Unicode MS" file="fonts/ARIALUNI.ttf" height="14" texsize="512" antialias="true" hinting="false" autohinting="true" outline="false" shadow="false" />
 	</Assets>
 </Interface>

@@ -201,6 +201,14 @@ for _, s in ipairs(Ag.EQUIP_SLOTS) do
 	Ag.SLOT_NAME_MAP[s.slot] = s.name
 end
 
+-- BUG-082: Known Hue-differentiated special item names (fallback when OPL is not yet loaded)
+Ag.PRESET_HUE_NAME_MAP = {
+	["3846_1161"]  = "爆炎POT (Conflagration)",
+	["3846_1165"]  = "混乱POT (Confusion Blast)",
+	["3846_1154"]  = "透明POT (Invisibility)",
+	["12248_1160"] = "魔法のリンゴ (Enchanted Apple)",
+}
+
 Ag.PRESET_GROUPS = {
 	{
 		id    = "currency",
@@ -397,12 +405,16 @@ function Ag.SafeInspectObject(objectId)
 		local resolvedType = (inf and tonumber(inf.objectType)) or (lastSrc and tonumber(lastSrc.objectType)) or 0
 		local resolvedHue  = (inf and tonumber(inf.hueId)) or (lastSrc and tonumber(lastSrc.hueId)) or 0
 		local resolvedQty  = (inf and tonumber(inf.quantity)) or (lastSrc and tonumber(lastSrc.origQty)) or 1
-		local resolvedName = (inf and inf.name) and S(inf.name) or ""
-		if resolvedName == "" and ItemProperties and ItemProperties.GetObjectProperties then
+		-- BUG-082: Prioritize OPL line 1 over ObjectInfo.name (ObjectInfo.name ignores Hue and returns base tile name like "黒い薬")
+		local resolvedName = ""
+		if ItemProperties and ItemProperties.GetObjectProperties then
 			local okP, propLines = pcall(ItemProperties.GetObjectProperties, objectId, nil, "agent_inspect")
 			if okP and type(propLines) == "table" and propLines[1] then
 				resolvedName = S(propLines[1])
 			end
+		end
+		if resolvedName == "" and inf and inf.name then
+			resolvedName = S(inf.name)
 		end
 		res = {
 			id       = objectId,
@@ -425,50 +437,66 @@ function Ag.SafeInspectObject(objectId)
 	return res
 end
 
-function Ag.RememberItemName(objType, rawName)
-	objType = tonumber(objType) or 0
-	if objType <= 0 or not rawName or rawName == "" then return end
-	if Ag.PRESET_NAME_MAP[objType] then return end
-	-- Strip leading stack count like "50 " or HTML tags
-	local clean = string.gsub(tostring(rawName), "<[^>]+>", "")
+-- BUG-081: Reject UTF-16->Latin1 truncation mojibake (e.g. "k. ¬-7" containing C2 80..BF)
+local function IsCleanItemNameText(str)
+	if not IsCleanUTF8Text(str) then
+		return false
+	end
+	local i, n = 1, #str
+	while i <= n do
+		local b1 = string.byte(str, i)
+		if b1 < 0x80 then
+			i = i + 1
+		elseif b1 == 0xC2 then
+			-- U+0080..U+00BF (C1 controls & Latin-1 symbols like '¬' 0xC2 0xAC from wstring tostring corruption)
+			return false
+		elseif b1 >= 0xC3 and b1 <= 0xDF then
+			local b2 = string.byte(str, i + 1)
+			if not b2 then return false end
+			if b1 == 0xC3 and b2 >= 0x80 and b2 <= 0x9F then
+				return false
+			end
+			i = i + 2
+		elseif b1 >= 0xE0 and b1 <= 0xEF then
+			i = i + 3
+		elseif b1 >= 0xF0 and b1 <= 0xF4 then
+			i = i + 4
+		else
+			return false
+		end
+	end
+	return true
+end
+
+local function CleanRawItemName(rawName)
+	if rawName == nil then return "" end
+	-- BUG-081: Always decode wstring via UTF-16->UTF-8 converter S() before string ops!
+	local rawStr = S(rawName)
+	if rawStr == "" then return "" end
+	local clean = string.gsub(rawStr, "<[^>]+>", "")
 	clean = string.gsub(clean, "^%s*%d+%s+", "")
 	clean = string.gsub(clean, "^%s+", "")
 	clean = string.gsub(clean, "%s+$", "")
-	if clean == "" then return end
-	if string.len(clean) > 48 then
-		clean = string.sub(clean, 1, 48)
+	if clean == "" or not IsCleanItemNameText(clean) then
+		return ""
 	end
-	Ag.CustomItemNames[objType] = clean
-	local DS = Artemis.DataStore
-	if DS and DS.SaveWString then
-		local ws = W(clean)
-		if wstring and wstring.len and wstring.len(ws) > 22 then
-			ws = wstring.sub(ws, 1, 22)
-		end
-		DS.SaveWString("Artemis_Ag_IN_" .. tostring(objType), ws)
+	-- Trim by UTF-16 codepoints (never raw byte slicing string.sub on UTF-8!)
+	local ws = W(clean)
+	if wstring and wstring.len and wstring.len(ws) > 22 then
+		ws = wstring.sub(ws, 1, 22)
+		clean = S(ws)
 	end
+	return clean
 end
 
-function Ag.ResolveItemName(objType)
+Ag._BaseTidNameCache = Ag._BaseTidNameCache or {}
+
+local function GetBaseTidItemName(objType)
 	objType = tonumber(objType) or 0
-	if objType <= 0 then return "不明なアイテム" end
-	if Ag.PRESET_NAME_MAP[objType] then
-		return Ag.PRESET_NAME_MAP[objType]
-	end
-	if Ag.CustomItemNames[objType] and Ag.CustomItemNames[objType] ~= "" then
-		return Ag.CustomItemNames[objType]
-	end
-	local DS = Artemis.DataStore
-	if DS and DS.LoadWString then
-		local savedW = DS.LoadWString("Artemis_Ag_IN_" .. tostring(objType), L"")
-		if savedW and savedW ~= L"" then
-			local s = S(savedW)
-			if IsCleanUTF8Text(s) then
-				Ag.CustomItemNames[objType] = s
-				return s
-			end
-		end
-	end
+	if objType <= 0 then return "" end
+	local cached = Ag._BaseTidNameCache[objType]
+	if cached ~= nil then return cached end
+	local out = ""
 	if GetStringFromTid then
 		local tid = nil
 		if objType < 16384 then
@@ -481,13 +509,191 @@ function Ag.ResolveItemName(objType)
 		if tid then
 			local ok, wStr = pcall(GetStringFromTid, tid)
 			if ok and wStr and wStr ~= L"" then
-				local s = S(wStr)
-				if s ~= "" then
-					Ag.CustomItemNames[objType] = s
-					return s
+				out = CleanRawItemName(wStr)
+			end
+		end
+	end
+	Ag._BaseTidNameCache[objType] = out
+	return out
+end
+
+-- BUG-082: Always prefer OPL line 1 (true Hue-aware item name) over ObjectInfo.name (Hue-blind base graphic name)
+function Ag.GetTrueObjectName(objectId, inf)
+	local oid = tonumber(objectId) or 0
+	if oid > 0 and ItemProperties and ItemProperties.GetObjectProperties then
+		local okP, propLines = pcall(ItemProperties.GetObjectProperties, oid, nil, "agent_true_name")
+		if okP and type(propLines) == "table" and propLines[1] then
+			local oplName = CleanRawItemName(propLines[1])
+			if oplName ~= "" then
+				return oplName
+			end
+		end
+	end
+	if inf and inf.name then
+		local rawName = CleanRawItemName(inf.name)
+		if rawName ~= "" then
+			return rawName
+		end
+	end
+	return ""
+end
+
+local function TryResolveLiveItemName(objType, hueId)
+	if not WindowData or not WindowData.ObjectInfo then return "" end
+	local wantHue = tonumber(hueId) or -1
+	local baseTidName = (wantHue > 0) and GetBaseTidItemName(objType) or ""
+	local fallback = ""
+	for oid, inf in pairs(WindowData.ObjectInfo) do
+		if type(oid) == "number" and type(inf) == "table" then
+			local t = tonumber(inf.objectType or inf.type) or 0
+			if t == objType then
+				local h = tonumber(inf.hueId or inf.hue) or 0
+				local nm = Ag.GetTrueObjectName(oid, inf)
+				-- For Hue > 0 items, ignore generic base TID names (e.g. "黒い薬") so OPL/preset can resolve accurately
+				if nm ~= "" and not (wantHue > 0 and baseTidName ~= "" and nm == baseTidName) then
+					if wantHue > 0 and h == wantHue then
+						return nm
+					elseif wantHue <= 0 then
+						return nm
+					elseif fallback == "" then
+						fallback = nm
+					end
 				end
 			end
 		end
+	end
+	return fallback
+end
+
+function Ag.RememberItemName(objType, rawName, hueId)
+	objType = tonumber(objType) or 0
+	local h = tonumber(hueId) or 0
+	if objType <= 0 or rawName == nil or rawName == "" then return end
+	if h <= 0 and Ag.PRESET_NAME_MAP[objType] then return end
+	local clean = CleanRawItemName(rawName)
+	if clean == "" then return end
+	-- BUG-082: Never persist Hue-blind generic base TID name (e.g. "黒い薬") into a Hue-specific key
+	if h > 0 then
+		local baseTidName = GetBaseTidItemName(objType)
+		if baseTidName ~= "" and clean == baseTidName then
+			return
+		end
+	end
+
+	local DS = Artemis.DataStore
+	local ws = W(clean)
+	if h > 0 then
+		local hKey = tostring(objType) .. "_" .. tostring(h)
+		Ag.CustomItemNames[hKey] = clean
+		if DS and DS.SaveWString then
+			DS.SaveWString("Artemis_Ag_IN_" .. hKey, ws)
+		end
+		if not Ag.CustomItemNames[objType] or not IsCleanItemNameText(Ag.CustomItemNames[objType]) then
+			Ag.CustomItemNames[objType] = clean
+		end
+	else
+		Ag.CustomItemNames[objType] = clean
+		if DS and DS.SaveWString then
+			DS.SaveWString("Artemis_Ag_IN_" .. tostring(objType), ws)
+		end
+	end
+end
+
+function Ag.ResolveItemName(objType, hueId)
+	objType = tonumber(objType) or 0
+	local h = tonumber(hueId) or -1
+	if objType <= 0 then return "不明なアイテム" end
+	local DS = Artemis.DataStore
+	local baseTidName = GetBaseTidItemName(objType)
+
+	-- 1. Hue-specific resolution (Hue > 0): reject stale base-TID placeholders like "黒い薬" and auto-heal!
+	if h > 0 then
+		local hKey = tostring(objType) .. "_" .. tostring(h)
+		local isGenericPlaceholder = function(s)
+			return (baseTidName ~= "" and s == baseTidName)
+		end
+		local cachedH = Ag.CustomItemNames[hKey]
+		if cachedH and cachedH ~= "" then
+			if IsCleanItemNameText(cachedH) and not isGenericPlaceholder(cachedH) then
+				return cachedH
+			else
+				Ag.CustomItemNames[hKey] = nil
+			end
+		end
+		if DS and DS.LoadWString then
+			local dsKey = "Artemis_Ag_IN_" .. hKey
+			local savedW = DS.LoadWString(dsKey, L"")
+			if savedW and savedW ~= L"" then
+				local s = CleanRawItemName(savedW)
+				if s ~= "" and not isGenericPlaceholder(s) then
+					Ag.CustomItemNames[hKey] = s
+					return s
+				elseif DS.SaveWString then
+					-- Auto-heal corrupted or Hue-blind generic placeholder cache ("黒い薬")
+					DS.SaveWString(dsKey, L"")
+				end
+			end
+		end
+
+		-- Try live OPL first for Hue > 0 items
+		local liveNameH = TryResolveLiveItemName(objType, h)
+		if liveNameH ~= "" then
+			Ag.RememberItemName(objType, liveNameH, h)
+			return liveNameH
+		end
+
+		-- Known Hue-specific preset dictionary (e.g. 3846_1161 -> 爆炎POT)
+		if Ag.PRESET_HUE_NAME_MAP and Ag.PRESET_HUE_NAME_MAP[hKey] then
+			return Ag.PRESET_HUE_NAME_MAP[hKey]
+		end
+	end
+
+	-- 2. Preset map for standard items (when no hue-specific override was recorded)
+	if Ag.PRESET_NAME_MAP[objType] and h <= 0 then
+		return Ag.PRESET_NAME_MAP[objType]
+	end
+
+	-- 3. Type-level custom cache / DataStore with auto-heal for old mojibake (e.g. "k. ¬-7")
+	local cached = Ag.CustomItemNames[objType]
+	if cached and cached ~= "" then
+		if IsCleanItemNameText(cached) then
+			return cached
+		else
+			Ag.CustomItemNames[objType] = nil
+		end
+	end
+	if DS and DS.LoadWString then
+		local dsKey = "Artemis_Ag_IN_" .. tostring(objType)
+		local savedW = DS.LoadWString(dsKey, L"")
+		if savedW and savedW ~= L"" then
+			local s = CleanRawItemName(savedW)
+			if s ~= "" then
+				Ag.CustomItemNames[objType] = s
+				return s
+			elseif DS.SaveWString then
+				DS.SaveWString(dsKey, L"")
+			end
+		end
+	end
+
+	-- 4. Live OPL / ObjectInfo recovery from currently loaded items
+	local liveName = TryResolveLiveItemName(objType, h)
+	if liveName ~= "" then
+		Ag.RememberItemName(objType, liveName, h)
+		return liveName
+	end
+
+	-- 5. Fallback to preset map even when hue > 0
+	if Ag.PRESET_NAME_MAP[objType] then
+		return Ag.PRESET_NAME_MAP[objType]
+	end
+
+	-- 6. UO client Cliloc TID fallback (do NOT persist generic base name into Hue > 0 keys)
+	if baseTidName ~= "" then
+		if h <= 0 then
+			Ag.CustomItemNames[objType] = baseTidName
+		end
+		return baseTidName
 	end
 	return string.format("Item Type #%d", objType)
 end
@@ -510,6 +716,7 @@ function Ag.SaveProfile(cat, pIdx)
 	end
 	DS.SaveWString(prefix .. "Name", wsName)
 	DS.SaveNumber(prefix .. "Bag", tonumber(prof.bagId) or 0)
+	DS.SaveNumber(prefix .. "DestBag", tonumber(prof.destBagId) or 0)
 	DS.SaveBoolean(prefix .. "Close", prof.closeAfter == true)
 	DS.SaveNumber(prefix .. "Magic", tonumber(prof.magicMode) or 0)
 
@@ -584,8 +791,9 @@ function Ag.LoadAllProfiles()
 					DS.SaveWString(prefix .. "Name", W(defName))
 				end
 			end
-			local bagId   = DS and tonumber(DS.LoadNumber(prefix .. "Bag", 0)) or 0
-			local closeAf = DS and (DS.LoadBoolean(prefix .. "Close", false) == true) or false
+			local bagId     = DS and tonumber(DS.LoadNumber(prefix .. "Bag", 0)) or 0
+			local destBagId = DS and tonumber(DS.LoadNumber(prefix .. "DestBag", 0)) or 0
+			local closeAf   = DS and (DS.LoadBoolean(prefix .. "Close", false) == true) or false
 			local magicMd = DS and tonumber(DS.LoadNumber(prefix .. "Magic", 0)) or 0
 			local rules   = {}
 
@@ -624,6 +832,7 @@ function Ag.LoadAllProfiles()
 			Ag.Profiles[cat][p] = {
 				name       = nameStr,
 				bagId      = bagId,
+				destBagId  = destBagId,
 				closeAfter = closeAf,
 				magicMode  = magicMd,
 				rules      = rules,
@@ -659,6 +868,258 @@ function Ag.SaveActiveProfileIndex(cat)
 end
 
 ----------------------------------------------------------------
+-- 3.5 Cross-Account Shared Agent Rules Store (bagId & Dress Excluded)
+----------------------------------------------------------------
+Ag.SHARED_FILE          = "UserInterface/Artemis/artemis_shared_agents.dat"
+Ag.SHARED_FILE_FALLBACK = "logs/artemis_shared_agents.dat"
+
+local SHARED_AGENT_CATS = { "org", "res", "buy", "sel", "scv" }
+
+local function EscapeAgentToken(str)
+	str = tostring(str or "")
+	return (string.gsub(str, "([^%w%-%._])", function(c)
+		return string.format("%%%02X", string.byte(c))
+	end))
+end
+
+local function UnescapeAgentToken(str)
+	str = tostring(str or "")
+	return (string.gsub(str, "%%(%x%x)", function(hex)
+		return string.char(tonumber(hex, 16) or 32)
+	end))
+end
+
+local function SplitAgentPipe(str)
+	local out = {}
+	if type(str) ~= "string" then return out end
+	local pos = 1
+	local len = string.len(str)
+	while true do
+		local sep = string.find(str, "|", pos, true)
+		if not sep then
+			out[#out + 1] = string.sub(str, pos, len)
+			break
+		end
+		out[#out + 1] = string.sub(str, pos, sep - 1)
+		pos = sep + 1
+	end
+	return out
+end
+
+function Ag.ReadSharedAgentLines()
+	if not (TextLogCreate and TextLogLoadFromFile and TextLogGetNumEntries and TextLogGetEntry and TextLogDestroy) then
+		return {}
+	end
+	local function tryLoad(filePath)
+		if not filePath or filePath == "" then return {} end
+		local ln = "ArtemisSharedAgentReader"
+		local out = {}
+		pcall(TextLogDestroy, ln)
+		pcall(TextLogCreate, ln, 4096)
+		pcall(TextLogSetEnabled, ln, true)
+		pcall(TextLogLoadFromFile, ln, filePath)
+		local okNum, count = pcall(TextLogGetNumEntries, ln)
+		if okNum and type(count) == "number" and count > 0 then
+			for i = 0, count - 1 do
+				local okE, _, _, textW = pcall(TextLogGetEntry, ln, i)
+				if okE and textW then
+					out[#out + 1] = WStringToString and WStringToString(textW) or tostring(textW)
+				end
+			end
+		end
+		pcall(TextLogDestroy, ln)
+		return out
+	end
+	local primary = tryLoad(Ag.SHARED_FILE)
+	if #primary > 0 then return primary end
+	return tryLoad(Ag.SHARED_FILE_FALLBACK)
+end
+
+function Ag.WriteSharedAgentLines(lines)
+	if not (TextLogCreate and TextLogSetIncrementalSaving and TextLogAddEntry and TextLogDestroy) then
+		return false
+	end
+	local function writeOne(suffix, filePath)
+		if not filePath or filePath == "" then return end
+		local ln = "ArtemisSharedAgentWriter" .. suffix
+		pcall(TextLogDestroy, ln)
+		pcall(TextLogCreate, ln, 4096)
+		if TextLogSetShowTimestamp then pcall(TextLogSetShowTimestamp, ln, false) end
+		if TextLogSetShowLogName then pcall(TextLogSetShowLogName, ln, false) end
+		if TextLogSetShowFilterName then pcall(TextLogSetShowFilterName, ln, false) end
+		pcall(TextLogSetEnabled, ln, true)
+		pcall(TextLogClear, ln)
+		pcall(TextLogSetIncrementalSaving, ln, true, filePath)
+		for i = 1, #lines do
+			pcall(TextLogAddEntry, ln, 1, StringToWString(lines[i]))
+		end
+		pcall(TextLogDestroy, ln)
+	end
+	writeOne("P", Ag.SHARED_FILE)
+	writeOne("F", Ag.SHARED_FILE_FALLBACK)
+	return true
+end
+
+function Ag.LoadSharedAgents()
+	local rawLines = Ag.ReadSharedAgentLines()
+	local data = {}
+	local hasAny = false
+	for i = 1, #rawLines do
+		local raw = rawLines[i]
+		local pos = string.find(raw, "AGT1|", 1, true)
+		if pos then
+			local payload = string.gsub(string.sub(raw, pos + 5), "[\r\n%s]+$", "")
+			local f = SplitAgentPipe(payload)
+			local kind = f[1]
+			if kind == "RESET" then
+				data = {}
+			elseif kind == "PROF" then
+				local cat  = f[2] or ""
+				local pIdx = tonumber(f[3]) or 0
+				if cat ~= "" and cat ~= "drs" and pIdx >= 1 and pIdx <= (Ag.MAX_PROFILES or 5) then
+					data[cat] = data[cat] or {}
+					data[cat][pIdx] = {
+						name       = UnescapeAgentToken(f[4] or ""),
+						closeAfter = (f[5] == "1" or f[5] == "true"),
+						magicMode  = tonumber(f[6]) or 0,
+						rules      = {},
+					}
+					hasAny = true
+				end
+			elseif kind == "RULE" then
+				local cat  = f[2] or ""
+				local pIdx = tonumber(f[3]) or 0
+				local tp   = tonumber(f[4]) or 0
+				local hu   = tonumber(f[5])
+				local qt   = tonumber(f[6]) or 0
+				if cat ~= "" and cat ~= "drs" and pIdx >= 1 and tp > 0 and data[cat] and data[cat][pIdx] then
+					table.insert(data[cat][pIdx].rules, {
+						type = tp,
+						hue  = (hu ~= nil) and hu or -1,
+						qty  = math.max(0, qt),
+					})
+				end
+			end
+		end
+	end
+	return data, hasAny
+end
+
+function Ag.SaveSharedAgents(silent)
+	if not Ag.Profiles or not next(Ag.Profiles) then
+		if Ag.LoadAllProfiles then pcall(Ag.LoadAllProfiles) end
+	end
+	local lines = { "AGT1|RESET" }
+	local profCount = 0
+	local ruleCount = 0
+	local maxP = Ag.MAX_PROFILES or 5
+
+	for _, cat in ipairs(SHARED_AGENT_CATS) do
+		local catTbl = Ag.Profiles and Ag.Profiles[cat]
+		if catTbl then
+			for p = 1, maxP do
+				local prof = catTbl[p]
+				if prof then
+					lines[#lines + 1] = string.format(
+						"AGT1|PROF|%s|%d|%s|%s|%d",
+						cat,
+						p,
+						EscapeAgentToken(prof.name or ""),
+						(prof.closeAfter == true) and "1" or "0",
+						tonumber(prof.magicMode) or 0
+					)
+					profCount = profCount + 1
+					for _, r in ipairs(prof.rules or {}) do
+						local tp = tonumber(r.type) or 0
+						if tp > 0 then
+							lines[#lines + 1] = string.format(
+								"AGT1|RULE|%s|%d|%d|%d|%d",
+								cat,
+								p,
+								tp,
+								(r.hue ~= nil) and tonumber(r.hue) or -1,
+								math.max(0, tonumber(r.qty) or 0)
+							)
+							ruleCount = ruleCount + 1
+						end
+					end
+				end
+			end
+		end
+	end
+
+	local ok = Ag.WriteSharedAgentLines(lines)
+	if not silent and ok then
+		PrintMsg(string.format("全アカ共有エージェントを保存しました（%d枠 / ルール%d件・格納先バッグIDと着替えは除外）。", profCount, ruleCount))
+	end
+	return ok, profCount, ruleCount
+end
+
+function Ag.ApplySharedAgents(silent)
+	local shared, hasAny = Ag.LoadSharedAgents()
+	if not hasAny then
+		if not silent then
+			PrintMsg("全アカ共有エージェントデータがまだ保存されていません。")
+		end
+		return 0, 0
+	end
+	if not Ag.Profiles or not next(Ag.Profiles) then
+		if Ag.LoadAllProfiles then pcall(Ag.LoadAllProfiles) end
+	end
+
+	local appliedProfs = 0
+	local appliedRules = 0
+	local maxP = Ag.MAX_PROFILES or 5
+
+	for _, cat in ipairs(SHARED_AGENT_CATS) do
+		local srcCat = shared[cat]
+		if srcCat then
+			Ag.Profiles[cat] = Ag.Profiles[cat] or {}
+			for p = 1, maxP do
+				local srcProf = srcCat[p]
+				if srcProf then
+					local existing = Ag.Profiles[cat][p]
+					-- Preserve target character's own bagId (never overwrite with another character's serial!)
+					local preservedBagId = (existing and tonumber(existing.bagId)) or 0
+					local defName = (Ag.DEFAULT_PROFILE_NAMES and Ag.DEFAULT_PROFILE_NAMES[cat] and Ag.DEFAULT_PROFILE_NAMES[cat][p])
+						or ("プロファイル " .. tostring(p))
+					local newName = (srcProf.name and srcProf.name ~= "" and IsCleanUTF8Text(srcProf.name))
+						and srcProf.name
+						or (existing and existing.name)
+						or defName
+
+					local copiedRules = {}
+					for _, r in ipairs(srcProf.rules or {}) do
+						copiedRules[#copiedRules + 1] = {
+							type = tonumber(r.type) or 0,
+							hue  = (r.hue ~= nil) and tonumber(r.hue) or -1,
+							qty  = math.max(0, tonumber(r.qty) or 0),
+						}
+						appliedRules = appliedRules + 1
+					end
+
+					Ag.Profiles[cat][p] = {
+						name       = newName,
+						bagId      = preservedBagId,
+						closeAfter = (srcProf.closeAfter == true),
+						magicMode  = tonumber(srcProf.magicMode) or 0,
+						rules      = copiedRules,
+					}
+					Ag.SaveProfile(cat, p)
+					appliedProfs = appliedProfs + 1
+				end
+			end
+		end
+	end
+
+	if Ag.RefreshUI then pcall(Ag.RefreshUI) end
+	if not silent then
+		PrintMsg(string.format("全アカ共有エージェントを適用しました（%d枠 / ルール%d件・格納先バッグIDは維持）。", appliedProfs, appliedRules))
+	end
+	return appliedProfs, appliedRules
+end
+
+----------------------------------------------------------------
 -- 4. Rule Manipulation & Item Registration (Drop / Target / Preset)
 ----------------------------------------------------------------
 function Ag.AddOrUpdateItemRule(cat, objType, hueId, defaultQty, rawName)
@@ -668,7 +1129,7 @@ function Ag.AddOrUpdateItemRule(cat, objType, hueId, defaultQty, rawName)
 	if not prof then return false end
 
 	if rawName and rawName ~= "" then
-		Ag.RememberItemName(objType, rawName)
+		Ag.RememberItemName(objType, rawName, hueId)
 	end
 	Ag.ShowHelpGuide = false
 
@@ -735,7 +1196,7 @@ function Ag.RegisterObjectSerial(objectId, catOverride)
 			NotifyUser("装備セットへの個別追加は、一度キャラクターに装着した状態で指定するか『今の全身装備を記憶』を押してください。", true)
 			return false
 		end
-		Ag.RememberItemName(info.type, info.name)
+		Ag.RememberItemName(info.type, info.name, info.hue)
 		local prof, pIdx = Ag.GetActiveProfileObj("drs")
 		local updated = false
 		for _, r in ipairs(prof.rules) do
@@ -752,7 +1213,7 @@ function Ag.RegisterObjectSerial(objectId, catOverride)
 		end
 		Ag.SaveProfile("drs", pIdx)
 		Ag.RefreshUI()
-		NotifyUser(string.format("装備枠 [%s] に %s を登録しました。", Ag.SLOT_NAME_MAP[foundSlot] or "", Ag.ResolveItemName(info.type)), true)
+		NotifyUser(string.format("装備枠 [%s] に %s を登録しました。", Ag.SLOT_NAME_MAP[foundSlot] or "", Ag.ResolveItemName(info.type, info.hue)), true)
 		return true
 	end
 
@@ -760,7 +1221,7 @@ function Ag.RegisterObjectSerial(objectId, catOverride)
 	-- For Organizer / Scavenger / Sell, default hue to -1 (Any Hue) if standard hue 0 so colored stacks also match cleanly unless toggled
 	local regHue = (info.hue and info.hue > 0) and info.hue or ((cat == "org" or cat == "scv") and -1 or 0)
 	Ag.AddOrUpdateItemRule(cat, info.type, regHue, defQty, info.name)
-	NotifyUser(string.format("『%s』をリストに登録しました。", Ag.ResolveItemName(info.type)), true)
+	NotifyUser(string.format("『%s』をリストに登録しました。", Ag.ResolveItemName(info.type, regHue)), true)
 	return true
 end
 
@@ -822,7 +1283,7 @@ function Ag.TryConsumeDraggedItem()
 		local defQty = (cat == "res" or cat == "buy") and math.max(1, qty) or 0
 		local regHue = (objHue > 0) and objHue or ((cat == "org" or cat == "scv") and -1 or 0)
 		Ag.AddOrUpdateItemRule(cat, objType, regHue, defQty, info and info.name)
-		NotifyUser(string.format("ドラッグ登録: 『%s』をリストに追加しました。", Ag.ResolveItemName(objType)), true)
+		NotifyUser(string.format("ドラッグ登録: 『%s』をリストに追加しました。", Ag.ResolveItemName(objType, regHue)), true)
 		return true
 	end
 	return false
@@ -863,6 +1324,8 @@ function Ag.StartTargetMode(mode, meta)
 		else
 			NotifyUser("仕分け先のバッグ・小袋（自分のメインカバンを選ぶと標準に戻ります）をクリックしてください。", true)
 		end
+	elseif mode == "set_res_dest" then
+		NotifyUser("補充先のバッグ・小袋（自分のメインカバンを選ぶと標準に戻ります）をクリックしてください。", true)
 	elseif mode == "run_org_target" then
 		NotifyUser("整理・回収したい箱や死体をクリックしてください。", true)
 	elseif mode == "run_res_target" then
@@ -910,12 +1373,35 @@ function Ag.OnTargetInfoReceived()
 				prof.bagId = objectId
 				local inf = Ag.SafeInspectObject(objectId)
 				if inf and inf.name ~= "" then
-					Ag.RememberItemName(inf.type, inf.name)
+					Ag.RememberItemName(inf.type, inf.name, inf.hue)
 				end
 				NotifyUser(string.format("対象コンテナ (#%d) を設定しました。", objectId), true)
 			end
 			Ag.SaveProfile(cat, pIdx)
 			Ag.RefreshUI()
+		end
+	elseif mode == "set_res_dest" then
+		local prof, pIdx = Ag.GetActiveProfileObj("res")
+		if prof then
+			local bpId = Ag.GetPlayerBackpackId()
+			local pid  = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
+			if objectId == bpId or objectId == pid then
+				prof.destBagId = 0
+				NotifyUser("補充先を『自分のメインバックパック』に設定しました。", true)
+				Ag.SaveProfile("res", pIdx)
+				Ag.RefreshUI()
+			elseif Ag.IsPlayerOwnedContainer(objectId) then
+				prof.destBagId = objectId
+				local inf = Ag.SafeInspectObject(objectId)
+				if inf and inf.name ~= "" then
+					Ag.RememberItemName(inf.type, inf.name, inf.hue)
+				end
+				NotifyUser(string.format("補充先バッグ (#%d) を設定しました。", objectId), true)
+				Ag.SaveProfile("res", pIdx)
+				Ag.RefreshUI()
+			else
+				NotifyUser("補充先には自分のメインバックパックまたはカバン内の小袋を指定してください。", true)
+			end
 		end
 	elseif mode == "run_org_target" then
 		local pIdx = meta and meta.profileIdx
@@ -927,23 +1413,25 @@ function Ag.OnTargetInfoReceived()
 			Ag.QueuePendingContainerAction("org", objectId, pIdx)
 		end
 	elseif mode == "run_res_target" then
-		local pIdx = meta and meta.profileIdx
+		local pIdx   = meta and meta.profileIdx
+		local destId = meta and meta.destId
 		local cData = WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[objectId]
 		if cData and (tonumber(cData.numItems) or 0) > 0 then
-			Ag.RunRestock(objectId, pIdx)
+			Ag.RunRestock(objectId, pIdx, destId, true)
 		else
 			UserActionUseItem(objectId, false)
-			Ag.QueuePendingContainerAction("res", objectId, pIdx)
+			Ag.QueuePendingContainerAction("res", objectId, pIdx, destId)
 		end
 	end
 end
 
-function Ag.QueuePendingContainerAction(jobKind, containerId, profileIdx)
+function Ag.QueuePendingContainerAction(jobKind, containerId, profileIdx, destContainerId)
 	local now = (Artemis.Scheduler and Artemis.Scheduler.TotalTime) or 0
 	Ag._PendingContainerJob = {
 		kind       = jobKind,
 		cid        = containerId,
 		profileIdx = profileIdx,
+		destId     = destContainerId,
 		startedAt  = now,
 		deadlineAt = now + 3.0,
 	}
@@ -973,7 +1461,7 @@ function Ag.OnPendingContainerTick()
 		if job.kind == "org" then
 			Ag.RunOrganizerOnContainer(job.cid, { profileIdx = job.profileIdx })
 		elseif job.kind == "res" then
-			Ag.RunRestock(job.cid, job.profileIdx)
+			Ag.RunRestock(job.cid, job.profileIdx, job.destId, true)
 		end
 		return
 	end
@@ -1269,13 +1757,62 @@ function Ag.QuickRunOrganizer(profileIdx)
 	end
 end
 
--- (B) RESTOCK
-function Ag.CountItemsInContainer(containerId, objType, hueFilter)
-	containerId = tonumber(containerId) or 0
-	if containerId <= 0 then
+-- (B) RESTOCK (BUG-081: Supports destBagId, player-owned bag detection, recursive sub-bag count & auto-open)
+function Ag.IsPlayerOwnedContainer(cid)
+	cid = tonumber(cid) or 0
+	if cid <= 0 then return false end
+	local bpId = Ag.GetPlayerBackpackId()
+	if bpId > 0 and cid == bpId then
+		return true
+	end
+	if ContainerWindow and tonumber(ContainerWindow.PlayerBank) == cid then
+		return false
+	end
+	if DoesPlayerHaveItem and DoesPlayerHaveItem(cid) == true then
+		return true
+	end
+	local cur = cid
+	local visited = {}
+	for _ = 1, 6 do
+		if cur <= 0 or visited[cur] then break end
+		visited[cur] = true
+		if bpId > 0 and cur == bpId then
+			return true
+		end
+		local inf = (WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[cur]) or Ag.SafeInspectObject(cur)
+		local parentId = inf and tonumber(inf.containerId or inf.contId) or 0
+		if parentId <= 0 then break end
+		if bpId > 0 and parentId == bpId then
+			return true
+		end
+		cur = parentId
+	end
+	return false
+end
+
+function Ag.ResolveRestockDestContainer(explicitDestId, prof)
+	local bpId = Ag.GetPlayerBackpackId()
+	local exp = tonumber(explicitDestId) or 0
+	if exp > 0 and Ag.IsPlayerOwnedContainer(exp) then
+		return exp, false
+	end
+	if prof and (tonumber(prof.destBagId) or 0) > 0 then
+		local cfgDest = tonumber(prof.destBagId)
+		if Ag.IsPlayerOwnedContainer(cfgDest) then
+			return cfgDest, false
+		end
+		return bpId, true
+	end
+	return bpId, false
+end
+
+local function CountItemsRecursive(cid, objType, hueFilter, includeSubBags, visited, depth)
+	cid = tonumber(cid) or 0
+	if cid <= 0 or visited[cid] or depth > 4 then
 		return 0
 	end
-	local res = Ag.WithContainerData(containerId, function(cData)
+	visited[cid] = true
+	local res = Ag.WithContainerData(cid, function(cData)
 		if not cData then return 0 end
 		local items = cData.ContainedItems
 		local n     = tonumber(cData.numItems) or 0
@@ -1290,6 +1827,8 @@ function Ag.CountItemsInContainer(containerId, objType, hueFilter)
 						local h = tonumber(inf.hueId or inf.hue) or 0
 						if t == objType and (hueFilter == -1 or h == hueFilter) then
 							total = total + math.max(1, tonumber(inf.quantity) or 1)
+						elseif includeSubBags and WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[oid] then
+							total = total + CountItemsRecursive(oid, objType, hueFilter, true, visited, depth + 1)
 						end
 					end
 				end
@@ -1300,16 +1839,29 @@ function Ag.CountItemsInContainer(containerId, objType, hueFilter)
 	return tonumber(res) or 0
 end
 
-function Ag.SnapshotBackpackForRestock()
+function Ag.CountItemsInContainer(containerId, objType, hueFilter, includeSubBags)
+	containerId = tonumber(containerId) or 0
+	if containerId <= 0 then
+		return 0
+	end
+	return CountItemsRecursive(containerId, objType, hueFilter, includeSubBags == true, {}, 0)
+end
+
+function Ag.SnapshotBackpackForRestock(targetContainerId)
+	local prof, pIdx = Ag.GetActiveProfileObj("res")
 	local bpId = Ag.GetPlayerBackpackId()
-	if bpId <= 0 then
+	local snapCid = (tonumber(targetContainerId) and tonumber(targetContainerId) > 0)
+		and tonumber(targetContainerId)
+		or Ag.ResolveRestockDestContainer(nil, prof)
+	if not snapCid or snapCid <= 0 then
 		NotifyUser("自分のメインバックパックの情報を取得できません。", true)
 		return
 	end
+	local isCustomDest = (bpId > 0 and snapCid ~= bpId)
 	local totals = {}
 	local order  = {}
 
-	local hadContainerData = Ag.WithContainerData(bpId, function(cData)
+	local hadContainerData = Ag.WithContainerData(snapCid, function(cData)
 		if not cData then return false end
 		local items = cData.ContainedItems
 		local n     = tonumber(cData.numItems) or 0
@@ -1321,11 +1873,16 @@ function Ag.SnapshotBackpackForRestock()
 					local oType = tonumber(inf.objectType or inf.type) or 0
 					local oHue  = tonumber(inf.hueId or inf.hue) or 0
 					local oQty  = math.max(1, tonumber(inf.quantity) or 1)
-					-- Record stackables or known preset consumables; skip spellbooks/runebooks/sub-bags
+					-- Record stackables, preset consumables, potion bottles (3846-3854), or single non-bag items inside designated pouch
 					local _, isSubBag = Ag.IsItemProtectedOrSubBag(oid)
-					local isConsumable = (oQty > 1) or (Ag.PRESET_NAME_MAP[oType] ~= nil and oType ~= 3712 and oType ~= 2475)
-					if oType > 0 and isConsumable and not isSubBag then
-						Ag.RememberItemName(oType, inf.name)
+					local isBookOrBag = isSubBag or oType == 3712 or oType == 2475 or oType == 3834 or oType == 8901
+					local isPotionLike = (oType >= 3846 and oType <= 3854)
+					local isConsumable = (oQty > 1)
+						or isPotionLike
+						or (Ag.PRESET_NAME_MAP[oType] ~= nil and not isBookOrBag)
+						or (isCustomDest and not isBookOrBag)
+					if oType > 0 and isConsumable and not isBookOrBag then
+						Ag.RememberItemName(oType, Ag.GetTrueObjectName(oid, inf), oHue)
 						local key = tostring(oType) .. ":" .. tostring(oHue)
 						if not totals[key] then
 							totals[key] = { type = oType, hue = oHue, qty = 0 }
@@ -1340,16 +1897,20 @@ function Ag.SnapshotBackpackForRestock()
 	end)
 
 	if not hadContainerData then
-		NotifyUser("先に自分のバックパックを一度開いてから押してください。", true)
+		if UserActionUseItem then
+			pcall(UserActionUseItem, snapCid, false)
+		end
+		NotifyUser(isCustomDest
+			and "先に指定した補充先バッグを一度開いてから押してください。"
+			or "先に自分のバックパックを一度開いてから押してください。", true)
 		return
 	end
 
 	if #order == 0 then
-		NotifyUser("カバン内に記憶対象の消耗品・スタック品が見つかりませんでした。", true)
+		NotifyUser("対象バッグ内に記憶できる消耗品・スタック品が見つかりませんでした。", true)
 		return
 	end
 
-	local prof, pIdx = Ag.GetActiveProfileObj("res")
 	prof.rules = {}
 	for _, k in ipairs(order) do
 		table.insert(prof.rules, totals[k])
@@ -1358,28 +1919,32 @@ function Ag.SnapshotBackpackForRestock()
 	Ag.SaveProfile("res", pIdx)
 	Ag.CurrentPage = 1
 	Ag.RefreshUI()
-	NotifyUser(string.format("現在のカバン内の消耗品 %d 種類を補充目標として記憶しました！", #order), true)
+	NotifyUser(string.format("%s内のアイテム %d 種類を補充目標として記憶しました！", isCustomDest and "指定バッグ" or "カバン", #order), true)
 end
 
-function Ag.ResolveRestockSourceContainer(explicitSourceId, prof)
-	if explicitSourceId and tonumber(explicitSourceId) and tonumber(explicitSourceId) > 0 then
-		return tonumber(explicitSourceId)
+function Ag.ResolveRestockSourceContainer(explicitSourceId, prof, destId)
+	local exp = tonumber(explicitSourceId) or 0
+	if exp > 0 then
+		return exp
 	end
 	local bpId = Ag.GetPlayerBackpackId()
+	local dId  = tonumber(destId) or bpId
 	if prof and (tonumber(prof.bagId) or 0) > 0 then
 		local cfg = tonumber(prof.bagId)
-		if cfg ~= bpId and WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[cfg] then
+		if cfg ~= bpId and cfg ~= dId then
+			-- BUG-081: Return configured source container even when closed so RunRestock can auto-open it!
 			return cfg
 		end
 	end
 	if ContainerWindow then
 		local bankId = tonumber(ContainerWindow.PlayerBank) or 0
-		if bankId > 0 and WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[bankId] then
+		if bankId > 0 and bankId ~= dId and WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[bankId] then
 			return bankId
 		end
 		if ContainerWindow.OpenContainers then
 			for cid, info in pairs(ContainerWindow.OpenContainers) do
-				if cid ~= bpId and DoesWindowNameExist("ContainerWindow_" .. tostring(cid)) then
+				if cid ~= bpId and cid ~= dId and not Ag.IsPlayerOwnedContainer(cid)
+					and DoesWindowNameExist("ContainerWindow_" .. tostring(cid)) then
 					local cData = WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[cid]
 					local isCorpse = (info and info.isCorpse) or (cData and cData.isCorpse)
 					if not isCorpse then
@@ -1392,11 +1957,11 @@ function Ag.ResolveRestockSourceContainer(explicitSourceId, prof)
 	return 0
 end
 
-function Ag.RunRestock(sourceContainerId, profileIdx)
+function Ag.RunRestock(sourceContainerId, profileIdx, destContainerId, isRetry)
 	local pIdx = tonumber(profileIdx) or Ag.ActiveProfile.res or 1
 	local prof = Ag.Profiles.res and Ag.Profiles.res[pIdx]
 	if not prof or #prof.rules == 0 then
-		NotifyUser("補充リストが空です。『今のカバンを記憶』またはプリセット追加を行ってください。", true)
+		NotifyUser("補充リストが空です。『今の中身を記憶』またはプリセット追加を行ってください。", true)
 		return 0
 	end
 
@@ -1406,14 +1971,28 @@ function Ag.RunRestock(sourceContainerId, profileIdx)
 		return 0
 	end
 
-	local srcId = Ag.ResolveRestockSourceContainer(sourceContainerId, prof)
-	if srcId <= 0 or srcId == bpId then
-		Ag.StartTargetMode("run_res_target", { profileIdx = pIdx })
+	local destId, destFallback = Ag.ResolveRestockDestContainer(destContainerId, prof)
+	if not destId or destId <= 0 then
+		destId = bpId
+	end
+	if destFallback then
+		NotifyUser("指定の補充先バッグが手元にないため、メインバックパックへ補充します。", true)
+	end
+
+	local srcId = Ag.ResolveRestockSourceContainer(sourceContainerId, prof, destId)
+	if srcId <= 0 or srcId == bpId or srcId == destId then
+		Ag.StartTargetMode("run_res_target", { profileIdx = pIdx, destId = destId })
 		return 0
 	end
 
 	local srcData = WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[srcId]
 	if not srcData or not srcData.ContainedItems or (tonumber(srcData.numItems) or 0) <= 0 then
+		if not isRetry and UserActionUseItem then
+			pcall(UserActionUseItem, srcId, false)
+			Ag.QueuePendingContainerAction("res", srcId, pIdx, destId)
+			NotifyUser(string.format("補充元の箱 (#%d) を開いて補充を開始します...", srcId), false)
+			return 0
+		end
 		NotifyUser("補充元の箱が空か、まだ開かれていません。", true)
 		return 0
 	end
@@ -1422,39 +2001,67 @@ function Ag.RunRestock(sourceContainerId, profileIdx)
 	local queued = 0
 	local usedFromObj = {} -- [objId] = qty already reserved in this pass
 
-	for _, r in ipairs(prof.rules) do
-		local targetQty = math.max(1, tonumber(r.qty) or 1)
-		local haveNow   = Ag.CountItemsInContainer(bpId, r.type, r.hue)
-		local inFlight  = (Gate and Gate.GetInFlight and Gate.GetInFlight(bpId, r.type, r.hue)) or 0
-		local needed    = targetQty - (haveNow + inFlight)
-
-		if needed > 0 then
-			for i = 1, tonumber(srcData.numItems) or 0 do
-				if needed <= 0 then break end
-				local oid = srcData.ContainedItems[i] and tonumber(srcData.ContainedItems[i].objectId) or 0
-				if oid > 0 then
-					local inf = (WindowData.ObjectInfo and WindowData.ObjectInfo[oid]) or Ag.SafeInspectObject(oid)
-					if inf then
-						local sType = tonumber(inf.objectType or inf.type) or 0
-						local sHue  = tonumber(inf.hueId or inf.hue) or 0
-						local sQty  = math.max(1, tonumber(inf.quantity) or 1) - (usedFromObj[oid] or 0)
-						if sQty > 0 and sType == r.type and (r.hue == -1 or sHue == r.hue) then
-							local pull = math.min(needed, sQty)
-							usedFromObj[oid] = (usedFromObj[oid] or 0) + pull
-							needed = needed - pull
-							if Gate and Gate.Enqueue then
-								local dedup = string.format("Res_%d_%d", oid, usedFromObj[oid])
-								local ok = Gate.Enqueue("restock", dedup, function()
-									MoveItemToContainer(oid, pull, bpId)
-								end, {
-									inFlightMeta = { destId = bpId, objType = r.type, hueId = sHue, qty = pull },
-								})
-								if ok then queued = queued + 1 end
-							end
+	-- BUG-082: Scan top-level source container first, then fallback into any open sub-bags inside source (cycle-safe)
+	local function PullFromSourceContainer(cid, r, needed, visited, depth)
+		if needed <= 0 or cid <= 0 or visited[cid] or depth > 4 then
+			return needed
+		end
+		visited[cid] = true
+		local cData = WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[cid]
+		if not cData or not cData.ContainedItems then
+			return needed
+		end
+		local nItems = tonumber(cData.numItems) or 0
+		local subBags = {}
+		for i = 1, nItems do
+			if needed <= 0 then break end
+			local oid = cData.ContainedItems[i] and tonumber(cData.ContainedItems[i].objectId) or 0
+			if oid > 0 then
+				local inf = (WindowData.ObjectInfo and WindowData.ObjectInfo[oid]) or Ag.SafeInspectObject(oid)
+				if inf then
+					local sType = tonumber(inf.objectType or inf.type) or 0
+					local sHue  = tonumber(inf.hueId or inf.hue) or 0
+					local sQty  = math.max(1, tonumber(inf.quantity) or 1) - (usedFromObj[oid] or 0)
+					if sQty > 0 and sType == r.type and (r.hue == -1 or sHue == r.hue) then
+						if sHue > 0 then
+							Ag.RememberItemName(sType, Ag.GetTrueObjectName(oid, inf), sHue)
 						end
+						local pull = math.min(needed, sQty)
+						usedFromObj[oid] = (usedFromObj[oid] or 0) + pull
+						needed = needed - pull
+						if Gate and Gate.Enqueue then
+							local dedup = string.format("Res_%d_%d", oid, usedFromObj[oid])
+							local ok = Gate.Enqueue("restock", dedup, function()
+								return MoveItemToContainer(oid, pull, destId)
+							end, {
+								retryOnFalse = true,
+								inFlightMeta = { destId = destId, objType = r.type, hueId = sHue, qty = pull },
+							})
+							if ok then queued = queued + 1 end
+						end
+					elseif oid ~= destId and WindowData.ContainerWindow[oid] then
+						table.insert(subBags, oid)
 					end
 				end
 			end
+		end
+		if needed > 0 and #subBags > 0 then
+			for _, subCid in ipairs(subBags) do
+				if needed <= 0 then break end
+				needed = PullFromSourceContainer(subCid, r, needed, visited, depth + 1)
+			end
+		end
+		return needed
+	end
+
+	for _, r in ipairs(prof.rules) do
+		local targetQty = math.max(1, tonumber(r.qty) or 1)
+		local haveNow   = Ag.CountItemsInContainer(destId, r.type, r.hue, true)
+		local inFlight  = (Gate and Gate.GetInFlight and Gate.GetInFlight(destId, r.type, r.hue)) or 0
+		local needed    = targetQty - (haveNow + inFlight)
+
+		if needed > 0 then
+			PullFromSourceContainer(srcId, r, needed, {}, 0)
 		end
 	end
 
@@ -1466,6 +2073,18 @@ function Ag.RunRestock(sourceContainerId, profileIdx)
 	return queued
 end
 
+-- BUG-081: Auto-detect whether clicked container button is destination (player bag/pouch) or source (bank/secure chest)
+function Ag.RunRestockFromContainerButton(clickedContainerId, profileIdx)
+	local cid = tonumber(clickedContainerId) or 0
+	if cid <= 0 then
+		return Ag.RunRestock(nil, profileIdx, nil)
+	end
+	if Ag.IsPlayerOwnedContainer(cid) then
+		return Ag.RunRestock(nil, profileIdx, cid)
+	end
+	return Ag.RunRestock(cid, profileIdx, nil)
+end
+
 function Ag.QuickRunRestock(profileIdx)
 	local Gate = Artemis.ActionGate
 	if Gate and Gate.IsBusy and Gate.IsBusy() then
@@ -1473,7 +2092,7 @@ function Ag.QuickRunRestock(profileIdx)
 		NotifyUser(string.format("動作キューを停止しました (キャンセル: %d 件)。", stopped), true)
 		return
 	end
-	Ag.RunRestock(nil, profileIdx)
+	Ag.RunRestock(nil, profileIdx, nil)
 end
 
 -- (C) VENDOR BUY & SELL (0.00s Instant Cart Calculation for Modules/Shopkeeper.lua)
@@ -2327,12 +2946,12 @@ function Ag.EnsureWindow()
 		end,
 	})
 
-	-- Header Title + Live ActionGate Pill + Window Size [60%..100%] + [？使い方] + [■ 停止] + [HB登録] + [X]
+	-- Header Title + Live ActionGate Pill + Window Size [60%..100%] + [？使い方] + [⚙動作] + [■停止] + [HB登録] + [X]
 	UI.CreateLabel(win, win .. "Title", {
 		text      = "エージェント統合管理",
 		x         = 14,
 		y         = 9,
-		width     = 182,
+		width     = 160,
 		height    = 22,
 		fontScale = 0.80,
 		wordWrap  = false,
@@ -2341,9 +2960,9 @@ function Ag.EnsureWindow()
 
 	UI.CreateLabel(win, win .. "GateStatusLbl", {
 		text      = "● 待機中",
-		x         = 198,
+		x         = 178,
 		y         = 10,
-		width     = 128,
+		width     = 112,
 		height    = 20,
 		fontScale = 0.70,
 		align     = "left",
@@ -2353,9 +2972,9 @@ function Ag.EnsureWindow()
 
 	UI.CreateLabel(win, win .. "ScaleLbl", {
 		text      = "サイズ:100%",
-		x         = 328,
+		x         = 290,
 		y         = 10,
-		width     = 74,
+		width     = 68,
 		height    = 20,
 		fontScale = 0.68,
 		align     = "right",
@@ -2368,11 +2987,11 @@ function Ag.EnsureWindow()
 		local pctTxt = string.format("%d%%", math.floor(scChoice * 100 + 0.5))
 		UI.CreateButton(win, win .. "BtnScale" .. tostring(idx), {
 			text      = pctTxt,
-			x         = 406 + (idx - 1) * 41,
+			x         = 362 + (idx - 1) * 38,
 			y         = 7,
-			width     = 38,
+			width     = 36,
 			height    = 22,
-			fontScale = 0.74,
+			fontScale = 0.72,
 			style     = "default",
 			tooltip   = string.format("画面サイズを %s に変更します（右下の『◢』ドラッグでも 55%%〜120%% の範囲で自在にサイズ調整できます）。", pctTxt),
 			onClick   = function()
@@ -2383,11 +3002,11 @@ function Ag.EnsureWindow()
 
 	UI.CreateButton(win, win .. "BtnHelpGuide", {
 		text      = "？使い方",
-		x         = 614,
+		x         = 554,
 		y         = 7,
-		width     = 68,
+		width     = 62,
 		height    = 22,
-		fontScale = 0.76,
+		fontScale = 0.74,
 		style     = "warning",
 		tooltip   = "アイテムの登録方法・各機能の3ステップ設定手順ガイドを表示します。",
 		onClick   = function()
@@ -2399,13 +3018,59 @@ function Ag.EnsureWindow()
 		end,
 	})
 
-	UI.CreateButton(win, win .. "BtnStopGate", {
-		text      = "■ 停止",
-		x         = 686,
+	UI.CreateButton(win, win .. "BtnGateCfg", {
+		text      = "⚙動作",
+		x         = 619,
 		y         = 7,
-		width     = 56,
+		width     = 58,
 		height    = 22,
-		fontScale = 0.76,
+		fontScale = 0.74,
+		style     = "default",
+		tooltip   = "ActionGate 動作設定（移動間隔 0.90〜1.50s / タゲカーソル中待機 / 戦闘モード中一時停止）を設定します。",
+		onClick   = function()
+			if not (ContextMenu and ContextMenu.CreateLuaContextMenuItemWithString) then return end
+			ContextMenu.CleanUp()
+			local curMs = (Artemis.Settings and Artemis.Settings.Get and tonumber(Artemis.Settings.Get("ActionGate", "MoveIntervalMs", 1100))) or 1100
+			local curInt = curMs / 1000.0
+			local pauseTgt = (Artemis.Settings and Artemis.Settings.Get and Artemis.Settings.Get("ActionGate", "PauseOnTargetCursor", true)) ~= false
+			local pauseWar = (Artemis.Settings and Artemis.Settings.Get and Artemis.Settings.Get("ActionGate", "PauseInWarMode", false)) == true
+
+			local intSub = {}
+			for _, msVal in ipairs({ 900, 1100, 1250, 1500 }) do
+				local sec = msVal / 1000.0
+				local tag = (msVal == 1100) and " (標準)" or ""
+				intSub[#intSub + 1] = {
+					str        = W(string.format("%.2f 秒 (%dms)%s", sec, msVal, tag)),
+					flags      = 0,
+					returnCode = "ag_int_" .. tostring(msVal),
+					pressed    = (math.abs(curMs - msVal) < 25),
+				}
+			end
+			ContextMenu.CreateLuaContextMenuItemWithString(W(string.format("移動間隔 (ActionGate: %.2fs)", curInt)), 0, "sub_int", nil, false, intSub)
+			ContextMenu.CreateLuaContextMenuItemWithString(W("タゲカーソル中は自動待機: " .. (pauseTgt and "ON" or "OFF")), 0, "ag_tgt", nil, pauseTgt)
+			ContextMenu.CreateLuaContextMenuItemWithString(W("戦闘モード中は自動一時停止: " .. (pauseWar and "ON" or "OFF")), 0, "ag_war", nil, pauseWar)
+
+			ContextMenu.ActivateLuaContextMenu(function(code)
+				if not (Artemis.Settings and Artemis.Settings.Set) then return end
+				if code == "ag_tgt" then
+					Artemis.Settings.Set("ActionGate", "PauseOnTargetCursor", not pauseTgt)
+				elseif code == "ag_war" then
+					Artemis.Settings.Set("ActionGate", "PauseInWarMode", not pauseWar)
+				elseif type(code) == "string" and string.find(code, "^ag_int_") then
+					local ms = tonumber(string.sub(code, 8)) or 1100
+					Artemis.Settings.Set("ActionGate", "MoveIntervalMs", ms)
+				end
+			end)
+		end,
+	})
+
+	UI.CreateButton(win, win .. "BtnStopGate", {
+		text      = "■停止",
+		x         = 680,
+		y         = 7,
+		width     = 62,
+		height    = 22,
+		fontScale = 0.74,
 		style     = "danger",
 		tooltip   = "現在実行中の整理・補充・着せ替えキューを即座に全キャンセルします。",
 		onClick   = function()
@@ -2418,11 +3083,11 @@ function Ag.EnsureWindow()
 
 	UI.CreateButton(win, win .. "BtnHotbarMenu", {
 		text      = "HB登録",
-		x         = 746,
+		x         = 745,
 		y         = 7,
 		width     = 56,
 		height    = 22,
-		fontScale = 0.76,
+		fontScale = 0.74,
 		style     = "default",
 		tooltip   = "各エージェントの1クリック起動アイコンをホットバーへドラッグ登録します。",
 		onClick   = function()
@@ -3306,7 +3971,7 @@ function Ag.RefreshUI()
 	-- 3. Context Strip per Tab (Generous widths across 840px so every label fits cleanly inside its button!)
 	local bpId = Ag.GetPlayerBackpackId()
 	if DoesWindowNameExist(win .. "CtxInfoLbl") then
-		WindowSetDimensions(win .. "CtxInfoLbl", (Ag.ActiveTab == "scavenger") and 452 or 368, 20)
+		WindowSetDimensions(win .. "CtxInfoLbl", (Ag.ActiveTab == "scavenger") and 452 or 378, 20)
 	end
 	if Ag.ActiveTab == "organizer" then
 		local bagTxt = "自分のメインカバン (標準)"
@@ -3342,20 +4007,25 @@ function Ag.RefreshUI()
 			end)
 
 	elseif Ag.ActiveTab == "restock" then
-		local srcTxt = (prof.bagId and prof.bagId > 0)
-			and string.format("補充元: 指定箱 #%d ➔ 自分のカバン", prof.bagId)
-			or "補充元: 開いている銀行/箱 ➔ 自分のカバン"
-		UI.SetText(win .. "CtxInfoLbl", srcTxt, theme.TextPrimary)
+		local srcPart = (prof.bagId and prof.bagId > 0) and ("#" .. tostring(prof.bagId)) or "自動検出"
+		local dstPart = "メインカバン"
+		if prof.destBagId and prof.destBagId > 0 then
+			local hasDest = Ag.IsPlayerOwnedContainer(prof.destBagId)
+			dstPart = hasDest and ("指定袋 #" .. tostring(prof.destBagId)) or ("指定袋(不在)")
+		end
+		UI.SetText(win .. "CtxInfoLbl", string.format("元: %s → 先: %s", srcPart, dstPart), theme.TextPrimary)
 
-		SetCtxButton(win, 1, true, 398, 154, (prof.bagId or 0) > 0 and "primary" or "default", "補充元の箱を指定",
+		SetCtxButton(win, 1, true, 398, 122, (prof.bagId or 0) > 0 and "primary" or "default", "補充元を指定",
 			"特定のセキュア箱や銀行袋を補充元として記憶します（未指定でも開いている銀行・箱を自動検出します）。",
 			function() Ag.StartTargetMode("set_bag", { cat = "res" }) end)
 
-		SetCtxButton(win, 2, true, 558, 264, "warning", "★ 今のカバンの中身を丸ごと記憶",
-			"現在自分のメインバックパックに入っている秘薬・包帯・POT・矢の種類と合計数をそのまま補充目標として一括登録します！",
-			function() Ag.SnapshotBackpackForRestock() end)
+		SetCtxButton(win, 2, true, 524, 122, (prof.destBagId or 0) > 0 and "primary" or "default", "補充先を指定",
+			"補充したアイテムを入れるカバン内の小袋・ポーチを指定します（メインカバンを選ぶと標準に戻ります）。",
+			function() Ag.StartTargetMode("set_res_dest", { cat = "res" }) end)
 
-		SetCtxButton(win, 3, false, 0, 10, "default", "", nil, nil)
+		SetCtxButton(win, 3, true, 650, 174, "warning", "★ 今の中身を記憶",
+			"現在の補充先バッグ（未指定時はメインカバン）に入っている秘薬・包帯・POT・消耗品の種類と合計数をそのまま補充目標として一括登録します！",
+			function() Ag.SnapshotBackpackForRestock() end)
 
 	elseif Ag.ActiveTab == "vendor" then
 		local autoV = (Artemis.Settings and Artemis.Settings.Get and Artemis.Settings.Get("ActionGate", "AutoVendorAgent", false) == true)
@@ -3537,7 +4207,7 @@ function Ag.RefreshUI()
 			WindowSetShowing(rp .. "MetaLbl", true)
 			WindowSetShowing(rp .. "DelBtn", true)
 
-			local itemName = Ag.ResolveItemName(rule.type)
+			local itemName = Ag.ResolveItemName(rule.type, rule.hue)
 			UI.SetText(rp .. "NameLbl", itemName, theme.TextPrimary)
 
 			if EquipmentData and EquipmentData.UpdateItemIcon and (tonumber(rule.type) or 0) > 0 then
@@ -3584,10 +4254,21 @@ function Ag.RefreshUI()
 				UI.SetButtonStyle(rp .. "StepP1", "default", "+1")
 				UI.SetButtonStyle(rp .. "StepP10", "default", "+10")
 
-				local inBp = (bpId > 0) and Ag.CountItemsInContainer(bpId, rule.type, rule.hue) or 0
+				local countCid = bpId
+				local countLbl = "現在カバン内"
+				if cat == "res" then
+					local rDest = Ag.ResolveRestockDestContainer(nil, prof)
+					if rDest and rDest > 0 then
+						countCid = rDest
+						if bpId > 0 and rDest ~= bpId then
+							countLbl = "現在補充先内"
+						end
+					end
+				end
+				local inBp = (countCid > 0) and Ag.CountItemsInContainer(countCid, rule.type, rule.hue, true) or 0
 				UI.SetText(
 					rp .. "MetaLbl",
-					string.format("Type: %d  |  現在カバン内: %d 個", rule.type, inBp),
+					string.format("Type: %d  |  %s: %d 個", rule.type, countLbl, inBp),
 					theme.TextSecondary
 				)
 
@@ -3835,13 +4516,14 @@ function Ag.UpdateControlBarVisual()
 	local st   = (Gate and Gate.GetStatus and Gate.GetStatus()) or {}
 	local qCount = tonumber(st.queued or st.queueCount) or 0
 	local isOpen = DoesWindowNameExist(Ag.WindowName) and WindowGetShowing(Ag.WindowName)
+	local isEn   = (Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
 
 	if qCount > 0 then
-		Artemis.UI.SetButtonStyle(cbBtn, "warning", string.format("Ag(%d)", qCount))
+		Artemis.UI.SetButtonStyle(cbBtn, "warning", isEn and string.format("Ag(%d)", qCount) or string.format("エージェント(%d)", qCount))
 	elseif isOpen then
-		Artemis.UI.SetButtonStyle(cbBtn, "active", "Agent●")
+		Artemis.UI.SetButtonStyle(cbBtn, "active", isEn and "Agent●" or "エージェント●")
 	else
-		Artemis.UI.SetButtonStyle(cbBtn, "default", "Agent")
+		Artemis.UI.SetButtonStyle(cbBtn, "default", isEn and "Agent" or "エージェント")
 	end
 end
 

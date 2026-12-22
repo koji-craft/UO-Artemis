@@ -20,6 +20,9 @@ function DragWindow.Initialize()
 		WindowSetShowing("DragWindowQuantity", false)
 
 		local itemId = SystemData.DragItem.itemId
+		if itemId and itemId > 0 and Artemis and Artemis.RareDropAlert and Artemis.RareDropAlert.MarkSelfMoved then
+			pcall(Artemis.RareDropAlert.MarkSelfMoved, itemId)
+		end
 		local objInfo = (itemId and itemId > 0 and WindowData and WindowData.ObjectInfo) and WindowData.ObjectInfo[itemId] or nil
 
 		local item = {
@@ -86,10 +89,23 @@ function DragWindow.Initialize()
 			WindowSetShowing("DragWindowActionHotkeyBackground", false)
 		end
 	end
+	if GenericQuantity and (not DoesWindowNameExist("GenericQuantityWindow")) then
+		GenericQuantity.AutoPickOne = false
+		if GenericQuantity.RestoreHoldShiftIfNeeded then
+			GenericQuantity.RestoreHoldShiftIfNeeded()
+		end
+	end
 	DragWindow.Update()
 end
 
 function DragWindow.Shutdown()
+	if GenericQuantity and (not DoesWindowNameExist("GenericQuantityWindow")) then
+		GenericQuantity.AutoPickOne = false
+		if GenericQuantity.RestoreHoldShiftIfNeeded then
+			GenericQuantity.RestoreHoldShiftIfNeeded()
+		end
+	end
+	if Interface and Interface.IsShuttingDown then return end
 	DragWindow.CurrentItem = {}
 	if SystemData and SystemData.DragItem then
 		SystemData.DragItem.DragAmount = nil
@@ -117,6 +133,19 @@ end
 GenericQuantity = GenericQuantity or {}
 GenericQuantity.maxAmount = 1
 GenericQuantity.AutoPickOne = false
+
+function GenericQuantity.RestoreHoldShiftIfNeeded()
+	if GenericQuantity._RestoreHoldShift == true then
+		GenericQuantity._RestoreHoldShift = nil
+		local go = SystemData and SystemData.Settings and SystemData.Settings.GameOptions
+		if go then
+			go.holdShiftToUnstack = true
+			if UserSettingsChanged then
+				pcall(UserSettingsChanged)
+			end
+		end
+	end
+end
 
 function GenericQuantity.StyleButton(btnName, labelStr, bgR, bgG, bgB, bdrR, bdrG, bdrB, txtR, txtG, txtB)
 	if not DoesWindowNameExist(btnName) then return end
@@ -200,6 +229,9 @@ function GenericQuantity.CommitQuantity(amount)
 	if isSplit and Interface and Interface.TimeSinceLogin then
 		DragWindow.LastSplitTimestamp = Interface.TimeSinceLogin
 	end
+	if DoesWindowNameExist("GenericQuantityWindowAmountInput") then
+		WindowAssignFocus("GenericQuantityWindowAmountInput", false)
+	end
 	DragSlotQuantityRequestResult(amount)
 	if amount > 0 and SystemData and SystemData.DragItem then
 		local draggedId = tonumber(SystemData.DragItem.itemId) or (src and src.objectId) or 0
@@ -247,8 +279,10 @@ function GenericQuantity.Initialize()
 	if GenericQuantity.AutoPickOne then
 		GenericQuantity.AutoPickOne = false
 		GenericQuantity.CommitQuantity(1)
+		GenericQuantity.RestoreHoldShiftIfNeeded()
 		return
 	end
+	GenericQuantity.RestoreHoldShiftIfNeeded()
 
 	-- Position near mouse cursor
 	local scale = InterfaceCore and InterfaceCore.scale or 1.0
@@ -312,6 +346,13 @@ function GenericQuantity.Initialize()
 end
 
 function GenericQuantity.Shutdown()
+	GenericQuantity.AutoPickOne = false
+	GenericQuantity.RestoreHoldShiftIfNeeded()
+	if Interface and Interface.IsShuttingDown then return end
+	-- BUG-341: Ensure AmountInput focus is released on server-forced/direct shutdown so IME detaches
+	if DoesWindowNameExist("GenericQuantityWindowAmountInput") and WindowAssignFocus then
+		pcall(WindowAssignFocus, "GenericQuantityWindowAmountInput", false)
+	end
 end
 
 function GenericQuantity.OnTextChanged()
@@ -362,6 +403,9 @@ function GenericQuantity.OnOkay()
 end
 
 function GenericQuantity.OnCancel()
+	if DoesWindowNameExist("GenericQuantityWindowAmountInput") then
+		WindowAssignFocus("GenericQuantityWindowAmountInput", false)
+	end
 	if SystemData and SystemData.DragItem then
 		SystemData.DragItem.DragAmount = 0
 	end

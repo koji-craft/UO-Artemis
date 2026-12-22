@@ -26,6 +26,8 @@
 		<Texture name="Login_CoreTextures" file="Textures/Login_CoreTextures.dds" />
 		<Texture name="LoginTextures" file="Textures/LoginTextures.dds" />
 		<Texture name="UO_Login_Background" file="Textures/window_background.dds" />
+		<Texture name="login_sym_arrow_down" file="Textures/ui_sym_arrow_down.dds" />
+		<Texture name="login_sym_arrow_up" file="Textures/ui_sym_arrow_up.dds" />
 		
 		
 	</Assets>

@@ -23,11 +23,30 @@ GenericGump.LastGumpButtons = GenericGump.LastGumpButtons or {}
 GenericGump.GumpsList = GenericGump.GumpsList or {}
 GenericGump.LabelsByWindow = GenericGump.LabelsByWindow or {}
 GenericGump.ButtonsByWindow = GenericGump.ButtonsByWindow or {}
+GenericGump.ImagesByWindow = GenericGump.ImagesByWindow or {}
 GenericGump.WidgetOrderByWindow = GenericGump.WidgetOrderByWindow or {}
 GenericGump.KnownLabelWindows = GenericGump.KnownLabelWindows or {}
 GenericGump.KnownButtonWindows = GenericGump.KnownButtonWindows or {}
+GenericGump.KnownImageWindows = GenericGump.KnownImageWindows or {}
 GenericGump.HasPendingLabels = GenericGump.HasPendingLabels or false
 GenericGump.PendingRefreshedGumps = GenericGump.PendingRefreshedGumps or {}
+GenericGump._DaviesChecked = GenericGump._DaviesChecked or {}
+
+-- BUG-107: Known high-frequency non-Davies Gump IDs skipped immediately by FixDaviesLockerEodonLabels
+local NON_DAVIES_GUMP_IDS = {
+	[999112] = true, -- VendorSearch
+	[999113] = true, -- VendorSearchResults
+	[999115] = true, -- VendorSearchSearching
+	[498]    = true, -- RunicAtlas
+	[9311]   = true, -- Runebook
+	[475]    = true, -- AnimalLore
+	[452]    = true, -- VeteranRewardMain
+	[453]    = true, -- VeteranRewardCategories
+	[403]    = true, -- SixMonthsReward
+	[999071] = true, -- InsuranceMenu
+	[999060] = true, -- LoyaltyRating
+	[999074] = true, -- TitlesMenu
+}
 
 ----------------------------------------------------------------
 -- GenericGump Functions
@@ -43,8 +62,21 @@ function GenericGump.Initialize()
 	GenericGump.ActiveInitGump = windowName
 	GenericGump.LabelsByWindow[windowName] = GenericGump.LabelsByWindow[windowName] or {}
 	GenericGump.ButtonsByWindow[windowName] = GenericGump.ButtonsByWindow[windowName] or {}
+	GenericGump.ImagesByWindow[windowName] = GenericGump.ImagesByWindow[windowName] or {}
 	GenericGump.WidgetOrderByWindow[windowName] = GenericGump.WidgetOrderByWindow[windowName] or { _seq = 0 }
+	GenericGump._DaviesChecked[windowName] = nil
 	GenericGump.HasPendingLabels = true
+	-- [BUG-091] Pre-stage known Runic Atlas (498) / Runebook (9311) off-screen at Initialize before first C++ layout
+	local initGid = WindowGetId and tonumber(WindowGetId(windowName)) or 0
+	if initGid == 498 or initGid == 9311 then
+		WindowSetAlpha(windowName, 0.0)
+		WindowSetFontAlpha(windowName, 0.0)
+		WindowClearAnchors(windowName)
+		WindowAddAnchor(windowName, "topleft", "Root", "topleft", -5000, -5000)
+		if WindowForceProcessAnchors then
+			pcall(WindowForceProcessAnchors, windowName)
+		end
+	end
 end
 
 function GenericGump.OnButtonInit()
@@ -52,6 +84,17 @@ function GenericGump.OnButtonInit()
 	if not windowName then return end
 	GenericGump.KnownButtonWindows[windowName] = true
 	table.insert(GenericGump.LastGumpButtons, windowName)
+	-- BUG-107: Prevent unbounded growth of LastGumpButtons across repeated batch searches
+	if #GenericGump.LastGumpButtons > 256 then
+		local kept = {}
+		for i = math.max(1, #GenericGump.LastGumpButtons - 127), #GenericGump.LastGumpButtons do
+			local bn = GenericGump.LastGumpButtons[i]
+			if bn and DoesWindowNameExist(bn) then
+				kept[#kept + 1] = bn
+			end
+		end
+		GenericGump.LastGumpButtons = kept
+	end
 
 	local topWin = (WindowUtils and WindowUtils.GetTopmostDialog and WindowUtils.GetTopmostDialog(windowName)) or nil
 	if not topWin or topWin == "" or topWin == windowName then
@@ -88,6 +131,7 @@ function GenericGump.OnLabelInit()
 		topWin = (GenericGump.ActiveInitGump ~= "" and GenericGump.ActiveInitGump) or GenericGump.LastGump
 	end
 	if topWin and topWin ~= "" then
+		GenericGump._DaviesChecked[topWin] = nil
 		GenericGump.LabelsByWindow[topWin] = GenericGump.LabelsByWindow[topWin] or {}
 		table.insert(GenericGump.LabelsByWindow[topWin], tv)
 		local ordMap = GenericGump.WidgetOrderByWindow[topWin]
@@ -101,6 +145,25 @@ function GenericGump.OnLabelInit()
 		if baseLblWin ~= windowName then
 			ordMap[baseLblWin] = ordMap._seq
 		end
+	end
+end
+
+-- BUG-350: Capture child DynamicImage windows (GenericGumpItem%d created by tilepic/tilepichue)
+-- because UOSA.exe only writes the parent gump windowName into GumpData.Gumps[gId].Images.
+function GenericGump.OnImageInit()
+	local windowName = SystemData.ActiveWindow and SystemData.ActiveWindow.name
+	if not windowName then return end
+	GenericGump.KnownImageWindows = GenericGump.KnownImageWindows or {}
+	GenericGump.KnownImageWindows[windowName] = true
+
+	local topWin = (WindowUtils and WindowUtils.GetTopmostDialog and WindowUtils.GetTopmostDialog(windowName)) or nil
+	if not topWin or topWin == "" or topWin == windowName then
+		topWin = (GenericGump.ActiveInitGump ~= "" and GenericGump.ActiveInitGump) or GenericGump.LastGump
+	end
+	if topWin and topWin ~= "" and topWin ~= windowName then
+		GenericGump.ImagesByWindow = GenericGump.ImagesByWindow or {}
+		GenericGump.ImagesByWindow[topWin] = GenericGump.ImagesByWindow[topWin] or {}
+		table.insert(GenericGump.ImagesByWindow[topWin], windowName)
 	end
 end
 
@@ -303,6 +366,7 @@ function GenericGump.FixDaviesLockerEodonLabels()
 	if not GenericGump.LabelsByWindow then
 		return
 	end
+	GenericGump._DaviesChecked = GenericGump._DaviesChecked or {}
 
 	local wstrTerMurJP = wstring.char(0x30C6, 0x30EB, 0x30DE, 0x30FC)
 	local wstrEodonJP  = wstring.char(0x30A4, 0x30AA, 0x30C9, 0x30FC, 0x30F3)
@@ -315,25 +379,50 @@ function GenericGump.FixDaviesLockerEodonLabels()
 	end
 
 	for dialogWin, tbl in pairs(GenericGump.LabelsByWindow) do
-		if dialogWin and dialogWin ~= "" and DoesWindowNameExist(dialogWin) and type(tbl) == "table" and #tbl > 0 then
-			local isLocker = false
-			local rowItems = {}
+		if not dialogWin or dialogWin == "" or not DoesWindowNameExist(dialogWin) then
+			if dialogWin then
+				GenericGump._DaviesChecked[dialogWin] = nil
+			end
+		elseif not GenericGump._DaviesChecked[dialogWin] and type(tbl) == "table" and #tbl > 0 then
+			-- BUG-107: Skip known non-Davies Gumps (Vendor Search 999112/999113/999115, RunicAtlas, etc.) immediately
+			local knownGid = (GenericGump.GumpsList and GenericGump.GumpsList[dialogWin])
+				or (WindowGetId and tonumber(WindowGetId(dialogWin)))
+				or 0
+			if knownGid ~= 0 and NON_DAVIES_GUMP_IDS[knownGid] then
+				GenericGump._DaviesChecked[dialogWin] = true
+			else
+				-- Phase 1: Lightweight title/keyword check before touching anchors or coordinate regexes
+				local isLocker = false
+				local hasAnyText = false
+				local validLabels = {}
 
-			for _, tv in ipairs(tbl) do
-				local wName = (type(tv) == "table" and tv.windowName) or (type(tv) == "string" and tv) or nil
-				if wName and DoesWindowNameExist(wName) then
-					local lblWin = DoesWindowNameExist(wName .. "ChildLabel") and (wName .. "ChildLabel") or wName
-					local txtW = LabelGetText(lblWin)
-					if txtW and txtW ~= L"" then
-						if not isLocker then
-							local asciiLow = string.lower(GenericGump.WStringToAsciiNormalized(txtW))
-							if string.find(asciiLow, "davies")
-								or wstring.find(txtW, wstrDaviesJP, 1, true)
-								or wstring.find(txtW, wstrLockerJP, 1, true)
-							then
-								isLocker = true
+				for _, tv in ipairs(tbl) do
+					local wName = (type(tv) == "table" and tv.windowName) or (type(tv) == "string" and tv) or nil
+					if wName and DoesWindowNameExist(wName) then
+						local lblWin = DoesWindowNameExist(wName .. "ChildLabel") and (wName .. "ChildLabel") or wName
+						local txtW = LabelGetText(lblWin)
+						if txtW and txtW ~= L"" then
+							hasAnyText = true
+							if not isLocker then
+								if wstring.find(txtW, wstrDaviesJP, 1, true)
+									or wstring.find(txtW, wstrLockerJP, 1, true)
+									or string.find(string.lower(GenericGump.WStringToAsciiNormalized(txtW)), "davies", 1, true)
+								then
+									isLocker = true
+								end
 							end
+							validLabels[#validLabels + 1] = { wName = wName, lblWin = lblWin, txtW = txtW }
 						end
+					end
+				end
+
+				-- Phase 2: Only measure anchors & coordinates when dialog is actually a Davies Locker
+				if isLocker and #validLabels > 0 then
+					local rowItems = {}
+					for _, item in ipairs(validLabels) do
+						local wName  = item.wName
+						local lblWin = item.lblWin
+						local txtW   = item.txtW
 
 						local posWin = string.gsub(wName, "ChildLabel$", "")
 						if not DoesWindowNameExist(posWin) then
@@ -365,7 +454,7 @@ function GenericGump.FixDaviesLockerEodonLabels()
 						local isTerMurEN = (not isTerMurJP) and (string.find(asciiLow, "ter mur", 1, true) ~= nil or string.find(asciiLow, "termur", 1, true) ~= nil)
 						local isEodonCoord = (not isTerMurJP and not isTerMurEN) and GenericGump.IsEodonCoordWString(txtW) or false
 
-						table.insert(rowItems, {
+						rowItems[#rowItems + 1] = {
 							wName        = wName,
 							lblWin       = lblWin,
 							txtW         = txtW,
@@ -373,41 +462,43 @@ function GenericGump.FixDaviesLockerEodonLabels()
 							isTerMurJP   = isTerMurJP,
 							isTerMurEN   = isTerMurEN,
 							isEodonCoord = isEodonCoord,
-						})
+						}
+					end
+
+					for _, facetItem in ipairs(rowItems) do
+						if (facetItem.isTerMurJP or facetItem.isTerMurEN) and facetItem.ay > 0 then
+							local rowHasEodon = false
+							for _, otherItem in ipairs(rowItems) do
+								if otherItem.isEodonCoord and otherItem.ay > 0 and math.abs(otherItem.ay - facetItem.ay) <= 14 then
+									rowHasEodon = true
+									break
+								end
+							end
+							if rowHasEodon then
+								local newTxtW = facetItem.txtW
+								if facetItem.isTerMurJP then
+									newTxtW = wstring.gsub(newTxtW, wstrTerMurJP, wstrEodonJP)
+								else
+									newTxtW = wstring.gsub(newTxtW, L"Ter Mur", L"Eodon")
+									newTxtW = wstring.gsub(newTxtW, L"TerMur", L"Eodon")
+								end
+								if newTxtW and newTxtW ~= facetItem.txtW then
+									local r, g, b = nil, nil, nil
+									if LabelGetTextColor then
+										r, g, b = LabelGetTextColor(facetItem.lblWin)
+									end
+									LabelSetText(facetItem.lblWin, newTxtW)
+									if r and g and b and LabelSetTextColor then
+										LabelSetTextColor(facetItem.lblWin, r, g, b)
+									end
+								end
+							end
+						end
 					end
 				end
-			end
 
-			if isLocker and #rowItems > 0 then
-				for _, facetItem in ipairs(rowItems) do
-					if (facetItem.isTerMurJP or facetItem.isTerMurEN) and facetItem.ay > 0 then
-						local rowHasEodon = false
-						for _, otherItem in ipairs(rowItems) do
-							if otherItem.isEodonCoord and otherItem.ay > 0 and math.abs(otherItem.ay - facetItem.ay) <= 14 then
-								rowHasEodon = true
-								break
-							end
-						end
-						if rowHasEodon then
-							local newTxtW = facetItem.txtW
-							if facetItem.isTerMurJP then
-								newTxtW = wstring.gsub(newTxtW, wstrTerMurJP, wstrEodonJP)
-							else
-								newTxtW = wstring.gsub(newTxtW, L"Ter Mur", L"Eodon")
-								newTxtW = wstring.gsub(newTxtW, L"TerMur", L"Eodon")
-							end
-							if newTxtW and newTxtW ~= facetItem.txtW then
-								local r, g, b = nil, nil, nil
-								if LabelGetTextColor then
-									r, g, b = LabelGetTextColor(facetItem.lblWin)
-								end
-								LabelSetText(facetItem.lblWin, newTxtW)
-								if r and g and b and LabelSetTextColor then
-									LabelSetTextColor(facetItem.lblWin, r, g, b)
-								end
-							end
-						end
-					end
+				if hasAnyText then
+					GenericGump._DaviesChecked[dialogWin] = true
 				end
 			end
 		end
@@ -416,7 +507,9 @@ end
 
 function GenericGump.FixGarbledLabels()
 	local stillPending = false
-	if GenericGump.LastGumpLabels then
+	if GenericGump.LastGumpLabels and #GenericGump.LastGumpLabels > 0 then
+		-- BUG-107: Compact LastGumpLabels in-place, removing completed/destroyed entries to stop unbounded accumulation
+		local remaining = {}
 		for _, tv in ipairs(GenericGump.LastGumpLabels) do
 			if tv and not tv.utf8Fixed and tv.windowName then
 				if not DoesWindowNameExist(tv.windowName) then
@@ -429,10 +522,12 @@ function GenericGump.FixGarbledLabels()
 						tv.utf8Fixed = true
 					else
 						stillPending = true
+						remaining[#remaining + 1] = tv
 					end
 				end
 			end
 		end
+		GenericGump.LastGumpLabels = remaining
 	end
 	if GumpData and GumpData.Gumps then
 		for _, data in pairs(GumpData.Gumps) do
@@ -477,9 +572,16 @@ function GenericGump.OnShown()
 end
 
 function GenericGump.Shutdown()	
+	if Interface and Interface.IsShuttingDown then return end
 	local windowName = SystemData.ActiveWindow and SystemData.ActiveWindow.name
 	if not windowName then return end
 	local gumpID = GenericGump.GumpsList[windowName]	
+	if Artemis and Artemis.VendorSearch and Artemis.VendorSearch.OnGumpClosed then
+		pcall(Artemis.VendorSearch.OnGumpClosed, gumpID, windowName)
+	end
+	if Artemis and Artemis.MessageConsole and Artemis.MessageConsole.OnGumpClosed then
+		pcall(Artemis.MessageConsole.OnGumpClosed, gumpID, windowName)
+	end
 	if gumpID and GumpsParsing then		
 		local gData = GumpData and GumpData.Gumps and GumpData.Gumps[gumpID]
 		if gData then
@@ -494,6 +596,8 @@ function GenericGump.Shutdown()
 						newWin = gData.Labels[1].windowName
 					elseif gData.Images and gData.Images[1] and gData.Images[1].windowName and gData.Images[1].windowName ~= windowName then
 						newWin = gData.Images[1].windowName
+					elseif gData.Buttons and gData.Buttons[1] and gData.Buttons[1] ~= windowName then
+						newWin = gData.Buttons[1]
 					elseif GenericGump.LastGump ~= "" and GenericGump.LastGump ~= windowName then
 						newWin = GenericGump.LastGump
 						GenericGump.LastGump = ""
@@ -516,11 +620,42 @@ function GenericGump.Shutdown()
 		end
 	end
 	GenericGump.GumpsList[windowName] = nil
+	if GenericGump._DaviesChecked then
+		GenericGump._DaviesChecked[windowName] = nil
+	end
+	if GenericGump.LastGump == windowName then
+		GenericGump.LastGump = ""
+	end
+	if GenericGump.ActiveInitGump == windowName then
+		GenericGump.ActiveInitGump = ""
+	end
 	if GenericGump.LabelsByWindow then
+		local lbls = GenericGump.LabelsByWindow[windowName]
+		if type(lbls) == "table" and GenericGump.KnownLabelWindows then
+			for _, tv in ipairs(lbls) do
+				local wn = (type(tv) == "table" and tv.windowName) or (type(tv) == "string" and tv)
+				if wn then GenericGump.KnownLabelWindows[wn] = nil end
+			end
+		end
 		GenericGump.LabelsByWindow[windowName] = nil
 	end
 	if GenericGump.ButtonsByWindow then
+		local btns = GenericGump.ButtonsByWindow[windowName]
+		if type(btns) == "table" and GenericGump.KnownButtonWindows then
+			for _, bn in ipairs(btns) do
+				if bn then GenericGump.KnownButtonWindows[bn] = nil end
+			end
+		end
 		GenericGump.ButtonsByWindow[windowName] = nil
+	end
+	if GenericGump.ImagesByWindow then
+		local imgs = GenericGump.ImagesByWindow[windowName]
+		if type(imgs) == "table" and GenericGump.KnownImageWindows then
+			for _, iname in ipairs(imgs) do
+				if iname then GenericGump.KnownImageWindows[iname] = nil end
+			end
+		end
+		GenericGump.ImagesByWindow[windowName] = nil
 	end
 	if GenericGump.WidgetOrderByWindow then
 		GenericGump.WidgetOrderByWindow[windowName] = nil
@@ -536,15 +671,18 @@ function GenericGump.OnClicked()
 			return
 		end
 	end
+	local topWin = (WindowUtils and WindowUtils.GetTopmostDialog) and WindowUtils.GetTopmostDialog(windowName) or nil
 	local gumpId = WindowGetId(windowName)
-	if (not gumpId or gumpId == 0) and WindowUtils and WindowUtils.GetTopmostDialog then
-		local topWin = WindowUtils.GetTopmostDialog(windowName)
-		if topWin and topWin ~= "" then
+	if (not gumpId or gumpId == 0) and topWin and topWin ~= "" then
+		if GenericGump.GumpsList and GenericGump.GumpsList[topWin] then
+			gumpId = tonumber(GenericGump.GumpsList[topWin]) or 0
+		end
+		if not gumpId or gumpId == 0 then
 			gumpId = WindowGetId(topWin)
 		end
 	end
 	if Artemis and Artemis.TreasureHuntNavi and Artemis.TreasureHuntNavi.OnGenericGumpButtonClicked then
-		pcall(Artemis.TreasureHuntNavi.OnGenericGumpButtonClicked, gumpId, windowName)
+		pcall(Artemis.TreasureHuntNavi.OnGenericGumpButtonClicked, gumpId, windowName, topWin)
 	end
 	if GenericGumpOnClicked then
 		GenericGumpOnClicked(gumpId, windowName)
@@ -632,7 +770,7 @@ function GumpsParsing.CheckGumpType(timePassed)
 			GenericGump.PendingRefreshedGumps[gId] = nil
 		end
 	end
-	if GenericGump and GenericGump.FixGarbledLabels then
+	if GenericGump and GenericGump.HasPendingLabels and GenericGump.FixGarbledLabels then
 		pcall(GenericGump.FixGarbledLabels)
 	end
 	if not GumpData then
@@ -670,6 +808,7 @@ function GumpsParsing.MainParsingCheck(timePassed)
 		local childWin = (type(data) == "table") and (
 			(data.Labels and data.Labels[1] and data.Labels[1].windowName)
 			or (data.Images and data.Images[1] and data.Images[1].windowName)
+			or (data.Buttons and data.Buttons[1])
 		) or nil
 		if childWin and childWin ~= "" and DoesWindowNameExist(childWin) and WindowUtils and WindowUtils.GetTopmostDialog then
 			childWin = WindowUtils.GetTopmostDialog(childWin) or childWin
@@ -709,6 +848,14 @@ function GumpsParsing.MainParsingCheck(timePassed)
 			GenericGump.GumpsList[GumpData.Gumps[gumpID].windowName] = gumpID
 		end
 
+		-- BUG-122: Dispatch to MessageConsole BEFORE GumpMaps branch (skips only high-frequency dedicated UI gumps)
+		if Artemis and Artemis.MessageConsole and Artemis.MessageConsole.OnOtherGumpArrived
+			and not (gumpID == 999112 or gumpID == 999113 or gumpID == 999115
+				or gumpID == 498 or gumpID == 475 or gumpID == 452 or gumpID == 453
+				or gumpID == 403 or gumpID == 999071 or gumpID == 999060 or gumpID == 999074) then
+			pcall(Artemis.MessageConsole.OnOtherGumpArrived, gumpID, GumpData.Gumps[gumpID])
+		end
+
 		if GumpsParsing.GumpMaps[gumpID] then
 			GumpsParsing.ParsedGumps[gumpID] = GumpsParsing.GumpMaps[gumpID].name
 			GumpsParsing.ToShow[gumpID] = GumpsParsing.GumpMaps[gumpID].show
@@ -744,8 +891,15 @@ function GumpsParsing.MainParsingCheck(timePassed)
 				elseif label1Tid == 1044622 then
 					GumpsParsing.ParsedGumps[gumpID] = "GlassblowingMenu"
 				end
-			elseif GumpsParsing.GumpMaps[gumpID].name == "VendorSearch" then
-				if VendorSearch and VendorSearch.WindowName then
+			elseif gumpID == 999112 or gumpID == 999113 or gumpID == 999115
+				or GumpsParsing.GumpMaps[gumpID].name == "VendorSearch"
+				or GumpsParsing.GumpMaps[gumpID].name == "VendorSearchResults"
+				or GumpsParsing.GumpMaps[gumpID].name == "VendorSearchSearching" then
+				if Artemis and Artemis.VendorSearch and Artemis.VendorSearch.OnGumpArrived then
+					local showNative = (Artemis.VendorSearch.State and Artemis.VendorSearch.State.showNativeGump) and 1 or 0
+					GumpsParsing.ToShow[gumpID] = showNative
+					pcall(Artemis.VendorSearch.OnGumpArrived, gumpID, GumpData.Gumps[gumpID])
+				elseif GumpsParsing.GumpMaps[gumpID].name == "VendorSearch" and VendorSearch and VendorSearch.WindowName then
 					if not DoesWindowNameExist(VendorSearch.WindowName) then
 						CreateWindow(VendorSearch.WindowName, true)
 					else
@@ -771,13 +925,25 @@ function GumpsParsing.MainParsingCheck(timePassed)
 				end
 			elseif gumpID == 452 or gumpID == 453 or gumpID == 403 or GumpsParsing.GumpMaps[gumpID].name == "SixMonthsReward" then
 				if Artemis and Artemis.VeteranReward and Artemis.VeteranReward.OnGumpArrived then
+					GumpsParsing.ToShow[gumpID] = 0
 					pcall(Artemis.VeteranReward.OnGumpArrived, gumpID, GumpData.Gumps[gumpID])
 				elseif GumpsParsing.GumpMaps[gumpID].name == "SixMonthsReward" then
 					GumpsParsing.SixMonthsRewardGump()
 				end
 			elseif gumpID == 475 or GumpsParsing.GumpMaps[gumpID].name == "AnimalLore" then
-				if Artemis and Artemis.AnimalLore and Artemis.AnimalLore.OnLoreGumpArrived then
-					pcall(Artemis.AnimalLore.OnLoreGumpArrived, gumpID, GumpData.Gumps[gumpID])
+				local lData = GumpData.Gumps[gumpID]
+				local hasLoreLabels = (type(lData) == "table")
+					and (
+						(type(lData.Labels) == "table" and next(lData.Labels) ~= nil)
+						or (lData.windowName and GenericGump.LabelsByWindow and type(GenericGump.LabelsByWindow[lData.windowName]) == "table" and #GenericGump.LabelsByWindow[lData.windowName] > 0)
+					)
+				if not hasLoreLabels then
+					-- Wait for child labels to populate so 454x240 confirmation dialogs are never misclassified as Lore
+					GumpsParsing.ParsedGumps[gumpID] = nil
+					GumpsParsing.ToShow[gumpID] = 1
+				elseif Artemis and Artemis.AnimalLore and Artemis.AnimalLore.OnLoreGumpArrived then
+					GumpsParsing.ToShow[gumpID] = 1
+					pcall(Artemis.AnimalLore.OnLoreGumpArrived, gumpID, lData)
 				else
 					GumpsParsing.ToShow[gumpID] = 1
 				end
@@ -810,17 +976,30 @@ function GumpsParsing.MainParsingCheck(timePassed)
 				GumpsParsing.PressButton(gumpID, Interface.ForceEnchant)
 				GumpsParsing.ToShow[gumpID] = 0
 			elseif GumpsParsing.GumpMaps[gumpID].name == "RunicAtlas" then
-				GumpsParsing.ToShow[gumpID] = 1
+				-- [BUG-091] Never set ToShow=1 before off-screen staging; stage at (-5000,-5000) + alpha=0 first
+				GumpsParsing.ToShow[gumpID] = 0
 				local rawAtlasWin = GumpData.Gumps[gumpID] and GumpData.Gumps[gumpID].windowName
 				if rawAtlasWin and rawAtlasWin ~= "" and DoesWindowNameExist(rawAtlasWin) then
-					WindowSetAlpha(rawAtlasWin, 0.0)
-					WindowSetFontAlpha(rawAtlasWin, 0.0)
-					if not WindowGetShowing(rawAtlasWin) then
-						WindowSetShowing(rawAtlasWin, true)
+					if Artemis and Artemis.RunebookManager and Artemis.RunebookManager.StageRawAtlasOffscreen then
+						Artemis.RunebookManager.StageRawAtlasOffscreen(rawAtlasWin)
+					else
+						WindowSetAlpha(rawAtlasWin, 0.0)
+						WindowSetFontAlpha(rawAtlasWin, 0.0)
+						WindowClearAnchors(rawAtlasWin)
+						WindowAddAnchor(rawAtlasWin, "topleft", "Root", "topleft", -5000, -5000)
+						if WindowForceProcessAnchors then pcall(WindowForceProcessAnchors, rawAtlasWin) end
+						if not WindowGetShowing(rawAtlasWin) then
+							WindowSetShowing(rawAtlasWin, true)
+						end
 					end
 				end
 				if Artemis and Artemis.RunebookManager and Artemis.RunebookManager.OnRunicAtlasUpdated then
 					pcall(Artemis.RunebookManager.OnRunicAtlasUpdated, gumpID, GumpData.Gumps[gumpID])
+				end
+				if rawAtlasWin and rawAtlasWin ~= "" and DoesWindowNameExist(rawAtlasWin) and WindowGetShowing(rawAtlasWin) then
+					GumpsParsing.ToShow[gumpID] = 1
+				else
+					GumpsParsing.ToShow[gumpID] = 0
 				end
 			elseif GumpsParsing.GumpMaps[gumpID].name == "IconsGump" then
 				if GumpData.Gumps[gumpID].Labels and GumpData.Gumps[gumpID].Labels[2] and GumpData.Gumps[gumpID].Labels[2].tid == 1063394 and Interface.ForceAnimal and Interface.ForceAnimal ~= 0 then
@@ -861,16 +1040,57 @@ function GumpsParsing.MainParsingCheck(timePassed)
 				end
 			end
 		else
-			GumpsParsing.ToShow[gumpID] = 1
-			if Artemis and Artemis.VeteranReward and Artemis.VeteranReward.OnOtherGumpArrived then
-				pcall(Artemis.VeteranReward.OnOtherGumpArrived, gumpID, GumpData.Gumps[gumpID])
+			-- [BUG-091] Intercept custom/non-498 Runic Atlas on Frame-0 before ToShow=1 exposes it in viewport
+			local rawWin = GumpData.Gumps[gumpID] and GumpData.Gumps[gumpID].windowName
+			local isAtlas = false
+			if rawWin and rawWin ~= "" and DoesWindowNameExist(rawWin)
+				and Artemis and Artemis.RunebookManager and Artemis.RunebookManager.IsRunicAtlasWindow
+			then
+				local okA, resA = pcall(Artemis.RunebookManager.IsRunicAtlasWindow, rawWin, gumpID, GumpData.Gumps[gumpID])
+				isAtlas = (okA and resA == true)
 			end
-			if Artemis and Artemis.AnimalLore and Artemis.AnimalLore.OnOtherGumpArrived then
-				pcall(Artemis.AnimalLore.OnOtherGumpArrived, gumpID, GumpData.Gumps[gumpID])
+			if isAtlas then
+				GumpsParsing.ToShow[gumpID] = 0
+				if Artemis.RunebookManager.StageRawAtlasOffscreen then
+					Artemis.RunebookManager.StageRawAtlasOffscreen(rawWin)
+				end
+				if Artemis.RunebookManager.OnRunicAtlasUpdated then
+					pcall(Artemis.RunebookManager.OnRunicAtlasUpdated, gumpID, GumpData.Gumps[gumpID], rawWin)
+				end
+				GumpsParsing.ToShow[gumpID] = (DoesWindowNameExist(rawWin) and WindowGetShowing(rawWin)) and 1 or 0
+			else
+				GumpsParsing.ToShow[gumpID] = 1
+				local curData = GumpData.Gumps[gumpID]
+				local hasReadyContent = (type(curData) == "table")
+					and (curData.windowName and curData.windowName ~= "" and DoesWindowNameExist(curData.windowName))
+					and (
+						(type(curData.Labels) == "table" and next(curData.Labels) ~= nil)
+						or (type(curData.Buttons) == "table" and next(curData.Buttons) ~= nil)
+						or (type(curData.Images) == "table" and next(curData.Images) ~= nil)
+					)
+				if hasReadyContent then
+					GumpsParsing.ParsedGumps[gumpID] = "OtherGenericGump"
+				end
+				if Artemis and Artemis.VeteranReward and Artemis.VeteranReward.OnOtherGumpArrived then
+					pcall(Artemis.VeteranReward.OnOtherGumpArrived, gumpID, curData)
+				end
+				if Artemis and Artemis.AnimalLore and Artemis.AnimalLore.OnOtherGumpArrived then
+					pcall(Artemis.AnimalLore.OnOtherGumpArrived, gumpID, curData)
+				end
+				if Artemis and Artemis.TreasureHuntNavi and Artemis.TreasureHuntNavi.OnOtherGumpArrived then
+					pcall(Artemis.TreasureHuntNavi.OnOtherGumpArrived, gumpID, curData)
+				end
+				if Artemis and Artemis.VendorSearch and Artemis.VendorSearch.OnOtherGumpArrived then
+					pcall(Artemis.VendorSearch.OnOtherGumpArrived, gumpID, curData)
+				end
 			end
-			if Artemis and Artemis.TreasureHuntNavi and Artemis.TreasureHuntNavi.OnOtherGumpArrived then
-				pcall(Artemis.TreasureHuntNavi.OnOtherGumpArrived, gumpID, GumpData.Gumps[gumpID])
-			end
+		end
+	end
+	-- BUG-107: Clear stale LastGump once processed or destroyed so 60Hz GenericGumpFrame stays 0.00ms idle
+	if GenericGump and GenericGump.LastGump and GenericGump.LastGump ~= "" then
+		if (not DoesWindowNameExist(GenericGump.LastGump))
+			or (GenericGump.GumpsList and GenericGump.GumpsList[GenericGump.LastGump] ~= nil) then
+			GenericGump.LastGump = ""
 		end
 	end
 end

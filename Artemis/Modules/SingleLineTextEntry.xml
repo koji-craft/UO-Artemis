@@ -4,15 +4,15 @@
 		<!-- Legacy EditBox template alias kept for any external XML inheritance -->
 		<EditBox name="SLTextEntrySingleLineEditBox" font="UO_DefaultText" maxchars="200" history="true" layer="popup">
 			<Size>
-				<AbsPoint x="412" y="24" />
+				<AbsPoint x="456" y="24" />
 			</Size>
 			<TextOffset x="2" y="2" />
 		</EditBox>
 
-		<!-- Artemis Modern Flat Dark SingleLineTextEntry Dialog (460x178) -->
+		<!-- Artemis Modern Flat Dark SingleLineTextEntry Dialog (504x191 base, dynamic height per BUG-332) -->
 		<Window name="SingleLineTextEntry" movable="true" layer="popup" popable="true" handleinput="true" savesettings="false">
 			<Size>
-				<AbsPoint x="460" y="178" />
+				<AbsPoint x="504" y="191" />
 			</Size>
 			<Anchors>
 				<Anchor point="top" relativePoint="top">
@@ -54,7 +54,7 @@
 
 				<FullResizeImage name="$parentHeaderBG" inherits="ArtemisOverlayRectTemplate" layer="default">
 					<Size>
-						<AbsPoint x="458" y="30" />
+						<AbsPoint x="502" y="30" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
@@ -74,7 +74,7 @@
 
 				<FullResizeImage name="$parentAccent" inherits="ArtemisOverlayRectTemplate" layer="overlay">
 					<Size>
-						<AbsPoint x="458" y="2" />
+						<AbsPoint x="502" y="2" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
@@ -88,7 +88,7 @@
 
 				<FullResizeImage name="$parentHeaderDiv" inherits="ArtemisLineTemplate" layer="overlay">
 					<Size>
-						<AbsPoint x="458" y="1" />
+						<AbsPoint x="502" y="1" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
@@ -100,7 +100,7 @@
 				<!-- Header Title Label -->
 				<Label name="$parentTitle" font="UO_DefaultText" maxchars="128" textalign="left" wordwrap="false" handleinput="false" layer="overlay">
 					<Size>
-						<AbsPoint x="396" y="20" />
+						<AbsPoint x="440" y="20" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
@@ -127,10 +127,10 @@
 					</EventHandlers>
 				</Button>
 
-				<!-- 2. Prompt / Subtitle Text -->
-				<Label name="$parentSubtitle1" font="UO_DefaultText" textalign="left" autoresize="false" maxchars="1000" linespacing="18" wordwrap="true" handleinput="false" layer="overlay">
+				<!-- 2. Prompt / Subtitle Text (autoresize=true for dynamic multi-line height per BUG-332) -->
+				<Label name="$parentSubtitle1" font="UO_DefaultText" textalign="left" autoresize="true" maxchars="1000" linespacing="18" wordwrap="true" handleinput="false" layer="overlay">
 					<Size>
-						<AbsPoint x="428" y="36" />
+						<AbsPoint x="472" y="38" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
@@ -143,33 +143,33 @@
 				<!-- 3. Sunken Dark Input Field Well & EditBox -->
 				<FullResizeImage name="$parentInputBorder" inherits="ArtemisOverlayRectTemplate" layer="default">
 					<Size>
-						<AbsPoint x="428" y="34" />
+						<AbsPoint x="472" y="34" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
-							<AbsPoint x="16" y="78" />
+							<AbsPoint x="16" y="84" />
 						</Anchor>
 					</Anchors>
 				</FullResizeImage>
 
 				<FullResizeImage name="$parentInputBG" inherits="ArtemisOverlayRectTemplate" layer="default">
 					<Size>
-						<AbsPoint x="426" y="32" />
+						<AbsPoint x="470" y="32" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
-							<AbsPoint x="17" y="79" />
+							<AbsPoint x="17" y="85" />
 						</Anchor>
 					</Anchors>
 				</FullResizeImage>
 
 				<EditBox name="$parentTextEntryBox" inherits="SLTextEntrySingleLineEditBox" taborder="1" layer="popup">
 					<Size>
-						<AbsPoint x="412" y="24" />
+						<AbsPoint x="456" y="24" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
-							<AbsPoint x="24" y="84" />
+							<AbsPoint x="24" y="90" />
 						</Anchor>
 					</Anchors>
 					<EventHandlers>
@@ -179,14 +179,27 @@
 					</EventHandlers>
 				</EditBox>
 
-				<!-- 4. Validation Warning Label & Live Character Counter -->
-				<Label name="$parentSubtitle2" font="UO_DefaultText" textalign="left" autoresize="false" maxchars="256" wordwrap="false" handleinput="false" layer="overlay">
+				<!-- BUG-329: Register-style right-aligned comma price display overlay (shown only on vendor price prompts) -->
+				<Label name="$parentRegisterDisplay" font="UO_DefaultText" maxchars="64" textalign="right" wordwrap="false" handleinput="false" layer="overlay" showing="false">
 					<Size>
-						<AbsPoint x="310" y="18" />
+						<AbsPoint x="456" y="24" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
-							<AbsPoint x="16" y="116" />
+							<AbsPoint x="24" y="90" />
+						</Anchor>
+					</Anchors>
+					<Color r="254" g="240" b="138" a="255" />
+				</Label>
+
+				<!-- 4. Validation Warning / Price Confirm Label & Live Character Counter (12px safety gap) -->
+				<Label name="$parentSubtitle2" font="UO_DefaultText" textalign="left" autoresize="false" maxchars="256" wordwrap="false" handleinput="false" layer="overlay">
+					<Size>
+						<AbsPoint x="368" y="20" />
+					</Size>
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+							<AbsPoint x="16" y="124" />
 						</Anchor>
 					</Anchors>
 					<Color r="248" g="113" b="113" a="255" />
@@ -194,11 +207,11 @@
 
 				<Label name="$parentCharCount" font="UO_DefaultText" textalign="right" autoresize="false" maxchars="64" wordwrap="false" handleinput="false" layer="overlay">
 					<Size>
-						<AbsPoint x="116" y="18" />
+						<AbsPoint x="92" y="20" />
 					</Size>
 					<Anchors>
-						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
-							<AbsPoint x="328" y="116" />
+						<Anchor point="topright" relativePoint="topright" relativeTo="$parent">
+							<AbsPoint x="-16" y="124" />
 						</Anchor>
 					</Anchors>
 					<Color r="148" g="163" b="184" a="255" />
@@ -207,22 +220,22 @@
 				<!-- 5. Footer Divider & 3 Flat Action Buttons -->
 				<FullResizeImage name="$parentFooterDiv" inherits="ArtemisLineTemplate" layer="overlay">
 					<Size>
-						<AbsPoint x="432" y="1" />
+						<AbsPoint x="476" y="1" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
-							<AbsPoint x="14" y="137" />
+							<AbsPoint x="14" y="148" />
 						</Anchor>
 					</Anchors>
 				</FullResizeImage>
 
 				<Button name="$parentSubmitButton" inherits="ArtemisFlatButtonTemplate" id="1" taborder="2" layer="popup">
 					<Size>
-						<AbsPoint x="154" y="26" />
+						<AbsPoint x="168" y="26" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
-							<AbsPoint x="16" y="144" />
+							<AbsPoint x="16" y="155" />
 						</Anchor>
 					</Anchors>
 					<EventHandlers>
@@ -234,11 +247,11 @@
 
 				<Button name="$parentClearButton" inherits="ArtemisFlatButtonTemplate" id="2" taborder="3" layer="popup">
 					<Size>
-						<AbsPoint x="112" y="26" />
+						<AbsPoint x="120" y="26" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
-							<AbsPoint x="178" y="144" />
+							<AbsPoint x="194" y="155" />
 						</Anchor>
 					</Anchors>
 					<EventHandlers>
@@ -250,11 +263,11 @@
 
 				<Button name="$parentCancelButton" inherits="ArtemisFlatButtonTemplate" id="3" taborder="4" layer="popup">
 					<Size>
-						<AbsPoint x="146" y="26" />
+						<AbsPoint x="164" y="26" />
 					</Size>
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
-							<AbsPoint x="298" y="144" />
+							<AbsPoint x="324" y="155" />
 						</Anchor>
 					</Anchors>
 					<EventHandlers>

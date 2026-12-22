@@ -22,9 +22,13 @@ Gate.NextActionTime   = Gate.NextActionTime or 0
 Gate.BatchTotal       = Gate.BatchTotal or 0
 Gate.BatchCompleted   = Gate.BatchCompleted or 0
 Gate.ActiveJobLabel   = Gate.ActiveJobLabel or ""
-Gate.LastPauseReason  = nil
-Gate.Listeners        = Gate.Listeners or {}
-Gate.EventsRegistered = Gate.EventsRegistered or false
+Gate.LastPauseReason   = nil
+Gate.LastDispatchedJob = nil
+Gate.LastDelayNotifyAt = 0
+Gate.LastObjectUseAt   = Gate.LastObjectUseAt or 0
+Gate.EvtWinName        = "ArtemisActionGateEvtWin"
+Gate.Listeners         = Gate.Listeners or {}
+Gate.EventsRegistered  = Gate.EventsRegistered or false
 
 local MAX_QUEUE_SIZE = 250
 
@@ -42,12 +46,12 @@ end
 -- 0. Module Settings Schema ("ActionGate")
 ----------------------------------------------------------------
 function Gate.GetMoveIntervalSec()
-	local ms = 600
+	local ms = 1100
 	if Artemis.Settings and Artemis.Settings.Get then
-		ms = tonumber(Artemis.Settings.Get("ActionGate", "MoveIntervalMs", 600)) or 600
+		ms = tonumber(Artemis.Settings.Get("ActionGate", "MoveIntervalMs", 1100)) or 1100
 	end
-	if ms < 450 then ms = 450 end
-	if ms > 1500 then ms = 1500 end
+	if ms < 700 then ms = 700 end
+	if ms > 2000 then ms = 2000 end
 	return ms / 1000.0
 end
 
@@ -62,11 +66,11 @@ function Gate.RegisterSettingsSchema()
 		{
 			key       = "MoveIntervalMs",
 			label     = "① アイテム連続移動の送信間隔",
-			shortDesc = "サーバー制限（You must wait...）を防ぐ安全間隔（標準: 600ms）",
-			desc      = "整理・一括回収・補充・早着替え・地面回収でアイテムを1個ずつ移動する際のパケット送信間隔です。標準の 600ms で回線負荷と行動制限警告を安全に回避します。回線遅延が大きい環境では 700ms〜850ms を推奨します。",
+			shortDesc = "サーバー制限（お待ちください）を防ぐ安全間隔（標準: 1100ms）",
+			desc      = "整理・一括回収・補充・早着替え・地面回収でアイテムを1個ずつ移動する際のパケット送信間隔です。OSIサーバーの1.0秒アクション遅延に合わせて標準 1100ms で安全に連続移動します。回線遅延が大きい環境では 1250ms〜1500ms を推奨します。",
 			type      = "number",
-			default   = 600,
-			choices   = { 500, 600, 700, 850 },
+			default   = 1100,
+			choices   = { 900, 1100, 1250, 1500 },
 		},
 		{
 			key       = "PauseOnTargetCursor",
@@ -122,9 +126,38 @@ end
 function Gate.Initialize()
 	Gate.RegisterSettingsSchema()
 
-	if not Gate.EventsRegistered and SystemData and SystemData.Events and SystemData.Events.OBJECT_DELAY_TIME then
+	-- BUG-082: One-time safe migration from legacy 600ms..850ms to OSI-safe 1100ms default
+	local DS = Artemis and Artemis.DataStore
+	if DS and DS.LoadBoolean and DS.SaveBoolean and Artemis.Settings and Artemis.Settings.Get and Artemis.Settings.Set then
+		if DS.LoadBoolean("ActionGate_MoveIntV2", false) ~= true then
+			local curMs = tonumber(Artemis.Settings.Get("ActionGate", "MoveIntervalMs", 1100)) or 1100
+			if curMs <= 850 then
+				Artemis.Settings.Set("ActionGate", "MoveIntervalMs", 1100)
+			end
+			DS.SaveBoolean("ActionGate_MoveIntV2", true)
+		end
+	end
+
+	if not Gate.EventsRegistered and SystemData and SystemData.Events then
 		ArtemisActionGate = Gate
-		WindowRegisterEventHandler("Root", SystemData.Events.OBJECT_DELAY_TIME, "ArtemisActionGate.OnObjectDelayEvent")
+		local eWin = Gate.EvtWinName
+		if eWin and not DoesWindowNameExist(eWin) then
+			pcall(CreateWindowFromTemplate, eWin, "ArtemisCardTemplate", "Root")
+		end
+		if eWin and DoesWindowNameExist(eWin) then
+			WindowSetDimensions(eWin, 1, 1)
+			WindowSetAlpha(eWin, 0.0)
+			if WindowSetHandleInput then WindowSetHandleInput(eWin, false) end
+			WindowSetShowing(eWin, false)
+			if SystemData.Events.OBJECT_DELAY_TIME then
+				pcall(WindowRegisterEventHandler, eWin, SystemData.Events.OBJECT_DELAY_TIME, "ArtemisActionGate.OnObjectDelayEvent")
+			end
+			if SystemData.Events.TEXT_ARRIVED then
+				pcall(WindowRegisterEventHandler, eWin, SystemData.Events.TEXT_ARRIVED, "ArtemisActionGate.OnTextArrived")
+			end
+		elseif SystemData.Events.OBJECT_DELAY_TIME then
+			WindowRegisterEventHandler("Root", SystemData.Events.OBJECT_DELAY_TIME, "ArtemisActionGate.OnObjectDelayEvent")
+		end
 		Gate.EventsRegistered = true
 	end
 
@@ -133,11 +166,141 @@ function Gate.Initialize()
 	end
 end
 
-function Gate.OnObjectDelayEvent()
+-- BUG-082 / BUG-302 / BUG-461: Server-rejection backoff + auto-retry strictly from real TEXT_ARRIVED rejections.
+-- Manual single-item loot / itemMove uses tiered short backoff (0.35s -> 0.50s -> 0.65s, up to 3x); batch agents keep safe 1.25s (up to 2x).
+function Gate.NotifyServerActionDelay(sourceTag)
 	local now = NowSec()
-	local minNext = now + 0.40
-	if Gate.NextActionTime < minNext then
+	local isTextReject = (sourceTag == "text_arrived")
+	local throttled = (now - (tonumber(Gate.LastDelayNotifyAt) or 0)) < 0.15
+
+	local last = Gate.LastDispatchedJob
+	local lastRecent = (last and last.job and (now - (tonumber(last.dispatchedAt) or 0)) <= 1.10) == true
+	if last and not lastRecent then
+		-- BUG-461: Purge stale LastDispatchedJob so unrelated later "wait" messages never falsely lock the gate
+		Gate.LastDispatchedJob = nil
+		last = nil
+	end
+	if not lastRecent and #Gate.Queue == 0 then
+		return false
+	end
+
+	local backoffSec = 1.25
+	if not lastRecent and #Gate.Queue > 0 then
+		local headCat = Gate.Queue[1] and Gate.Queue[1].category
+		if headCat == "manualLoot" then
+			backoffSec = 0.35
+		end
+	end
+
+	local retried = false
+	local lastCat = (lastRecent and last.job.category) or nil
+	local isFastManualCat = (lastCat == "manualLoot" or lastCat == "itemMove")
+
+	if not throttled then
+		Gate.LastDelayNotifyAt = now
+		if isTextReject and lastRecent then
+			local job = last.job
+			local cat = job.category
+			local retryableCat = (cat == "manualLoot" or cat == "restock" or cat == "organizer" or cat == "itemMove")
+			local maxRetries = isFastManualCat and 3 or 2
+			if retryableCat and (tonumber(job.retryCount) or 0) < maxRetries then
+				job.retryCount = (tonumber(job.retryCount) or 0) + 1
+				if isFastManualCat then
+					if job.retryCount == 1 then
+						backoffSec = 0.35
+					elseif job.retryCount == 2 then
+						backoffSec = 0.50
+					else
+						backoffSec = 0.65
+					end
+				end
+				Gate.LastDispatchedJob = nil
+				if job.key and job.key ~= "" then
+					Gate.PendingKeys[job.key] = true
+				end
+				if job.inFlightKey and job.inFlightQty then
+					Gate.AddInFlight(job.inFlightKey, job.inFlightQty)
+				end
+				if Gate.BatchCompleted > 0 then
+					Gate.BatchCompleted = Gate.BatchCompleted - 1
+				end
+				table.insert(Gate.Queue, 1, job)
+				retried = true
+			elseif isFastManualCat then
+				backoffSec = 0.65
+			end
+		elseif isFastManualCat then
+			backoffSec = 0.35
+		end
+	elseif isFastManualCat then
+		backoffSec = 0.35
+	end
+
+	local minNext = now + backoffSec
+	if retried and isFastManualCat then
+		-- BUG-462: Cancel the failed dispatch cooldown so short retry (0.35/0.50/0.65s) actually takes effect
 		Gate.NextActionTime = minNext
+	elseif Gate.NextActionTime < minNext then
+		Gate.NextActionTime = minNext
+	end
+	if retried then
+		Gate.NotifyListeners()
+		return true
+	end
+	return false
+end
+
+-- BUG-302: OBJECT_DELAY_TIME fires routinely on chest double-click / lockpick use; NEVER lock the gate for 1.25s
+-- or falsely retry LastDispatchedJob. Record timestamp only as a light cushion for automated batch agents.
+function Gate.OnObjectDelayEvent()
+	Gate.LastObjectUseAt = NowSec()
+end
+
+function Gate.OnTextArrived()
+	-- BUG-461: Purge stale LastDispatchedJob (> 1.10s) and fast early-exit when idle
+	if Gate.LastDispatchedJob then
+		local now = NowSec()
+		if (not Gate.LastDispatchedJob.job) or (now - (tonumber(Gate.LastDispatchedJob.dispatchedAt) or 0)) > 1.10 then
+			Gate.LastDispatchedJob = nil
+		end
+	end
+	if not Gate.LastDispatchedJob and #Gate.Queue == 0 then
+		return
+	end
+	-- BUG-461: Inspect system-origin messages only (ignore player/NPC chat channels)
+	local f = SystemData and SystemData.ChatLogFilters
+	local sysChan = f and tonumber(f.SYSTEM)
+	local chanId  = SystemData and tonumber(SystemData.TextChannelID)
+	local srcId   = (SystemData and tonumber(SystemData.TextSourceID)) or 0
+	local isSysChan = (sysChan ~= nil and chanId == sysChan)
+	if not isSysChan then
+		if srcId ~= 0 then
+			return
+		end
+		if f and chanId ~= nil and (
+			chanId == f.SAY or chanId == f.WHISPER or chanId == f.YELL or chanId == f.EMOTE
+			or chanId == f.PARTY or chanId == f.GUILD or chanId == f.ALLIANCE
+			or chanId == f.GLOBAL_CHAT or chanId == f.CUSTOM or chanId == f.TELL_SEND
+		) then
+			return
+		end
+	end
+	local rawW = SystemData and SystemData.Text
+	if not rawW or rawW == L"" then
+		return
+	end
+	local txt = ""
+	if Artemis and Artemis.S then
+		txt = Artemis.S(rawW) or ""
+	elseif WStringToString then
+		txt = WStringToString(rawW) or ""
+	end
+	if txt == "" then return end
+	local low = string.lower(txt)
+	if string.find(txt, "動作が完了するまでお待ちください", 1, true)
+		or string.find(txt, "少しお待ちください", 1, true)
+		or string.find(low, "you must wait to perform another action", 1, true) then
+		Gate.NotifyServerActionDelay("text_arrived")
 	end
 end
 
@@ -186,9 +349,33 @@ function Gate.HasWarExemptJob()
 	return false
 end
 
+Gate.PausePredicates = Gate.PausePredicates or {}
+
+function Gate.RegisterPausePredicate(id, fn)
+	if type(id) == "string" and id ~= "" and type(fn) == "function" then
+		Gate.PausePredicates[id] = fn
+	end
+end
+
+function Gate.UnregisterPausePredicate(id)
+	if type(id) == "string" then
+		Gate.PausePredicates[id] = nil
+	end
+end
+
 function Gate.GetPauseReason()
 	if Gate.ActiveState ~= nil then
 		return "コンボ待機中"
+	end
+	if Gate.PausePredicates then
+		for _, fn in pairs(Gate.PausePredicates) do
+			if type(fn) == "function" then
+				local okP, reason = pcall(fn)
+				if okP and reason then
+					return (type(reason) == "string" and reason ~= "") and reason or "アクション待機中"
+				end
+			end
+		end
 	end
 	if SystemData and SystemData.DragItem and SystemData.DragItem.DragType ~= SystemData.DragItem.TYPE_NONE then
 		return "ドラッグ操作中"
@@ -295,15 +482,23 @@ function Gate.Enqueue(category, dedupKey, actionFn, opts)
 		key            = key,
 		fn             = actionFn,
 		label          = o.label or "",
+		priority       = o.priority or "normal",
 		inFlightKey    = o.inFlightKey,
 		inFlightQty    = o.inFlightQty,
 		inFlightMeta   = o.inFlightMeta,
-		ignoreWarPause = (o.ignoreWarPause == true) or (cat == "dress" or cat == "undress"),
+		ignoreWarPause = (o.ignoreWarPause == true) or (cat == "dress" or cat == "undress" or cat == "manualLoot"),
+		retryOnFalse   = (o.retryOnFalse == true),
+		retryCount     = 0,
 		enqueuedAt     = NowSec(),
 	}
 
 	if o.priority == "high" then
-		table.insert(Gate.Queue, 1, job)
+		-- Keep FIFO click order among high-priority manual jobs while staying ahead of normal batch jobs
+		local insertIdx = 1
+		while insertIdx <= #Gate.Queue and Gate.Queue[insertIdx] and Gate.Queue[insertIdx].priority == "high" do
+			insertIdx = insertIdx + 1
+		end
+		table.insert(Gate.Queue, insertIdx, job)
 	else
 		table.insert(Gate.Queue, job)
 	end
@@ -313,6 +508,14 @@ function Gate.Enqueue(category, dedupKey, actionFn, opts)
 	end
 
 	Gate.NotifyListeners()
+
+	-- BUG-302: 0ms immediate dispatch for manual single-item loot when idle and unpaused
+	if (o.immediateIfIdle == true or cat == "manualLoot") and #Gate.Queue == 1 then
+		local now = NowSec()
+		if now >= (tonumber(Gate.NextActionTime) or 0) and Gate.GetPauseReason() == nil then
+			Gate.OnFrameTick(0)
+		end
+	end
 	return true
 end
 
@@ -324,8 +527,9 @@ function Gate.ClearQueue()
 	Gate.InFlight       = {}
 	Gate.BatchTotal     = 0
 	Gate.BatchCompleted = 0
-	Gate.ActiveJobLabel = ""
-	Gate.LastPauseReason = nil
+	Gate.ActiveJobLabel    = ""
+	Gate.LastPauseReason   = nil
+	Gate.LastDispatchedJob = nil
 	if hadItems then
 		Gate.NotifyListeners()
 	end
@@ -470,6 +674,14 @@ function Gate.OnFrameTick(dt)
 				break
 			end
 		end
+		local peekJob = Gate.Queue[popIdx]
+		-- BUG-302: Light 0.40s post-object-use cushion ONLY for automated batch categories (never blocks manualLoot)
+		if peekJob and (peekJob.category == "organizer" or peekJob.category == "restock" or peekJob.category == "scavenger") then
+			local cushionUntil = (tonumber(Gate.LastObjectUseAt) or 0) + 0.40
+			if now < cushionUntil then
+				break
+			end
+		end
 		local job = table.remove(Gate.Queue, popIdx)
 		if job.key and job.key ~= "" then
 			Gate.PendingKeys[job.key] = nil
@@ -482,6 +694,21 @@ function Gate.OnFrameTick(dt)
 		end
 
 		local ok, sentPacket = pcall(job.fn)
+		if ok and sentPacket == false and job.retryOnFalse and (tonumber(job.retryCount) or 0) < 2 then
+			job.retryCount = (tonumber(job.retryCount) or 0) + 1
+			if job.key and job.key ~= "" then
+				Gate.PendingKeys[job.key] = true
+			end
+			if job.inFlightKey and job.inFlightQty then
+				Gate.AddInFlight(job.inFlightKey, job.inFlightQty)
+			end
+			table.insert(Gate.Queue, 1, job)
+			Gate.NextActionTime = math.max(Gate.NextActionTime, now + 1.15)
+			Gate.LastDispatchedJob = nil
+			Gate.NotifyListeners()
+			return
+		end
+
 		Gate.BatchCompleted = Gate.BatchCompleted + 1
 
 		if #Gate.Queue == 0 then
@@ -490,7 +717,16 @@ function Gate.OnFrameTick(dt)
 		end
 
 		if ok and sentPacket ~= false then
-			Gate.NextActionTime = now + Gate.GetMoveIntervalSec()
+			Gate.LastDispatchedJob = {
+				job          = job,
+				dispatchedAt = now,
+			}
+			-- BUG-461 / BUG-462: Separate manual right-click loot interval (<= 1.00s for OSI 1s action delay) from automated batch interval (default 1100ms)
+			local intervalSec = Gate.GetMoveIntervalSec()
+			if job.category == "manualLoot" then
+				intervalSec = math.min(intervalSec, 1.00)
+			end
+			Gate.NextActionTime = now + intervalSec
 			Gate.NotifyListeners()
 			return
 		end
