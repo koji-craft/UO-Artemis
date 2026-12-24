@@ -26,7 +26,7 @@ MC.STORE_PRIMARY       = "UserInterface/Artemis/artemis_msg_inbox.dat"
 MC.STORE_FALLBACK      = "logs/artemis_msg_inbox.dat"
 MC.CURSOR_PRIMARY      = "UserInterface/Artemis/artemis_msg_chat_cursor.dat"
 MC.CURSOR_FALLBACK     = "logs/artemis_msg_chat_cursor.dat"
-MC.CURSOR_MAX_SIGS     = 8
+MC.CURSOR_MAX_SIGS     = 32
 MC.SAVE_KEY_GM         = "ArtemisMsgConsole_CaptureGM"
 MC.SAVE_KEY_AUCTION    = "ArtemisMsgConsole_CaptureAuction"
 
@@ -40,6 +40,7 @@ MC._LastChatCount      = 0
 MC._LastTailSig        = ""
 MC._CursorSigs         = MC._CursorSigs or {}
 MC._LastSavedCursorSig = ""
+MC._LoadedPlayerId     = 0
 MC._LastProcessedGump  = ""
 MC._ProcessedGumpSig   = MC._ProcessedGumpSig or {} -- BUG-122: procKey -> content signature (re-evaluates whenever labels expand/change)
 MC._WinToGumpSigs      = MC._WinToGumpSigs or {}    -- BUG-123: procKey -> { [gumpSig]=true } so closing a gump releases dedup for same-price 2nd trades
@@ -132,7 +133,8 @@ function MC.GetStorePaths()
 		return "UserInterface/Artemis/artemis_msg_inbox_" .. idStr .. ".dat",
 			"logs/artemis_msg_inbox_" .. idStr .. ".dat"
 	end
-	return MC.STORE_PRIMARY, MC.STORE_FALLBACK
+	-- BUG-531: Never read/write shared artemis_msg_inbox.dat before PlayerId settles
+	return nil, nil
 end
 
 local function IsEnglishUI()
@@ -206,6 +208,9 @@ end
 
 local function WriteStoreLines(lines)
 	local primaryPath, fallbackPath = MC.GetStorePaths()
+	if not primaryPath or primaryPath == "" then
+		return false
+	end
 	return WriteLinesToPaths(lines, primaryPath, fallbackPath, "ArtemisMsgInboxSaveP", "ArtemisMsgInboxSaveF")
 end
 
@@ -293,25 +298,74 @@ function MC.FindWatermarkIndex(numEntries, getEntryFn, cursorSigs)
 	return nil, ""
 end
 
+-- BUG-531: Find the latest login welcome banner in C++ "Chat" TextLog so a new character/account
+-- NEVER ingests pre-login history belonging to a previous character or account.
+function MC.FindLatestLoginBoundaryIndex(numEntries, getEntryFn)
+	if type(numEntries) ~= "number" or numEntries <= 0 or type(getEntryFn) ~= "function" then
+		return nil
+	end
+	for idx = numEntries - 1, 0, -1 do
+		local okE, _, _, txtW = pcall(getEntryFn, idx)
+		if okE and txtW and txtW ~= L"" then
+			local msgUtf8 = NormalizeUtf8(txtW)
+			if msgUtf8 ~= "" then
+				if string.find(msgUtf8, "ウルティマ オンラインへようこそ", 1, true)
+					or string.find(msgUtf8, "ウルティマオンラインへようこそ", 1, true)
+					or string.find(string.lower(msgUtf8), "welcome to ultima online", 1, true) then
+					return idx
+				end
+			end
+		end
+	end
+	return nil
+end
+
+function MC.ResolveInitialChatCursor(numEntries, getEntryFn, cursorSigs)
+	if type(numEntries) ~= "number" or numEntries <= 0 or type(getEntryFn) ~= "function" then
+		return 0, ""
+	end
+	local matchedIdx, matchedSig = MC.FindWatermarkIndex(numEntries, getEntryFn, cursorSigs)
+	local loginIdx = MC.FindLatestLoginBoundaryIndex(numEntries, getEntryFn)
+
+	if loginIdx ~= nil then
+		if matchedIdx ~= nil and matchedIdx >= loginIdx then
+			return matchedIdx + 1, matchedSig
+		end
+		local okL, tsL, fL, txtL = pcall(getEntryFn, loginIdx)
+		local loginSig = okL and MakeChatEntrySig(tsL, fL, txtL) or ""
+		return loginIdx + 1, loginSig
+	end
+
+	if matchedIdx ~= nil then
+		return matchedIdx + 1, matchedSig
+	end
+
+	-- Neither watermark nor login boundary found -> NEVER replay history from index 0; watch only new entries
+	local okT, tsT, fT, txtT = pcall(getEntryFn, numEntries - 1)
+	local tailSig = okT and MakeChatEntrySig(tsT, fT, txtT) or ""
+	return numEntries, tailSig
+end
+
 function MC.RestoreChatWatermark()
-	local sigs = MC.LoadChatCursorSigs()
-	if #sigs == 0 or not (TextLogGetNumEntries and TextLogGetEntry) then
+	if not (TextLogGetNumEntries and TextLogGetEntry) then
 		return false
 	end
 	local okN, numEntries = pcall(TextLogGetNumEntries, "Chat")
 	if not okN or type(numEntries) ~= "number" or numEntries <= 0 then
+		MC._LastChatCount = 0
+		MC._LastTailSig   = ""
 		return false
 	end
-	local matchedIdx, matchedSig = MC.FindWatermarkIndex(numEntries, function(idx)
+	local sigs = MC.LoadChatCursorSigs()
+	local startCount, tailSig = MC.ResolveInitialChatCursor(numEntries, function(idx)
 		return TextLogGetEntry("Chat", idx)
 	end, sigs)
-	if matchedIdx ~= nil then
-		MC._LastChatCount = matchedIdx + 1
-		MC._LastTailSig   = matchedSig
-		MC._LastSavedCursorSig = matchedSig
-		return true
+	MC._LastChatCount = startCount
+	MC._LastTailSig   = tailSig
+	if tailSig ~= "" then
+		MC._LastSavedCursorSig = tailSig
 	end
-	return false
+	return true
 end
 
 function MC.CaptureCurrentChatTailSig()
@@ -377,16 +431,19 @@ end
 
 function MC.LoadEntriesFromDisk()
 	local primaryPath, fallbackPath = MC.GetStorePaths()
+	local pid = WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId) or 0
+	-- BUG-531: Strictly per-character store only; never migrate or fall back to shared artemis_msg_inbox.dat
+	if not primaryPath or primaryPath == "" or pid <= 0 then
+		MC.Entries = {}
+		MC._NextId = 1
+		MC._LoadedPlayerId = 0
+		return false
+	end
+	MC._LoadedPlayerId = math.floor(pid)
+
 	local raw = ReadStoreLines("ArtemisMsgInboxLoadP", primaryPath)
 	if #raw == 0 then
 		raw = ReadStoreLines("ArtemisMsgInboxLoadF", fallbackPath)
-	end
-	-- BUG-123: One-time backward-compatible migration from legacy shared store when character file is still empty
-	if #raw == 0 and primaryPath ~= MC.STORE_PRIMARY then
-		raw = ReadStoreLines("ArtemisMsgInboxLoadLP", MC.STORE_PRIMARY)
-		if #raw == 0 then
-			raw = ReadStoreLines("ArtemisMsgInboxLoadLF", MC.STORE_FALLBACK)
-		end
 	end
 	MC.Entries = {}
 	MC._NextId = 1
@@ -405,7 +462,8 @@ function MC.LoadEntriesFromDisk()
 				local unread  = (tonumber(parts[4]) == 1)
 				local msgText = DecodeHex(parts[5])
 				if msgText ~= "" and subKind ~= "PENDING_GUMP" then
-					if (cat == "auction" and MC.IsExcludedVendorMapNotice and MC.IsExcludedVendorMapNotice(msgText))
+					if (MC.IsInternalArtemisNotice and MC.IsInternalArtemisNotice(msgText))
+						or (cat == "auction" and MC.IsExcludedVendorMapNotice and MC.IsExcludedVendorMapNotice(msgText))
 						or (cat == "gm" and MC.IsExcludedGMNotice and MC.IsExcludedGMNotice(msgText)) then
 						MC._PurgedExcludedOnLoad = true
 					else
@@ -437,6 +495,7 @@ function MC.LoadEntriesFromDisk()
 			pcall(MC.SaveEntriesToDisk)
 		end
 	end
+	return true
 end
 
 ----------------------------------------------------------------
@@ -450,8 +509,51 @@ local GM_JP_PATTERNS = {
 	"GMから",
 	"スタッフ",
 	"運営から",
-	"キューに",
+	"ヘルプキュー",
+	"順番待ちキュー",
+	"GMキュー",
+	"現在のキュー",
 }
+
+-- BUG-531: Exclude internal Artemis / Agent / ActionGate chat notices from BOTH GM and Auction capture
+local PATTERNS_INTERNAL_PREFIX = {
+	"^%[Agent%]",
+	"^%[Artemis%]",
+	"^%[ActionGate%]",
+	"^%[AutoTarget%]",
+	"^%[VFX%]",
+	"^%[Loot%]",
+	"^%[通知テスト%]",
+	"^%[表示設定%]",
+	"^%[AFK設定%]",
+	"^%[フィールドエフェクト%]",
+	"^%[マップ%]",
+	"^［マップ］",
+}
+
+local PATTERNS_INTERNAL_SUBSTR = {
+	"整理・回収キュー",
+	"補充キュー",
+	"動作キューを停止",
+	"整理・回収を開始",
+	"カバンから指定コンテナへ収納を開始",
+	"ActionGate",
+}
+
+function MC.IsInternalArtemisNotice(msgUtf8)
+	if not msgUtf8 or msgUtf8 == "" then return false end
+	for i = 1, #PATTERNS_INTERNAL_PREFIX do
+		if string.find(msgUtf8, PATTERNS_INTERNAL_PREFIX[i], 1) then
+			return true
+		end
+	end
+	for i = 1, #PATTERNS_INTERNAL_SUBSTR do
+		if string.find(msgUtf8, PATTERNS_INTERNAL_SUBSTR[i], 1, true) then
+			return true
+		end
+	end
+	return false
+end
 
 local GM_EN_PATTERNS = {
 	"game master",
@@ -486,6 +588,9 @@ local GM_EXCLUDE_EN_PATTERNS = {
 
 function MC.IsExcludedGMNotice(msgUtf8)
 	if not msgUtf8 or msgUtf8 == "" then return false end
+	if MC.IsInternalArtemisNotice and MC.IsInternalArtemisNotice(msgUtf8) then
+		return true
+	end
 	for i = 1, #GM_EXCLUDE_JP_PATTERNS do
 		if string.find(msgUtf8, GM_EXCLUDE_JP_PATTERNS[i], 1, true) then
 			return true
@@ -591,8 +696,8 @@ function MC.ClassifyChatEntry(filterId, msgUtf8)
 	if not msgUtf8 or msgUtf8 == "" then
 		return nil, nil
 	end
-	-- Ignore synthetic test/system self-echoes created by Artemis internal logs if needed
-	if string.find(msgUtf8, "^%[通知テスト%]", 1) then
+	-- BUG-531: Ignore internal Artemis / Agent / ActionGate system notices (both GM and Auction)
+	if MC.IsInternalArtemisNotice and MC.IsInternalArtemisNotice(msgUtf8) then
 		return nil, nil
 	end
 
@@ -972,7 +1077,14 @@ function MC.ScanChatLogIncremental()
 				end
 			end
 		end
-		startIdx = foundPrev and (foundPrev + 1) or math.max(0, numEntries - 40)
+		if foundPrev then
+			startIdx = foundPrev + 1
+		else
+			local loginIdx = MC.FindLatestLoginBoundaryIndex(numEntries, function(i)
+				return TextLogGetEntry("Chat", i)
+			end)
+			startIdx = (loginIdx ~= nil) and (loginIdx + 1) or numEntries
+		end
 	end
 
 	for idx = startIdx, numEntries - 1 do
@@ -1389,6 +1501,46 @@ function MC.ScanOpenGumps()
 end
 
 function MC.OnSlowTick()
+	-- BUG-531: Deferred per-character load once PlayerId settles (preserves any messages captured right after login)
+	local pidNow = WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId) or 0
+	if pidNow > 0 and (MC._LoadedPlayerId or 0) <= 0 then
+		local earlyEntries = {}
+		for i = 1, #MC.Entries do
+			earlyEntries[i] = MC.Entries[i]
+		end
+		MC.LoadEntriesFromDisk()
+		local mergedAny = false
+		for i = 1, #earlyEntries do
+			local e = earlyEntries[i]
+			if e and e.text and e.text ~= "" and e.subKind ~= "PENDING_GUMP" then
+				local sig = tostring(e.category or "auction") .. "|" .. tostring(e.timeStr or "--:--:--") .. "|" .. e.text
+				if not MC._SeenSigs[sig] then
+					MC.RememberSeenSig(sig)
+					local id = MC._NextId
+					MC._NextId = id + 1
+					MC.Entries[#MC.Entries + 1] = {
+						id       = id,
+						category = e.category,
+						subKind  = e.subKind,
+						timeStr  = e.timeStr,
+						unread   = e.unread,
+						text     = e.text,
+					}
+					mergedAny = true
+				end
+			end
+		end
+		while #MC.Entries > MC.MAX_ENTRIES do
+			table.remove(MC.Entries, 1)
+		end
+		if mergedAny then
+			pcall(MC.SaveEntriesToDisk)
+		end
+		MC.NotifyControlBar()
+		if DoesWindowNameExist(MC.WindowName) and WindowGetShowing(MC.WindowName) then
+			MC.RefreshWindow()
+		end
+	end
 	MC.ScanChatLogIncremental()
 	if (GumpData and type(GumpData.Gumps) == "table" and next(GumpData.Gumps) ~= nil)
 		or (GenericGump and type(GenericGump.LabelsByWindow) == "table" and next(GenericGump.LabelsByWindow) ~= nil) then
@@ -2238,7 +2390,7 @@ function MC.RunSelfTestSuite()
 			and string.find(fPath, "artemis_msg_inbox_" .. idStr .. ".dat", 1, true) ~= nil,
 			"BUG123_PerCharacterStorePath")
 	else
-		Check(pPath == MC.STORE_PRIMARY and fPath == MC.STORE_FALLBACK, "BUG123_FallbackStorePathWhenNoPid")
+		Check(pPath == nil and fPath == nil, "BUG531_NoSharedFallbackWhenNoPid")
 	end
 
 	-- 14. BUG-365: Help request abort/cancel notices excluded from GM capture while real GM notices stay captured
@@ -2267,6 +2419,42 @@ function MC.RunSelfTestSuite()
 		return row[1], row[2], row[3]
 	end, { cursorSig })
 	Check(matchedIdx == 1, "BUG365_WatermarkMatchesLastProcessedCharALog")
+
+	-- 16. BUG-531: Agent/Artemis internal notices excluded from GM & Auction + Login boundary isolates cross-account/cross-char chat
+	local cAg1 = MC.ClassifyChatEntry(sysFilter, "[Agent] 整理・回収キューに 5 件登録しました。")
+	local cAg2 = MC.ClassifyChatEntry(sysFilter, "整理・回収キューに 5 件登録しました。")
+	local cArt = MC.ClassifyChatEntry(sysFilter, "[Artemis] オークション検索テスト完了")
+	local cGmQ = MC.ClassifyChatEntry(sysFilter, "あなたのヘルプ要求は現在ヘルプキューに登録されています。")
+	Check(cAg1 == nil and cAg2 == nil and cArt == nil, "BUG531_AgentAndArtemisNotices_NeverCaptured")
+	Check(MC.IsExcludedGMNotice("[Agent] 整理・回収キューに 5 件登録しました。") == true
+		and MC.IsExcludedGMNotice("整理・回収キューに 5 件登録しました。") == true, "BUG531_AgentNotice_PurgedOnLoad")
+	Check(cGmQ == "gm", "BUG531_RealGMHelpQueue_StillCaptured")
+
+	local toW = (Artemis and Artemis.W) or StringToWString
+	local mockCrossChar = {
+		[0] = { L"21:30:00", sysFilter, toW("Game Master Solaris: Old account GM reply") },
+		[1] = { L"21:31:00", sysFilter, toW("オークションで落札されました。") },
+		[2] = { L"22:50:00", sysFilter, toW("ウルティマ オンラインへようこそ！") },
+		[3] = { L"22:50:02", sysFilter, toW("あなたのオークションが終了しました。") },
+	}
+	local getMockCC = function(i)
+		local row = mockCrossChar[i]
+		return row[1], row[2], row[3]
+	end
+	local oldCharSig = MakeChatEntrySig(mockCrossChar[1][1], mockCrossChar[1][2], mockCrossChar[1][3])
+	local curStartNoWm  = MC.ResolveInitialChatCursor(4, getMockCC, {})
+	local curStartOldWm = MC.ResolveInitialChatCursor(4, getMockCC, { oldCharSig })
+	Check(curStartNoWm == 3 and curStartOldWm == 3, "BUG531_LoginBoundaryBlocksPrevCharHistory")
+
+	local mockNoWelcome = {
+		[0] = { L"21:30:00", sysFilter, toW("Game Master Solaris: Old account GM reply") },
+		[1] = { L"21:31:00", sysFilter, toW("オークションで落札されました。") },
+	}
+	local curStartNoBound = MC.ResolveInitialChatCursor(2, function(i)
+		local row = mockNoWelcome[i]
+		return row[1], row[2], row[3]
+	end, {})
+	Check(curStartNoBound == 2, "BUG531_NoWatermarkNoBoundary_StartsAtTailNotZero")
 
 	-- Restore state cleanly
 	MC.Entries           = origEntries

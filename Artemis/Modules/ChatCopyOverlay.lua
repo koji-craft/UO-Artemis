@@ -29,6 +29,8 @@ CC.Built        = false
 CC.TargetWndNum = 1
 CC.Ctrls        = {}
 CC.HeaderBtns   = {}
+CC.LastWinW     = 460
+CC.LastWinH     = 290
 
 local function IsEn()
 	return (Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
@@ -54,11 +56,59 @@ local function FormatEntryTimestampW(ts)
 	return L"[" .. ts .. L"]"
 end
 
-local function GatherActiveChatLogWString(wndNum)
+-- BUG-522 / BUG-523: Estimate visual wrapped rows for a single log line inside UO_Chat_UMEGOTHIC_13pt EditBox
+-- Calibrated against actual screenshots (pitch=13.0px/row, full-width~12.6px, ASCII~6.8px).
+local function EstimateLineVisualRows(lineW, innerW)
+	local usableW = math.max(120, (tonumber(innerW) or 360) - 8)
+	local s = nil
+	if Artemis and Artemis.S then
+		local okS, resS = pcall(Artemis.S, lineW)
+		if okS and type(resS) == "string" then
+			s = resS
+		end
+	end
+	if not s then
+		local n = (wstring and wstring.len and wstring.len(lineW)) or 1
+		return math.max(1, math.ceil((n * 10.5) / usableW))
+	end
+
+	local totalRows = 0
+	local segStart = 1
+	local sLen = #s
+	while true do
+		local nlPos = string.find(s, "\n", segStart, true)
+		local segEnd = nlPos and (nlPos - 1) or sLen
+		local pxW = 0
+		local i = segStart
+		while i <= segEnd do
+			local b = string.byte(s, i)
+			if b < 128 then
+				pxW = pxW + 7.0
+				i = i + 1
+			elseif b < 224 then
+				pxW = pxW + 13.0
+				i = i + 2
+			elseif b < 240 then
+				pxW = pxW + 13.0
+				i = i + 3
+			else
+				pxW = pxW + 13.0
+				i = i + 4
+			end
+		end
+		totalRows = totalRows + math.max(1, math.ceil(math.max(1, pxW) / usableW))
+		if not nlPos then break end
+		segStart = nlPos + 1
+	end
+	return math.max(1, totalRows)
+end
+
+-- BUG-522: Collect filtered log lines (respecting BUG-438 tab.clearAfterSeq) in chronological order (oldest -> newest)
+local function GatherActiveChatLogLines(wndNum)
 	local cw = ChatWindow
-	if not cw or not cw.Windows then return L"" end
+	if not cw or not cw.Windows then return {} end
 	local wnd = cw.Windows[wndNum] or cw.Windows[1]
-	if not wnd then return L"" end
+	if not wnd then return {} end
 
 	-- Sync any brand-new log entries before collecting
 	if type(cw.SyncLogEntries) == "function" then
@@ -69,24 +119,30 @@ local function GatherActiveChatLogWString(wndNum)
 	local showTS = (wnd.showTimestamp == true)
 	local tab = (type(wnd.Tabs) == "table") and (wnd.Tabs[wnd.activeTab or 1] or wnd.Tabs[1]) or nil
 	local canFilter = (tab ~= nil and tab.tabWindow ~= nil and type(LogDisplayGetFilterState) == "function")
-	local maxCollect = 150
+	local clearAfterSeq = (tab and tonumber(tab.clearAfterSeq)) or 0
+	local maxCollect = 200
 
-	-- Primary path: collect from ChatWindow.LogEntries using the active tab's channel filter (chronological)
+	-- Primary path: collect from ChatWindow.LogEntries using the active tab's channel filter & clearAfterSeq cutoff
 	local entries = cw.LogEntries
 	if type(entries) == "table" and #entries > 0 then
 		local matched = {}
 		for i = #entries, 1, -1 do
 			local e = entries[i]
-			if e and e.text and e.text ~= L"" then
-				local match = true
-				if canFilter then
-					local ok, visible = pcall(LogDisplayGetFilterState, tab.tabWindow, "Chat", e.filterId)
-					match = (ok and visible == true)
+			if e then
+				if clearAfterSeq > 0 and (tonumber(e.seq) or 0) <= clearAfterSeq then
+					break
 				end
-				if match then
-					table.insert(matched, 1, e)
-					if #matched >= maxCollect then
-						break
+				if e.text and e.text ~= L"" then
+					local match = true
+					if canFilter then
+						local ok, visible = pcall(LogDisplayGetFilterState, tab.tabWindow, "Chat", e.filterId)
+						match = (ok and visible == true)
+					end
+					if match then
+						table.insert(matched, 1, e)
+						if #matched >= maxCollect then
+							break
+						end
 					end
 				end
 			end
@@ -104,8 +160,8 @@ local function GatherActiveChatLogWString(wndNum)
 		end
 	end
 
-	-- Fallback path: read live visible row labels sorted by y position
-	if #lines == 0 and type(wnd.visibleSlots) == "table" then
+	-- Fallback path: read live visible row labels sorted by y position (only when not explicitly cleared to empty)
+	if #lines == 0 and clearAfterSeq <= 0 and type(wnd.visibleSlots) == "table" then
 		local slots = {}
 		local lc = (type(wnd.lineCache) == "table") and wnd.lineCache or {}
 		for slotIdx, isVis in pairs(wnd.visibleSlots) do
@@ -144,30 +200,38 @@ local function GatherActiveChatLogWString(wndNum)
 		end
 	end
 
-	if #lines == 0 then
-		return W(IsEn() and "(No log lines in the active tab)" or "（現在のタブに表示中のログがありません）")
+	return lines
+end
+
+-- BUG-525: Trim lines from newest -> oldest to stay within MAX_CHARS and compute exact total visual rows for ScrollWindow
+local function PrepareScrollableLogText(lines, editW)
+	if not lines or #lines == 0 then
+		local emptyW = W(IsEn() and "(No log lines in the active tab)" or "（現在のタブに表示中のログがありません）")
+		return emptyW, 1
 	end
 
-	-- Keep the most recent lines within MAX_CHARS so the latest messages are never truncated
-	local nlW = L"\n"
+	local maxChars = CC.MAX_CHARS or 8000
 	local acc = {}
-	local totalLen = 0
-	local limit = CC.MAX_CHARS or 8000
+	local totalChars = 0
+	local totalRows  = 0
+
 	for i = #lines, 1, -1 do
 		local ln = lines[i]
-		local lnLen = (wstring and wstring.len and wstring.len(ln)) or 0
-		if totalLen + lnLen + 1 > limit and #acc > 0 then
+		local ch = (wstring and wstring.len and wstring.len(ln)) or 0
+		if #acc > 0 and (totalChars + ch + 1 > maxChars) then
 			break
 		end
 		table.insert(acc, 1, ln)
-		totalLen = totalLen + lnLen + 1
+		totalChars = totalChars + ch + 1
+		totalRows  = totalRows + EstimateLineVisualRows(ln, editW)
 	end
 
+	local nlW = L"\n"
 	local out = acc[1] or L""
 	for i = 2, #acc do
 		out = out .. nlW .. acc[i]
 	end
-	return out
+	return out, math.max(1, totalRows)
 end
 
 function CC.ApplyTheme()
@@ -188,9 +252,10 @@ function CC.ApplyTheme()
 				WindowSetTintColor(eb .. "BG", bgCol.r, bgCol.g, bgCol.b)
 				WindowSetAlpha(eb .. "BG", 0.96)
 			end
-			if DoesWindowNameExist(eb .. "Input") then
-				TextEditBoxSetTextColor(eb .. "Input", txtCol.r, txtCol.g, txtCol.b)
-			end
+		end
+		local inp = CC.Ctrls.editInput
+		if inp and DoesWindowNameExist(inp) then
+			TextEditBoxSetTextColor(inp, txtCol.r, txtCol.g, txtCol.b)
 		end
 		if CC.Ctrls.lblHint and DoesWindowNameExist(CC.Ctrls.lblHint) then
 			LabelSetTextColor(CC.Ctrls.lblHint, subCol.r, subCol.g, subCol.b)
@@ -293,8 +358,11 @@ function CC.BuildWindow()
 		WindowAddAnchor(ebName, "topleft", win, "topleft", 8, 32)
 		WindowAddAnchor(ebName, "bottomright", win, "bottomright", -8, -24)
 	end
-	c.editWrap = ebName
-	c.editInput = ebName .. "Input"
+	c.editWrap        = ebName
+	c.editScroll      = ebName .. "Scroll"
+	c.editScrollbar   = ebName .. "ScrollScrollbar"
+	c.editScrollChild = ebName .. "ScrollScrollChild"
+	c.editInput       = ebName .. "ScrollScrollChildInput"
 
 	c.lblHint = UI.CreateLabel(win, win .. "Hint", {
 		x         = 10,
@@ -305,12 +373,25 @@ function CC.BuildWindow()
 			and "Drag any text with mouse -> press Ctrl+C to copy -> ESC to close"
 			or "マウスで文字をドラッグ選択 ➔ Ctrl+C でコピー ➔ ESC で閉じる",
 		fontScale = 0.78,
+		wordWrap  = false,
 		color     = { r = 175, g = 200, b = 224 },
 	})
 
 	CC.Built = true
 	CC.ApplyTheme()
 	return true
+end
+
+function CC.GetScrollMetrics()
+	local w = math.max(380, tonumber(CC.LastWinW) or 460)
+	local h = math.max(240, tonumber(CC.LastWinH) or 290)
+	-- EditWrap: x=8..w-8 (w-16), y=32..h-24 (h-56); ScrollWindow inset 4px each side
+	local scrollW = math.max(180, w - 16 - 8)
+	local scrollH = math.max(100, h - 56 - 8)
+	-- Reserve 12px on the right for the slim vertical scrollbar + breathing gap
+	local childW  = math.max(160, scrollW - 12)
+	local editW   = math.max(152, childW - 8)
+	return scrollW, scrollH, childW, editW
 end
 
 function CC.LayoutToMatchChatWindow(wndNum)
@@ -335,6 +416,8 @@ function CC.LayoutToMatchChatWindow(wndNum)
 		end
 	end
 
+	CC.LastWinW = w
+	CC.LastWinH = h
 	WindowSetDimensions(win, w, h)
 	WindowClearAnchors(win)
 	WindowAddAnchor(win, "topleft", "Root", "topleft", ux, uy)
@@ -356,9 +439,45 @@ function CC.LayoutToMatchChatWindow(wndNum)
 		WindowSetDimensions(c.lblTitle, math.max(120, w - 236), 18)
 	end
 	if c.lblHint and DoesWindowNameExist(c.lblHint) then
-		WindowSetDimensions(c.lblHint, math.max(200, w - 20), 18)
+		local hintW = math.max(200, w - 20)
+		WindowSetDimensions(c.lblHint, math.floor(hintW / 0.78 + 0.5), math.floor(18 / 0.78 + 0.5))
 		WindowClearAnchors(c.lblHint)
 		WindowAddAnchor(c.lblHint, "bottomleft", win, "bottomleft", 10, -4)
+	end
+
+	local _, scrollH, childW, editW = CC.GetScrollMetrics()
+	if c.editScrollChild and DoesWindowNameExist(c.editScrollChild) then
+		WindowSetDimensions(c.editScrollChild, childW, scrollH)
+	end
+	if c.editInput and DoesWindowNameExist(c.editInput) then
+		WindowSetDimensions(c.editInput, editW, scrollH)
+	end
+	if c.editScroll and DoesWindowNameExist(c.editScroll) and ScrollWindowUpdateScrollRect then
+		pcall(ScrollWindowUpdateScrollRect, c.editScroll)
+	end
+end
+
+function CC.RefreshLocalizedChrome()
+	if not CC.Built or not Artemis or not Artemis.UI then return end
+	local UI = Artemis.UI
+	local c  = CC.Ctrls
+	local en = IsEn()
+	if c.lblTitle then
+		UI.SetText(c.lblTitle, en and "Chat Copy (Drag + Ctrl+C)" or "ログコピー (ドラッグ ➔ Ctrl+C)")
+	end
+	if c.btnSelectAll then
+		UI.SetButtonStyle(c.btnSelectAll, "ghost", en and "All" or "全選択")
+	end
+	if c.btnRefresh then
+		UI.SetButtonStyle(c.btnRefresh, "ghost", en and "Reload" or "更新")
+	end
+	if c.btnClose then
+		UI.SetButtonStyle(c.btnClose, "danger", en and "Close(ESC)" or "閉じる(ESC)")
+	end
+	if c.lblHint then
+		UI.SetText(c.lblHint, en
+			and "Drag any text with mouse -> press Ctrl+C to copy -> ESC to close"
+			or "マウスで文字をドラッグ選択 ➔ Ctrl+C でコピー ➔ ESC で閉じる")
 	end
 end
 
@@ -373,10 +492,35 @@ function CC.SelectAllText()
 end
 
 function CC.ReloadLogText(selectAll)
-	local inp = CC.Ctrls and CC.Ctrls.editInput
+	local c = CC.Ctrls
+	local inp = c and c.editInput
 	if not inp or not DoesWindowNameExist(inp) then return end
-	local logW = GatherActiveChatLogWString(CC.TargetWndNum or 1)
+
+	local _, scrollH, childW, editW = CC.GetScrollMetrics()
+	local lines = GatherActiveChatLogLines(CC.TargetWndNum or 1)
+	local logW, totalRows = PrepareScrollableLogText(lines, editW)
+
+	-- BUG-525: Size both EditBox & ScrollChild to full content height so ScrollWindow scrolls seamlessly (ProfileWindow pattern)
+	local contentH = math.max(scrollH, totalRows * 13 + 20)
+	WindowSetDimensions(inp, editW, contentH)
+	if c.editScrollChild and DoesWindowNameExist(c.editScrollChild) then
+		WindowSetDimensions(c.editScrollChild, childW, contentH)
+	end
+
 	TextEditBoxSetText(inp, logW)
+
+	local scrollWin = c.editScroll
+	local scrollbar = c.editScrollbar
+	if scrollWin and DoesWindowNameExist(scrollWin) and ScrollWindowUpdateScrollRect then
+		pcall(ScrollWindowUpdateScrollRect, scrollWin)
+		local totalMax = (scrollbar and DoesWindowNameExist(scrollbar) and VerticalScrollbarGetMaxScrollPosition and VerticalScrollbarGetMaxScrollPosition(scrollbar)) or 0
+		local pageSize = (scrollbar and DoesWindowNameExist(scrollbar) and VerticalScrollbarGetPageSize and VerticalScrollbarGetPageSize(scrollbar)) or scrollH
+		local maxOff   = math.max(0, totalMax - pageSize)
+		if ScrollWindowSetOffset then
+			pcall(ScrollWindowSetOffset, scrollWin, maxOff)
+		end
+	end
+
 	WindowAssignFocus(inp, true)
 	if selectAll and TextEditBoxSelectAll then
 		pcall(TextEditBoxSelectAll, inp)
@@ -394,6 +538,7 @@ function CC.OpenForWindow(wndNum, selectAll)
 	end
 
 	CC.LayoutToMatchChatWindow(CC.TargetWndNum)
+	CC.RefreshLocalizedChrome()
 	WindowSetShowing(CC.WIN_NAME, true)
 	CC.ApplyTheme()
 	CC.ReloadLogText(selectAll == true)
@@ -551,6 +696,81 @@ function CC.InstallHooks()
 		pcall(CC.EnsureHeaderButtons)
 		return res
 	end
+
+	-- BUG-521: XML template ArtemisChatHeaderBtnTemplate binds ChatWindow.OnHeaderBtnMouseOver,
+	-- which takes precedence over WindowRegisterCoreEventHandler. Hook it cleanly (Rule 6 compliant).
+	if type(ChatWindow.OnHeaderBtnMouseOver) == "function" then
+		local origHeaderMouseOver = ChatWindow.OnHeaderBtnMouseOver
+		ChatWindow.OnHeaderBtnMouseOver = function(...)
+			local btnName = (SystemData and SystemData.ActiveWindow and SystemData.ActiveWindow.name)
+			             or (SystemData and SystemData.MouseOverWindow and SystemData.MouseOverWindow.name)
+			if btnName and DoesWindowNameExist(btnName) then
+				local isCopyBtn = (string.find(btnName, "ArtemisCopyBtn", 1, true) ~= nil)
+				               or (WindowGetId and WindowGetId(btnName) == 18)
+				if isCopyBtn then
+					CC.OnCopyBtnMouseOver()
+					return
+				end
+			end
+			return origHeaderMouseOver(...)
+		end
+	end
+
+	-- BUG-521: Inject "ログをコピー..." into ChatWindow right-click context menu without touching ChatWindow.lua
+	if type(ChatWindow.OnOpenChatMenu) == "function" then
+		local origOpenMenu = ChatWindow.OnOpenChatMenu
+		ChatWindow.OnOpenChatMenu = function(...)
+			if not (ContextMenu and type(ContextMenu.CreateLuaContextMenuItemWithString) == "function") then
+				return origOpenMenu(...)
+			end
+			local origCreateItem = ContextMenu.CreateLuaContextMenuItemWithString
+			local origActivate   = ContextMenu.ActivateLuaContextMenu
+			local inserted       = false
+			local fallbackWnd    = ChatWindow.activeWindow or 1
+
+			ContextMenu.CreateLuaContextMenuItemWithString = function(str, flags, retCode, param, pressed, subMenu)
+				if not inserted and retCode == "clear_tab_log" then
+					inserted = true
+					local wndIdx = tonumber(param) or ChatWindow.activeWindow or fallbackWnd
+					origCreateItem(W("ログをコピー..."), 0, "artemis_copy_log", wndIdx, false)
+				end
+				return origCreateItem(str, flags, retCode, param, pressed, subMenu)
+			end
+
+			if type(origActivate) == "function" then
+				ContextMenu.ActivateLuaContextMenu = function(cb, ...)
+					if not inserted then
+						inserted = true
+						origCreateItem(W("ログをコピー..."), 0, "artemis_copy_log", ChatWindow.activeWindow or fallbackWnd, false)
+					end
+					return origActivate(cb, ...)
+				end
+			end
+
+			local ok, res = pcall(origOpenMenu, ...)
+			ContextMenu.CreateLuaContextMenuItemWithString = origCreateItem
+			if type(origActivate) == "function" then
+				ContextMenu.ActivateLuaContextMenu = origActivate
+			end
+			if not ok then
+				error(res)
+			end
+			return res
+		end
+	end
+
+	if type(ChatWindow.ContextMenuCallback) == "function" then
+		local origMenuCb = ChatWindow.ContextMenuCallback
+		ChatWindow.ContextMenuCallback = function(returnCode, param, ...)
+			if returnCode == "artemis_copy_log" then
+				local wndNum = tonumber(param) or ChatWindow.activeWindow or 1
+				CC.OpenForWindow(wndNum, false)
+				return
+			end
+			return origMenuCb(returnCode, param, ...)
+		end
+	end
+
 	return true
 end
 

@@ -26,6 +26,7 @@
   - **UI 本体 (`Artemis/`)**: Enhanced Client 公式のカスタムUI機構（Lua / XML API）の範囲内でのみ動作します。クライアント本体の改ざん・通信パケット介入・自動操作マクロ（ボット化）は行いません。
   - **任意ランチャー (`UOUILauncher.exe`)**: OS レベルでのプロファイル退避・ウィンドウ誤操作ロック・32bit 仮想メモリ監視・終了補助のみを行う独立ユーティリティです。ゲームメモリの書き換え・DLL インジェクション・パケット改変・自動操作入力は行いません。
   - 各リリースの ZIP および `UOUILauncher.exe` の **SHA-256 チェックサム（`SHA256SUMS.txt`）** を GitHub Releases に公開しています（VirusTotal 等での検証も可能です）。
+  - **ログイン情報の保存に関するご注意 / Login Credential Storage Notice**: カスタムログイン画面（アカウント切替／配信ログインモード）の保存機能は、UOSA Lua 環境の仕様上、**簡易暗号化（難読化）した状態でこの PC 内の `UserInterface\Artemis\*.dat`（および `logs\*.dat`）へ保存**します。強固な暗号化ではないため、**共有 PC ではパスワード保存を使わないでください**。また **`UserInterface\Artemis\*.dat` ファイルを第三者へ渡さないでください**。*(Credentials are stored lightly obfuscated locally in `UserInterface\Artemis\*.dat` / `logs\*.dat`; do not save passwords on shared PCs and never share your `*.dat` files.)*
 
 ---
 

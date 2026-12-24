@@ -967,14 +967,58 @@
 			</Windows>
 		</Window>
 
-		<!-- Chat Log Copy Overlay Multiline EditBox (8192 chars, Drag-Select + Ctrl+C, ESC closes & releases focus) -->
-		<Window name="ArtemisChatCopyEditBoxTemplate" movable="false" layer="popup" handleinput="true">
+		<!-- BUG-525: Self-contained Slim Vertical Scrollbar for reusable ScrollWindow templates -->
+		<Button name="ArtemisSlimScrollStubBtn" handleinput="false" backgroundtexture="artemis_chat_scroll" highlighttexture="artemis_chat_scroll">
+			<Size>
+				<AbsPoint x="6" y="1" />
+			</Size>
+			<TexCoords>
+				<Normal x="0" y="16" />
+				<NormalHighlit x="0" y="16" />
+				<Pressed x="0" y="16" />
+				<PressedHighlit x="0" y="16" />
+			</TexCoords>
+		</Button>
+		<VerticalResizeImage name="ArtemisSlimScrollThumb" texture="artemis_chat_scroll">
+			<Size>
+				<AbsPoint x="6" y="16" />
+			</Size>
+			<Sizes top="3" middle="10" bottom="3" />
+			<TexCoords>
+				<Top x="0" y="0" />
+				<Middle x="0" y="3" />
+				<Bottom x="0" y="13" />
+			</TexCoords>
+		</VerticalResizeImage>
+		<VerticalResizeImage name="ArtemisSlimScrollGutter" texture="artemis_chat_scroll">
+			<Size>
+				<AbsPoint x="6" y="16" />
+			</Size>
+			<Sizes top="3" middle="10" bottom="3" />
+			<TexCoords>
+				<Top x="8" y="0" />
+				<Middle x="8" y="3" />
+				<Bottom x="8" y="13" />
+			</TexCoords>
+		</VerticalResizeImage>
+		<VerticalScrollbar name="ArtemisSlimVertScrollTemplate" up="ArtemisSlimScrollStubBtn" down="ArtemisSlimScrollStubBtn" thumb="ArtemisSlimScrollThumb" gutter="ArtemisSlimScrollGutter">
+			<Anchors>
+				<Anchor point="topright" relativePoint="topleft">
+					<AbsPoint x="-8" y="2" />
+				</Anchor>
+				<Anchor point="bottomright" relativePoint="bottomright">
+					<AbsPoint x="-2" y="-2" />
+				</Anchor>
+			</Anchors>
+			<ActiveZoneOffset x="500" y="500" />
+			<ThumbOffset x="0" y="0" />
+		</VerticalScrollbar>
+
+		<!-- BUG-525: Chat Log Copy Overlay Scrollable Multiline EditBox (ProfileWindow.xml pattern: ScrollWindow + layer="default" EditBox + slim scrollbar) -->
+		<Window name="ArtemisChatCopyEditBoxTemplate" movable="false" layer="default" handleinput="true">
 			<Size>
 				<AbsPoint x="420" y="220" />
 			</Size>
-			<EventHandlers>
-				<EventHandler event="OnLButtonDown" function="Artemis.UI.OnEditBoxLButtonDown" />
-			</EventHandlers>
 			<Windows>
 				<FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" layer="background" handleinput="false">
 					<Anchors>
@@ -992,20 +1036,43 @@
 						</Anchor>
 					</Anchors>
 				</FullResizeImage>
-				<EditBox name="$parentInput" font="UO_Chat_UMEGOTHIC_13pt" maxchars="8192" scrolling="vert" wordwrap="true" textalign="left" layer="popup">
+				<ScrollWindow name="$parentScroll" childscrollwindow="$parentScrollChild" scrollbar="$parentScrollbar" lineheight="39" autoHideScrollBar="false" popable="false" layer="default" handleinput="true">
 					<Anchors>
 						<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
-							<AbsPoint x="8" y="6" />
+							<AbsPoint x="4" y="4" />
 						</Anchor>
 						<Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent">
-							<AbsPoint x="-8" y="-6" />
+							<AbsPoint x="-4" y="-4" />
 						</Anchor>
 					</Anchors>
-					<EventHandlers>
-						<EventHandler event="OnLButtonDown" function="Artemis.UI.OnEditBoxLButtonDown" />
-						<EventHandler event="OnKeyEscape" function="ArtemisChatCopy.Close" />
-					</EventHandlers>
-				</EditBox>
+					<Windows>
+						<VerticalScrollbar name="$parentScrollbar" inherits="ArtemisSlimVertScrollTemplate" layer="secondary" />
+						<Window name="$parentScrollChild" layer="default" handleinput="true">
+							<Size>
+								<AbsPoint x="392" y="212" />
+							</Size>
+							<Anchors>
+								<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" />
+							</Anchors>
+							<Windows>
+								<EditBox name="$parentInput" font="UO_Chat_UMEGOTHIC_13pt" maxchars="8192" scrolling="vert" wordwrap="true" textalign="left" layer="default">
+									<Size>
+										<AbsPoint x="384" y="212" />
+									</Size>
+									<Anchors>
+										<Anchor point="topleft" relativePoint="topleft" relativeTo="$parent">
+											<AbsPoint x="4" y="2" />
+										</Anchor>
+									</Anchors>
+									<EventHandlers>
+										<EventHandler event="OnLButtonDown" function="Artemis.UI.OnEditBoxLButtonDown" />
+										<EventHandler event="OnKeyEscape" function="ArtemisChatCopy.Close" />
+									</EventHandlers>
+								</EditBox>
+							</Windows>
+						</Window>
+					</Windows>
+				</ScrollWindow>
 			</Windows>
 		</Window>
 
@@ -5460,5 +5527,30 @@
 			</Size>
 			<Color r="240" g="245" b="255" a="255" />
 		</Label>
+
+		<!-- Sea Autopilot Planned Route Dot / Waypoint Node (Click-through, Pooled on MapImage & SubMapMask) -->
+		<Window name="ArtemisSeaRouteDotTemplate" movable="false" popable="false" handleinput="false" layer="default" savesettings="false">
+			<Size>
+				<AbsPoint x="6" y="6" />
+			</Size>
+			<Windows>
+				<FullResizeImage name="$parentBg" inherits="ArtemisSolidRectTemplate" handleinput="false" layer="background">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft" />
+						<Anchor point="bottomright" relativePoint="bottomright" />
+					</Anchors>
+				</FullResizeImage>
+				<FullResizeImage name="$parentCore" inherits="ArtemisSolidRectTemplate" handleinput="false" layer="default">
+					<Anchors>
+						<Anchor point="topleft" relativePoint="topleft">
+							<AbsPoint x="1" y="1" />
+						</Anchor>
+						<Anchor point="bottomright" relativePoint="bottomright">
+							<AbsPoint x="-1" y="-1" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+			</Windows>
+		</Window>
 	</Windows>
 </Interface>

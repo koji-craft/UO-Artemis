@@ -164,7 +164,8 @@ end
 local function NotifyUser(msg, isOverhead)
 	local textW = W(msg)
 	if isOverhead and WindowUtils and WindowUtils.SendOverheadText then
-		pcall(WindowUtils.SendOverheadText, textW, 1152, true)
+		-- BUG-531: Pass false as 3rd arg (printToChat) so chat window receives only the single "[Agent] ..." line below
+		pcall(WindowUtils.SendOverheadText, textW, 1152, false)
 	end
 	if PrintWStringToChatWindow and SystemData and SystemData.ChatLogFilters then
 		pcall(PrintWStringToChatWindow, W("[Agent] " .. tostring(msg)), SystemData.ChatLogFilters.SYSTEM)
@@ -1580,20 +1581,52 @@ end
 ----------------------------------------------------------------
 
 -- (A) ORGANIZER
+-- BUG-530: Returns (destBagId, usedFallback, destKind) where destKind is:
+--   "backpack" | "owned" | "bank" | "world" (house secure / placed container) | "missing"
 function Ag.ResolveOrganizerDestination(prof)
 	local bpId = Ag.GetPlayerBackpackId()
 	local cfgBag = prof and tonumber(prof.bagId) or 0
-	if cfgBag > 0 then
-		if DoesPlayerHaveItem and DoesPlayerHaveItem(cfgBag) then
-			return cfgBag, false
-		end
-		if ContainerWindow and ContainerWindow.PlayerBank and cfgBag == ContainerWindow.PlayerBank and ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[cfgBag] then
-			return cfgBag, false
-		end
-		-- Configured sub-bag is missing or banked -> safe automatic fallback to Main Backpack!
-		return bpId, true
+	if cfgBag <= 0 or cfgBag == bpId then
+		return bpId, false, "backpack"
 	end
-	return bpId, false
+
+	-- Guard: never drop items into a corpse or player vendor / other mobile container
+	local cInfo = ContainerWindow and ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[cfgBag]
+	local cData = WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[cfgBag]
+	local isCorpse = (cInfo and cInfo.isCorpse == true) or (cData and cData.isCorpse == true)
+	local isVendorOrMob = (ContainerWindow and ContainerWindow.IsVendorOrMobileContainer
+		and ContainerWindow.IsVendorOrMobileContainer(cfgBag, cData) == true) or false
+	if isCorpse or isVendorOrMob then
+		return bpId, true, "missing"
+	end
+
+	-- 1. Player-owned sub-bag / pouch inside backpack hierarchy
+	if (DoesPlayerHaveItem and DoesPlayerHaveItem(cfgBag) == true)
+		or (Ag.IsPlayerOwnedContainer and Ag.IsPlayerOwnedContainer(cfgBag) == true) then
+		return cfgBag, false, "owned"
+	end
+
+	-- 2. Player Bank (must be open)
+	local bankId = ContainerWindow and tonumber(ContainerWindow.PlayerBank) or 0
+	if bankId > 0 and cfgBag == bankId and cInfo ~= nil then
+		return cfgBag, false, "bank"
+	end
+
+	-- 3. House secure / placed world container (currently open OR within 2 tiles & not a mobile)
+	local isOpenWin = (cInfo ~= nil) and DoesWindowNameExist("ContainerWindow_" .. tostring(cfgBag))
+	local isNearby = false
+	if not isOpenWin and not (IsMobile and IsMobile(cfgBag)) then
+		local dist = (GetDistanceFromPlayer and tonumber(GetDistanceFromPlayer(cfgBag))) or -1
+		if dist >= 0 and dist <= 2 then
+			isNearby = true
+		end
+	end
+	if isOpenWin or isNearby then
+		return cfgBag, false, "world"
+	end
+
+	-- Configured bag/container is currently absent / out of reach
+	return bpId, true, "missing"
 end
 
 function Ag.RunOrganizerOnContainer(containerId, opts)
@@ -1616,7 +1649,14 @@ function Ag.RunOrganizerOnContainer(containerId, opts)
 		return 0
 	end
 
-	local destBag, usedFallback = Ag.ResolveOrganizerDestination(prof)
+	local destBag, usedFallback, _ = Ag.ResolveOrganizerDestination(prof)
+	local srcIsPlayerOwned = (Ag.IsPlayerOwnedContainer and Ag.IsPlayerOwnedContainer(containerId) == true) or false
+	if usedFallback and srcIsPlayerOwned then
+		if not opts.silent then
+			NotifyUser("指定の仕分け先コンテナが近くにありません（2マス以内へ近づくか開いてください）。", true)
+		end
+		return 0
+	end
 	if not destBag or destBag <= 0 or destBag == containerId then
 		if destBag == containerId and not opts.silent then
 			NotifyUser("整理元の箱と仕分け先バッグが同じです。別の仕分け先小袋を指定してください。", true)
@@ -1687,7 +1727,9 @@ function Ag.RunOrganizerOnContainer(containerId, opts)
 
 	local bpId   = Ag.GetPlayerBackpackId()
 	local bankId = ContainerWindow and ContainerWindow.PlayerBank or 0
-	if queued > 0 and prof.closeAfter and containerId ~= bpId and containerId ~= bankId and Gate and Gate.Enqueue then
+	if queued > 0 and prof.closeAfter and containerId ~= bpId and containerId ~= bankId
+		and not (Ag.IsPlayerOwnedContainer and Ag.IsPlayerOwnedContainer(containerId))
+		and Gate and Gate.Enqueue then
 		Gate.Enqueue("organizer", "OrgClose_" .. tostring(containerId), function()
 			local win = "ContainerWindow_" .. tostring(containerId)
 			if DoesWindowNameExist(win) then
@@ -1722,25 +1764,67 @@ function Ag.QuickRunOrganizer(profileIdx)
 		return
 	end
 
-	-- Prefer open corpses first, then open non-player containers, else interactive target
+	local pIdx = tonumber(profileIdx) or Ag.ActiveProfile.org or 1
+	local prof = Ag.Profiles.org and Ag.Profiles.org[pIdx]
 	local bpId = Ag.GetPlayerBackpackId()
+	local destBag, _, destKind = Ag.ResolveOrganizerDestination(prof)
+
+	-- BUG-530: When destination is an external container (house secure / bank), deposit matching items
+	-- from the player's own backpack and any open player-owned sub-bags directly into destBag.
+	if (destKind == "world" or destKind == "bank") and destBag and destBag > 0 then
+		local hasRules = prof and ((#prof.rules > 0) or ((tonumber(prof.magicMode) or 0) > 0))
+		if not hasRules then
+			NotifyUser("整理プロファイルが空です。アイテムをドロップするかプリセットを追加してください。", true)
+			return
+		end
+		local totalQueued = 0
+		local scannedAny  = false
+		local bpData = (bpId > 0) and WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[bpId]
+		if bpId > 0 and bpId ~= destBag and bpData and bpData.ContainedItems then
+			scannedAny  = true
+			totalQueued = totalQueued + Ag.RunOrganizerOnContainer(bpId, { profileIdx = pIdx, silent = true })
+		end
+		if ContainerWindow and ContainerWindow.OpenContainers then
+			for cid, _ in pairs(ContainerWindow.OpenContainers) do
+				if cid ~= bpId and cid ~= destBag
+					and DoesWindowNameExist("ContainerWindow_" .. tostring(cid))
+					and (Ag.IsPlayerOwnedContainer and Ag.IsPlayerOwnedContainer(cid) == true) then
+					scannedAny  = true
+					totalQueued = totalQueued + Ag.RunOrganizerOnContainer(cid, { profileIdx = pIdx, silent = true })
+				end
+			end
+		end
+		if not scannedAny and bpId > 0 and bpId ~= destBag then
+			UserActionUseItem(bpId, false)
+			Ag.QueuePendingContainerAction("org", bpId, pIdx)
+			return
+		end
+		if totalQueued > 0 then
+			NotifyUser(string.format("カバンから指定コンテナへ収納を開始しました (%d 件)。", totalQueued), true)
+		else
+			NotifyUser("カバン・開いている小袋に収納対象のアイテムはありませんでした。", true)
+		end
+		return
+	end
+
+	-- Prefer open corpses first, then open non-player containers, else interactive target
 	local totalQueued = 0
 	local foundAnyOpen = false
 	if ContainerWindow and ContainerWindow.OpenContainers then
 		for cid, info in pairs(ContainerWindow.OpenContainers) do
-			if cid ~= bpId and DoesWindowNameExist("ContainerWindow_" .. tostring(cid)) then
+			if cid ~= bpId and cid ~= destBag and DoesWindowNameExist("ContainerWindow_" .. tostring(cid)) then
 				local cData = WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[cid]
 				if (info and info.isCorpse) or (cData and cData.isCorpse) then
 					foundAnyOpen = true
-					totalQueued = totalQueued + Ag.RunOrganizerOnContainer(cid, { profileIdx = profileIdx, silent = true })
+					totalQueued = totalQueued + Ag.RunOrganizerOnContainer(cid, { profileIdx = pIdx, silent = true })
 				end
 			end
 		end
 		if not foundAnyOpen then
 			for cid, _ in pairs(ContainerWindow.OpenContainers) do
-				if cid ~= bpId and cid ~= (ContainerWindow.PlayerBank or 0) and DoesWindowNameExist("ContainerWindow_" .. tostring(cid)) then
+				if cid ~= bpId and cid ~= destBag and cid ~= (ContainerWindow.PlayerBank or 0) and DoesWindowNameExist("ContainerWindow_" .. tostring(cid)) then
 					foundAnyOpen = true
-					totalQueued = totalQueued + Ag.RunOrganizerOnContainer(cid, { profileIdx = profileIdx, silent = true })
+					totalQueued = totalQueued + Ag.RunOrganizerOnContainer(cid, { profileIdx = pIdx, silent = true })
 				end
 			end
 		end
@@ -1753,7 +1837,7 @@ function Ag.QuickRunOrganizer(profileIdx)
 			NotifyUser("開いている箱に回収対象はありませんでした。", true)
 		end
 	else
-		Ag.StartTargetMode("run_org_target", { profileIdx = profileIdx })
+		Ag.StartTargetMode("run_org_target", { profileIdx = pIdx })
 	end
 end
 
@@ -2553,6 +2637,13 @@ end
 function Ag.OnContainerOpened(containerId, isCorpse)
 	if Ag._PendingContainerJob and Ag._PendingContainerJob.cid == containerId then
 		Ag.OnPendingContainerTick()
+	end
+	-- BUG-530: Refresh Organizer destination availability badge immediately if the configured secure chest opens
+	if Ag.ActiveTab == "organizer" and DoesWindowNameExist(Ag.WIN_NAME) and WindowGetShowing(Ag.WIN_NAME) then
+		local orgProf = Ag.GetActiveProfileObj and Ag.GetActiveProfileObj("org")
+		if orgProf and tonumber(orgProf.bagId) == tonumber(containerId) then
+			pcall(Ag.RefreshUI)
+		end
 	end
 	if not isCorpse then return end
 	local autoCorpse = Artemis.Settings and Artemis.Settings.Get and Artemis.Settings.Get("ActionGate", "AutoOrganizeCorpse", false) == true
@@ -3973,17 +4064,29 @@ function Ag.RefreshUI()
 	if DoesWindowNameExist(win .. "CtxInfoLbl") then
 		WindowSetDimensions(win .. "CtxInfoLbl", (Ag.ActiveTab == "scavenger") and 452 or 378, 20)
 	end
+	local orgDestKind = "backpack"
 	if Ag.ActiveTab == "organizer" then
 		local bagTxt = "自分のメインカバン (標準)"
+		local infoCol = theme.TextPrimary
 		if (prof.bagId or 0) > 0 then
-			local hasIt = DoesPlayerHaveItem and DoesPlayerHaveItem(prof.bagId)
-			bagTxt = hasIt and string.format("指定バッグ #%d (●手元)", prof.bagId) or string.format("指定バッグ #%d (▲不在→自動カバン保護)", prof.bagId)
+			local _, _, dKind = Ag.ResolveOrganizerDestination(prof)
+			orgDestKind = dKind or "missing"
+			if orgDestKind == "owned" then
+				bagTxt = string.format("指定バッグ #%d (●手元)", prof.bagId)
+			elseif orgDestKind == "bank" then
+				bagTxt = string.format("指定銀行 #%d (●開)", prof.bagId)
+			elseif orgDestKind == "world" then
+				bagTxt = string.format("指定コンテナ #%d (●利用可)", prof.bagId)
+			else
+				bagTxt = string.format("指定コンテナ #%d (▲不在)", prof.bagId)
+				infoCol = theme.Warning or theme.TextPrimary
+			end
 		end
 		local autoC = (Artemis.Settings and Artemis.Settings.Get and Artemis.Settings.Get("ActionGate", "AutoOrganizeCorpse", false) == true)
-		UI.SetText(win .. "CtxInfoLbl", "仕分け先: " .. bagTxt, theme.TextPrimary)
+		UI.SetText(win .. "CtxInfoLbl", "仕分け先: " .. bagTxt, infoCol)
 
 		SetCtxButton(win, 1, true, 400, 136, (prof.bagId or 0) > 0 and "primary" or "default", "仕分け袋を指定",
-			"回収したアイテムを入れるカバン内の小袋や箱をターゲット指定します。",
+			"カバン内の小袋や、家のセキュア箱・銀行などを収納先としてターゲット指定します（自分のメインカバンを指定すると標準に戻ります）。",
 			function() Ag.StartTargetMode("set_bag", { cat = "org" }) end)
 
 		local mVal = tonumber(prof.magicMode) or 0
@@ -4082,8 +4185,11 @@ function Ag.RefreshUI()
 	end
 
 	-- 4. Step-by-Step Guide Banner & Bottom Action Bar Labels per Tab
+	local isOrgExternalDest = (Ag.ActiveTab == "organizer") and (orgDestKind == "world" or orgDestKind == "bank")
 	local stepTextMap = {
-		organizer = "手順: ①下の[＋登録 / 定番プリセット]で回収品を追加 ➔ ②必要なら[仕分け袋を指定] ➔ ③箱や死体を開いて[▶ 箱・死体を整理]",
+		organizer = isOrgExternalDest
+			and "手順: ①下の[＋登録 / 定番プリセット]で収納品を追加 ➔ ②[仕分け袋を指定]でセキュア箱を指定 ➔ ③[▶ カバン→箱へ収納]で一括収納"
+			or  "手順: ①下の[＋登録 / 定番プリセット]で回収品を追加 ➔ ②必要なら[仕分け袋を指定] ➔ ③箱や死体を開いて[▶ 箱・死体を整理]",
 		restock   = "手順: ①[★ 今のカバンの中身を丸ごと記憶]または下の[＋登録] ➔ ②目標数を調整 ➔ ③銀行や補充箱を開いて[▶ 今すぐ補充]",
 		vendor    = "手順: ①上で[購入リスト]か[売却リスト]を選択 ➔ ②下の[＋登録 / 定番プリセット]で追加 ➔ ③NPC売買画面を開いて[▶ カートへ反映]",
 		dress     = "手順: ①着たい装備をキャラに装着 ➔ ②上の[★ 今の全身装備を丸ごと記憶]を押す ➔ ③右下の[▶ セットを着る]で一括着替え",
@@ -4113,7 +4219,7 @@ function Ag.RefreshUI()
 		UI.SetButtonStyle(win .. "BtnRunNow", "success", "▶ 今すぐ補充")
 	else
 		UI.SetButtonStyle(win .. "BtnPresets", pBtnStyle, pBtnLabel)
-		UI.SetButtonStyle(win .. "BtnRunNow", "success", "▶ 箱・死体を整理")
+		UI.SetButtonStyle(win .. "BtnRunNow", "success", isOrgExternalDest and "▶ カバン→箱へ収納" or "▶ 箱・死体を整理")
 	end
 
 	-- 4b. Toggle Built-in Help Guide & In-Window Preset Picker Overlays

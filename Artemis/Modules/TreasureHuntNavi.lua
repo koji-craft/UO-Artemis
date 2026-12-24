@@ -7788,12 +7788,24 @@ function THN.UpdateRunwayGuide(dt)
 		return
 	end
 
-	local dx = sel.x - px
-	local dy = sel.y - py
-	local chebDist = math.max(math.abs(dx), math.abs(dy))
-	if chebDist <= (THN.RUNWAY_HIDE_DIST or 5) then
+	local rawCheb = math.max(math.abs(sel.x - px), math.abs(sel.y - py))
+	if rawCheb <= (THN.RUNWAY_HIDE_DIST or 5) then
 		THN.HideRunwayGuide()
 		return
+	end
+
+	-- Unified navigation bearing (uses A* sea route + world wrap while player is at sea; exact planar vector inland)
+	local dx = sel.x - px
+	local dy = sel.y - py
+	local chebDist = rawCheb
+	local srp = Artemis and Artemis.SeaRoutePlanner or nil
+	if srp and srp.ResolveNavVector then
+		local rdx, rdy, rdist, rwrap, isSea = srp.ResolveNavVector(px, py, sel.x, sel.y, pFacet)
+		if (isSea or rwrap) and (rdx ~= 0 or rdy ~= 0) then
+			dx = rdx
+			dy = rdy
+			chebDist = rdist or rawCheb
+		end
 	end
 
 	if not THN.EnsureRunwayDotPool() then

@@ -793,6 +793,17 @@ function CVC.CollectCompassTargets()
 	local pFacet = tonumber(pl.facet) or 0
 	if px == 0 and py == 0 then return out end
 
+	-- Unified bearing resolver: uses A* sea route + world wrap when player is at sea, exact planar vector inland
+	local srp = Artemis and Artemis.SeaRoutePlanner or nil
+	local function ResolveTargetVec(tx, ty)
+		if srp and srp.ResolveNavVector then
+			return srp.ResolveNavVector(px, py, tx, ty, pFacet)
+		end
+		local dx = tx - px
+		local dy = ty - py
+		return dx, dy, math.sqrt(dx * dx + dy * dy), false, false
+	end
+
 	-- 1. Treasure Hunt active target (Gold - ONLY when TreasureHuntNavi is actively enabled & unpaused and map is not completed; BUG-289)
 	local treasureX, treasureY = nil, nil
 	local thn = Artemis and Artemis.TreasureHuntNavi
@@ -803,13 +814,11 @@ function CVC.CollectCompassTargets()
 				local tx = tonumber(sel.x)
 				local ty = tonumber(sel.y)
 				treasureX, treasureY = tx, ty
-				local dx = tx - px
-				local dy = ty - py
-				local dist = math.sqrt(dx * dx + dy * dy)
+				local dx, dy, dist, wrapped = ResolveTargetVec(tx, ty)
 				if dist > 3.0 then
 					local deg, rad = CVC.WorldDeltaToScreenAngle(dx, dy)
 					local fade = Clamp((dist - 3.0) / 3.0, 0.25, 1.0)
-					out[#out + 1] = { kind = "treasure", deg = deg, rad = rad, dist = math.floor(dist + 0.5), fade = fade }
+					out[#out + 1] = { kind = "treasure", deg = deg, rad = rad, dist = math.floor(dist + 0.5), fade = fade, wrapped = wrapped }
 				end
 			end
 		end
@@ -825,13 +834,11 @@ function CVC.CollectCompassTargets()
 		if dlx and dly and (dlx ~= 0 or dly ~= 0) and (dl.facet == nil or tonumber(dl.facet) == pFacet) then
 			corpseX, corpseY = dlx, dly
 			if S.compassCorpse then
-				local dx = dlx - px
-				local dy = dly - py
-				local dist = math.sqrt(dx * dx + dy * dy)
+				local dx, dy, dist, wrapped = ResolveTargetVec(dlx, dly)
 				if dist > 3.0 then
 					local deg, rad = CVC.WorldDeltaToScreenAngle(dx, dy)
 					local fade = Clamp((dist - 3.0) / 3.0, 0.25, 1.0)
-					out[#out + 1] = { kind = "corpse", deg = deg, rad = rad, dist = math.floor(dist + 0.5), fade = fade }
+					out[#out + 1] = { kind = "corpse", deg = deg, rad = rad, dist = math.floor(dist + 0.5), fade = fade, wrapped = wrapped }
 					corpseFound = true
 				end
 			end
@@ -861,13 +868,11 @@ function CVC.CollectCompassTargets()
 			local overlapsCorpse = (corpseX ~= nil and math.abs(ntx - corpseX) <= 4 and math.abs(nty - corpseY) <= 4)
 			local overlapsTreasure = (treasureX ~= nil and math.abs(ntx - treasureX) <= 4 and math.abs(nty - treasureY) <= 4)
 			if (not isAutoDeathNav) and (not overlapsCorpse) and (not overlapsTreasure) then
-				local dx = ntx - px
-				local dy = nty - py
-				local dist = math.sqrt(dx * dx + dy * dy)
+				local dx, dy, dist, wrapped = ResolveTargetVec(ntx, nty)
 				if dist > 3.0 then
 					local deg, rad = CVC.WorldDeltaToScreenAngle(dx, dy)
 					local fade = Clamp((dist - 3.0) / 3.0, 0.25, 1.0)
-					out[#out + 1] = { kind = "pin", deg = deg, rad = rad, dist = math.floor(dist + 0.5), fade = fade }
+					out[#out + 1] = { kind = "pin", deg = deg, rad = rad, dist = math.floor(dist + 0.5), fade = fade, wrapped = wrapped }
 				end
 			end
 		end
@@ -1099,12 +1104,14 @@ function CVC.OnCompassTick(timePassed)
 				usedAngles[#usedAngles + 1] = dispDeg
 
 				-- BUG-505: Bearing & digit-count aware elliptical clearance so left/right labels never overlap arc/arrow
-				local distStr  = tostring(tgt.dist or 0) .. "m"
-				local dispRad  = math.rad(dispDeg - 90.0)
-				local ux       = math.cos(dispRad)
-				local uy       = math.sin(dispRad)
-				local estHalfW = math.min(34, math.max(14, #distStr * 4.8 + 2))
-				local estHalfH = 9
+				local distNumStr = tostring(tgt.dist or 0)
+				local distStr    = tgt.wrapped and (distNumStr .. "m⇔") or (distNumStr .. "m")
+				local visChars   = #distNumStr + (tgt.wrapped and 3 or 1)
+				local dispRad    = math.rad(dispDeg - 90.0)
+				local ux         = math.cos(dispRad)
+				local uy         = math.sin(dispRad)
+				local estHalfW   = math.min(36, math.max(14, visChars * 4.8 + 2))
+				local estHalfH   = 9
 				local effR     = (radiusPx + 18) + math.abs(ux) * estHalfW + math.abs(uy) * estHalfH
 				local lx       = math.floor(ux * effR + 0.5)
 				local ly       = math.floor(uy * effR + 0.5)

@@ -550,28 +550,44 @@ function SI.ReadTelemetryStore()
 	return SI.Telemetry.fresh
 end
 
+-- BUG-519: Safe UTF-8 byte-boundary truncation for long character/shard labels
+local function TrimUtf8(s, maxBytes)
+	if not s or #s <= maxBytes then return s or "" end
+	local cut = maxBytes - 2
+	while cut > 1 do
+		local b = string.byte(s, cut + 1)
+		if not b or b < 128 or b >= 192 then break end
+		cut = cut - 1
+	end
+	return string.sub(s, 1, cut) .. ".."
+end
+
 function SI.EvaluateProcessHealth(virtMB)
 	local v = tonumber(virtMB) or 0
 	if v >= SI.CRIT_VIRTUAL_MB then
 		return "RESTART",
-			IsEn() and "2GB LIMIT NEAR - RESTART" or "32bit 2GB上限間近・再起動推奨",
+			IsEn() and "RESTART (Near 2GB)" or "要再起動 (上限間近)",
 			{ r = 255, g = 74, b = 78 },
-			{ r = 215, g = 46, b = 54 }
+			{ r = 215, g = 46, b = 54 },
+			IsEn() and "RESTART" or "要再起動"
 	elseif v >= SI.WARN_VIRTUAL_MB then
 		return "WARN",
-			IsEn() and "HIGH VA (1800MB+)" or "注意 (1800MB超)",
+			IsEn() and "WARN (1800MB+)" or "注意 (1800MB超)",
 			{ r = 255, g = 202, b = 72 },
-			{ r = 218, g = 152, b = 36 }
+			{ r = 218, g = 152, b = 36 },
+			IsEn() and "WARN" or "注意"
 	elseif v >= (SI.RESIDUAL_NOTE_MB or 1200) then
 		return "OK",
-			IsEn() and "OK (High VA)" or "安全 (高VA残留注意)",
+			IsEn() and "OK (Stable)" or "正常 (安定)",
 			{ r = 135, g = 232, b = 195 },
-			{ r = 52, g = 178, b = 145 }
+			{ r = 52, g = 178, b = 145 },
+			IsEn() and "OK" or "正常"
 	else
 		return "OK",
-			IsEn() and "HEALTHY (OK)" or "安全 (OK)",
+			IsEn() and "OK (Healthy)" or "正常 (余裕あり)",
 			{ r = 74, g = 242, b = 182 },
-			{ r = 42, g = 184, b = 142 }
+			{ r = 42, g = 184, b = 142 },
+			IsEn() and "OK" or "正常"
 	end
 end
 
@@ -774,8 +790,10 @@ function SI.RebuildLayout()
 	-- Stretch top summary bar & gauge width to match Compact vs Expanded width
 	local innerW = w - 16
 	if DoesWindowNameExist(win .. "HealthBadge") then
+		local hbW = expanded and 172 or 124
+		WindowSetDimensions(win .. "HealthBadge", math.floor(hbW / 0.74 + 0.5), math.floor(17 / 0.74 + 0.5))
 		WindowClearAnchors(win .. "HealthBadge")
-		WindowAddAnchor(win .. "HealthBadge", "topleft", win, "topleft", w - 118, 26)
+		WindowAddAnchor(win .. "HealthBadge", "topleft", win, "topleft", w - hbW - 8, 26)
 	end
 	if Artemis.UI and Artemis.UI.ResizeGauge then
 		Artemis.UI.ResizeGauge(win .. "MemGauge", innerW, 18)
@@ -907,9 +925,9 @@ function SI.BuildWindow()
 
 	UI.CreateLabel(win, win .. "HealthBadge", {
 		text      = "OK",
-		x         = w - 118,
+		x         = w - 132,
 		y         = 26,
-		width     = 110,
+		width     = 124,
 		height    = 17,
 		align     = "right",
 		fontScale = 0.74,
@@ -1055,7 +1073,7 @@ function SI.BuildWindow()
 		border = { r = 76, g = 96, b = 132, a = 0.88 },
 	})
 	UI.CreateLabel(win, win .. "MultiHdr", {
-		text      = "■ 全起動クライアント画面比較 (再起動判断リスト)",
+		text      = "■ 起動中の全クライアント（1,850MB超で再起動推奨）",
 		x         = 16,
 		y         = 317,
 		width     = cw - 16,
@@ -1291,7 +1309,7 @@ function SI.UpdateDisplay(force)
 		-- R-01-102 / BUG-306 / BUG-397: Red 2-stage VA chat warning is unified in ControlBar.lua (zero duplicate alerts)
 		SetLbl(rc, "m1", win .. "MemLine1",
 			en and string.format("Virtual Space : %d / 2048 MB (Free %d MB) [%s]", own.virtMB, headroom, stLbl)
-			   or  string.format("仮想アドレス  : %d / 2048 MB (残り余裕 %d MB) [%s]", own.virtMB, headroom, stLbl),
+			   or  string.format("仮想アドレス  : %d / 2048 MB (残り %d MB) [%s]", own.virtMB, headroom, stLbl),
 			stCol)
 		SetLbl(rc, "m2", win .. "MemLine2",
 			en and string.format("Physical RAM  : WorkingSet %d MB | Commit %d MB | Up %s", own.wsMB, own.privMB, FormatUptime(own.uptimeSec))
@@ -1327,7 +1345,7 @@ function SI.UpdateDisplay(force)
 
 	-- 5. Expanded Section 3: Multi-Window Client Comparison Table
 	SetLbl(rc, "wHdr", win .. "MultiHdr",
-		en and "■ Running UO Client Windows (Restart Comparison)" or "■ 全起動クライアント画面比較 (こっちはOK / 要再起動)",
+		en and "■ Running UO Clients (Restart > 1,850MB)" or "■ 起動中の全クライアント（1,850MB超で再起動推奨）",
 		{ r = 152, g = 232, b = 196 })
 
 	if tele.fresh and #tele.procs > 0 then
@@ -1340,9 +1358,11 @@ function SI.UpdateDisplay(force)
 				local who = (p.charName ~= "")
 					and ((p.shardName ~= "") and (p.charName .. "@" .. p.shardName) or p.charName)
 					or  string.format("PID:%d", p.pid)
-				local _, stShort, stCol = SI.EvaluateProcessHealth(p.virtMB)
-				local rowTxt = string.format("%s%s — %d / 2048MB (RAM %dMB) [%s]", prefix, who, p.virtMB, p.wsMB, stShort)
-				SetLbl(rc, "mr" .. idx, rowLbl, rowTxt, isMe and stCol or { r = 205, g = 220, b = 238 })
+				local whoDisp = TrimUtf8(who, 22)
+				local stCode, _, stCol, _, stShort = SI.EvaluateProcessHealth(p.virtMB)
+				local rowTxt = string.format("%s%s — %d/2048MB (RAM %dMB) [%s]", prefix, whoDisp, p.virtMB, p.wsMB, stShort)
+				local rowCol = (isMe or stCode == "WARN" or stCode == "RESTART") and stCol or { r = 205, g = 220, b = 238 }
+				SetLbl(rc, "mr" .. idx, rowLbl, rowTxt, rowCol)
 			else
 				SetLbl(rc, "mr" .. idx, rowLbl, (idx == 2 and #tele.procs == 1)
 					and (en and "   (2nd window not running — multi-client ready)" or "   (現在 1窓のみ起動中 — 2窓目以降を起動するとここに並びます)")

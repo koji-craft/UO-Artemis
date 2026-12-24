@@ -178,6 +178,9 @@
 		<Script file="Modules/RunebookManager.lua" />
 		<Script file="Modules/MapManager.lua" />
 		<Script file="Modules/TreasureHuntNavi.lua" />
+		<Script file="Data/SeaNavGrid.lua" />
+		<Script file="Modules/SeaRoutePlanner.lua" />
+		<Script file="Modules/BoatAutopilot.lua" />
 		<Script file="Modules/NinjaBeltCrafter.lua" />
 		<Script file="Modules/ChatCopyOverlay.lua" />
 		<Script file="Modules/OneOnReferee.lua" />

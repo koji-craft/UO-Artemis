@@ -240,9 +240,9 @@ ActionsWindow.CATEGORIES = {
 		key   = "boat",
 		label = "○ 操船・大砲",
 		short = "操船・大砲",
-		desc  = "船の操舵・微速移動・錨の上げ下ろし・航行開始・船追跡・大砲操作",
+		desc  = "船の操舵・微速移動・航行・船追跡・大砲のターゲット",
 		priorityIds = {
-			5156, 39, 42, 45, 46, 47, 50, 51, 52, 53, 54,
+			5157, 5156, 39, 42, 45, 46, 47, 50, 53, 54,
 			5150, 5151, 5152, 5153, 5154, 5155,
 		},
 		groups = { 12, 13 },
@@ -511,8 +511,6 @@ local ACTION_LOCALIZATION_OVERRIDES = {
 	[35]  = { name = "ペット命令: Stay (その場待機)", detail = "全ペットをその場に待機させます（All Stay）。", kw = "all stay pet ペット 命令 待て 待機", clearTid = true },
 	[36]  = { name = "ペット命令: Stop (行動停止)", detail = "全ペットの現在の行動を停止させます（All Stop）。", kw = "all stop pet ペット 命令 止まれ 停止 ストップ", clearTid = true },
 	[50]  = { name = "操船: 帆をたたむ (Furl Sail)", detail = "船の航行を停止します（Furl Sail）。", kw = "furl sail stop boat ship 船 停止 帆", clearTid = true },
-	[51]  = { name = "操船: 錨をおろす (Drop Anchor)", detail = "船の錨（いかり）をおろして停泊します。", kw = "drop anchor boat ship 船 錨 いかり おろす", clearTid = true },
-	[52]  = { name = "操船: 錨をあげる (Raise Anchor)", detail = "船の錨（いかり）をあげて出航可能にします。", kw = "raise anchor boat ship 船 錨 いかり あげる", clearTid = true },
 	[53]  = { name = "操船: 航行開始 (Start)", detail = "海図ルートに沿って自動航行を開始します（Start）。", kw = "start boat nav 船 航行 開始", clearTid = true },
 	[54]  = { name = "操船: 航行再開 (Continue)", detail = "一時停止した海図ルート航行を再開します（Continue）。", kw = "continue boat nav 船 航行 再開", clearTid = true },
 	[55]  = { title = "最初のコンテナをターゲット", name = "最初のコンテナをターゲット", detail = "メインバックパック等の最初のコンテナを対象にします", kw = "target by resource container 最初 コンテナ 資源 採集 ターゲット", clearTid = true },
@@ -523,15 +521,15 @@ local ACTION_LOCALIZATION_OVERRIDES = {
 	[86]  = { name = "自分に包帯を巻く", detail = "バックパック内の包帯を自分自身に即座に使用します。", kw = "bandage self heal 包帯 自分 回復 治療", clearTid = true },
 	[87]  = { name = "選択ターゲットに包帯", detail = "バックパック内の包帯を現在のターゲットに使用します。", kw = "bandage target heal 包帯 ターゲット 回復 ペット", clearTid = true },
 	[91]  = { name = "騎乗解除 (Dismount)", detail = "現在騎乗しているマウント・乗り物から即座に降ります。", kw = "dismount mount 馬 騎乗 降りる 下馬", clearTid = true },
-	[4000] = { title = "対象スロット 1 をターゲット", name = "対象スロット 1 をターゲット", detail = "事前に対象をクリック登録し、そのIDをターゲットします（スロット 1）", kw = "target by object id slot 1 登録対象 対象スロット 大砲 ターゲット", clearTid = true },
-	[4001] = { title = "対象スロット 2 をターゲット", name = "対象スロット 2 をターゲット", detail = "事前に対象をクリック登録し、そのIDをターゲットします（スロット 2）", kw = "target by object id slot 2 登録対象 対象スロット 大砲 ターゲット", clearTid = true },
-	[4002] = { title = "対象スロット 3 をターゲット", name = "対象スロット 3 をターゲット", detail = "事前に対象をクリック登録し、そのIDをターゲットします（スロット 3）", kw = "target by object id slot 3 登録対象 対象スロット 大砲 ターゲット", clearTid = true },
-	[4003] = { title = "対象スロット 4 をターゲット", name = "対象スロット 4 をターゲット", detail = "事前に対象をクリック登録し、そのIDをターゲットします（スロット 4）", kw = "target by object id slot 4 登録対象 対象スロット 大砲 ターゲット", clearTid = true },
-	[4004] = { title = "対象スロット 5 をターゲット", name = "対象スロット 5 をターゲット", detail = "事前に対象をクリック登録し、そのIDをターゲットします（スロット 5）", kw = "target by object id slot 5 登録対象 対象スロット 大砲 ターゲット", clearTid = true },
-	[4005] = { title = "対象スロット 6 をターゲット", name = "対象スロット 6 をターゲット", detail = "事前に対象をクリック登録し、そのIDをターゲットします（スロット 6）", kw = "target by object id slot 6 登録対象 対象スロット 大砲 ターゲット", clearTid = true },
-	[4006] = { title = "対象スロット 7 をターゲット", name = "対象スロット 7 をターゲット", detail = "事前に対象をクリック登録し、そのIDをターゲットします（スロット 7）", kw = "target by object id slot 7 登録対象 対象スロット 大砲 ターゲット", clearTid = true },
-	[4007] = { title = "対象スロット 8 をターゲット", name = "対象スロット 8 をターゲット", detail = "事前に対象をクリック登録し、そのIDをターゲットします（スロット 8）", kw = "target by object id slot 8 登録対象 対象スロット 大砲 ターゲット", clearTid = true },
-	[4008] = { title = "対象スロット 9 をターゲット", name = "対象スロット 9 をターゲット", detail = "事前に対象をクリック登録し、そのIDをターゲットします（スロット 9）", kw = "target by object id slot 9 登録対象 対象スロット 大砲 ターゲット", clearTid = true },
+	[4000] = { title = "大砲 1 をターゲット（登録）", name = "大砲 1 をターゲット（登録）", detail = "配置時に大砲を登録します。弾や火薬を使ったときなど、ターゲットカーソルが出ている状態で実行すると、登録した大砲を指定します。", kw = "cannon 1 target by object id slot 1 登録対象 対象スロット 大砲 ターゲット", clearTid = true },
+	[4001] = { title = "大砲 2 をターゲット（登録）", name = "大砲 2 をターゲット（登録）", detail = "配置時に大砲を登録します。弾や火薬を使ったときなど、ターゲットカーソルが出ている状態で実行すると、登録した大砲を指定します。", kw = "cannon 2 target by object id slot 2 登録対象 対象スロット 大砲 ターゲット", clearTid = true },
+	[4002] = { title = "大砲 3 をターゲット（登録）", name = "大砲 3 をターゲット（登録）", detail = "配置時に大砲を登録します。弾や火薬を使ったときなど、ターゲットカーソルが出ている状態で実行すると、登録した大砲を指定します。", kw = "cannon 3 target by object id slot 3 登録対象 対象スロット 大砲 ターゲット", clearTid = true },
+	[4003] = { title = "大砲 4 をターゲット（登録）", name = "大砲 4 をターゲット（登録）", detail = "配置時に大砲を登録します。弾や火薬を使ったときなど、ターゲットカーソルが出ている状態で実行すると、登録した大砲を指定します。", kw = "cannon 4 target by object id slot 4 登録対象 対象スロット 大砲 ターゲット", clearTid = true },
+	[4004] = { title = "大砲 5 をターゲット（登録）", name = "大砲 5 をターゲット（登録）", detail = "配置時に大砲を登録します。弾や火薬を使ったときなど、ターゲットカーソルが出ている状態で実行すると、登録した大砲を指定します。", kw = "cannon 5 target by object id slot 5 登録対象 対象スロット 大砲 ターゲット", clearTid = true },
+	[4005] = { title = "大砲 6 をターゲット（登録）", name = "大砲 6 をターゲット（登録）", detail = "配置時に大砲を登録します。弾や火薬を使ったときなど、ターゲットカーソルが出ている状態で実行すると、登録した大砲を指定します。", kw = "cannon 6 target by object id slot 6 登録対象 対象スロット 大砲 ターゲット", clearTid = true },
+	[4006] = { title = "大砲 7 をターゲット（登録）", name = "大砲 7 をターゲット（登録）", detail = "配置時に大砲を登録します。弾や火薬を使ったときなど、ターゲットカーソルが出ている状態で実行すると、登録した大砲を指定します。", kw = "cannon 7 target by object id slot 7 登録対象 対象スロット 大砲 ターゲット", clearTid = true },
+	[4007] = { title = "大砲 8 をターゲット（登録）", name = "大砲 8 をターゲット（登録）", detail = "配置時に大砲を登録します。弾や火薬を使ったときなど、ターゲットカーソルが出ている状態で実行すると、登録した大砲を指定します。", kw = "cannon 8 target by object id slot 8 登録対象 対象スロット 大砲 ターゲット", clearTid = true },
+	[4008] = { title = "大砲 9 をターゲット（登録）", name = "大砲 9 をターゲット（登録）", detail = "配置時に大砲を登録します。弾や火薬を使ったときなど、ターゲットカーソルが出ている状態で実行すると、登録した大砲を指定します。", kw = "cannon 9 target by object id slot 9 登録対象 対象スロット 大砲 ターゲット", clearTid = true },
 	[5100] = { name = "銀行を開く (Bank)", detail = "銀行員の前で『Bank』と発言し、バンクボックスを開きます。", kw = "bank 銀行 バンク 倉庫", clearTid = true },
 	[5101] = { name = "ガードを呼ぶ (Guards)", detail = "街中で衛兵（Guards）に助けを求めます。", kw = "guards help ガード 衛兵", clearTid = true },
 	[5102] = { name = "ベンダー購入 (Vendor Buy)", detail = "NPCベンダーからアイテムを購入する画面を開きます。", kw = "vendor buy ベンダー 購入 買い物 店", clearTid = true },
@@ -569,7 +567,7 @@ local ACTION_LOCALIZATION_OVERRIDES = {
 	[5453] = { kw = "default object item 4 登録アイテム オブジェクト 4 ターゲット" },
 	[5454] = { kw = "default object item 5 登録アイテム オブジェクト 5 ターゲット" },
 	[5155] = { name = "操船: 船追跡を停止 (Stop Tracking)", detail = "他の船の追跡と海図マーカー表示を停止します。", kw = "stop tracking boat 船 追跡 停止", clearTid = true },
-	[5156] = { name = "操船コントローラー起動", detail = "操船・移動操作パネルを開きます（小型船の場合は対象を指定して乗船・下船）。", kw = "boat control 操船 船 コントロール", clearTid = true },
+	[5156] = { name = "操船: 舵輪を使う（登録）", detail = "配置時に自分の船の舵輪（ホイール）をクリックして登録します。実行すると登録した舵輪をクリックします。", kw = "boat control wheel tiller 操船 船 舵輪 ホイール コントロール", clearTid = true },
 	[5200] = { name = "前のターゲットに戻る", detail = "フィルター不要・直前に選択していたターゲットへ履歴を逆順に辿って戻ります。", kw = "previous prev target history 前のターゲット 直前 履歴 戻る", clearTid = true },
 	[5201] = { name = "次の対象をターゲット (Filter)", detail = "条件に一致する画面内の対象を順番にターゲットします（右クリックでフィルター編集）。", kw = "next target cycle filter 次の対象 次ターゲット 順送り フィルター", clearTid = true },
 	[5202] = { name = "近い対象をターゲット (Filter)", detail = "条件に一致する最も近い対象をターゲットします（右クリックでフィルター編集）。", kw = "near nearest target filter 近い対象 最近接 ターゲット フィルター", clearTid = true },
@@ -1008,6 +1006,18 @@ function ActionsWindow.ApplyArtemisActionEnhancements()
 	EnsureActionInGroup(16, 5771, false)
 	EnsureActionInGroup(16, 5772, false)
 
+	-- BUG-541: Boat Autopilot to Map Pin (ID 5157, Group 12: Boat Commands, Icon 890099)
+	ActionsWindow.ActionData[5157] = {
+		type           = speechCmdType,
+		inActionWindow = true,
+		iconId         = 890099,
+		nameString     = W("操船: 目的地ピンへ自動航行 (開始/停止)"),
+		detailString   = W("乗船中に実行すると、マップの目的地ピンへ船を自動操縦します（再実行で即停止）。外海端越え・サーバー境界・軽量横スライド回避に対応。"),
+		callback       = L"script Artemis.BoatAutopilot.Toggle()",
+		searchKeywords = "boat ship autopilot sail nav pin map auto 操船 船 自動航行 航海 目的地 ピン ナビ",
+	}
+	EnsureActionInGroup(12, 5157, true)
+
 	-- BUG-046: Pro PvP Starter Pack hotbar actions (IDs 5785..5788; PartySync uses 5778..5780)
 	if Artemis and Artemis.PvPStarter then
 		if Artemis.PvPStarter.RegisterActionData then
@@ -1019,14 +1029,13 @@ function ActionsWindow.ApplyArtemisActionEnhancements()
 		EnsureActionInGroup(15, 5788, false)
 	end
 
-	-- Ensure anchors (51, 52) are also reachable in Boat group (Group 12)
-	EnsureActionInGroup(12, 51, false)
-	EnsureActionInGroup(12, 52, false)
-
 	-- Hide broken/unimplemented 5123 (Actions.AllRelease does not exist in Source/Actions.lua)
 	-- BUG-512: Also hide dead (5749/5741/5742/5740/5722), duplicate (5732/5733/5762), and dev-only (5765) actions
+	-- BUG-539: Also hide non-functional OSI anchor actions (51 Drop Anchor / 52 Raise Anchor)
 	-- from the action catalog while keeping ActionData/callback intact for legacy hotbar slot compatibility.
 	local hiddenActionIds = {
+		[51]   = true,
+		[52]   = true,
 		[5123] = true,
 		[5749] = true,
 		[5741] = true,

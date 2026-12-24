@@ -153,6 +153,15 @@ MapWindow.FacetNames = {
     [5] = { short = "テルマー",   name = "テルマー (Ter Mur)",     color = { r = 255, g = 155, b = 95  } },
     [6] = { short = "イオドーン", name = "イオドーン (Eodon)",     color = { r = 110, g = 235, b = 190 } },
 }
+MapWindow.FacetEnNames = {
+    [0] = "Felucca",
+    [1] = "Trammel",
+    [2] = "Ilshenar",
+    [3] = "Malas",
+    [4] = "Tokuno",
+    [5] = "Ter Mur",
+    [6] = "Eodon",
+}
 
 MapWindow.EODON_UI_FACET  = 6
 MapWindow.EODON_MAIN_AREA = 16 -- facets.uop Facet 5 Area 16 = TID 1156262 (イオドーンの谷 / Valley of Eodon)
@@ -198,6 +207,10 @@ MapWindow.PinPool = {}
 MapWindow.PinPoolCount = 0
 MapWindow.ActivePinCount = 0
 MapWindow.PinDataByIndex = {}
+MapWindow.SeaRouteDotPool      = {}
+MapWindow.SeaRouteDotPoolCount = 0
+MapWindow.SubSeaRouteDotPool      = {}
+MapWindow.SubSeaRouteDotPoolCount = 0
 
 -- Navigation Target & Auto Death Corpse Record
 MapWindow.NavTarget          = nil   -- { x, y, facet, area, name }
@@ -365,6 +378,252 @@ function MapCommon.FormatSextantPair(x, y, facet)
     return string.format("%d.%02d", latDeg, latMin), string.format("%d.%02d", longDeg, longMin), latDir, longDir
 end
 
+-- BUG-520: Overhead-identical sextant string ("24o 37'N, 47o 19'W") using rounded minutes
+function MapCommon.FormatSextantOverheadStyle(x, y, facet)
+    local minutesX, minutesY = MapCommon.ConvertToMinutesXY(x, y, facet)
+    local latDir  = "S"
+    local longDir = "E"
+    if minutesY < 0 then
+        latDir   = "N"
+        minutesY = -minutesY
+    end
+    if minutesX < 0 then
+        longDir  = "W"
+        minutesX = -minutesX
+    end
+    local totalY = math.floor(minutesY + 0.5)
+    local totalX = math.floor(minutesX + 0.5)
+    local latDeg, latMin   = math.floor(totalY / 60), totalY % 60
+    local longDeg, longMin = math.floor(totalX / 60), totalX % 60
+    return string.format("%do %d'%s, %do %d'%s", latDeg, latMin, latDir, longDeg, longMin, longDir)
+end
+
+-- BUG-520: Determine whether a world (x, y, facet) lies in a sextant-supported area, plus resolved area & Eodon flag
+function MapCommon.IsSextantSupportedLocation(x, y, facet)
+    facet = tonumber(facet) or 0
+    x     = tonumber(x) or 0
+    y     = tonumber(y) or 0
+    if facet == 5 and x >= 20 and x <= 1100 and y >= 1320 and y <= 2480 then
+        return false, MapWindow.EODON_MAIN_AREA, true
+    end
+    if facet == 0 or facet == 1 then
+        if x >= MapCommon.sextantLostLandTopLeftX then
+            if y >= MapCommon.sextantLostLandTopLeftY then
+                local llArea = (facet == 0) and MapCommon.sextantFeluccaLostLands or MapCommon.sextantTrammelLostLands
+                return true, llArea, false
+            end
+            return false, 1, false
+        end
+        return true, 0, false
+    end
+    if UORadarIsLocationInArea then
+        local okIn, inOverworld = pcall(UORadarIsLocationInArea, x, y, facet, 0)
+        if okIn then
+            if inOverworld then
+                return true, 0, false
+            end
+            return false, 1, false
+        end
+    end
+    return true, 0, false
+end
+
+-- BUG-520: Format UO server sextant system line ("You are at: w0, 650, 1344, 7") to match overhead sextant notation
+function MapCommon.FormatSextantChatLine(rawStr)
+    if type(rawStr) ~= "string" then return nil end
+    local fStr, xStr, yStr = string.match(rawStr, "^%s*You are at:%s*w(%d+),%s*(%-?%d+),%s*(%-?%d+),%s*(%-?%d+)")
+    if not fStr then return nil end
+    local facet = tonumber(fStr) or 0
+    local wx    = tonumber(xStr) or 0
+    local wy    = tonumber(yStr) or 0
+    local supported, _, isEodon = MapCommon.IsSextantSupportedLocation(wx, wy, facet)
+    local uiFacet = isEodon and MapWindow.EODON_UI_FACET or facet
+    local isEn = (Artemis and Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
+    local fLabel
+    if isEn then
+        fLabel = (MapWindow.FacetEnNames and MapWindow.FacetEnNames[uiFacet]) or ("Facet " .. tostring(facet))
+    else
+        local fInfo = MapWindow.FacetNames and MapWindow.FacetNames[uiFacet]
+        fLabel = (fInfo and fInfo.short) or ("Facet " .. tostring(facet))
+    end
+    if supported then
+        local sext = MapCommon.FormatSextantOverheadStyle(wx, wy, facet)
+        return string.format("%s  [%s / %d, %d]", sext, fLabel, wx, wy)
+    end
+    return string.format("[%s / %d, %d]", fLabel, wx, wy)
+end
+
+-- BUG-520: Non-destructive wrapper on ChatWindow.SyncLogEntries (Rule 6 compliant; never edits ChatWindow.lua)
+function MapWindow.InstallSextantChatFormatter()
+    if not ChatWindow or type(ChatWindow.SyncLogEntries) ~= "function" or ChatWindow._ArtemisSextantWrapped then
+        return
+    end
+    local origSync = ChatWindow.SyncLogEntries
+    ChatWindow._ArtemisSextantWrapped = true
+
+    ChatWindow.SyncLogEntries = function(...)
+        local changed = origSync(...)
+        local entries = ChatWindow.LogEntries
+        if not entries or #entries == 0 then
+            return changed
+        end
+        for i = #entries, 1, -1 do
+            local entry = entries[i]
+            if not entry or entry._artemisCoordFmt then
+                break
+            end
+            entry._artemisCoordFmt = true
+            if entry.text then
+                local s = S(entry.text)
+                if s and string.find(s, "You are at:", 1, true) then
+                    local formatted = MapCommon.FormatSextantChatLine(s)
+                    if formatted then
+                        entry.text = W(formatted)
+                        changed = true
+                    end
+                end
+            end
+        end
+        return changed
+    end
+end
+
+-- BUG-520: Flexible multi-format coordinate paste parser (Sextant / Formatted chat / "You are at: w0,..." / Share / X,Y)
+function MapCommon.ParsePastedCoordinateText(rawText)
+    if type(rawText) ~= "string" then return nil end
+    local orig = string.gsub(rawText, "^%s*(.-)%s*$", "%1")
+    if orig == "" then return nil end
+
+    -- 1. Detect facet hint from original text before symbol normalization
+    local lowOrig = string.lower(orig)
+    local detectedFacet = nil
+    local detectedArea  = nil
+
+    local wFacet = string.match(lowOrig, "you%s+are%s+at:%s*w([0-5])")
+    if wFacet then
+        detectedFacet = tonumber(wFacet)
+    elseif string.find(orig, "イオドーン", 1, true) or string.find(lowOrig, "eodon", 1, true) then
+        detectedFacet = 5
+        detectedArea  = MapWindow.EODON_MAIN_AREA
+    elseif string.find(orig, "フェルッカ", 1, true) or string.find(lowOrig, "felucca", 1, true) then
+        detectedFacet = 0
+    elseif string.find(orig, "トランメル", 1, true) or string.find(lowOrig, "trammel", 1, true) then
+        detectedFacet = 1
+    elseif string.find(orig, "イルシェナ", 1, true) or string.find(lowOrig, "ilshenar", 1, true) then
+        detectedFacet = 2
+    elseif string.find(orig, "マラス", 1, true) or string.find(lowOrig, "malas", 1, true) then
+        detectedFacet = 3
+    elseif string.find(orig, "徳之", 1, true) or string.find(lowOrig, "tokuno", 1, true) then
+        detectedFacet = 4
+    elseif string.find(orig, "テルマー", 1, true) or string.find(lowOrig, "ter%s*mur", 1, false) then
+        detectedFacet = 5
+    end
+
+    -- 2. Normalize full-width symbols & degree/minute punctuation
+    local norm = orig
+    local rep = {
+        { "°", "o" }, { "º", "o" }, { "˚", "o" }, { "ｏ", "o" }, { "Ｏ", "o" },
+        { "′", "'" }, { "’", "'" }, { "＇", "'" },
+        { "，", "," }, { "：", ":" }, { "．", "." }, { "　", " " },
+        { "／", "/" }, { "［", "[" }, { "］", "]" }, { "（", "(" }, { "）", ")" },
+        { "Ｎ", "N" }, { "Ｓ", "S" }, { "Ｅ", "E" }, { "Ｗ", "W" },
+        { "ｎ", "n" }, { "ｓ", "s" }, { "ｅ", "e" }, { "ｗ", "w" },
+        { "Ｘ", "X" }, { "Ｙ", "Y" }, { "ｘ", "x" }, { "ｙ", "y" },
+    }
+    for _, kv in ipairs(rep) do
+        norm = string.gsub(norm, kv[1], kv[2])
+    end
+
+    -- 3. Extract explicit world X, Y when present
+    local wx, wy = nil, nil
+    local yw, yx, yy = string.match(string.lower(norm), "you%s+are%s+at:%s*w(%d+)%s*,%s*(%-?%d+)%s*,%s*(%-?%d+)")
+    if yw and yx and yy then
+        detectedFacet = tonumber(yw)
+        wx, wy = tonumber(yx), tonumber(yy)
+    end
+    if not wx then
+        local ex, ey = string.match(norm, "[Xx]%s*[:=]%s*(%-?%d+)%s*[,;/ ]+%s*[Yy]%s*[:=]%s*(%-?%d+)")
+        if ex and ey then
+            wx, wy = tonumber(ex), tonumber(ey)
+        end
+    end
+    if not wx then
+        local bx, by = string.match(norm, "/%s*(%-?%d+)%s*,%s*(%-?%d+)%s*%]")
+        if bx and by then
+            wx, wy = tonumber(bx), tonumber(by)
+        end
+    end
+
+    -- 4. Extract sextant (Lat N/S + Lon E/W)
+    local function extractAxis(str, dirClass)
+        local d, m, dir = string.match(str, "(%d+)%s*[oO:]%s*(%d+)%s*'?%s*([" .. dirClass .. "])")
+        if d and m and dir then
+            local dv, mv = tonumber(d), tonumber(m)
+            if dv and mv and dv >= 0 and dv <= 180 and mv >= 0 and mv <= 59 then
+                return string.format("%d.%02d", dv, mv), string.upper(dir)
+            end
+        end
+        d, m, dir = string.match(str, "(%d+)%.(%d+)%s*([" .. dirClass .. "])")
+        if d and m and dir then
+            local dv, mv = tonumber(d), tonumber(m)
+            if #m == 1 then mv = mv * 10 end
+            if dv and mv and dv >= 0 and dv <= 180 and mv >= 0 and mv <= 59 then
+                return string.format("%d.%02d", dv, mv), string.upper(dir)
+            end
+        end
+        d, dir = string.match(str, "(%d+)%s*[oO]?%s*'?%s*([" .. dirClass .. "])")
+        if d and dir then
+            local dv = tonumber(d)
+            if dv and dv >= 0 and dv <= 180 then
+                return string.format("%d.00", dv), string.upper(dir)
+            end
+        end
+        return nil, nil
+    end
+
+    -- Avoid matching facet words like "Felucca" / "You are at: w0" when extracting N/S & E/W
+    local sextSrc = string.gsub(norm, "%[.-%]", " ")
+    sextSrc = string.gsub(sextSrc, "[Yy][Oo][Uu]%s+[Aa][Rr][Ee]%s+[Aa][Tt]:.*", " ")
+    local latStr, latDir = extractAxis(sextSrc, "NnSs")
+    local lonStr, lonDir = extractAxis(sextSrc, "EeWw")
+    if not (latStr and lonStr) then
+        latStr, latDir, lonStr, lonDir = nil, nil, nil, nil
+    end
+
+    -- 5. Fallback plain "X, Y" or "X Y" (only when neither explicit X/Y nor sextant matched)
+    if not wx and not latStr then
+        local px, py = string.match(norm, "^%s*(%-?%d+)%s*[,%s/]+%s*(%-?%d+)%s*$")
+        if px and py then
+            wx, wy = tonumber(px), tonumber(py)
+        end
+    end
+
+    if not wx and not latStr then
+        return nil
+    end
+
+    -- Infer Lost Lands / Eodon / Dungeon area when X/Y & facet are known and area was not explicitly set
+    if wx and wy and detectedFacet ~= nil and detectedArea == nil then
+        local _, inferredArea, isEodon = MapCommon.IsSextantSupportedLocation(wx, wy, detectedFacet)
+        if isEodon then
+            detectedArea = MapWindow.EODON_MAIN_AREA
+        else
+            detectedArea = inferredArea
+        end
+    end
+
+    return {
+        facet  = detectedFacet,
+        area   = detectedArea,
+        x      = wx and math.floor(wx + 0.5) or nil,
+        y      = wy and math.floor(wy + 0.5) or nil,
+        latStr = latStr,
+        lonStr = lonStr,
+        latDir = latDir,
+        lonDir = lonDir,
+    }
+end
+
 function MapCommon.ConvertToXYMinutes(latVal, longVal, latDir, longDir, facet, area)
     local ylat, minutesY  = MapCommon.ParseSextantComponent(latVal)
     local xlong, minutesX = MapCommon.ParseSextantComponent(longVal)
@@ -395,12 +654,58 @@ function MapCommon.ConvertToXYMinutes(latVal, longVal, latDir, longDir, facet, a
     return math.floor(x + 0.5), math.floor(y + 0.5)
 end
 
-function MapWindow.ComputeDirectionAndDistance(x1, y1, x2, y2)
-    local dx = (tonumber(x2) or 0) - (tonumber(x1) or 0)
-    local dy = (tonumber(y2) or 0) - (tonumber(y1) or 0)
+-- BUG-540: Toroidal outer-sea wrap bounds for Trammel/Felucca main Britannia (5120x4096) & Tokuno (1448x1448).
+-- Lost Lands / Dungeons (x >= 5120), Ilshenar, Malas, and Ter Mur/Eodon do not wrap.
+function MapWindow.GetSeaWrapBounds(facet, x1, y1, x2, y2)
+    local f = tonumber(facet)
+    if f == 0 or f == 1 then
+        if x1 >= 0 and x1 < 5120 and y1 >= 0 and y1 < 4096
+            and x2 >= 0 and x2 < 5120 and y2 >= 0 and y2 < 4096 then
+            return 5120, 4096
+        end
+    elseif f == 4 then
+        if x1 >= 0 and x1 < 1448 and y1 >= 0 and y1 < 1448
+            and x2 >= 0 and x2 < 1448 and y2 >= 0 and y2 < 1448 then
+            return 1448, 1448
+        end
+    end
+    return nil, nil
+end
+
+function MapWindow.ComputeDirectionAndDistance(x1, y1, x2, y2, facet)
+    local nx1 = tonumber(x1) or 0
+    local ny1 = tonumber(y1) or 0
+    local nx2 = tonumber(x2) or 0
+    local ny2 = tonumber(y2) or 0
+    local dx = nx2 - nx1
+    local dy = ny2 - ny1
+    local isWrapped = false
+
+    if facet ~= nil then
+        local wrapW, wrapH = MapWindow.GetSeaWrapBounds(facet, nx1, ny1, nx2, ny2)
+        if wrapW and wrapH then
+            local halfW = wrapW * 0.5
+            local halfH = wrapH * 0.5
+            if dx > halfW then
+                dx = dx - wrapW
+                isWrapped = true
+            elseif dx < -halfW then
+                dx = dx + wrapW
+                isWrapped = true
+            end
+            if dy > halfH then
+                dy = dy - wrapH
+                isWrapped = true
+            elseif dy < -halfH then
+                dy = dy + wrapH
+                isWrapped = true
+            end
+        end
+    end
+
     local dist = math.floor(math.sqrt(dx * dx + dy * dy) + 0.5)
     if dist <= 1 then
-        return "●", "到着", 0
+        return "●", "到着", 0, false
     end
     local angle = math.deg(math.atan2(dy, dx)) -- -180 .. 180 (0 = East, -90 = North, 90 = South)
     if angle < 0 then angle = angle + 360 end
@@ -417,7 +722,7 @@ function MapWindow.ComputeDirectionAndDistance(x1, y1, x2, y2)
     }
     local idx = (math.floor((angle + 22.5) / 45.0) % 8) + 1
     local d = dirs[idx] or dirs[1]
-    return d.arrow, d.name, dist
+    return d.arrow, d.name, dist, isWrapped
 end
 
 ----------------------------------------------------------------
@@ -1131,10 +1436,280 @@ function MapCommon.UpdateWaypoints(displayMode)
     MapWindow.ActivePinCount = poolIdx
     MapWindow.HideUnusedPins(poolIdx + 1)
 
+    -- 6. Planned Sea Route Overlay (Active BoatAutopilot route OR live sea preview when player is on/near water)
+    MapWindow.UpdateSeaRouteOverlay(facet)
+
     -- Also refresh Secondary Dual-Map if open
     if DoesWindowNameExist("ArtemisSubMapWindow") and WindowGetShowing("ArtemisSubMapWindow") then
         MapWindow.UpdateSubMapPins()
     end
+end
+
+local function ClipSegment2D(x1, y1, x2, y2, minX, minY, maxX, maxY)
+    local dx = x2 - x1
+    local dy = y2 - y1
+    local t0, t1 = 0.0, 1.0
+    local p = { -dx, dx, -dy, dy }
+    local q = { x1 - minX, maxX - x1, y1 - minY, maxY - y1 }
+    for i = 1, 4 do
+        local pi, qi = p[i], q[i]
+        if pi == 0 then
+            if qi < 0 then return nil end
+        else
+            local t = qi / pi
+            if pi < 0 then
+                if t > t1 then return nil end
+                if t > t0 then t0 = t end
+            else
+                if t < t0 then return nil end
+                if t < t1 then t1 = t end
+            end
+        end
+    end
+    return t0, t1
+end
+
+function MapWindow.AcquireSeaRouteDot(pool, countKey, prefix, parentWin, index)
+    local winName = pool[index]
+    if not winName then
+        winName = prefix .. tostring(index)
+        if not DoesWindowNameExist(winName) then
+            CreateWindowFromTemplate(winName, "ArtemisSeaRouteDotTemplate", parentWin)
+        end
+        pool[index] = winName
+        if index > (MapWindow[countKey] or 0) then
+            MapWindow[countKey] = index
+        end
+    end
+    return winName
+end
+
+function MapWindow.HideUnusedSeaRouteDots(pool, countKey, fromIdx)
+    local maxC = MapWindow[countKey] or 0
+    for i = fromIdx, maxC do
+        local winName = pool[i]
+        if winName and DoesWindowNameExist(winName) then
+            WindowSetShowing(winName, false)
+        end
+    end
+end
+
+function MapWindow.PlaceSeaRouteDot(winName, parentWin, relPoint, px, py, sizePx, coreCol, bgCol, alphaVal)
+    if not winName or not DoesWindowNameExist(winName) then return end
+    WindowSetDimensions(winName, sizePx, sizePx)
+    WindowClearAnchors(winName)
+    WindowAddAnchor(winName, relPoint, parentWin, "center", math.floor(px + 0.5), math.floor(py + 0.5))
+    local bgWin = winName .. "Bg"
+    local coWin = winName .. "Core"
+    if DoesWindowNameExist(bgWin) then
+        WindowSetTintColor(bgWin, bgCol.r, bgCol.g, bgCol.b)
+    end
+    if DoesWindowNameExist(coWin) then
+        WindowSetTintColor(coWin, coreCol.r, coreCol.g, coreCol.b)
+    end
+    WindowSetAlpha(winName, alphaVal)
+    WindowSetShowing(winName, true)
+end
+
+-- Resolves waypoints to display: active BoatAutopilot remaining legs OR cached sea-preview when player is near sea
+function MapWindow.GetActiveSeaRouteWaypoints(facet)
+    local srp = Artemis and Artemis.SeaRoutePlanner
+    if not srp then return nil, false end
+    local pl = WindowData and WindowData.PlayerLocation
+    local px = pl and tonumber(pl.x) or nil
+    local py = pl and tonumber(pl.y) or nil
+    local pf = pl and tonumber(pl.facet) or nil
+
+    local ba = Artemis and Artemis.BoatAutopilot
+    if ba and ba.Active and ba.TargetFacet == facet and ba.RouteWaypoints and #ba.RouteWaypoints >= 2 then
+        local out = {}
+        if px and py and pf == facet then
+            out[1] = { x = px, y = py, isStart = true }
+        end
+        local startIdx = math.max(1, tonumber(ba.RouteIndex) or 2)
+        if #out == 0 and startIdx > 1 then
+            startIdx = startIdx - 1
+        end
+        for i = startIdx, #ba.RouteWaypoints do
+            out[#out + 1] = ba.RouteWaypoints[i]
+        end
+        if #out >= 2 then
+            return out, true
+        end
+    end
+
+    local nav = MapWindow.NavTarget
+    if nav and nav.x ~= nil and nav.y ~= nil and tonumber(nav.facet) == facet then
+        if px and py and pf == facet then
+            local route = srp.GetPreviewRoute(px, py, nav.x, nav.y, facet)
+            if route and route.waypoints and #route.waypoints >= 2 then
+                return route.waypoints, false
+            end
+        end
+    end
+    return nil, false
+end
+
+function MapWindow.UpdateSeaRouteOverlay(facet)
+    local srp = Artemis and Artemis.SeaRoutePlanner
+    if not srp or not DoesWindowNameExist("MapImage") or not DoesWindowNameExist("Map") then
+        MapWindow.HideUnusedSeaRouteDots(MapWindow.SeaRouteDotPool, "SeaRouteDotPoolCount", 1)
+        return
+    end
+
+    local wps, isActive = MapWindow.GetActiveSeaRouteWaypoints(facet)
+    if not wps or #wps < 2 then
+        MapWindow.HideUnusedSeaRouteDots(MapWindow.SeaRouteDotPool, "SeaRouteDotPoolCount", 1)
+        return
+    end
+
+    local mapW, mapH = WindowGetDimensions("Map")
+    local cx, cy = UOGetRadarCenter()
+    local centerPx, centerPy = UOGetWorldPosToRadar(cx, cy)
+    if not centerPx or not centerPy or not mapW or not mapH then
+        MapWindow.HideUnusedSeaRouteDots(MapWindow.SeaRouteDotPool, "SeaRouteDotPoolCount", 1)
+        return
+    end
+
+    local minX = centerPx - (mapW * 0.5) - 6
+    local maxX = centerPx + (mapW * 0.5) + 6
+    local minY = centerPy - (mapH * 0.5) - 6
+    local maxY = centerPy + (mapH * 0.5) + 6
+
+    local MAX_DOTS = 96
+    local STEP_PX  = 12
+    local dotIdx   = 0
+    local coreCol  = isActive and { r = 60, g = 245, b = 255 } or { r = 95, g = 210, b = 255 }
+    local bgCol    = { r = 8, g = 26, b = 42 }
+    local wpCore   = isActive and { r = 255, g = 224, b = 96 } or { r = 245, g = 210, b = 120 }
+    local wpBg     = { r = 28, g = 20, b = 6 }
+    local dotAlpha = isActive and 0.94 or 0.78
+
+    for i = 1, #wps - 1 do
+        local a, b = wps[i], wps[i + 1]
+        local subSegs = srp.SplitSegmentForMap(a.x, a.y, b.x, b.y, facet)
+        for s = 1, #subSegs do
+            if dotIdx >= MAX_DOTS then break end
+            local seg = subSegs[s]
+            local p1x, p1y = UOGetWorldPosToRadar(seg.x1, seg.y1)
+            local p2x, p2y = UOGetWorldPosToRadar(seg.x2, seg.y2)
+            if p1x and p1y and p2x and p2y then
+                local t0, t1 = ClipSegment2D(p1x, p1y, p2x, p2y, minX, minY, maxX, maxY)
+                if t0 ~= nil then
+                    local c1x = p1x + (p2x - p1x) * t0
+                    local c1y = p1y + (p2y - p1y) * t0
+                    local c2x = p1x + (p2x - p1x) * t1
+                    local c2y = p1y + (p2y - p1y) * t1
+                    local segLen = math.sqrt((c2x - c1x) * (c2x - c1x) + (c2y - c1y) * (c2y - c1y))
+                    local nDots = math.max(1, math.floor(segLen / STEP_PX))
+                    for k = 0, nDots do
+                        if dotIdx >= MAX_DOTS then break end
+                        local u = (nDots > 0) and (k / nDots) or 0
+                        local dx = c1x + (c2x - c1x) * u
+                        local dy = c1y + (c2y - c1y) * u
+                        -- Skip overlapping start/goal exact icons slightly
+                        if not (i == 1 and s == 1 and t0 == 0 and k == 0) then
+                            dotIdx = dotIdx + 1
+                            local win = MapWindow.AcquireSeaRouteDot(MapWindow.SeaRouteDotPool, "SeaRouteDotPoolCount", "ArtemisMapSeaDot_", "MapImage", dotIdx)
+                            MapWindow.PlaceSeaRouteDot(win, "MapImage", "topleft", dx, dy, 5, coreCol, bgCol, dotAlpha)
+                        end
+                    end
+                end
+            end
+        end
+        -- Highlight intermediate turning waypoint (2 .. #wps - 1) in gold
+        if i + 1 < #wps and dotIdx < MAX_DOTS then
+            local wpx, wpy = UOGetWorldPosToRadar(b.x, b.y)
+            if wpx and wpy and wpx >= minX and wpx <= maxX and wpy >= minY and wpy <= maxY then
+                dotIdx = dotIdx + 1
+                local win = MapWindow.AcquireSeaRouteDot(MapWindow.SeaRouteDotPool, "SeaRouteDotPoolCount", "ArtemisMapSeaDot_", "MapImage", dotIdx)
+                MapWindow.PlaceSeaRouteDot(win, "MapImage", "topleft", wpx, wpy, 8, wpCore, wpBg, 0.96)
+            end
+        end
+    end
+
+    MapWindow.HideUnusedSeaRouteDots(MapWindow.SeaRouteDotPool, "SeaRouteDotPoolCount", dotIdx + 1)
+end
+
+function MapWindow.UpdateSubMapSeaRouteOverlay(activeFacet, isAtlas)
+    local srp = Artemis and Artemis.SeaRoutePlanner
+    if not srp or not DoesWindowNameExist("ArtemisSubMapMask") then
+        MapWindow.HideUnusedSeaRouteDots(MapWindow.SubSeaRouteDotPool, "SubSeaRouteDotPoolCount", 1)
+        return
+    end
+    local routeFacet = activeFacet
+    if isAtlas and activeFacet ~= 0 and activeFacet ~= 1 then
+        MapWindow.HideUnusedSeaRouteDots(MapWindow.SubSeaRouteDotPool, "SubSeaRouteDotPoolCount", 1)
+        return
+    end
+
+    local wps, isActive = MapWindow.GetActiveSeaRouteWaypoints(routeFacet)
+    if not wps or #wps < 2 then
+        MapWindow.HideUnusedSeaRouteDots(MapWindow.SubSeaRouteDotPool, "SubSeaRouteDotPoolCount", 1)
+        return
+    end
+
+    local visualScale = (MapWindow.SubMapMode == "RadarZoom") and 1.80 or 0.55
+    local relPoint    = isAtlas and "topleft" or "center"
+    local minX, maxX  = isAtlas and 2 or -166, isAtlas and 346 or 166
+    local minY, maxY  = isAtlas and 2 or -154, isAtlas and 322 or 154
+    local STEP_PX     = isAtlas and 7 or 9
+    local MAX_DOTS    = 72
+    local dotIdx      = 0
+    local coreCol     = isActive and { r = 60, g = 245, b = 255 } or { r = 95, g = 210, b = 255 }
+    local bgCol       = { r = 8, g = 26, b = 42 }
+    local wpCore      = isActive and { r = 255, g = 224, b = 96 } or { r = 245, g = 210, b = 120 }
+    local wpBg        = { r = 28, g = 20, b = 6 }
+    local dotAlpha    = isActive and 0.94 or 0.78
+
+    local function ProjectSub(wx, wy)
+        if isAtlas then
+            if wx < 0 or wx > 5120 or wy < 0 or wy > 4096 then return nil, nil end
+            return (wx / 5120.0) * 348.0, (wy / 4096.0) * 324.0
+        end
+        local rx, ry = UOGetWorldPosToRadar(wx, wy)
+        if not rx or not ry then return nil, nil end
+        return (rx - 550.0) * visualScale, (ry - 550.0) * visualScale
+    end
+
+    for i = 1, #wps - 1 do
+        local a, b = wps[i], wps[i + 1]
+        local subSegs = srp.SplitSegmentForMap(a.x, a.y, b.x, b.y, routeFacet)
+        for s = 1, #subSegs do
+            if dotIdx >= MAX_DOTS then break end
+            local seg = subSegs[s]
+            local p1x, p1y = ProjectSub(seg.x1, seg.y1)
+            local p2x, p2y = ProjectSub(seg.x2, seg.y2)
+            if p1x and p1y and p2x and p2y then
+                local t0, t1 = ClipSegment2D(p1x, p1y, p2x, p2y, minX, minY, maxX, maxY)
+                if t0 ~= nil then
+                    local c1x = p1x + (p2x - p1x) * t0
+                    local c1y = p1y + (p2y - p1y) * t0
+                    local c2x = p1x + (p2x - p1x) * t1
+                    local c2y = p1y + (p2y - p1y) * t1
+                    local segLen = math.sqrt((c2x - c1x) * (c2x - c1x) + (c2y - c1y) * (c2y - c1y))
+                    local nDots = math.max(1, math.floor(segLen / STEP_PX))
+                    for k = 0, nDots do
+                        if dotIdx >= MAX_DOTS then break end
+                        local u = (nDots > 0) and (k / nDots) or 0
+                        dotIdx = dotIdx + 1
+                        local win = MapWindow.AcquireSeaRouteDot(MapWindow.SubSeaRouteDotPool, "SubSeaRouteDotPoolCount", "ArtemisSubMapSeaDot_", "ArtemisSubMapMask", dotIdx)
+                        MapWindow.PlaceSeaRouteDot(win, "ArtemisSubMapMask", relPoint, c1x + (c2x - c1x) * u, c1y + (c2y - c1y) * u, 4, coreCol, bgCol, dotAlpha)
+                    end
+                end
+            end
+        end
+        if i + 1 < #wps and dotIdx < MAX_DOTS then
+            local wpx, wpy = ProjectSub(b.x, b.y)
+            if wpx and wpy and wpx >= minX and wpx <= maxX and wpy >= minY and wpy <= maxY then
+                dotIdx = dotIdx + 1
+                local win = MapWindow.AcquireSeaRouteDot(MapWindow.SubSeaRouteDotPool, "SubSeaRouteDotPoolCount", "ArtemisSubMapSeaDot_", "ArtemisSubMapMask", dotIdx)
+                MapWindow.PlaceSeaRouteDot(win, "ArtemisSubMapMask", relPoint, wpx, wpy, 6, wpCore, wpBg, 0.96)
+            end
+        end
+    end
+
+    MapWindow.HideUnusedSeaRouteDots(MapWindow.SubSeaRouteDotPool, "SubSeaRouteDotPoolCount", dotIdx + 1)
 end
 
 ----------------------------------------------------------------
@@ -1761,6 +2336,9 @@ function MapWindow.SetNavTarget(x, y, facet, nameStr)
         facet = tonumber(facet) or MapWindow.CurrentFacet or 0,
         name  = tostring(nameStr or "指定地点"),
     }
+    if Artemis and Artemis.SeaRoutePlanner and Artemis.SeaRoutePlanner.ClearCache then
+        Artemis.SeaRoutePlanner.ClearCache()
+    end
     MapCommon.ForcedUpdate = true
     MapCommon.UpdateWaypoints(MapCommon.ActiveView)
     MapWindow.RefreshControlButtonStates()
@@ -1768,6 +2346,9 @@ end
 
 function MapWindow.ClearNavTarget()
     MapWindow.NavTarget = nil
+    if Artemis and Artemis.SeaRoutePlanner and Artemis.SeaRoutePlanner.ClearCache then
+        Artemis.SeaRoutePlanner.ClearCache()
+    end
     if DoesWindowNameExist("MapWindowNavText") then
         LabelSetText("MapWindowNavText", L"")
     end
@@ -2754,6 +3335,9 @@ function MapWindow.UpdateSubMapPins()
     else
         MapWindow.PlaceSubMapMarker("PinBm", 0, 0, false)
     end
+
+    -- Planned Sea Route Overlay on Dual SubMap (supports Atlas full-Britannia view & RadarWide/Zoom!)
+    MapWindow.UpdateSubMapSeaRouteOverlay(activeFacet, isAtlas)
 end
 
 ----------------------------------------------------------------
@@ -3082,6 +3666,9 @@ MapWindow.PinDialogState = {
     lastSextantX   = nil,
     lastSextantY   = nil,
     lastPreviewKey = "",
+    lastPasteText  = "",
+    pasteFeedback  = nil,
+    pasteFeedbackOk = true,
 }
 
 local function PinDlgReadEdit(boxName)
@@ -3278,6 +3865,167 @@ function MapWindow.SubmitCoordDialog(createPin)
     MapCommon.UpdateWaypoints(MapCommon.ActiveView)
 end
 
+function MapWindow.SelectCoordDialogFacet(uiFacet)
+    local st = MapWindow.PinDialogState
+    local nextFacet, nextArea = MapWindow.ResolveUiFacet(uiFacet)
+    st.facet          = nextFacet
+    st.area           = nextArea
+    st.sextantAllowed = MapCommon.IsSextantSupportedArea(st.facet, st.area)
+    if not st.sextantAllowed then
+        st.mode = "xy"
+    end
+    st.lastPreviewKey = ""
+    MapWindow.RefreshCoordDialogUI()
+end
+
+function MapWindow.SelectCoordDialogArea(facet, area)
+    local st = MapWindow.PinDialogState
+    st.facet          = tonumber(facet) or st.facet or 0
+    st.area           = tonumber(area) or 0
+    st.sextantAllowed = MapCommon.IsSextantSupportedArea(st.facet, st.area)
+    if not st.sextantAllowed then
+        st.mode = "xy"
+    end
+    st.lastPreviewKey = ""
+    MapWindow.RefreshCoordDialogUI()
+end
+
+function MapWindow.OpenCoordDialogFacetMenu()
+    if not ContextMenu or not ContextMenu.CreateLuaContextMenuItemWithString then return end
+    local st = MapWindow.PinDialogState
+    local curUi = MapWindow.GetUiFacet(st.facet, st.area)
+    local isEn = (Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
+
+    ContextMenu.CleanUp()
+    for uiF = 0, 6 do
+        local fInfo = MapWindow.FacetNames[uiF]
+        local label = isEn and ((MapWindow.FacetEnNames and MapWindow.FacetEnNames[uiF]) or ("Facet " .. tostring(uiF)))
+            or ((fInfo and fInfo.name) or ("Facet " .. tostring(uiF)))
+        local mark = (uiF == curUi) and "✓ " or "   "
+        ContextMenu.CreateLuaContextMenuItemWithString(W(mark .. label), 0, "dlg_facet", uiF, false)
+    end
+    ContextMenu.ActivateLuaContextMenu(function(code, param)
+        if code == "dlg_facet" and param ~= nil then
+            MapWindow.SelectCoordDialogFacet(param)
+        end
+    end)
+end
+
+function MapWindow.OpenCoordDialogAreaMenu()
+    if not ContextMenu or not ContextMenu.CreateLuaContextMenuItemWithString then return end
+    local st = MapWindow.PinDialogState
+    local curUi = MapWindow.GetUiFacet(st.facet, st.area)
+    local areas = MapWindow.BuildAreaListForFacet(curUi)
+    if not areas or #areas == 0 then return end
+
+    ContextMenu.CleanUp()
+    for _, item in ipairs(areas) do
+        local isCur = (tonumber(item.facet) == tonumber(st.facet) and tonumber(item.area) == tonumber(st.area))
+        local areaText = (item.nameW and S(item.nameW)) or ("Area " .. tostring(item.area))
+        local mark = isCur and "✓ " or "   "
+        ContextMenu.CreateLuaContextMenuItemWithString(W(mark .. areaText), 0, "dlg_area", { facet = item.facet, area = item.area }, false)
+    end
+    ContextMenu.ActivateLuaContextMenu(function(code, param)
+        if code == "dlg_area" and type(param) == "table" then
+            MapWindow.SelectCoordDialogArea(param.facet, param.area)
+        end
+    end)
+end
+
+function MapWindow.ApplyPastedCoordFromDialog(explicitTrigger)
+    local win = MapWindow.PIN_DIALOG_WIN
+    if not DoesWindowNameExist(win) then return false end
+    local st = MapWindow.PinDialogState
+    local raw = PinDlgReadEdit(win .. "PasteEdit")
+    if not explicitTrigger then
+        if raw == "" or raw == st.lastPasteText then
+            return false
+        end
+    end
+    st.lastPasteText = raw
+    if raw == "" then
+        if explicitTrigger then
+            st.pasteFeedback   = "貼付欄に座標文字列を入力してから「反映」を押してください"
+            st.pasteFeedbackOk = false
+            MapWindow.RefreshCoordDialogUI()
+        end
+        return false
+    end
+
+    local parsed = MapCommon.ParsePastedCoordinateText(raw)
+    if not parsed then
+        if explicitTrigger then
+            st.pasteFeedback   = "座標を解析できませんでした（例: 24o 37'N, 47o 19'W / You are at: w0,... / 650, 1344）"
+            st.pasteFeedbackOk = false
+            MapWindow.RefreshCoordDialogUI()
+        end
+        return false
+    end
+
+    if parsed.facet ~= nil then
+        st.facet = parsed.facet
+        st.area  = (parsed.area ~= nil) and parsed.area or 0
+    elseif parsed.area ~= nil then
+        st.area = parsed.area
+    elseif parsed.x and parsed.y and (st.facet == 0 or st.facet == 1) then
+        local _, infArea = MapCommon.IsSextantSupportedLocation(parsed.x, parsed.y, st.facet)
+        st.area = infArea
+    end
+    st.sextantAllowed = MapCommon.IsSextantSupportedArea(st.facet, st.area)
+
+    if parsed.latStr and parsed.lonStr then
+        st.latDir = parsed.latDir or st.latDir
+        st.lonDir = parsed.lonDir or st.lonDir
+        PinDlgSetEdit(win .. "LatEdit", parsed.latStr)
+        PinDlgSetEdit(win .. "LonEdit", parsed.lonStr)
+        local rx, ry = parsed.x, parsed.y
+        if not (rx and ry) and st.sextantAllowed then
+            rx, ry = MapCommon.ConvertToXYMinutes(parsed.latStr, parsed.lonStr, st.latDir, st.lonDir, st.facet, st.area)
+        end
+        if rx and ry then
+            st.x = rx
+            st.y = ry
+            st.lastSextantLat = parsed.latStr
+            st.lastSextantLon = parsed.lonStr
+            st.lastSextantX   = rx
+            st.lastSextantY   = ry
+            PinDlgSetEdit(win .. "XEdit", tostring(rx))
+            PinDlgSetEdit(win .. "YEdit", tostring(ry))
+        end
+        st.mode = st.sextantAllowed and "sextant" or "xy"
+    elseif parsed.x and parsed.y then
+        st.x = parsed.x
+        st.y = parsed.y
+        PinDlgSetEdit(win .. "XEdit", tostring(parsed.x))
+        PinDlgSetEdit(win .. "YEdit", tostring(parsed.y))
+        if st.sextantAllowed then
+            local latS, lonS, latD, lonD = MapCommon.FormatSextantPair(parsed.x, parsed.y, st.facet)
+            st.latDir         = latD
+            st.lonDir         = lonD
+            st.lastSextantLat = latS
+            st.lastSextantLon = lonS
+            st.lastSextantX   = parsed.x
+            st.lastSextantY   = parsed.y
+            PinDlgSetEdit(win .. "LatEdit", latS)
+            PinDlgSetEdit(win .. "LonEdit", lonS)
+            st.mode = "sextant"
+        else
+            st.mode = "xy"
+        end
+    end
+
+    st.lastPreviewKey = ""
+    local uiF = MapWindow.GetUiFacet(st.facet, st.area)
+    local fInfo = MapWindow.FacetNames[uiF] or { short = "Map" }
+    local summary = (parsed.latStr and parsed.lonStr)
+        and string.format("%s%s %s%s", parsed.latStr, st.latDir, parsed.lonStr, st.lonDir)
+        or  string.format("X:%d, Y:%d", st.x or 0, st.y or 0)
+    st.pasteFeedback   = string.format("✓ 貼付座標を反映: %s (%s)", summary, fInfo.short or "Map")
+    st.pasteFeedbackOk = true
+    MapWindow.RefreshCoordDialogUI()
+    return true
+end
+
 function MapWindow.RefreshCoordDialogUI()
     local win = MapWindow.PIN_DIALOG_WIN
     if not DoesWindowNameExist(win) then return end
@@ -3287,12 +4035,27 @@ function MapWindow.RefreshCoordDialogUI()
     local st    = MapWindow.PinDialogState
     local isEn  = (Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
 
-    -- Facet / Area label
+    -- Facet / Area selector buttons (BUG-520: interactive 7-facet & area dropdown buttons)
     local uiFacet  = MapWindow.GetUiFacet(st.facet, st.area)
     local fInfo    = MapWindow.FacetNames[uiFacet] or MapWindow.FacetNames[st.facet] or { short = "Map" }
-    local areaName = MapWindow.GetAreaName and MapWindow.GetAreaName(st.facet, st.area) or ""
+    local fDisp    = isEn and ((MapWindow.FacetEnNames and MapWindow.FacetEnNames[uiFacet]) or fInfo.short or "Map")
+        or (fInfo.short or "Map")
+    local areaRaw  = MapWindow.GetAreaName and MapWindow.GetAreaName(st.facet, st.area)
+    local areaName = (areaRaw and S(areaRaw)) or ""
+    areaName = string.gsub(areaName, "^%s*(.-)%s*$", "%1")
     if areaName == "" then areaName = isEn and "Overworld" or "地上" end
-    UI.SetText(win .. "FacetLbl", string.format("対象マップ: %s - %s", fInfo.short or "Map", areaName), fInfo.color or theme.TextAccent)
+    UI.SetButtonStyle(win .. "BtnFacetSelect", "default", fDisp .. " ▼")
+    UI.SetButtonStyle(win .. "BtnAreaSelect",  "default", areaName .. " ▼")
+
+    -- Paste feedback / guide line
+    if DoesWindowNameExist(win .. "PasteHintLbl") then
+        if st.pasteFeedback and st.pasteFeedback ~= "" then
+            local col = st.pasteFeedbackOk and { r = 110, g = 231, b = 183 } or { r = 255, g = 128, b = 112 }
+            UI.SetText(win .. "PasteHintLbl", st.pasteFeedback, col)
+        else
+            UI.SetText(win .. "PasteHintLbl", "※六分儀(24o 37'N, 47o 19'W)・You are at: w0,...・X,Y の貼付に対応", theme.TextSecondary)
+        end
+    end
 
     -- Icon preview & label
     local iconEntry = MapWindow.CUSTOM_PIN_ICONS[st.iconIdx] or MapWindow.CUSTOM_PIN_ICONS[1]
@@ -3373,10 +4136,11 @@ function MapWindow.EnsureCoordDialogWindow()
     if not UI then return false end
     local theme = (Artemis.Config and Artemis.Config.Theme) or {}
 
+    -- BUG-524: Widen dialog (456 -> 540px) so PasteEdit (378px) fits longest chat sextant strings cleanly
     UI.CreateWindow({
         name     = win,
-        width    = 436,
-        height   = 352,
+        width    = 540,
+        height   = 428,
         point    = "center",
         x        = 0,
         y        = 0,
@@ -3393,7 +4157,7 @@ function MapWindow.EnsureCoordDialogWindow()
         text      = "カスタムピン登録 ＆ 座標指定",
         x         = 14,
         y         = 7,
-        width     = 380,
+        width     = 480,
         height    = 20,
         fontScale = 0.86,
         wordWrap  = false,
@@ -3402,7 +4166,7 @@ function MapWindow.EnsureCoordDialogWindow()
 
     UI.CreateButton(win, win .. "BtnClose", {
         text     = "X",
-        x        = 402,
+        x        = 506,
         y        = 5,
         width    = 24,
         height   = 22,
@@ -3415,36 +4179,63 @@ function MapWindow.EnsureCoordDialogWindow()
     UI.CreateDivider(win, win .. "TopDiv", {
         x      = 10,
         y      = 31,
-        width  = 416,
+        width  = 520,
         height = 1,
     })
 
-    UI.CreateLabel(win, win .. "FacetLbl", {
-        text      = "対象マップ: --",
+    -- Row 0: Facet & Area Selectors (BUG-520 / BUG-524)
+    UI.CreateLabel(win, win .. "FacetRowLbl", {
+        text      = "対象マップ:",
         x         = 14,
-        y         = 36,
-        width     = 408,
+        y         = 40,
+        width     = 72,
         height    = 18,
         fontScale = 0.76,
         wordWrap  = false,
-        color     = theme.TextAccent,
+        color     = theme.TextPrimary,
+    })
+    UI.CreateButton(win, win .. "BtnFacetSelect", {
+        text      = "トランメル ▼",
+        x         = 88,
+        y         = 37,
+        width     = 152,
+        height    = 24,
+        labelY    = 3,
+        noStripe  = true,
+        fontScale = 0.75,
+        style     = "default",
+        tooltip   = "ピン登録・移動先のファセット（7世界）を選択します",
+        onClick   = MapWindow.OpenCoordDialogFacetMenu,
+    })
+    UI.CreateButton(win, win .. "BtnAreaSelect", {
+        text      = "地上 ▼",
+        x         = 246,
+        y         = 37,
+        width     = 282,
+        height    = 24,
+        labelY    = 3,
+        noStripe  = true,
+        fontScale = 0.75,
+        style     = "default",
+        tooltip   = "選択ファセット内のエリア（地上・ロストランド・ダンジョン）を選択します",
+        onClick   = MapWindow.OpenCoordDialogAreaMenu,
     })
 
     -- Row 1: Pin Name
     UI.CreateLabel(win, win .. "NameLbl", {
         text      = "ピン名:",
         x         = 14,
-        y         = 62,
-        width     = 76,
+        y         = 72,
+        width     = 72,
         height    = 20,
         fontScale = 0.78,
         wordWrap  = false,
         color     = theme.TextPrimary,
     })
     UI.CreateEditBox(win, win .. "NameEdit", {
-        x        = 94,
-        y        = 58,
-        width    = 330,
+        x        = 88,
+        y        = 68,
+        width    = 440,
         height   = 26,
         text     = "カスタム地点",
         onEnter  = function() MapWindow.SubmitCoordDialog(true) end,
@@ -3455,8 +4246,8 @@ function MapWindow.EnsureCoordDialogWindow()
     local iconCard = win .. "IconCard"
     UI.CreateCard(win, iconCard, {
         x           = 12,
-        y           = 92,
-        width       = 412,
+        y           = 101,
+        width       = 516,
         height      = 58,
         handleInput = true,
     })
@@ -3525,9 +4316,9 @@ function MapWindow.EnsureCoordDialogWindow()
 
     UI.CreateLabel(iconCard, win .. "IconNameLbl", {
         text      = "",
-        x         = 186,
+        x         = 188,
         y         = 7,
-        width     = 218,
+        width     = 318,
         height    = 18,
         fontScale = 0.78,
         wordWrap  = false,
@@ -3536,9 +4327,9 @@ function MapWindow.EnsureCoordDialogWindow()
 
     UI.CreateLabel(iconCard, win .. "ScaleLbl", {
         text      = "サイズ:",
-        x         = 186,
+        x         = 188,
         y         = 33,
-        width     = 50,
+        width     = 52,
         height    = 18,
         fontScale = 0.74,
         wordWrap  = false,
@@ -3547,9 +4338,9 @@ function MapWindow.EnsureCoordDialogWindow()
 
     UI.CreateButton(iconCard, win .. "BtnScaleDown", {
         text      = "-",
-        x         = 240,
+        x         = 246,
         y         = 30,
-        width     = 26,
+        width     = 30,
         height    = 22,
         labelY    = 2,
         noStripe  = true,
@@ -3565,9 +4356,9 @@ function MapWindow.EnsureCoordDialogWindow()
 
     UI.CreateLabel(iconCard, win .. "ScaleValLbl", {
         text      = "0.8x",
-        x         = 270,
+        x         = 282,
         y         = 33,
-        width     = 48,
+        width     = 56,
         height    = 18,
         align     = "center",
         fontScale = 0.76,
@@ -3577,9 +4368,9 @@ function MapWindow.EnsureCoordDialogWindow()
 
     UI.CreateButton(iconCard, win .. "BtnScaleUp", {
         text      = "+",
-        x         = 322,
+        x         = 344,
         y         = 30,
-        width     = 26,
+        width     = 30,
         height    = 22,
         labelY    = 2,
         noStripe  = true,
@@ -3595,9 +4386,9 @@ function MapWindow.EnsureCoordDialogWindow()
 
     UI.CreateButton(iconCard, win .. "BtnScaleReset", {
         text      = "既定",
-        x         = 354,
+        x         = 382,
         y         = 30,
-        width     = 48,
+        width     = 76,
         height    = 22,
         labelY    = 3,
         noStripe  = true,
@@ -3610,13 +4401,47 @@ function MapWindow.EnsureCoordDialogWindow()
         end,
     })
 
+    -- Row 2.5: Quick Coordinate Paste Field (BUG-520 / BUG-524)
+    UI.CreateLabel(win, win .. "PasteLbl", {
+        text      = "座標貼付:",
+        x         = 14,
+        y         = 170,
+        width     = 72,
+        height    = 20,
+        fontScale = 0.76,
+        wordWrap  = false,
+        color     = theme.TextAccent or { r = 96, g = 212, b = 255 },
+    })
+    UI.CreateEditBox(win, win .. "PasteEdit", {
+        x        = 88,
+        y        = 166,
+        width    = 378,
+        height   = 26,
+        text     = "",
+        onEnter  = function() MapWindow.ApplyPastedCoordFromDialog(true) end,
+        onEscape = MapWindow.CloseCoordDialog,
+    })
+    UI.CreateButton(win, win .. "BtnPasteApply", {
+        text      = "反映",
+        x         = 472,
+        y         = 167,
+        width     = 56,
+        height    = 24,
+        labelY    = 3,
+        noStripe  = true,
+        fontScale = 0.75,
+        style     = "primary",
+        tooltip   = "貼り付けた六分儀・チャット座標（24o 37'N, 47o 19'W / You are at: w0,... / X,Y）を下の入力欄へ自動反映します",
+        onClick   = function() MapWindow.ApplyPastedCoordFromDialog(true) end,
+    })
+
     -- Row 3: Coordinate Mode & Inputs Card
     local coordCard = win .. "CoordCard"
     UI.CreateCard(win, coordCard, {
         x           = 12,
-        y           = 158,
-        width       = 412,
-        height      = 140,
+        y           = 199,
+        width       = 516,
+        height      = 174,
         handleInput = true,
     })
 
@@ -3624,7 +4449,7 @@ function MapWindow.EnsureCoordDialogWindow()
         text      = "座標方式:",
         x         = 10,
         y         = 11,
-        width     = 66,
+        width     = 68,
         height    = 18,
         fontScale = 0.74,
         wordWrap  = false,
@@ -3633,9 +4458,9 @@ function MapWindow.EnsureCoordDialogWindow()
 
     UI.CreateButton(coordCard, win .. "BtnModeSextant", {
         text      = "六分儀 (N/S・E/W)",
-        x         = 80,
+        x         = 82,
         y         = 7,
-        width     = 160,
+        width     = 208,
         height    = 24,
         labelY    = 3,
         noStripe  = true,
@@ -3647,9 +4472,9 @@ function MapWindow.EnsureCoordDialogWindow()
 
     UI.CreateButton(coordCard, win .. "BtnModeXY", {
         text      = "内部座標 (X / Y)",
-        x         = 246,
+        x         = 296,
         y         = 7,
-        width     = 156,
+        width     = 210,
         height    = 24,
         labelY    = 3,
         noStripe  = true,
@@ -3663,7 +4488,7 @@ function MapWindow.EnsureCoordDialogWindow()
         text      = "",
         x         = 10,
         y         = 35,
-        width     = 392,
+        width     = 496,
         height    = 16,
         fontScale = 0.68,
         wordWrap  = false,
@@ -3684,7 +4509,7 @@ function MapWindow.EnsureCoordDialogWindow()
     UI.CreateEditBox(coordCard, win .. "LatEdit", {
         x        = 84,
         y        = 55,
-        width    = 154,
+        width    = 226,
         height   = 26,
         text     = "0.00",
         onEnter  = function() MapWindow.SubmitCoordDialog(true) end,
@@ -3692,9 +4517,9 @@ function MapWindow.EnsureCoordDialogWindow()
     })
     UI.CreateButton(coordCard, win .. "BtnLatN", {
         text      = "N (北)",
-        x         = 246,
+        x         = 318,
         y         = 56,
-        width     = 74,
+        width     = 90,
         height    = 24,
         labelY    = 3,
         noStripe  = true,
@@ -3709,9 +4534,9 @@ function MapWindow.EnsureCoordDialogWindow()
     })
     UI.CreateButton(coordCard, win .. "BtnLatS", {
         text      = "S (南)",
-        x         = 326,
+        x         = 414,
         y         = 56,
-        width     = 74,
+        width     = 92,
         height    = 24,
         labelY    = 3,
         noStripe  = true,
@@ -3738,7 +4563,7 @@ function MapWindow.EnsureCoordDialogWindow()
     UI.CreateEditBox(coordCard, win .. "LonEdit", {
         x        = 84,
         y        = 85,
-        width    = 154,
+        width    = 226,
         height   = 26,
         text     = "0.00",
         onEnter  = function() MapWindow.SubmitCoordDialog(true) end,
@@ -3746,9 +4571,9 @@ function MapWindow.EnsureCoordDialogWindow()
     })
     UI.CreateButton(coordCard, win .. "BtnLonW", {
         text      = "W (西)",
-        x         = 246,
+        x         = 318,
         y         = 86,
-        width     = 74,
+        width     = 90,
         height    = 24,
         labelY    = 3,
         noStripe  = true,
@@ -3763,9 +4588,9 @@ function MapWindow.EnsureCoordDialogWindow()
     })
     UI.CreateButton(coordCard, win .. "BtnLonE", {
         text      = "E (東)",
-        x         = 326,
+        x         = 414,
         y         = 86,
-        width     = 74,
+        width     = 92,
         height    = 24,
         labelY    = 3,
         noStripe  = true,
@@ -3793,7 +4618,7 @@ function MapWindow.EnsureCoordDialogWindow()
     UI.CreateEditBox(coordCard, win .. "XEdit", {
         x        = 60,
         y        = 68,
-        width    = 134,
+        width    = 186,
         height   = 26,
         text     = "1496",
         onEnter  = function() MapWindow.SubmitCoordDialog(true) end,
@@ -3801,7 +4626,7 @@ function MapWindow.EnsureCoordDialogWindow()
     })
     UI.CreateLabel(coordCard, win .. "YLbl", {
         text      = "Y座標:",
-        x         = 212,
+        x         = 266,
         y         = 72,
         width     = 48,
         height    = 20,
@@ -3810,9 +4635,9 @@ function MapWindow.EnsureCoordDialogWindow()
         color     = theme.TextPrimary,
     })
     UI.CreateEditBox(coordCard, win .. "YEdit", {
-        x        = 262,
+        x        = 316,
         y        = 68,
-        width    = 138,
+        width    = 190,
         height   = 26,
         text     = "1628",
         onEnter  = function() MapWindow.SubmitCoordDialog(true) end,
@@ -3823,8 +4648,8 @@ function MapWindow.EnsureCoordDialogWindow()
     UI.CreateLabel(coordCard, win .. "PreviewLbl", {
         text      = "変換プレビュー: --",
         x         = 10,
-        y         = 117,
-        width     = 332,
+        y         = 118,
+        width     = 420,
         height    = 18,
         fontScale = 0.72,
         wordWrap  = false,
@@ -3832,9 +4657,9 @@ function MapWindow.EnsureCoordDialogWindow()
     })
     UI.CreateButton(coordCard, win .. "BtnPreviewRefresh", {
         text      = "変換確認",
-        x         = 344,
-        y         = 114,
-        width     = 58,
+        x         = 436,
+        y         = 115,
+        width     = 70,
         height    = 20,
         labelY    = 2,
         noStripe  = true,
@@ -3844,12 +4669,24 @@ function MapWindow.EnsureCoordDialogWindow()
         onClick   = function() MapWindow.UpdateCoordDialogPreview(true) end,
     })
 
+    -- Paste guide / parse feedback row
+    UI.CreateLabel(coordCard, win .. "PasteHintLbl", {
+        text      = "※六分儀(24o 37'N, 47o 19'W)・You are at: w0,...・X,Y の貼付に対応",
+        x         = 10,
+        y         = 144,
+        width     = 496,
+        height    = 22,
+        fontScale = 0.68,
+        wordWrap  = false,
+        color     = theme.TextSecondary,
+    })
+
     -- Footer action buttons
     UI.CreateButton(win, win .. "BtnSubmitPin", {
         text      = "ピン登録 ＆ 移動",
         x         = 12,
-        y         = 308,
-        width     = 166,
+        y         = 385,
+        width     = 210,
         height    = 30,
         labelY    = 6,
         noStripe  = true,
@@ -3861,9 +4698,9 @@ function MapWindow.EnsureCoordDialogWindow()
 
     UI.CreateButton(win, win .. "BtnJumpOnly", {
         text      = "座標へ移動のみ",
-        x         = 186,
-        y         = 308,
-        width     = 136,
+        x         = 230,
+        y         = 385,
+        width     = 176,
         height    = 30,
         labelY    = 6,
         noStripe  = true,
@@ -3875,9 +4712,9 @@ function MapWindow.EnsureCoordDialogWindow()
 
     UI.CreateButton(win, win .. "BtnCancel", {
         text      = "キャンセル",
-        x         = 330,
-        y         = 308,
-        width     = 94,
+        x         = 414,
+        y         = 385,
+        width     = 114,
         height    = 30,
         labelY    = 6,
         noStripe  = true,
@@ -3938,6 +4775,9 @@ function MapWindow.OpenCoordDialog(initX, initY, initFacet, initArea)
     st.sextantAllowed = MapCommon.IsSextantSupportedArea(pf, pa)
     st.mode           = st.sextantAllowed and "sextant" or "xy"
     st.lastPreviewKey = ""
+    st.lastPasteText  = ""
+    st.pasteFeedback  = nil
+    st.pasteFeedbackOk = true
 
     local latS, lonS, latD, lonD = MapCommon.FormatSextantPair(px, py, pf)
     st.latDir         = latD
@@ -3947,17 +4787,19 @@ function MapWindow.OpenCoordDialog(initX, initY, initFacet, initArea)
     st.lastSextantX   = px
     st.lastSextantY   = py
 
-    PinDlgSetEdit(win .. "NameEdit", "カスタム地点")
-    PinDlgSetEdit(win .. "LatEdit",  latS)
-    PinDlgSetEdit(win .. "LonEdit",  lonS)
-    PinDlgSetEdit(win .. "XEdit",    tostring(px))
-    PinDlgSetEdit(win .. "YEdit",    tostring(py))
+    PinDlgSetEdit(win .. "NameEdit",  "カスタム地点")
+    PinDlgSetEdit(win .. "PasteEdit", "")
+    PinDlgSetEdit(win .. "LatEdit",   latS)
+    PinDlgSetEdit(win .. "LonEdit",   lonS)
+    PinDlgSetEdit(win .. "XEdit",     tostring(px))
+    PinDlgSetEdit(win .. "YEdit",     tostring(py))
 
     if Artemis.UI and Artemis.UI.ApplyThemeToAll then
         pcall(Artemis.UI.ApplyThemeToAll)
     end
     MapWindow.RefreshCoordDialogUI()
     WindowSetShowing(win, true)
+    MapWindow.UpdateCoordDialogPreview(true)
     if Artemis.UI and Artemis.UI.BringToFront then
         pcall(Artemis.UI.BringToFront, win)
     end
@@ -3972,6 +4814,7 @@ function MapWindow.OpenCoordDialog(initX, initY, initFacet, initArea)
                 end
                 return
             end
+            MapWindow.ApplyPastedCoordFromDialog(false)
             MapWindow.UpdateCoordDialogPreview(false)
         end)
     end
@@ -4383,6 +5226,11 @@ function MapWindow.OnWindowRButtonUp()
     ContextMenu.CreateLuaContextMenuItemWithString(W("座標をチャットへ共有"), 0, "share_coord", nil, false)
     ContextMenu.CreateLuaContextMenuItemWithString(W("第2マップ・監視地点"), 0, "sub_dual", nil, false, subMapSub)
     ContextMenu.CreateLuaContextMenuItemWithString(W("現在地へ戻る（追従ON）"), 0, "go_home", nil, false)
+    if Artemis and Artemis.BoatAutopilot and Artemis.BoatAutopilot.IsActive and Artemis.BoatAutopilot.IsActive() then
+        ContextMenu.CreateLuaContextMenuItemWithString(W("■ 船の自動航行を停止"), 0, "boat_autopilot_toggle", nil, false)
+    elseif MapWindow.NavTarget then
+        ContextMenu.CreateLuaContextMenuItemWithString(W("▶ 目的地ピンへ船で自動航行"), 0, "boat_autopilot_toggle", nil, false)
+    end
     if MapWindow.NavTarget then
         ContextMenu.CreateLuaContextMenuItemWithString(W("★目的地ナビを解除"), 0, "clear_nav", nil, false)
     end
@@ -4443,6 +5291,10 @@ function MapWindow.OnWindowRButtonUp()
             MapWindow.SwapWithBookmarkCamera()
         elseif code == "go_home" then
             MapWindow.ReturnToCurrentLocation()
+        elseif code == "boat_autopilot_toggle" then
+            if Artemis and Artemis.BoatAutopilot and Artemis.BoatAutopilot.Toggle then
+                Artemis.BoatAutopilot.Toggle()
+            end
         elseif code == "clear_nav" then
             MapWindow.ClearNavTarget()
         elseif code == "reset_size" then
@@ -4548,11 +5400,24 @@ function MapWindow.MapOnRButtonUp(flags, x, y)
     local facet = UOGetRadarFacet() or 0
     local area  = (UORadarGetArea and UORadarGetArea()) or MapWindow.CurrentArea or 0
 
+    -- BUG-518: Display sextant coords on supported areas (overworld / Lost Lands), fallback to X, Y in dungeons
+    local coordText
+    if MapCommon.IsSextantSupportedArea and MapCommon.IsSextantSupportedArea(facet, area) and MapCommon.FormatSextantAscii then
+        coordText = MapCommon.FormatSextantAscii(wx, wy, facet)
+    else
+        coordText = string.format("%d, %d", wx, wy)
+    end
+
     ContextMenu.CleanUp()
-    ContextMenu.CreateLuaContextMenuItemWithString(W(string.format("★ここを目的地ナビに設定 (%d, %d)", wx, wy)), 0, "set_nav", { x = wx, y = wy, facet = facet, area = area }, false)
-    ContextMenu.CreateLuaContextMenuItemWithString(W(string.format("＋ここにカスタムピンを追加 (%d, %d)", wx, wy)), 0, "add_pin", { x = wx, y = wy, facet = facet, area = area }, false)
+    ContextMenu.CreateLuaContextMenuItemWithString(W(string.format("★ここを目的地ナビに設定 (%s)", coordText)), 0, "set_nav", { x = wx, y = wy, facet = facet, area = area, coordText = coordText }, false)
+    ContextMenu.CreateLuaContextMenuItemWithString(W(string.format("＋ここにカスタムピンを追加 (%s)", coordText)), 0, "add_pin", { x = wx, y = wy, facet = facet, area = area }, false)
     ContextMenu.CreateLuaContextMenuItemWithString(W("◆この表示位置を「第2監視地点」に記憶"), 0, "save_bm", { x = wx, y = wy, facet = facet, area = area }, false)
     ContextMenu.CreateLuaContextMenuItemWithString(W("現在地へ戻る (自キャラ追従ON)"), 0, "go_home", nil, false)
+    if Artemis and Artemis.BoatAutopilot and Artemis.BoatAutopilot.IsActive and Artemis.BoatAutopilot.IsActive() then
+        ContextMenu.CreateLuaContextMenuItemWithString(W("■ 船の自動航行を停止"), 0, "boat_autopilot_toggle", nil, false)
+    elseif MapWindow.NavTarget then
+        ContextMenu.CreateLuaContextMenuItemWithString(W("▶ 目的地ピンへ船で自動航行"), 0, "boat_autopilot_toggle", nil, false)
+    end
     if MapWindow.NavTarget then
         ContextMenu.CreateLuaContextMenuItemWithString(W("★目的地ナビを解除"), 0, "clear_nav", nil, false)
     end
@@ -4562,13 +5427,17 @@ function MapWindow.MapOnRButtonUp(flags, x, y)
 
     ContextMenu.ActivateLuaContextMenu(function(code, p)
         if code == "set_nav" and p then
-            MapWindow.SetNavTarget(p.x, p.y, p.facet, string.format("地点(%d,%d)", p.x, p.y))
+            MapWindow.SetNavTarget(p.x, p.y, p.facet, string.format("地点(%s)", p.coordText or string.format("%d,%d", p.x, p.y)))
         elseif code == "add_pin" and p then
             MapWindow.OpenCoordDialog(p.x, p.y, p.facet, p.area)
         elseif code == "save_bm" then
             MapWindow.SaveCurrentAsBookmarkCamera()
         elseif code == "go_home" then
             MapWindow.ReturnToCurrentLocation()
+        elseif code == "boat_autopilot_toggle" then
+            if Artemis and Artemis.BoatAutopilot and Artemis.BoatAutopilot.Toggle then
+                Artemis.BoatAutopilot.Toggle()
+            end
         elseif code == "clear_nav" then
             MapWindow.ClearNavTarget()
         elseif code == "clear_death" then
@@ -4657,6 +5526,10 @@ function MapCommon.WaypointOnRButtonUp()
         if not p then return end
         if code == "nav" then
             MapWindow.SetNavTarget(p.x, p.y, p.facet, nameStr)
+        elseif code == "boat_autopilot_toggle" then
+            if Artemis and Artemis.BoatAutopilot and Artemis.BoatAutopilot.Toggle then
+                Artemis.BoatAutopilot.Toggle()
+            end
         elseif code == "clear_nav" then
             MapWindow.ClearNavTarget()
         elseif code == "center" then
@@ -4881,11 +5754,15 @@ function Artemis.MapManager.OnFastTick()
                             cleanNavName, targetFacetLabel, MapWindow.NavTarget.x, MapWindow.NavTarget.y)
                     end
                 else
-                    local arrow, dirName, dist = MapWindow.ComputeDirectionAndDistance(pl.x, pl.y, MapWindow.NavTarget.x, MapWindow.NavTarget.y)
+                    local arrow, dirName, dist, isWrapped = MapWindow.ComputeDirectionAndDistance(pl.x, pl.y, MapWindow.NavTarget.x, MapWindow.NavTarget.y, pl.facet)
                     if dist <= 5 then
                         navStr = isCompact
                             and string.format("★%s: 到着 (%d歩)", cleanNavName, dist)
                             or string.format("★%s: ● 目的地周辺に到着! (%d歩)", cleanNavName, dist)
+                    elseif isWrapped then
+                        navStr = isCompact
+                            and string.format("★%s: %s%s[端越え] %d歩", cleanNavName, arrow, dirName, dist)
+                            or string.format("★%s: %s %s [端越え] 残り %d タイル", cleanNavName, arrow, dirName, dist)
                     else
                         navStr = isCompact
                             and string.format("★%s: %s%s %d歩", cleanNavName, arrow, dirName, dist)
@@ -4905,6 +5782,9 @@ function Artemis.MapManager.OnFastTick()
 end
 
 function Artemis.MapManager.OnSlowTick()
+    if ChatWindow and not ChatWindow._ArtemisSextantWrapped and MapWindow.InstallSextantChatFormatter then
+        MapWindow.InstallSextantChatFormatter()
+    end
     if DoesWindowNameExist("MapWindow") and WindowGetShowing("MapWindow") then
         MapCommon.UpdateWaypoints(MapCommon.ActiveView)
     end
@@ -5335,6 +6215,7 @@ function Artemis.MapManager.Initialize()
     MapWindow.EnsureEodonWaypoints()
     MapWindow.RegisterSettingsModule()
     MapCommon.Initialize()
+    MapWindow.InstallSextantChatFormatter()
     if not DoesWindowNameExist("MapWindow") then
         pcall(CreateWindow, "MapWindow", false)
     end

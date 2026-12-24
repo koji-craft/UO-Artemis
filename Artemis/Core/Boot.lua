@@ -618,6 +618,9 @@ function Interface.CreatePlayWindowSet()
 	if Artemis.TreasureHuntNavi and Artemis.TreasureHuntNavi.Initialize then
 		Artemis.SafeCall("TreasureHuntNavi.Init", Artemis.TreasureHuntNavi.Initialize)
 	end
+	if Artemis.BoatAutopilot and Artemis.BoatAutopilot.Initialize then
+		Artemis.SafeCall("BoatAutopilot.Init", Artemis.BoatAutopilot.Initialize)
+	end
 	if Artemis.NinjaBeltCrafter and Artemis.NinjaBeltCrafter.Initialize then
 		Artemis.SafeCall("NinjaBeltCrafter.Init", Artemis.NinjaBeltCrafter.Initialize)
 	end
@@ -1023,6 +1026,9 @@ function Interface.Shutdown()
 	end
 	if Artemis.TreasureHuntNavi and Artemis.TreasureHuntNavi.Shutdown then
 		RunShutdownStep("TreasureHuntNavi.Shutdown", Artemis.TreasureHuntNavi.Shutdown)
+	end
+	if Artemis.BoatAutopilot and Artemis.BoatAutopilot.Shutdown then
+		RunShutdownStep("BoatAutopilot.Shutdown", Artemis.BoatAutopilot.Shutdown)
 	end
 	if Artemis.ChatCopy and Artemis.ChatCopy.Shutdown then
 		RunShutdownStep("ChatCopyOverlay.Shutdown", Artemis.ChatCopy.Shutdown)

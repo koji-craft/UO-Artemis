@@ -494,6 +494,10 @@ TF.TownNpcSuffixes = {
 	"the bride", "the groom", "the escort", "the noble", "the seeker of adventure",
 	"the harbor master", "the judge", "the notary", "the messenger",
 	"the hairstylist", "the barber", "the gardener", "the varietal", "the stonecrafter",
+	-- BUG-529: Civic / Trade / Event / Official Town NPC titles
+	"the minister", "the governor", "the mayor", "the emissary", "the herald", "the diplomat",
+	"the curator", "the steward", "the clerk", "the scholar", "the archivist", "the librarian",
+	"the auctioneer", "the registrar", "the collector", "the captain",
 }
 
 TF.TownNpcSuffixSet = {}
@@ -756,6 +760,34 @@ function TF.IsParagonMobile(mobileId)
 	return false
 end
 
+local function IsPcFameOrGuildName(lowName)
+	if type(lowName) ~= "string" or lowName == "" then return false end
+	local hasGuild = (string.find(lowName, "%[[%w%-%.%!]+%]") ~= nil)
+		and not string.find(lowName, "%[com%]")
+		and not string.find(lowName, "%[tb%]")
+		and not string.find(lowName, "%[sl%]")
+		and not string.find(lowName, "%[min%]")
+		and not string.find(lowName, "%[renowned%]")
+	if hasGuild then return true end
+	return (string.find(lowName, "^lord%s+") ~= nil)
+		or (string.find(lowName, "^lady%s+") ~= nil)
+		or (string.find(lowName, "^the%s+glorious%s+") ~= nil)
+		or (string.find(lowName, "^the%s+noble%s+") ~= nil)
+		or (string.find(lowName, "^the%s+dread%s+") ~= nil)
+		or (string.find(lowName, "^the%s+illustrious%s+") ~= nil)
+		or (string.find(lowName, "^the%s+famed%s+") ~= nil)
+		or (string.find(lowName, "^the%s+great%s+") ~= nil)
+		or (string.find(lowName, "^the%s+eminent%s+") ~= nil)
+		or (string.find(lowName, "^the%s+renowned%s+") ~= nil)
+		or (string.find(lowName, "^the%s+wicked%s+") ~= nil)
+		or (string.find(lowName, "^the%s+vile%s+") ~= nil)
+		or (string.find(lowName, "^the%s+sinister%s+") ~= nil)
+		or (string.find(lowName, "^the%s+nefarious%s+") ~= nil)
+		or (string.find(lowName, "^the%s+despicable%s+") ~= nil)
+		or (string.find(lowName, "^the%s+infamous%s+") ~= nil)
+		or (string.find(lowName, "^the%s+malicious%s+") ~= nil)
+end
+
 function TF.GetMobileClassification(mobileId, rawNameStr, noto)
 	-- Normalize arguments if a caller passes (mobileId, noto, nameData/rawNameStr)
 	if type(rawNameStr) == "number" and (type(noto) == "table" or type(noto) == "string" or type(noto) == "wstring" or noto == nil) then
@@ -881,6 +913,7 @@ function TF.GetMobileClassification(mobileId, rawNameStr, noto)
 	end
 
 	-- 2. Check raw OPL PropertyList strings if loaded
+	local opl1Low = ""
 	if propData and type(propData.PropertiesList) == "table" then
 		local pList  = propData.PropertiesList
 		local cList  = propData.ColorList
@@ -900,35 +933,17 @@ function TF.GetMobileClassification(mobileId, rawNameStr, noto)
 				if string.find(pStr, "friend of", 1, true) or string.find(pStr, "pet friend", 1, true) then
 					isFriend = true
 				end
-				if i == 1 and not isParagon and pStr ~= "" then
-					if TF.IsParagonName(pStr) then
+				if i == 1 and pStr ~= "" then
+					opl1Low = string.gsub(pStr, "^%s*(.-)%s*$", "%1")
+					if not isParagon and TF.IsParagonName(pStr) then
 						isParagon = true
 					end
-				end
-				if i == 1 and isHostileNoto and pStr ~= "" then
-					-- BUG-307: OPL line 1 full-name check for hostile dungeon NPCs whose MobileName may be 1-word truncated
-					-- (e.g. "Xarot" with OPL line 1 "Xarot The Black Alchemist"); exclude PC fame titles & [Guild] tags
-					local opl1Low = string.gsub(pStr, "^%s*(.-)%s*$", "%1")
-					local hasOplGuild = (string.find(opl1Low, "%[[%w%-%.%!]+%]") ~= nil)
-					local isPcOplTitle = (string.find(opl1Low, "^lord%s+") ~= nil)
-						or (string.find(opl1Low, "^lady%s+") ~= nil)
-						or (string.find(opl1Low, "^the%s+glorious%s+") ~= nil)
-						or (string.find(opl1Low, "^the%s+noble%s+") ~= nil)
-						or (string.find(opl1Low, "^the%s+dread%s+") ~= nil)
-						or (string.find(opl1Low, "^the%s+illustrious%s+") ~= nil)
-						or (string.find(opl1Low, "^the%s+famed%s+") ~= nil)
-						or (string.find(opl1Low, "^the%s+great%s+") ~= nil)
-						or (string.find(opl1Low, "^the%s+eminent%s+") ~= nil)
-						or (string.find(opl1Low, "^the%s+renowned%s+") ~= nil)
-						or (string.find(opl1Low, "^the%s+wicked%s+") ~= nil)
-						or (string.find(opl1Low, "^the%s+vile%s+") ~= nil)
-						or (string.find(opl1Low, "^the%s+sinister%s+") ~= nil)
-						or (string.find(opl1Low, "^the%s+nefarious%s+") ~= nil)
-						or (string.find(opl1Low, "^the%s+despicable%s+") ~= nil)
-						or (string.find(opl1Low, "^the%s+infamous%s+") ~= nil)
-						or (string.find(opl1Low, "^the%s+malicious%s+") ~= nil)
-					if (not hasOplGuild) and (not isPcOplTitle) and string.find(opl1Low, " the ", 1, true) ~= nil then
-						isCreature = true
+					if isHostileNoto then
+						-- BUG-307: OPL line 1 full-name check for hostile dungeon NPCs whose MobileName may be 1-word truncated
+						-- (e.g. "Xarot" with OPL line 1 "Xarot The Black Alchemist"); exclude PC fame titles & [Guild] tags
+						if (not IsPcFameOrGuildName(opl1Low)) and string.find(opl1Low, " the ", 1, true) ~= nil then
+							isCreature = true
+						end
 					end
 				end
 				if string.find(pStr, "quest giver", 1, true) or string.find(pStr, "クエストギバー", 1, true) then
@@ -1045,6 +1060,27 @@ function TF.GetMobileClassification(mobileId, rawNameStr, noto)
 		end
 	end
 
+	-- BUG-529: Non-hostile Blue (2) / Invulnerable (8) generic Town NPC detection must NOT be blocked by `isCreature`
+	-- (OverheadText "npc" or non-PC OPL TID already sets isCreature=true on town NPCs such as "Klog The Minister Of Trade").
+	if not isTownNpc and isNonHostileTownNoto and not isControlled and not isSummon and not isFriend then
+		local function MatchesGenericTownNpc(nameLow)
+			if type(nameLow) ~= "string" or nameLow == "" or IsPcFameOrGuildName(nameLow) then
+				return false
+			end
+			return (string.find(nameLow, " the ", 1, true) ~= nil)
+				or (string.find(nameLow, "mannequin", 1, true) ~= nil)
+				or (string.find(nameLow, "steward", 1, true) ~= nil)
+				or (string.find(nameLow, "barkeep", 1, true) ~= nil)
+				or (string.find(nameLow, "vendor", 1, true) ~= nil)
+				or (string.find(nameLow, "ベンダー", 1, true) ~= nil)
+				or (string.find(nameLow, "マネキン", 1, true) ~= nil)
+				or (string.find(nameLow, "執事", 1, true) ~= nil)
+		end
+		if MatchesGenericTownNpc(lowerRaw) or MatchesGenericTownNpc(opl1Low) then
+			isTownNpc = true
+		end
+	end
+
 	if not isTownNpc and not isCreature then
 		if string.find(lowerRaw, " the ", 1, true)
 			or string.find(lowerRaw, "mannequin", 1, true)
@@ -1054,11 +1090,7 @@ function TF.GetMobileClassification(mobileId, rawNameStr, noto)
 			or string.find(lowerRaw, "ベンダー", 1, true)
 			or string.find(lowerRaw, "マネキン", 1, true)
 			or string.find(lowerRaw, "執事", 1, true) then
-			if noto == 2 or noto == 8 then
-				isTownNpc = true
-			else
-				isCreature = true
-			end
+			isCreature = true
 		elseif string.find(lowerRaw, "(changeling)", 1, true)
 			or string.find(rawNameStr or "", "チェンジリング", 1, true)
 			or string.find(lowerRaw, "myrmidex", 1, true)
@@ -1234,6 +1266,16 @@ function TF.IsMobileTrulyDead(mobileId, statusData)
 	end
 
 	local rawNameStr = (mobNameW and mobNameW ~= L"" and mobNameW ~= "") and S(mobNameW) or ""
+	-- BUG-529: Prefer already-cached OPL line 1 full name when MobileName is truncated (e.g. "Klog" -> "Klog The Minister Of Trade")
+	local cachedPropData = (WindowData and WindowData.ItemProperties and WindowData.ItemProperties[mobileId])
+		or (ItemProperties and ItemProperties.CachedObjectProps and ItemProperties.CachedObjectProps[mobileId]
+			and (ItemProperties.CachedObjectProps[mobileId].data or ItemProperties.CachedObjectProps[mobileId]))
+	if cachedPropData and type(cachedPropData.PropertiesList) == "table" and cachedPropData.PropertiesList[1] then
+		local oplFull = string.gsub(S(cachedPropData.PropertiesList[1]), "^%s*(.-)%s*$", "%1")
+		if oplFull ~= "" and #oplFull > #rawNameStr then
+			rawNameStr = oplFull
+		end
+	end
 	if rawNameStr == "" and CreaturesDB and CreaturesDB.GetName then
 		local okCName, cName = pcall(CreaturesDB.GetName, mobileId)
 		if okCName and type(cName) == "string" and cName ~= "" then
@@ -1262,11 +1304,11 @@ function TF.IsMobileTrulyDead(mobileId, statusData)
 		or hasGuildTag
 	)
 
-	-- BUG-421: Precise INVULNERABLE (8) handling: living Town NPCs/Vendors/Guards & unreceived 0/0 placeholders are ALIVE;
-	-- only definite PC ghosts, bonded pet ghosts, or real MaxHealth > 0 with 0 HP are DEAD.
+	-- BUG-421 / BUG-529: Precise INVULNERABLE (8) handling: living Town NPCs/Vendors/Guards/Invul-prop/non-animal NPCs & unreceived 0/0 placeholders are ALIVE;
+	-- only definite PC ghosts, bonded pet ghosts, or non-NPC MaxHealth > 0 with 0 HP are DEAD.
 	if noto == 8 then
 		local objInfo = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[mobileId]
-		if (cls ~= nil and (cls.isTownNpc or cls.isQuestGiver or cls.isGuard))
+		if (cls ~= nil and (cls.isTownNpc or cls.isQuestGiver or cls.isGuard or cls.isInvulProp))
 			or (objInfo and (objInfo.sellContainerId ~= nil or (objInfo.shopName ~= nil and objInfo.shopName ~= L"")))
 		then
 			return false
@@ -1279,10 +1321,7 @@ function TF.IsMobileTrulyDead(mobileId, statusData)
 				or string.find(lowerRaw, "（親愛化）", 1, true) ~= nil
 				or string.find(lowerRaw, "(親愛化)", 1, true) ~= nil))
 		if not hasBondedSignal then
-			local propData = (WindowData and WindowData.ItemProperties and WindowData.ItemProperties[mobileId])
-				or (ItemProperties and ItemProperties.CachedObjectProps and ItemProperties.CachedObjectProps[mobileId]
-					and (ItemProperties.CachedObjectProps[mobileId].data or ItemProperties.CachedObjectProps[mobileId]))
-			local pTids = propData and propData.PropertiesTids
+			local pTids = cachedPropData and cachedPropData.PropertiesTids
 			if type(pTids) == "table" then
 				for i = 1, #pTids do
 					if tonumber(pTids[i]) == 1049608 then
@@ -1294,6 +1333,9 @@ function TF.IsMobileTrulyDead(mobileId, statusData)
 		end
 		if hasBondedSignal then
 			return true
+		end
+		if cls ~= nil and cls.isCreature == true and not cls.isAnimal then
+			return false
 		end
 		if maxHp <= 0 then
 			return false

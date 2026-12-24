@@ -5346,7 +5346,7 @@ function MS.ConfigureCatalogActionStep(mIdx, nodeIdx, isPostInsert)
 		elseif actId >= 5800 and actId <= 5867 then
 			msg = "演奏に使用する楽器をクリックしてください。"
 		elseif actId == 5156 then
-			msg = "操船コマンドの対象（船・舵取り等）をクリックしてください。"
+			msg = "自分の船の舵輪（ホイール）をクリックしてください。"
 		elseif actId == 5207 then
 			msg = "ターゲットしたい種類（Type/Hue）の見本オブジェクトをクリックしてください。"
 		end

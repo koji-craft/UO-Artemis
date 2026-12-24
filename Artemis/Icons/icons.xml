@@ -1457,5 +1457,6 @@
     <Icon id="890096" texture="Icons/TestUI/testui_96_target_next_chest.dds" name="Artemis Target Next Chest/Object" />
     <Icon id="890097" texture="Icons/TestUI/testui_97_objhandle_pin.dds" name="Artemis Toggle Object Handle Pin" />
     <Icon id="890098" texture="Icons/TestUI/testui_98_objhandle_filter.dds" name="Artemis Switch Object Handle Filter" />
+    <Icon id="890099" texture="Icons/TestUI/testui_99_boat_autopilot.dds" name="Artemis Boat Autopilot to Map Pin" />
 	</Assets>
 </Interface>

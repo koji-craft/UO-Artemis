@@ -49,11 +49,11 @@ Login.ExactMap = {
     ["ログインするアカウント枠（エイリアス）を切り替え"] = "Switch active Account Slot (Alias) to log in",
     ["設定するアカウント枠（1〜8）を切り替え"] = "Switch Account Slot (1-8) to configure",
     ["画面に表示する仮のアカウント名（未入力時は Account 1〜8）"] = "Display alias shown on screen (defaults to Account 1-8)",
-    ["実際のUOアカウントID（伏字入力・暗号化保存）"] = "Real UO Account ID (masked input, stored encrypted)",
-    ["ログイン用パスワード（伏字入力・暗号化保存）"] = "Login password (masked input, stored encrypted)",
+    ["実際のUOアカウントID（伏字入力・簡易暗号化してPC内に保存）"] = "Real UO Account ID (masked input, lightly obfuscated locally)",
+    ["ログイン用パスワード（伏字入力・簡易暗号化してPC内に保存）"] = "Login password (masked input, lightly obfuscated locally)",
     ["キャラエイリアスを設定する対象シャードを切り替え"] = "Switch shard for configuring character aliases",
     ["キャラ選択画面の表示名（未入力時は Character 1〜7）"] = "Display name on Character Select (defaults to Character 1-7)",
-    ["現在の枠の設定を暗号化して保存・即時反映"] = "Encrypt, save & immediately apply current slot",
+    ["現在の枠の設定を簡易暗号化してPC内に保存・即時反映"] = "Save current slot locally (obfuscated) & apply immediately",
     ["エイリアスと実ID・実キャラ名のマッピング対応表を表示"] = "Show alias-to-real Account ID & Character mapping table",
     ["現在選択している枠の登録データを消去"] = "Clear saved data for the selected slot",
     ["設定画面を閉じる"] = "Close settings window",
@@ -62,8 +62,9 @@ Login.ExactMap = {
     ["メモ未設定（右の [メモ編集] から用途メモを登録できます）"] = "No memo set (Click [Edit Memo] to add a note)",
     ["ログイン成功時、または [＋登録] ボタンでアカウントとメモを保存します"] = "Accounts & memos save on login or via [+ Save]",
     ["あり"] = "Yes",
-    ["読込OK"] = "Loaded OK",
-    ["登録済みアカウント一覧（プルダウン）を開閉します"] = "Open / close saved accounts dropdown",
+    ["保存済みアカウント一覧を開きます"] = "Open / close saved accounts list",
+    ["・ログイン成功時にアカウントとパスワードを自動保存します"] = "- Accounts & passwords are saved automatically on login",
+    ["・登録済み: 0件（ログインすると自動で保存されます）"] = "- Saved: 0 (auto-saved after login)",
     ["＋登録"] = "+ Add",
     ["現在入力中のアカウントID・パスワード・表示メモを保存します"] = "Save current Account ID, password & display memo",
     ["現在選択中のアカウントID・メモ・保存パスワードを削除して切り替えます"] = "Delete selected Account ID, memo & saved password",
@@ -81,7 +82,7 @@ Login.ExactMap = {
     ["登録アカウントのメモ編集"] = "Edit Account Memo",
     ["現在のIDをリストに登録"] = "Save Current ID to List",
     ["表示メモ（任意: Main / Vendor / 生産用 など）:"] = "Display Memo (Optional: Main / Vendor / Crafter):",
-    ["※ID・パスワード・メモは暗号化して次回起動時も保持されます"] = "* ID, password & memo are encrypted and retained across restarts",
+    ["※ID・パスワード・メモは簡易暗号化してこのPC内に保存されます。共有PCではパスワード保存を使わないでください"] = "* ID, password & memo are lightly obfuscated locally. Do not save passwords on shared PCs.",
     ["✓ メモを保存しました"] = "+ Memo saved",
     ["✓ IDを保存しました"] = "+ ID saved",
     ["✓ 削除して別IDへ切替済"] = "+ Deleted & switched ID",
@@ -102,7 +103,7 @@ Login.ExactMap = {
     ["配信ログイン用のエイリアス・アカウント枠設定を開閉します"] = "Open / close Streamer Login alias & slot configuration",
     ["通常登録から一括取込"] = "Import Saved Accts",
     ["通常モード（SmartRelogin）に登録済みのID・PW・メモを配信枠1〜8へ一括で取り込みます"] = "Bulk-import saved SmartRelogin accounts (ID/PW/Memo) into Streamer Slots 1-8",
-    ["現在の枠の設定を暗号化保存し、配信モード(ON)として即時反映します"] = "Encrypt, save current slot & immediately enable Streamer Mode",
+    ["現在の枠の設定を簡易暗号化してPC内に保存し、配信モード(ON)として即時反映します"] = "Save current slot locally (obfuscated) & immediately enable Streamer Mode",
     ["エイリアスと実名・実IDの対応一覧を確認します"] = "Inspect alias-to-real Account ID & Character name mapping",
     ["選択中のアカウント枠の登録内容を消去します"] = "Clear saved data for the currently selected slot",
     ["実アカウントID・実キャラ名のマスク表示／全表示を切り替えます"] = "Toggle masking / revealing real Account IDs & Character names",
@@ -162,13 +163,11 @@ Login.PatternRules = {
     { "^枠 (%d+) / (%d+)$", "Slot %1 / %2" },
     { "^空欄時: Account (.+)$", "If blank: Account %1" },
     { "^未同期 %(空欄時: Character (.+)%)$", "Unsynced (If blank: Character %1)" },
-    { "^枠 (%d+) の設定を暗号化保存し、適用しました。$", "Encrypted, saved & applied Slot %1." },
+    { "^枠 (%d+) の設定を簡易暗号化してPC内に保存し、適用しました。$", "Saved & applied Slot %1 locally." },
     { "^枠 (%d+) の登録データを消去しました。$", "Cleared saved data for Slot %1." },
     { "^メモ: (.+)$", "Memo: %1" },
-    { "^・登録アカウント: (%d+)件 / PW保持: (%d+)件 %(現在IDメモ: (.+)%)$", "- Saved Accounts: %1 / Saved PW: %2 (Memo: %3)" },
-    { "^・accounts%.dat: Primary (%d+)行 / Fallback (%d+)行$", "- accounts.dat: Primary %1 lines / Fallback %2 lines" },
-    { "^・session%.dat: Primary (%d+)行 / Fallback (%d+)行$", "- session.dat: Primary %1 lines / Fallback %2 lines" },
-    { "^・診断ログ: (.+)$", "- Diag Log: %1" },
+    { "^・登録済み: (%d+)件（パスワード保存済み: (%d+)件）$", "- Saved: %1 accounts (Password saved: %2)" },
+    { "^・読込エラー: (.+)$", "- Load Error: %1" },
     { "^登録 (%d+)件$", "%1 Saved" },
     { "^(%d+) / (%d+) ページ$", "Page %1 / %2" },
     { "^対象シャード: (.+) へ自動接続しています%.%.%.$", "Auto-connecting to shard: %1..." },
@@ -178,7 +177,7 @@ Login.PatternRules = {
     { "^アカウント枠 %((%d+)/(%d+)登録%):$", "Account Slots (%1/%2 saved):" },
     { "^通常登録アカウント (%d+) 件を配信枠へ取り込み、配信モード%(ON%)に反映しました。$", "Imported %1 saved account(s) into Streamer Slots & enabled Streamer Mode." },
     { "^アカウント枠 (%d+) を直接開きます（●＝ID登録済）$", "Open Account Slot %1 directly (* = ID saved)" },
-    { "^枠 (%d+) の設定を暗号化保存し、配信モード%(ON%)として即時反映しました。$", "Encrypted & saved Slot %1, and enabled Streamer Mode (ON)." },
+    { "^枠 (%d+) の設定を簡易暗号化してPC内に保存し、配信モード%(ON%)として即時反映しました。$", "Saved Slot %1 locally and enabled Streamer Mode (ON)." },
     { "^【削除対象: Slot (.+) / $", "[Delete Target: Slot %1 / " },
     { "^ %(枠(%d+)%)$", " (Slot %1)" },
     { "^ %(空欄: Char (.+)%)$", " (Blank: Char %1)" },
@@ -3166,7 +3165,7 @@ function Login.OnStreamerCfgSave()
         Login.RefreshCharacterSelectStreamerLabels()
     end
 
-    LabelSetText("StreamerCfgFeedbackLabel", Login.W(string.format("枠 %d の設定を暗号化保存し、適用しました。", slot)))
+    LabelSetText("StreamerCfgFeedbackLabel", Login.W(string.format("枠 %d の設定を簡易暗号化してPC内に保存し、適用しました。", slot)))
 end
 
 function Login.OnStreamerCfgClearSlot()
@@ -3328,15 +3327,15 @@ function Login.OnStreamerControlMouseOver()
     elseif string.find(winName, "StreamerCfgAcctAlias") then
         msg = Login.W("画面に表示する仮のアカウント名（未入力時は Account 1〜8）")
     elseif string.find(winName, "StreamerCfgAcctRealId") then
-        msg = Login.W("実際のUOアカウントID（伏字入力・暗号化保存）")
+        msg = Login.W("実際のUOアカウントID（伏字入力・簡易暗号化してPC内に保存）")
     elseif string.find(winName, "StreamerCfgAcctPass") then
-        msg = Login.W("ログイン用パスワード（伏字入力・暗号化保存）")
+        msg = Login.W("ログイン用パスワード（伏字入力・簡易暗号化してPC内に保存）")
     elseif string.find(winName, "StreamerCfgCharHeader") or string.find(winName, "StreamerCfgShard") then
         msg = Login.W("キャラエイリアスを設定する対象シャードを切り替え")
     elseif string.find(winName, "StreamerCfgCharSlot") then
         msg = Login.W("キャラ選択画面の表示名（未入力時は Character 1〜7）")
     elseif winName == "StreamerCfgSaveBtn" then
-        msg = Login.W("現在の枠の設定を暗号化して保存・即時反映")
+        msg = Login.W("現在の枠の設定を簡易暗号化してPC内に保存・即時反映")
     elseif winName == "StreamerCfgMapBtn" then
         msg = Login.W("エイリアスと実ID・実キャラ名のマッピング対応表を表示")
     elseif winName == "StreamerCfgClearBtn" then

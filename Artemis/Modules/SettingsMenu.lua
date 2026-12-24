@@ -1715,7 +1715,7 @@ SM.RegisterSkill({
 			key             = "FEMageryCastCircle",
 			label           = "詠唱＆発動 3D 魔法陣演出（EB / FS / EX）",
 			shortDesc       = "【任意演出・既定OFF】EB・FS・EX の独自 3D 魔法陣＆発動演出",
-			desc            = "Energy Bolt (EB)・Flame Strike (FS)・Explosion (EX) の独自 3D 魔法陣＆発動演出（EB 貫通レーザー／波動砲 / FS 紅蓮業火柱 / EX 時限起爆➔大爆炎）を有効にします。既定は OFF（UO オリジナル優先・好みで有効化するオプトイン演出／NPC 詠唱は対象外）。",
+			desc            = "Energy Bolt (EB)・Flame Strike (FS)・Explosion (EX) の独自 3D 魔法陣＆発動演出（EB 光線演出：エフェクト 1／2 / FS 紅蓮業火柱 / EX 時限起爆➔大爆炎）を有効にします。既定は OFF（UO オリジナル優先・好みで有効化するオプトイン演出／NPC 詠唱は対象外）。",
 			type            = "choice",
 			choices         = { "on", "off" },
 			choiceBtnWidth  = 74,
@@ -1741,8 +1741,8 @@ SM.RegisterSkill({
 		{
 			key             = "FEEbBeamStyle",
 			label           = "Energy Bolt (EB) 発射エフェクト選択",
-			shortDesc       = "EB の発射演出を「ゾルトラーク」または「波動砲」から選択（陣は共通・クリック即試写）",
-			desc            = "Energy Bolt (EB) の詠唱 3D 魔法陣は共通のまま、発射〜着弾の演出スタイルを切り替えます。\n・ゾルトラーク: 極細の蒼白貫通レーザー＆星紋ゲート\n・波動砲: 極太純白コア＋蒼電撃＆二重螺旋＋5連マッハ衝撃リングの蒼銀タキオン波動砲\n※選択ボタンを押すと即座にテスト試写を再生します（パーティクル「なし」でも 60fps 動作）。",
+			shortDesc       = "EB の発射演出を「エフェクト 1」または「エフェクト 2」から選択（陣は共通・クリック即試写）",
+			desc            = "Energy Bolt (EB) の詠唱 3D 魔法陣は共通のまま、発射〜着弾の演出スタイルを切り替えます。\n・エフェクト 1: 極細の蒼白貫通光線＆星紋ゲート\n・エフェクト 2: 極太純白コア＋蒼電撃＆二重螺旋＋5連衝撃リング\n※選択ボタンを押すと即座にテスト試写を再生します（パーティクル「なし」でも 60fps 動作）。",
 			type            = "choice",
 			choices         = { "zoltraak", "wave_cannon" },
 			choiceBtnWidth  = 104,
@@ -1758,21 +1758,21 @@ SM.RegisterSkill({
 				end
 			end,
 			formatChoice    = function(c)
-				if c == "wave_cannon" then return "波動砲" end
-				return "ゾルトラーク"
+				if c == "wave_cannon" then return "エフェクト 2" end
+				return "エフェクト 1"
 			end,
 			formatChoiceTooltip = function(c)
 				if c == "wave_cannon" then
-					return "蒼銀・タキオン波動砲：極太純白コア＋蒼電撃＆二重螺旋＋5連圧縮マッハ衝撃リング＋極大衝撃波着弾（クリックで即試写）"
+					return "エフェクト 2：極太純白コア＋蒼電撃＆二重螺旋＋5連圧縮衝撃リング＋衝撃波着弾（クリックで即試写）"
 				end
-				return "セレスティアル・ゾルトラーク：極細純白コア＋星蒼＆淡金の二重螺旋リボン＋透視星紋ゲート貫通（クリックで即試写）"
+				return "エフェクト 1：極細純白コア＋蒼・淡金の二重螺旋リボン＋星紋ゲート貫通光線（クリックで即試写）"
 			end,
 		},
 		{
 			key             = "FEMageryCastPreview",
 			label           = "詠唱 3D 魔法陣 テスト試写",
 			shortDesc       = "詠唱 ➔ タゲ待機コア ➔ 属性別発動を一連テスト試写",
-			desc            = "各ボタンを押すと、現在の進行方向へ「詠唱 3D 魔法陣（約 1.0 秒）➔ 圧縮臨界コア待機（約 0.6 秒）➔ 属性別発動演出（EB 貫通レーザー／波動砲 / FS 紅蓮業火柱 / EX 時限起爆➔2秒後大爆炎）」を一連で即時テスト試写します。",
+			desc            = "各ボタンを押すと、現在の進行方向へ「詠唱 3D 魔法陣（約 1.0 秒）➔ 圧縮臨界コア待機（約 0.6 秒）➔ 属性別発動演出（EB 光線演出：エフェクト 1／2 / FS 紅蓮業火柱 / EX 時限起爆➔2秒後大爆炎）」を一連で即時テスト試写します。",
 			type            = "choice",
 			choices         = { "EB", "FS", "EX" },
 			choiceBtnWidth  = 82,

@@ -393,6 +393,14 @@ function SR.WriteRawLinesToStore(logName, primaryPath, fallbackPath, lines)
 	return true
 end
 
+-- BUG-535: Mask account IDs before writing to artemis_relogin_diag.dat
+function SR.MaskId(id)
+	local s = tostring(id or "")
+	if s == "" then return "" end
+	if #s <= 3 then return "***" end
+	return string.sub(s, 1, 2) .. "***" .. string.sub(s, -1)
+end
+
 function SR.LogDiag(tag, detail)
 	local line = string.format("DIAG|%s|%s|%s", tostring(SR.BUILD_VERSION), tostring(tag or "EVT"), tostring(detail or ""))
 	SR.DiagLogLines[#SR.DiagLogLines + 1] = line
@@ -912,7 +920,7 @@ function SR.LoadRegisteredAccounts()
 			SR.DiagStats.acctFLines or 0,
 			#SR.RegisteredAccounts,
 			pwLoaded,
-			tostring(SR.LastSelectedAccountId or ""),
+			SR.MaskId(SR.LastSelectedAccountId),
 			tonumber(SR.LastSelectedShardId) or -1
 		)
 	)
@@ -1007,7 +1015,7 @@ function SR.SaveRegisteredAccounts()
 	)
 	SR.LogDiag(
 		"SAVE_ACCT",
-		string.format("accts=%d sel=%s lines=%d", #SR.RegisteredAccounts, tostring(SR.LastSelectedAccountId or ""), #lines)
+		string.format("accts=%d sel=%s lines=%d", #SR.RegisteredAccounts, SR.MaskId(SR.LastSelectedAccountId), #lines)
 	)
 	if SR.UpdateBuildVersionStamp then
 		pcall(SR.UpdateBuildVersionStamp)
@@ -1310,7 +1318,7 @@ function SR.SaveSessionStore(entries, lastMeta)
 	)
 	SR.LogDiag(
 		"SAVE_SESS",
-		string.format("keys=%d last=%s lines=%d", #keys, tostring(finalMeta and finalMeta.key or ""), #lines)
+		string.format("keys=%d last=%s lines=%d", #keys, SR.MaskId(finalMeta and finalMeta.key), #lines)
 	)
 	if SR.UpdateBuildVersionStamp then
 		pcall(SR.UpdateBuildVersionStamp)
@@ -1944,25 +1952,19 @@ end
 function SR.BuildComboDiagTooltip()
 	local pwCnt = SR.CountSavedPasswords()
 	local acctCnt = #(SR.RegisteredAccounts or {})
-	local curId = SR.GetTypedUsername()
-	local regItem = (curId ~= "" and SR.FindRegisteredAccount(curId)) or nil
-	local hasMemo = (regItem and regItem.memoW and regItem.memoW ~= L"") and "あり" or "なし"
-	local statusLine = (SR.DiagStats.lastErr and SR.DiagStats.lastErr ~= "")
-		and ("ERR: " .. SR.DiagStats.lastErr)
-		or "読込OK"
-	return string.format(
-		"登録済みアカウント一覧（プルダウン）を開閉します\n[Artemis %s | %s]\n・登録アカウント: %d件 / PW保持: %d件 (現在IDメモ: %s)\n・accounts.dat: Primary %d行 / Fallback %d行\n・session.dat: Primary %d行 / Fallback %d行\n・診断ログ: %s",
-		tostring(SR.BUILD_VERSION),
-		statusLine,
-		acctCnt,
-		pwCnt,
-		hasMemo,
-		tonumber(SR.DiagStats.acctPLines) or 0,
-		tonumber(SR.DiagStats.acctFLines) or 0,
-		tonumber(SR.DiagStats.sessPLines) or 0,
-		tonumber(SR.DiagStats.sessFLines) or 0,
-		tostring(SR.DIAG_FILE)
-	)
+	local lines = {
+		"保存済みアカウント一覧を開きます",
+	}
+	if acctCnt > 0 then
+		table.insert(lines, string.format("・登録済み: %d件（パスワード保存済み: %d件）", acctCnt, pwCnt))
+		table.insert(lines, "・ログイン成功時にアカウントとパスワードを自動保存します")
+	else
+		table.insert(lines, "・登録済み: 0件（ログインすると自動で保存されます）")
+	end
+	if SR.DiagStats and SR.DiagStats.lastErr and SR.DiagStats.lastErr ~= "" then
+		table.insert(lines, string.format("・読込エラー: %s", tostring(SR.DiagStats.lastErr)))
+	end
+	return table.concat(lines, "\n")
 end
 
 function SR.UpdateBuildVersionStamp()
@@ -2070,7 +2072,7 @@ function SR.ApplyAccountToLoginFields(accountId, focusTarget, persistSelection)
 		"APPLY_ACCT",
 		string.format(
 			"user=%s passLen=%d memoLen=%d",
-			tostring(idStr),
+			SR.MaskId(idStr),
 			string.len(tostring(SR._LastObservedPassText or "")),
 			memoLen
 		)
@@ -2142,7 +2144,7 @@ function SR.RestoreSavedCredentialsToLoginUI(assignFocus, forcePreferredAccount)
 		string.format(
 			"stage=%s user=%s passLen=%d memoLen=%d accts=%d",
 			tostring(Login.CurLoginStage),
-			tostring(curId),
+			SR.MaskId(curId),
 			string.len(tostring(SR._LastObservedPassText or "")),
 			memoLen,
 			#SR.RegisteredAccounts
@@ -2196,7 +2198,7 @@ function SR.EnsureInlineComboWidgets()
 			SR.SetupFramedButton("SmartReloginComboBtn", "", {
 				iconTex = "login_sym_arrow_down",
 				color   = { r = 218, g = 186, b = 112 },
-				tooltip = "登録済みアカウント一覧（プルダウン）を開閉します",
+				tooltip = "保存済みアカウント一覧を開きます",
 				onClick = function() SR.ToggleDropdown() end,
 			})
 		end
@@ -2733,7 +2735,7 @@ function SR.OpenAddOrEditMemoModal()
 	)
 	LabelSetText("SmartReloginMemoAcctValue", SR.W("対象ID: ") .. StringToWString(curId))
 	LabelSetText("SmartReloginMemoInputPrompt", SR.W("表示メモ（任意: Main / Vendor / 生産用 など）:"))
-	LabelSetText("SmartReloginMemoSecurityNote", SR.W("※ID・パスワード・メモは暗号化して次回起動時も保持されます"))
+	LabelSetText("SmartReloginMemoSecurityNote", SR.W("※ID・パスワード・メモは簡易暗号化してこのPC内に保存されます。共有PCではパスワード保存を使わないでください"))
 
 	SR.SetEditBoxTextSync("SmartReloginMemoEdit", (existing and existing.memoW) or L"")
 	WindowSetShowing("SmartReloginMemoModal", true)
@@ -2800,7 +2802,7 @@ function SR.OnMemoSaveConfirm()
 	SR.UpdateBuildVersionStamp()
 	SR.LogDiag(
 		"SAVE_MEMO",
-		string.format("user=%s memoLen=%d", tostring(targetId), (memoW and wstring.len(memoW)) or 0)
+		string.format("user=%s memoLen=%d", SR.MaskId(targetId), (memoW and wstring.len(memoW)) or 0)
 	)
 end
 
@@ -3275,14 +3277,14 @@ function SR.Update(timePassed)
 				if curTyped == "" then
 					local prefId = SR.ResolvePreferredStartupAccountId()
 					if prefId ~= "" then
-						SR.LogDiag("HEAL_USER", prefId)
+						SR.LogDiag("HEAL_USER", SR.MaskId(prefId))
 						SR.RestoreSavedCredentialsToLoginUI(false, true)
 						return
 					end
 				else
 					local _, sPass = SR.GetSessionCredentialsForKey(curTyped)
 					if sPass and sPass ~= "" and curPassText == "" and SR._UserClearedMaskedPassFor ~= curTyped then
-						SR.LogDiag("HEAL_PASS", curTyped)
+						SR.LogDiag("HEAL_PASS", SR.MaskId(curTyped))
 						SR.RestoreSavedCredentialsToLoginUI(false, false)
 						return
 					end
@@ -3886,7 +3888,7 @@ function SR.UpgradeStreamerUI()
 			"保存・適用",
 			{
 				color   = { r = 135, g = 255, b = 175 },
-				tooltip = "現在の枠の設定を暗号化保存し、配信モード(ON)として即時反映します",
+				tooltip = "現在の枠の設定を簡易暗号化してPC内に保存し、配信モード(ON)として即時反映します",
 				onClick = function()
 					if Login and Login.OnStreamerCfgSave then Login.OnStreamerCfgSave() end
 				end,
@@ -4360,7 +4362,7 @@ function SR.InstallHooks()
 			SR.SyncStageAuxiliaryWidgets(Login.CurLoginStage)
 		end
 		SR.UpdateBuildVersionStamp()
-		SR.LogDiag("INIT_DONE", "stage=" .. tostring(Login.CurLoginStage) .. " pref=" .. tostring(prefStartupId))
+		SR.LogDiag("INIT_DONE", "stage=" .. tostring(Login.CurLoginStage) .. " pref=" .. SR.MaskId(prefStartupId))
 		if isAfterLogout then
 			pcall(AppendLogoutTraceFromLogin, "LOGIN_INIT_DONE|stage=" .. tostring(Login.CurLoginStage))
 		end
@@ -4464,7 +4466,7 @@ function SR.InstallHooks()
 				if DoesWindowNameExist("StreamerCfgFeedbackLabel") then
 					LabelSetText(
 						"StreamerCfgFeedbackLabel",
-						SR.W(string.format("枠 %d の設定を暗号化保存し、配信モード(ON)として即時反映しました。", slot))
+						SR.W(string.format("枠 %d の設定を簡易暗号化してPC内に保存し、配信モード(ON)として即時反映しました。", slot))
 					)
 				end
 			end

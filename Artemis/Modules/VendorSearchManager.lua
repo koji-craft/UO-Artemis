@@ -2466,9 +2466,15 @@ local function ParseTooltipDetails(rawTooltip)
         objTypeGuess    = 3834,
         durabilityCur   = nil,
         durabilityMax   = nil,
-        durabilityState = nil,
-        durabilityTipJP = nil,
-        durabilityTipEN = nil,
+        durabilityState    = nil,
+        durabilityTipJP    = nil,
+        durabilityTipEN    = nil,
+        containerItemCount = nil,
+        containerItemMax   = nil,
+        isContainerBundle  = false,
+        isInContainerGuess = false,
+        containerTipJP     = nil,
+        containerTipEN     = nil,
     }
     if not rawTooltip or rawTooltip == "" then
         return info
@@ -2617,6 +2623,22 @@ local function ParseTooltipDetails(rawTooltip)
                     else
                         info.durabilityState = "new"
                     end
+                end
+            end
+        end
+
+        -- BUG-528: Parse Container Contents ("内容: 6/125", "内容：6 / 125", "Contents: 6/125 items, 12 stones")
+        if not info.containerItemCount then
+            local cCntStr, cMaxStr = string.match(normColonLn, "^内容%s*:?%s*(%d+)%s*/%s*(%d+)")
+            if not cCntStr then
+                cCntStr, cMaxStr = string.match(normColonLow, "^contents%s*:?%s*(%d+)%s*/%s*(%d+)")
+            end
+            if cCntStr and cMaxStr then
+                local cCnt = tonumber(cCntStr)
+                local cMax = tonumber(cMaxStr)
+                if cCnt and cMax and cMax > 0 then
+                    info.containerItemCount = cCnt
+                    info.containerItemMax   = cMax
                 end
             end
         end
@@ -2937,6 +2959,42 @@ function VS.ParseResultsGump()
                 parsed.unitPrice    = (priceNum > 0 and parsed.quantity > 0) and (priceNum / parsed.quantity) or 0
                 parsed.facetInfo    = FACET_INFO[facetTid] or { name = "不明", short = "不明", enName = "Unknown", enShort = "Unknown", color = { r = 148, g = 163, b = 184 }, isFel = false }
                 parsed.isBestUnit   = false
+
+                -- BUG-528: Detect Container Bundle (parent box with Contents > 0) or Inside-Container Sale (standard vendor with price > 0 but no OPL Price line)
+                parsed.isContainerBundle  = false
+                parsed.isInContainerGuess = false
+                parsed.containerTipJP     = nil
+                parsed.containerTipEN     = nil
+                if not isAuction then
+                    local cCnt = tonumber(parsed.containerItemCount) or 0
+                    if cCnt > 0 then
+                        parsed.isContainerBundle = true
+                        parsed.containerTipJP    = string.format("[!] コンテナまとめ売り: 中にアイテムが %d 個入っています", cCnt)
+                        parsed.containerTipEN    = string.format("[!] Container Bundle: Contains %d item(s) inside", cCnt)
+                        table.insert(parsed.warnings, {
+                            text            = string.format("[!] 箱売り(%d個)", cCnt),
+                            enText          = string.format("[!] Box(%d)", cCnt),
+                            isDanger        = false,
+                            isContainerWarn = true,
+                            cntTipJP        = parsed.containerTipJP,
+                            cntTipEN        = parsed.containerTipEN,
+                        })
+                    elseif CompareDigits(gumpPriceDigits, "0") > 0
+                        and not parsed.tooltipPriceDigits
+                        and #(parsed.allLines or {}) > 0 then
+                        parsed.isInContainerGuess = true
+                        parsed.containerTipJP     = "[!] コンテナ内売りの可能性: アイテム単体に値段表記がありません（親の箱・袋全体の価格、または売切・取下直後の可能性）"
+                        parsed.containerTipEN     = "[!] Possibly Inside Container: No individual Price line (shown price may be for the parent container, or recently unlisted)"
+                        table.insert(parsed.warnings, {
+                            text            = "[!] コンテナ内?",
+                            enText          = "[!] In Box?",
+                            isDanger        = false,
+                            isContainerWarn = true,
+                            cntTipJP        = parsed.containerTipJP,
+                            cntTipEN        = parsed.containerTipEN,
+                        })
+                    end
+                end
 
                 table.insert(items, parsed)
                 pos = pos + 2
@@ -4979,7 +5037,9 @@ local function ClassifyPropLineColor(ln)
         or string.find(ln, "短命", 1, true) or string.find(ln, "アンティーク", 1, true) or string.find(llow, "antique", 1, true)
         or string.find(ln, "修理不可", 1, true) or string.find(llow, "cannot be repaired", 1, true) then
         return { r = 252, g = 165, b = 165 }
-    elseif string.find(ln, "[!] 中古の可能性あり:", 1, true) or string.find(llow, "[!] possibly used:", 1, true) then
+    elseif string.find(ln, "[!] 中古の可能性あり:", 1, true) or string.find(llow, "[!] possibly used:", 1, true)
+        or string.find(ln, "[!] コンテナまとめ売り:", 1, true) or string.find(llow, "[!] container bundle:", 1, true)
+        or string.find(ln, "[!] コンテナ内売りの可能性:", 1, true) or string.find(llow, "[!] possibly inside container:", 1, true) then
         return { r = 251, g = 191, b = 36 }
     elseif string.find(ln, "特効", 1, true) or string.find(llow, "slayer", 1, true)
         or string.find(ln, "アーティファクト", 1, true) or string.find(llow, "artifact", 1, true)
@@ -5399,9 +5459,13 @@ function VS.RebuildResultsWindow(forceShow)
             local cy     = cardStartY
             local cPfx   = winName .. "Card" .. colPos
             local durTip = item.durabilityTipJP and VL(item.durabilityTipJP, item.durabilityTipEN) or nil
+            local cntTip = item.containerTipJP and VL(item.containerTipJP, item.containerTipEN) or nil
             local tipStr = item.rawTooltip or item.itemName
             if durTip and durTip ~= "" then
                 tipStr = tipStr .. "\n" .. durTip
+            end
+            if cntTip and cntTip ~= "" then
+                tipStr = tipStr .. "\n" .. cntTip
             end
 
             local hasDanger = false
@@ -5484,6 +5548,9 @@ function VS.RebuildResultsWindow(forceShow)
             if durTip and durTip ~= "" then
                 table.insert(pLines, durTip)
             end
+            if cntTip and cntTip ~= "" then
+                table.insert(pLines, cntTip)
+            end
             for _, pl in ipairs(rawPLines) do
                 table.insert(pLines, pl)
             end
@@ -5516,9 +5583,13 @@ function VS.RebuildResultsWindow(forceShow)
             local cy     = cardStartY + (idx - 1) * (cardH + cardGap)
             local cPfx   = winName .. "Card" .. idx
             local durTip = item.durabilityTipJP and VL(item.durabilityTipJP, item.durabilityTipEN) or nil
+            local cntTip = item.containerTipJP and VL(item.containerTipJP, item.containerTipEN) or nil
             local tipStr = item.rawTooltip or item.itemName
             if durTip and durTip ~= "" then
                 tipStr = tipStr .. "\n" .. durTip
+            end
+            if cntTip and cntTip ~= "" then
+                tipStr = tipStr .. "\n" .. cntTip
             end
 
             local hasDanger = false
@@ -5592,6 +5663,8 @@ function VS.RebuildResultsWindow(forceShow)
                 local wTip    = tipStr
                 if w.isDurabilityWarn and w.durTipJP then
                     wTip = VL(w.durTipJP, w.durTipEN) .. "\n" .. (item.rawTooltip or item.itemName or "")
+                elseif w.isContainerWarn and w.cntTipJP then
+                    wTip = VL(w.cntTipJP, w.cntTipEN) .. "\n" .. (item.rawTooltip or item.itemName or "")
                 end
                 local wBtn = UI.Button(cPfx .. "WarnBg" .. wIdx, winName, badgeX, row2Y, wBtnW, row2H, wLabel, {
                     bgColor   = wCol,
@@ -6628,6 +6701,10 @@ function VS.ShowItemTooltip(windowName, item)
         if durTip and durTip ~= "" then
             lines[#lines + 1] = durTip
         end
+        local cntTip = item.containerTipJP and VL(item.containerTipJP, item.containerTipEN) or nil
+        if cntTip and cntTip ~= "" then
+            lines[#lines + 1] = cntTip
+        end
         local lineCols = {}
         for li, ln in ipairs(lines) do
             if li == 1 then
@@ -6642,6 +6719,9 @@ function VS.ShowItemTooltip(windowName, item)
         end
         if durTip and durTip ~= "" then
             tipStr = tipStr .. "\n" .. durTip
+        end
+        if cntTip and cntTip ~= "" then
+            tipStr = tipStr .. "\n" .. cntTip
         end
         cached = {
             lines    = lines,
@@ -7902,7 +7982,7 @@ function VS.RunSelfTestSuite()
         ["MockResBtn_Map1"]  = L"",
         ["MockResBtn_Icon2"] = W("Enchantress' Cameo\nSTR: 1\n特効: 亜人種\nヒットポイント回復: 2\n命中: +10%\n速度: 5%\n武ダメ: 20%\n耐久性: 255/255\nオークション対象\nTime of Legends拡張パックが必要です。"),
         ["MockResBtn_Map2"]  = L"",
-        ["MockResBtn_Icon3"] = W("Ring Of The Vile\nカース\nアンティーク\n命中増加 +15%\nキャストリカバリ 3"),
+        ["MockResBtn_Icon3"] = W("Ring Of The Vile\n値段 : 2,500,000\nカース\nアンティーク\n命中増加 +15%\nキャストリカバリ 3"),
         ["MockResBtn_Map3"]  = L"",
     }
     for kWin, _ in pairs(mockTooltips) do
@@ -9044,6 +9124,101 @@ function VS.RunSelfTestSuite()
         VS.State.showPinTray          = savedPin325
         VS.State.batchActive          = savedBatch325
         VS.State.lastMapClickAt       = savedLastClk325
+    end
+
+    -- 11. BUG-528: Container Bundle ("[!] 箱売り(N個)") & Inside-Container ("[!] コンテナ内?") Detection Regression Tests
+    do
+        local savedGump528    = GumpData and GumpData.Gumps and GumpData.Gumps[VS.GUMP_RESULTS]
+        local savedItems528   = VS.State.resultsItems
+        local origGetTip528   = GenericGumpGetToolTipText
+        local root528         = "GenericGump99528Root"
+        local bI1, bM1        = root528 .. "I1", root528 .. "M1"
+        local bI2, bM2        = root528 .. "I2", root528 .. "M2"
+        local bI3, bM3        = root528 .. "I3", root528 .. "M3"
+        local bI4, bM4        = root528 .. "I4", root528 .. "M4"
+        local bI5, bM5        = root528 .. "I5", root528 .. "M5"
+        for _, pair in ipairs({
+            { root528, "Root" },
+            { bI1, root528 }, { bM1, root528 },
+            { bI2, root528 }, { bM2, root528 },
+            { bI3, root528 }, { bM3, root528 },
+            { bI4, root528 }, { bM4, root528 },
+            { bI5, root528 }, { bM5, root528 },
+        }) do
+            if not DoesWindowNameExist(pair[1]) then
+                CreateWindowFromTemplate(pair[1], "ArtemisSlimButtonTemplate", pair[2])
+            end
+        end
+        WindowSetId(root528, VS.GUMP_RESULTS)
+        GumpData.Gumps[VS.GUMP_RESULTS] = {
+            windowName = root528,
+            Buttons = {
+                [1] = bI1, [2] = bM1,
+                [3] = bI2, [4] = bM2,
+                [5] = bI3, [6] = bM3,
+                [7] = bI4, [8] = bM4,
+                [9] = bI5, [10] = bM5,
+            },
+            Labels = {
+                [1]  = { tid = 1154509 },
+                -- Row 1: Normal single item with OPL Price line -> NO container warning
+                [2]  = { tid = 1154510, tidParms = { L"50,000" } },
+                [3]  = { tid = 1012000 },
+                -- Row 2: Inside-container child item (gump price 50,000,000, NO OPL Price line) -> [!] コンテナ内?
+                [4]  = { tid = 1154510, tidParms = { L"50,000,000" } },
+                [5]  = { tid = 1012000 },
+                -- Row 3: JP parent container bundle (Contents 6/125) -> [!] 箱売り(6個)
+                [6]  = { tid = 1154510, tidParms = { L"50,000,000" } },
+                [7]  = { tid = 1012000 },
+                -- Row 4: EN parent container bundle (Contents: 12/125 items) -> [!] 箱売り(12個) / [!] Box(12)
+                [8]  = { tid = 1154510, tidParms = { L"10,000,000" } },
+                [9]  = { tid = 1012000 },
+                -- Row 5: Auction item (no OPL Price line) -> NO false positive
+                [10] = { tid = 1159353 },
+                [11] = { tid = 1012000, tidParms = { L"80,000,000" } },
+            },
+        }
+        GenericGumpGetToolTipText = function(_, wn)
+            if wn == bI1 then return W("Katana\n値段 : 50,000\n重量: 6 ストーン") end
+            if wn == bI2 then return W("Unhallowed Ritual Dagger\nブレス属性\n重量: 1 ストーン") end
+            if wn == bI3 then return W("木の箱\n値段 : 50,000,000\n重量: 12 ストーン\n内容: 6/125") end
+            if wn == bI4 then return W("Wooden Box\nPrice: 10,000,000\nContents: 12/125 items, 24 stones") end
+            if wn == bI5 then return W("Rare Artifact\nオークション対象\n重量: 1 ストーン") end
+            return L""
+        end
+        VS.ParseResultsGump()
+        local it528 = VS.State.resultsItems or {}
+        Check(#it528 == 5, "BUG528_Parsed5Rows")
+        local c1, c2, c3, c4, c5 = it528[1], it528[2], it528[3], it528[4], it528[5]
+        Check(c1 and not c1.isInContainerGuess and not c1.isContainerBundle and #(c1.warnings or {}) == 0, "BUG528_NormalSingleItem_NoContainerWarn")
+        Check(c2 and c2.isInContainerGuess == true and not c2.isContainerBundle
+            and c2.warnings and c2.warnings[1] and c2.warnings[1].isDanger == false
+            and c2.warnings[1].isContainerWarn == true
+            and c2.warnings[1].text == "[!] コンテナ内?" and c2.warnings[1].enText == "[!] In Box?", "BUG528_InsideContainer_AmberBadge")
+        Check(c3 and c3.isContainerBundle == true and not c3.isInContainerGuess and c3.containerItemCount == 6
+            and c3.warnings and c3.warnings[1] and c3.warnings[1].isDanger == false
+            and c3.warnings[1].isContainerWarn == true
+            and c3.warnings[1].text == "[!] 箱売り(6個)" and c3.warnings[1].enText == "[!] Box(6)", "BUG528_ParentContainerJP_Box6Badge")
+        Check(c4 and c4.isContainerBundle == true and c4.containerItemCount == 12
+            and c4.warnings and c4.warnings[1] and c4.warnings[1].text == "[!] 箱売り(12個)"
+            and c4.warnings[1].enText == "[!] Box(12)", "BUG528_ParentContainerEN_Box12Badge")
+        Check(c5 and c5.isAuction == true and not c5.isInContainerGuess and not c5.isContainerBundle and #(c5.warnings or {}) == 0, "BUG528_AuctionItem_NoFalsePositive")
+        if c2 then
+            VS.ShowItemTooltip(VS.RESULTS_WIN, c2)
+            local tipLines528 = ItemProperties and ItemProperties.CurrentItemData and ItemProperties.CurrentItemData.lines
+            local foundTip528 = false
+            for _, ln in ipairs(tipLines528 or {}) do
+                if string.find(ln, "コンテナ内売りの可能性", 1, true) then foundTip528 = true break end
+            end
+            Check(foundTip528, "BUG528_TooltipAppendsContainerNote")
+        end
+
+        for _, wn in ipairs({ bI1, bM1, bI2, bM2, bI3, bM3, bI4, bM4, bI5, bM5, root528 }) do
+            if DoesWindowNameExist(wn) then pcall(DestroyWindow, wn) end
+        end
+        GenericGumpGetToolTipText = origGetTip528
+        if GumpData and GumpData.Gumps then GumpData.Gumps[VS.GUMP_RESULTS] = savedGump528 end
+        VS.State.resultsItems = savedItems528
     end
 
     Check(res.untranslatedEN == 0, "Zero_Untranslated_JP_In_EN_Mode_AllWindows")
