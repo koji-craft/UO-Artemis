@@ -24,10 +24,11 @@ local MC = Artemis.MessageConsole
 MC.WindowName          = "ArtemisMessageConsole"
 MC.STORE_PRIMARY       = "UserInterface/Artemis/artemis_msg_inbox.dat"
 MC.STORE_FALLBACK      = "logs/artemis_msg_inbox.dat"
-MC.CURSOR_PRIMARY      = "UserInterface/Artemis/artemis_msg_chat_cursor.dat"
-MC.CURSOR_FALLBACK     = "logs/artemis_msg_chat_cursor.dat"
-MC.CURSOR_MAX_SIGS     = 32
-MC.SAVE_KEY_GM         = "ArtemisMsgConsole_CaptureGM"
+MC.CURSOR_PRIMARY           = "UserInterface/Artemis/artemis_msg_chat_cursor.dat"
+MC.CURSOR_FALLBACK          = "logs/artemis_msg_chat_cursor.dat"
+MC.CURSOR_MAX_SIGS          = 32
+MC.LOGIN_BOUNDARY_MAX_AGE_SEC = 15
+MC.SAVE_KEY_GM              = "ArtemisMsgConsole_CaptureGM"
 MC.SAVE_KEY_AUCTION    = "ArtemisMsgConsole_CaptureAuction"
 
 MC.MAX_ENTRIES         = 80
@@ -121,6 +122,57 @@ local function FormatClockNow(rawTsW)
 		)
 	end
 	return "--:--:--"
+end
+
+-- BUG-544: Clock seconds parser & midnight-wrap-safe age calculator for strict login-boundary guard
+function MC.GetCurrentClockSeconds()
+	if Interface and Interface.Clock and Interface.Clock.h ~= nil then
+		local h = tonumber(Interface.Clock.h)
+		local m = tonumber(Interface.Clock.m)
+		local s = tonumber(Interface.Clock.s)
+		if h and m and s then
+			return math.floor(h) * 3600 + math.floor(m) * 60 + math.floor(s)
+		end
+	end
+	return nil
+end
+
+function MC.ParseClockSeconds(rawTsW)
+	local ts = NormalizeUtf8(rawTsW)
+	if ts == "" then return nil end
+	local hStr, mStr, sStr = string.match(ts, "(%d+):(%d+):(%d+)")
+	if not hStr then return nil end
+	local h = tonumber(hStr)
+	local m = tonumber(mStr)
+	local s = tonumber(sStr)
+	if not h or not m or not s then return nil end
+	if h < 0 or h > 23 or m < 0 or m > 59 or s < 0 or s > 59 then
+		return nil
+	end
+	return h * 3600 + m * 60 + s
+end
+
+function MC.GetClockAgeSeconds(entrySec, nowSec)
+	if type(entrySec) ~= "number" or type(nowSec) ~= "number" then
+		return nil
+	end
+	local diff = nowSec - entrySec
+	if diff < -43200 then
+		diff = diff + 86400
+	elseif diff > 43200 then
+		diff = diff - 86400
+	end
+	return diff
+end
+
+function MC.IsChatEntryFresh(tsW, nowClockSec, maxAgeSec)
+	local nowSec = (type(nowClockSec) == "number") and nowClockSec or MC.GetCurrentClockSeconds()
+	if nowSec == nil then return false end
+	local entrySec = MC.ParseClockSeconds(tsW)
+	if entrySec == nil then return false end
+	local age = MC.GetClockAgeSeconds(entrySec, nowSec)
+	local limit = tonumber(maxAgeSec) or MC.LOGIN_BOUNDARY_MAX_AGE_SEC or 15
+	return (age ~= nil and age >= 0 and age <= limit)
 end
 
 ----------------------------------------------------------------
@@ -320,30 +372,60 @@ function MC.FindLatestLoginBoundaryIndex(numEntries, getEntryFn)
 	return nil
 end
 
-function MC.ResolveInitialChatCursor(numEntries, getEntryFn, cursorSigs)
+function MC.ResolveInitialChatCursor(numEntries, getEntryFn, cursorSigs, nowClockSec)
 	if type(numEntries) ~= "number" or numEntries <= 0 or type(getEntryFn) ~= "function" then
 		return 0, ""
 	end
+	local nowSec = (type(nowClockSec) == "number") and nowClockSec or MC.GetCurrentClockSeconds()
+	local maxAge = MC.LOGIN_BOUNDARY_MAX_AGE_SEC or 15
+
+	local function makeTailResult()
+		local okT, tsT, fT, txtT = pcall(getEntryFn, numEntries - 1)
+		local tailSig = okT and MakeChatEntrySig(tsT, fT, txtT) or ""
+		return numEntries, tailSig
+	end
+
+	local function isIdxFresh(idx)
+		local okE, tsW = pcall(getEntryFn, idx)
+		if not okE then return false end
+		return MC.IsChatEntryFresh(tsW, nowSec, maxAge)
+	end
+
 	local matchedIdx, matchedSig = MC.FindWatermarkIndex(numEntries, getEntryFn, cursorSigs)
 	local loginIdx = MC.FindLatestLoginBoundaryIndex(numEntries, getEntryFn)
 
-	if loginIdx ~= nil then
-		if matchedIdx ~= nil and matchedIdx >= loginIdx then
+	-- BUG-544: Only accept a login welcome banner if its timestamp is within 0..15s of nowClockSec!
+	-- Stale welcome banners (> 15s old) belong to a previous account/character and must NEVER be replayed.
+	local freshLoginIdx = (loginIdx ~= nil and isIdxFresh(loginIdx)) and loginIdx or nil
+
+	if freshLoginIdx ~= nil then
+		if matchedIdx ~= nil and matchedIdx >= freshLoginIdx then
 			return matchedIdx + 1, matchedSig
 		end
-		local okL, tsL, fL, txtL = pcall(getEntryFn, loginIdx)
+		local okL, tsL, fL, txtL = pcall(getEntryFn, freshLoginIdx)
 		local loginSig = okL and MakeChatEntrySig(tsL, fL, txtL) or ""
-		return loginIdx + 1, loginSig
+		return freshLoginIdx + 1, loginSig
 	end
 
 	if matchedIdx ~= nil then
-		return matchedIdx + 1, matchedSig
+		if matchedIdx + 1 >= numEntries then
+			return numEntries, matchedSig
+		end
+		-- BUG-544: Even when watermark matched, skip any post-watermark entries older than 15s (previous session logs)
+		local scanStart = matchedIdx + 1
+		while scanStart < numEntries and not isIdxFresh(scanStart) do
+			scanStart = scanStart + 1
+		end
+		if scanStart >= numEntries then
+			return makeTailResult()
+		end
+		local okP, tsP, fP, txtP = pcall(getEntryFn, scanStart - 1)
+		local prevSig = okP and MakeChatEntrySig(tsP, fP, txtP) or matchedSig
+		return scanStart, prevSig
 	end
 
-	-- Neither watermark nor login boundary found -> NEVER replay history from index 0; watch only new entries
-	local okT, tsT, fT, txtT = pcall(getEntryFn, numEntries - 1)
-	local tailSig = okT and MakeChatEntrySig(tsT, fT, txtT) or ""
-	return numEntries, tailSig
+	-- Neither fresh login boundary nor watermark found -> NEVER replay old history; watch only new entries from tail
+	return makeTailResult()
 end
 
 function MC.RestoreChatWatermark()
@@ -515,7 +597,7 @@ local GM_JP_PATTERNS = {
 	"現在のキュー",
 }
 
--- BUG-531: Exclude internal Artemis / Agent / ActionGate chat notices from BOTH GM and Auction capture
+-- BUG-531 / BUG-544: Exclude internal Artemis / Agent / ActionGate / EquipCopy chat notices from BOTH GM and Auction capture
 local PATTERNS_INTERNAL_PREFIX = {
 	"^%[Agent%]",
 	"^%[Artemis%]",
@@ -529,6 +611,9 @@ local PATTERNS_INTERNAL_PREFIX = {
 	"^%[フィールドエフェクト%]",
 	"^%[マップ%]",
 	"^［マップ］",
+	"^%[装備コピー%]",
+	"^%[Equip Copy%]",
+	"^%[EquipCopy%]",
 }
 
 local PATTERNS_INTERNAL_SUBSTR = {
@@ -643,7 +728,7 @@ local VENDOR_EN_PATTERNS = {
 	"has been deposited into your",
 }
 
--- BUG-019 / BUG-106: Exclude noisy Vendor Search / Auction Search map notices & private/access error messages
+-- BUG-019 / BUG-106 / BUG-544: Exclude noisy Vendor Search / Auction Search map notices, private/access & cooldown/edit errors
 local VENDOR_EXCLUDE_JP_PATTERNS = {
 	"ベンダーへの地図",
 	"オークションへの地図",
@@ -658,6 +743,8 @@ local VENDOR_EXCLUDE_JP_PATTERNS = {
 	"オークション金庫に近づ",
 	"オークションを開始できません",
 	"このオークションには入札できません",
+	"新たにオークションを開催できるようになるまで",
+	"オークション開催中にそれを変更することはできません",
 }
 
 local VENDOR_EXCLUDE_EN_PATTERNS = {
@@ -671,6 +758,11 @@ local VENDOR_EXCLUDE_EN_PATTERNS = {
 	"too far from the auction",
 	"cannot start an auction",
 	"cannot bid on this auction",
+	"before you can start another auction",
+	"start another auction",
+	"cannot change that while an auction",
+	"while an auction is active",
+	"while an auction is in progress",
 }
 
 function MC.IsExcludedVendorMapNotice(msgUtf8)
@@ -1083,7 +1175,14 @@ function MC.ScanChatLogIncremental()
 			local loginIdx = MC.FindLatestLoginBoundaryIndex(numEntries, function(i)
 				return TextLogGetEntry("Chat", i)
 			end)
-			startIdx = (loginIdx ~= nil) and (loginIdx + 1) or numEntries
+			local freshLogin = false
+			if loginIdx ~= nil then
+				local okL, tsL = pcall(TextLogGetEntry, "Chat", loginIdx)
+				if okL and MC.IsChatEntryFresh(tsL, MC.GetCurrentClockSeconds(), MC.LOGIN_BOUNDARY_MAX_AGE_SEC) then
+					freshLogin = true
+				end
+			end
+			startIdx = freshLogin and (loginIdx + 1) or numEntries
 		end
 	end
 
@@ -1826,11 +1925,11 @@ function MC.EnsureWindowCreated()
 		onClick   = function() MC.SetCaptureAuction(not MC.CaptureAuction) end,
 	})
 
-	-- Message List Container Card (7 Pooled Rows x 36px)
+	-- Message List Container Card (7 Pooled Rows x 36px; BUG-544: -14px so right ScrollInfo fits 2-digit counts cleanly)
 	local listCard = UI.CreateCard(win, win .. "ListCard", {
 		x      = 12,
 		y      = 69,
-		width  = 606,
+		width  = 592,
 		height = 266,
 		bg     = { r = 8, g = 11, b = 18, a = 0.95 },
 		border = { r = 68, g = 82, b = 108, a = 0.90 },
@@ -1840,7 +1939,7 @@ function MC.EnsureWindowCreated()
 		text      = "現在受信した重要通知はありません。\n（GMコール応答・運営放送・オークション金庫の入札/落札・ベンダー売上が届くと自動記録されます）",
 		x         = 18,
 		y         = 104,
-		width     = 570,
+		width     = 556,
 		height    = 56,
 		align     = "center",
 		wordWrap  = true,
@@ -1855,7 +1954,7 @@ function MC.EnsureWindowCreated()
 		UI.CreateCard(listCard, rowName, {
 			x           = 6,
 			y           = ry,
-			width       = 594,
+			width       = 580,
 			height      = 33,
 			handleInput = true,
 			bg          = { r = 16, g = 22, b = 34, a = 0.92 },
@@ -1901,7 +2000,7 @@ function MC.EnsureWindowCreated()
 			text      = "",
 			x         = 174,
 			y         = 7,
-			width     = 412,
+			width     = 398,
 			height    = 20,
 			font      = "UO_Chat_UMEGOTHIC_13pt",
 			fontScale = 0.88,
@@ -1909,12 +2008,12 @@ function MC.EnsureWindowCreated()
 		})
 	end
 
-	-- Right Scroll Strip ([▲] / Pos / [▼])
+	-- Right Scroll Strip ([▲] / Pos / [▼]; BUG-544: 50px wide ScrollInfo prevents clipping on 1-7/10 and 74-80/80)
 	UI.CreateButton(win, win .. "BtnUp", {
 		text    = "▲",
-		x       = 622,
+		x       = 618,
 		y       = 69,
-		width   = 26,
+		width   = 30,
 		height  = 80,
 		style   = "default",
 		tooltip = "上の履歴へスクロール（マウスホイール対応）",
@@ -1923,21 +2022,21 @@ function MC.EnsureWindowCreated()
 
 	UI.CreateLabel(win, win .. "ScrollInfo", {
 		text      = "0/0",
-		x         = 618,
+		x         = 606,
 		y         = 192,
-		width     = 34,
+		width     = 50,
 		height    = 20,
 		align     = "center",
 		font      = "UO_Chat_UMEGOTHIC_10pt",
-		fontScale = 0.90,
+		fontScale = 0.86,
 		color     = { r = 176, g = 190, b = 212 },
 	})
 
 	UI.CreateButton(win, win .. "BtnDown", {
 		text    = "▼",
-		x       = 622,
+		x       = 618,
 		y       = 255,
-		width   = 26,
+		width   = 30,
 		height  = 80,
 		style   = "default",
 		tooltip = "下の履歴へスクロール（マウスホイール対応）",
@@ -2086,7 +2185,7 @@ function MC.RefreshWindow()
 			UI.SetText(rowName .. "Tag", tagText, tagCol)
 			UI.SetText(rowName .. "Time", entry.timeStr or "--:--:--", { r = 164, g = 182, b = 208 })
 
-			local fitted = UI.FitTextToWidth(entry.text, "UO_Chat_UMEGOTHIC_13pt", 0.88, 404, "..")
+			local fitted = UI.FitTextToWidth(entry.text, "UO_Chat_UMEGOTHIC_13pt", 0.88, 390, "..")
 			UI.SetText(rowName .. "Summary", fitted, { r = 240, g = 244, b = 252 })
 		else
 			WindowSetShowing(rowName, false)
@@ -2442,8 +2541,9 @@ function MC.RunSelfTestSuite()
 		return row[1], row[2], row[3]
 	end
 	local oldCharSig = MakeChatEntrySig(mockCrossChar[1][1], mockCrossChar[1][2], mockCrossChar[1][3])
-	local curStartNoWm  = MC.ResolveInitialChatCursor(4, getMockCC, {})
-	local curStartOldWm = MC.ResolveInitialChatCursor(4, getMockCC, { oldCharSig })
+	local freshNowSec = 22 * 3600 + 50 * 60 + 5 -- 22:50:05 (5s after login welcome at 22:50:00)
+	local curStartNoWm  = MC.ResolveInitialChatCursor(4, getMockCC, {}, freshNowSec)
+	local curStartOldWm = MC.ResolveInitialChatCursor(4, getMockCC, { oldCharSig }, freshNowSec)
 	Check(curStartNoWm == 3 and curStartOldWm == 3, "BUG531_LoginBoundaryBlocksPrevCharHistory")
 
 	local mockNoWelcome = {
@@ -2453,8 +2553,64 @@ function MC.RunSelfTestSuite()
 	local curStartNoBound = MC.ResolveInitialChatCursor(2, function(i)
 		local row = mockNoWelcome[i]
 		return row[1], row[2], row[3]
-	end, {})
+	end, {}, freshNowSec)
 	Check(curStartNoBound == 2, "BUG531_NoWatermarkNoBoundary_StartsAtTailNotZero")
+
+	-- 17. BUG-544: Timestamped login boundary guard (15s max age) blocks stale prev-account welcome + supports midnight wrap
+	local mockStaleAcc = {
+		[0] = { L"18:50:00", sysFilter, toW("ウルティマ オンラインへようこそ！") },
+		[1] = { L"18:52:36", sysFilter, toW("あなたのオークションが終了しました。") },
+		[2] = { L"19:17:10", sysFilter, toW("オークションで落札されました。") },
+	}
+	local getStaleAcc = function(i)
+		local row = mockStaleAcc[i]
+		return row[1], row[2], row[3]
+	end
+	local nowLateSec = 20 * 3600 + 49 * 60 + 50 -- 20:49:50 (~2 hours later, cursor evicted)
+	local staleCur = MC.ResolveInitialChatCursor(3, getStaleAcc, {}, nowLateSec)
+	Check(staleCur == 3, "BUG544_StaleLoginBannerOver15s_RejectedToTail")
+
+	local mockFreshLogin = {
+		[0] = { L"18:50:00", sysFilter, toW("ウルティマ オンラインへようこそ！") },
+		[1] = { L"18:52:36", sysFilter, toW("古いアカウントのオークション通知") },
+		[2] = { L"20:49:47", sysFilter, toW("ウルティマ オンラインへようこそ！") },
+		[3] = { L"20:49:49", sysFilter, toW("あなたのオークションが終了しました。") },
+	}
+	local freshCur = MC.ResolveInitialChatCursor(4, function(i)
+		local row = mockFreshLogin[i]
+		return row[1], row[2], row[3]
+	end, {}, nowLateSec)
+	Check(freshCur == 3, "BUG544_FreshLoginBannerWithin15s_CapturesPostLogin")
+
+	local mockMidnight = {
+		[0] = { L"23:59:55", sysFilter, toW("ウルティマ オンラインへようこそ！") },
+		[1] = { L"23:59:58", sysFilter, toW("あなたのオークションが終了しました。") },
+	}
+	local midnightCur = MC.ResolveInitialChatCursor(2, function(i)
+		local row = mockMidnight[i]
+		return row[1], row[2], row[3]
+	end, {}, 3) -- 00:00:03 (8s after 23:59:55)
+	Check(midnightCur == 1, "BUG544_MidnightWrapLoginBanner_Within15sAccepted")
+
+	-- 18. BUG-544: Auction cooldown/edit errors & [EquipCopy] excluded + purged on load while real auction/vendor sales stay captured
+	local nCooldown = "新たにオークションを開催できるようになるまで、 51 秒待つ必要があります。"
+	local nEditErr  = "オークション開催中にそれを変更することはできません。"
+	local nEquipJp  = "[装備コピー] 『オークション金庫』のプロパティ (2行 / Type:39961) をクリップボードにコピーしました。"
+	local nEquipEn  = "[EquipCopy] Copied 'Auction Safe' properties to clipboard."
+	local nRealEnd  = "あなたのオークションが終了しました。"
+	local nRealWon  = "出品していたアイテムが落札されました。"
+	local nRealVen  = "ベンダー売上: 250,000 gp が口座に振り込まれました。"
+	Check(MC.ClassifyChatEntry(sysFilter, nCooldown) == nil
+		and MC.ClassifyChatEntry(sysFilter, nEditErr) == nil
+		and MC.ClassifyChatEntry(sysFilter, nEquipJp) == nil
+		and MC.ClassifyChatEntry(sysFilter, nEquipEn) == nil, "BUG544_AuctionNoiseAndEquipCopy_Excluded")
+	Check(MC.IsExcludedVendorMapNotice(nCooldown) == true
+		and MC.IsExcludedVendorMapNotice(nEditErr) == true
+		and MC.IsInternalArtemisNotice(nEquipJp) == true
+		and MC.IsInternalArtemisNotice(nEquipEn) == true, "BUG544_NoisePurgedOnLoad")
+	Check(MC.ClassifyChatEntry(sysFilter, nRealEnd) == "auction"
+		and MC.ClassifyChatEntry(sysFilter, nRealWon) == "auction"
+		and MC.ClassifyChatEntry(sysFilter, nRealVen) == "auction", "BUG544_RealAuctionAndVendor_StillCaptured")
 
 	-- Restore state cleanly
 	MC.Entries           = origEntries
