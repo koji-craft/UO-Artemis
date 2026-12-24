@@ -10006,6 +10006,7 @@ Loc.ExactMap = {
 	["目的地が内陸のため海路を生成できません。沿岸または海上にピンを置いてください。"] = "Destination is inland; place the pin on water or near a coastline.",
 	["目的地への航行可能な海路が見つかりませんでした。"] = "Could not find a navigable sea route to the destination.",
 	["目的地が内陸に変更されたため自動航行を停止しました。"] = "Autopilot stopped: destination pin moved inland.",
+	["手動調整"] = "Custom",
 }
 
 Loc.PatternRules = {

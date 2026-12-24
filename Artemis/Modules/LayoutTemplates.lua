@@ -206,8 +206,8 @@ function LT.MakeFactoryPresetSlot(slotIdx)
 			kv = {
 				ScreenResW             = "1280",
 				ScreenResH             = "720",
-				ViewportPresetId       = "1280x720",
-				ViewportAnchorId       = "center",
+				ViewportPresetId       = "full",
+				ViewportAnchorId       = "topleft",
 				ViewportEnabled        = "1",
 				ViewportPosX           = "0.0000",
 				ViewportPosY           = "0.0000",

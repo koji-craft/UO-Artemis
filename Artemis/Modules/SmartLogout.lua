@@ -606,8 +606,12 @@ function SL.FlushAllSettingsToDiskNow()
 	end
 	-- Directly invoke C++ UserSettingsChanged() (0x0052f70b -> 0x00497440 -> 0x00494270 SaveCharacterSettings)
 	-- BEFORE BroadcastEvent(LOG_OUT) sets the C++ skip flag [0x00e3d52c + 0x1b4] = 1 on disconnected sockets.
+	-- BUG-552: Restore original LegacyContainers value for the XML flush (keep restored when exiting, re-enable in memory if still playing).
 	local okUsc, errUsc = false, "no_fn"
-	if Login and type(Login.org_UserSettingsChanged) == "function" then
+	local isExiting = (SL._PendingLogoutCommitted == true) or (Interface and Interface.IsShuttingDown == true)
+	if Artemis and Artemis.FlushUserSettingsWithCleanLegacy then
+		okUsc, errUsc = Artemis.FlushUserSettingsWithCleanLegacy(isExiting)
+	elseif Login and type(Login.org_UserSettingsChanged) == "function" then
 		okUsc, errUsc = pcall(Login.org_UserSettingsChanged)
 	elseif type(UserSettingsChanged) == "function" then
 		okUsc, errUsc = pcall(UserSettingsChanged)

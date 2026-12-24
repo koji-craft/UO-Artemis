@@ -2338,6 +2338,10 @@ Bar.AnchorModes = {
 
 Bar.CurrentPresetId = "full"
 Bar.CurrentAnchorId = "topleft"
+Bar.CustomViewportX = 0.0
+Bar.CustomViewportY = 0.0
+Bar.CustomViewportW = 1.0
+Bar.CustomViewportH = 1.0
 Bar.TopBarOffsetEnabled = false
 Bar.ViewportLocked = true
 Bar.ShowViewportBorder = true -- BUG-394: Default ON (show ResizeWindow border on reduced viewport)
@@ -2349,6 +2353,67 @@ function Bar.GetScreenResolution()
 	if sw < 300 then sw = 1920 end
 	if sh < 200 then sh = 1080 end
 	return sw, sh
+end
+
+function Bar.ClampCustomViewportRect(x, y, w, h, sw, sh)
+	sw = tonumber(sw) or 1920
+	sh = tonumber(sh) or 1080
+	local minW = math.min(1.0, 300.0 / math.max(300.0, sw))
+	local minH = math.min(1.0, 200.0 / math.max(200.0, sh))
+	local cw = math.max(minW, math.min(1.0, tonumber(w) or 1.0))
+	local ch = math.max(minH, math.min(1.0, tonumber(h) or 1.0))
+	local cx = math.max(0.0, math.min(1.0 - cw, tonumber(x) or 0.0))
+	local cy = math.max(0.0, math.min(1.0 - ch, tonumber(y) or 0.0))
+	return cx, cy, cw, ch
+end
+
+function Bar.GetCurrentViewportPixels()
+	local sw, sh = Bar.GetScreenResolution()
+	if Bar.CurrentPresetId == "custom" then
+		local cx, cy, cw, ch = Bar.ClampCustomViewportRect(
+			Bar.CustomViewportX, Bar.CustomViewportY, Bar.CustomViewportW, Bar.CustomViewportH, sw, sh
+		)
+		local targetW = math.max(math.min(300, sw), math.min(sw, math.floor(cw * sw + 0.5)))
+		local targetH = math.max(math.min(200, sh), math.min(sh, math.floor(ch * sh + 0.5)))
+		local pxPixels = math.max(0, math.min(sw - targetW, math.floor(cx * sw + 0.5)))
+		local pyPixels = math.max(0, math.min(sh - targetH, math.floor(cy * sh + 0.5)))
+		return pxPixels, pyPixels, targetW, targetH
+	end
+
+	local preset = Bar.FindPresetById(Bar.CurrentPresetId)
+	local targetW = sw
+	local targetH = sh
+	if preset and preset.w > 0 and preset.h > 0 then
+		targetW = math.min(sw, preset.w)
+		targetH = math.min(sh, preset.h)
+	end
+	local topMargin = (Bar.TopBarOffsetEnabled and preset and preset.id ~= "full") and 50 or 0
+	if targetH > (sh - topMargin) then
+		targetH = math.max(200, sh - topMargin)
+	end
+	local pxPixels = 0
+	local pyPixels = topMargin
+	local mode = Bar.CurrentAnchorId
+	if not preset or preset.id == "full" then
+		pxPixels = 0
+		pyPixels = 0
+	elseif mode == "topleft" then
+		pxPixels = 0
+		pyPixels = topMargin
+	elseif mode == "leftcenter" then
+		pxPixels = 0
+		pyPixels = math.floor((sh - targetH) * 0.5)
+	elseif mode == "center" then
+		pxPixels = math.floor((sw - targetW) * 0.5)
+		pyPixels = math.floor((sh - targetH) * 0.5)
+	elseif mode == "topcenter" then
+		pxPixels = math.floor((sw - targetW) * 0.5)
+		pyPixels = topMargin
+	elseif mode == "topright" then
+		pxPixels = math.max(0, sw - targetW)
+		pyPixels = topMargin
+	end
+	return pxPixels, pyPixels, targetW, targetH
 end
 
 function Bar.FindPresetById(presetId)
@@ -2363,13 +2428,7 @@ end
 
 function Bar.GetViewportOverviewTooltip()
 	local sw, sh = Bar.GetScreenResolution()
-	local preset = Bar.FindPresetById(Bar.CurrentPresetId)
-	local fw = (preset and preset.w > 0) and math.min(sw, preset.w) or sw
-	local fh = (preset and preset.h > 0) and math.min(sh, preset.h) or sh
-	local topMargin = (Bar.TopBarOffsetEnabled and preset and preset.id ~= "full") and 50 or 0
-	if fh > (sh - topMargin) then
-		fh = math.max(200, sh - topMargin)
-	end
+	local _, _, fw, fh = Bar.GetCurrentViewportPixels()
 	local marginW = math.max(0, sw - fw)
 	local marginH = math.max(0, sh - fh)
 
@@ -2437,11 +2496,12 @@ end
 
 function Bar.GetAnchorDetailedTooltip(anchorId)
 	local sw, sh = Bar.GetScreenResolution()
-	local p = Bar.FindPresetById(Bar.CurrentPresetId)
-	local topMargin = (Bar.TopBarOffsetEnabled and p and p.id ~= "full") and 50 or 0
+	local _, _, curW, curH = Bar.GetCurrentViewportPixels()
+	local isFullNow = (Bar.CurrentPresetId == "full")
+	local topMargin = (Bar.TopBarOffsetEnabled and not isFullNow) and 50 or 0
 	local availH = math.max(200, sh - topMargin)
-	local fw = (p and p.w and p.w > 0) and math.min(sw, p.w) or sw
-	local fh = (p and p.h and p.h > 0) and math.min(availH, p.h) or sh
+	local fw = isFullNow and sw or math.min(sw, curW)
+	local fh = isFullNow and sh or math.min(availH, curH)
 
 	local aTitle = "左上寄せ"
 	local aDesc  = "フィールドを左上に配置し、右側と下側にUIスペースを作ります"
@@ -2454,7 +2514,7 @@ function Bar.GetAnchorDetailedTooltip(anchorId)
 	end
 
 	local leftPx, topPx = 0, topMargin
-	if not p or p.id == "full" then
+	if isFullNow then
 		leftPx, topPx = 0, 0
 	elseif anchorId == "topleft" then
 		leftPx, topPx = 0, topMargin
@@ -2481,7 +2541,59 @@ function Bar.GetAnchorDetailedTooltip(anchorId)
 	)
 end
 
+function Bar.SaveViewportSettingsToDisk()
+	if not Interface then return end
+	if Interface.SaveString then
+		Interface.SaveString("ArtemisViewportPresetId", tostring(Bar.CurrentPresetId or "full"))
+		Interface.SaveString("ArtemisViewportAnchorId", tostring(Bar.CurrentAnchorId or "topleft"))
+	end
+	if Interface.SaveNumber then
+		Interface.SaveNumber("ArtemisViewportCustomX", tonumber(Bar.CustomViewportX) or 0.0)
+		Interface.SaveNumber("ArtemisViewportCustomY", tonumber(Bar.CustomViewportY) or 0.0)
+		Interface.SaveNumber("ArtemisViewportCustomW", tonumber(Bar.CustomViewportW) or 1.0)
+		Interface.SaveNumber("ArtemisViewportCustomH", tonumber(Bar.CustomViewportH) or 1.0)
+	end
+	if Interface.SaveBoolean then
+		Interface.SaveBoolean("ArtemisViewportTopOffset", Bar.TopBarOffsetEnabled == true)
+		Interface.SaveBoolean("ArtemisViewportLocked", Bar.ViewportLocked == true)
+		Interface.SaveBoolean("ArtemisViewportBorderFrame", Bar.ShowViewportBorder ~= false)
+		Interface.SaveBoolean("ArtemisViewportGuide", Bar.ShowViewportGuide == true)
+	end
+end
+
+function Bar.LoadSavedViewportSettings()
+	if not Interface then return end
+	if Interface.LoadString then
+		local savedPreset = Interface.LoadString("ArtemisViewportPresetId", "full")
+		local savedAnchor = Interface.LoadString("ArtemisViewportAnchorId", "topleft")
+		if savedPreset and savedPreset ~= "" then
+			Bar.CurrentPresetId = savedPreset
+		end
+		if savedAnchor and savedAnchor ~= "" then
+			Bar.CurrentAnchorId = savedAnchor
+		end
+	end
+	if Interface.LoadNumber then
+		local sw, sh = Bar.GetScreenResolution()
+		local cx = Interface.LoadNumber("ArtemisViewportCustomX", 0.0)
+		local cy = Interface.LoadNumber("ArtemisViewportCustomY", 0.0)
+		local cw = Interface.LoadNumber("ArtemisViewportCustomW", 1.0)
+		local ch = Interface.LoadNumber("ArtemisViewportCustomH", 1.0)
+		Bar.CustomViewportX, Bar.CustomViewportY, Bar.CustomViewportW, Bar.CustomViewportH =
+			Bar.ClampCustomViewportRect(cx, cy, cw, ch, sw, sh)
+	end
+	if Interface.LoadBoolean then
+		Bar.TopBarOffsetEnabled  = Interface.LoadBoolean("ArtemisViewportTopOffset", false)
+		Bar.ViewportLocked       = Interface.LoadBoolean("ArtemisViewportLocked", false)
+		Bar.ShowViewportBorder   = Interface.LoadBoolean("ArtemisViewportBorderFrame", true)
+		Bar.ShowViewportGuide    = Interface.LoadBoolean("ArtemisViewportGuide", false)
+		Interface.EnableSnapping = Interface.LoadBoolean("ArtemisSnapEnabled", true)
+		Artemis.ClampToScreen    = Interface.LoadBoolean("ArtemisClampToScreenV2", false)
+	end
+end
+
 function Bar.ApplyViewportPreset(presetId, anchorId, saveSettings)
+	local prevAnchor = Bar.CurrentAnchorId
 	if presetId then
 		Bar.CurrentPresetId = presetId
 	end
@@ -2490,42 +2602,38 @@ function Bar.ApplyViewportPreset(presetId, anchorId, saveSettings)
 	end
 
 	local sw, sh = Bar.GetScreenResolution()
-	local preset = Bar.FindPresetById(Bar.CurrentPresetId)
+	local pxPixels, pyPixels, targetW, targetH
 
-	local targetW = sw
-	local targetH = sh
-	if preset and preset.w > 0 and preset.h > 0 then
-		targetW = math.min(sw, preset.w)
-		targetH = math.min(sh, preset.h)
-	end
-
-	local topMargin = (Bar.TopBarOffsetEnabled and preset.id ~= "full") and 50 or 0
-	if targetH > (sh - topMargin) then
-		targetH = math.max(200, sh - topMargin)
-	end
-
-	local pxPixels = 0
-	local pyPixels = topMargin
-	local mode = Bar.CurrentAnchorId
-
-	if preset.id == "full" then
-		pxPixels = 0
-		pyPixels = 0
-	elseif mode == "topleft" then
-		pxPixels = 0
-		pyPixels = topMargin
-	elseif mode == "leftcenter" then
-		pxPixels = 0
-		pyPixels = math.floor((sh - targetH) * 0.5)
-	elseif mode == "center" then
-		pxPixels = math.floor((sw - targetW) * 0.5)
-		pyPixels = math.floor((sh - targetH) * 0.5)
-	elseif mode == "topcenter" then
-		pxPixels = math.floor((sw - targetW) * 0.5)
-		pyPixels = topMargin
-	elseif mode == "topright" then
-		pxPixels = math.max(0, sw - targetW)
-		pyPixels = topMargin
+	if Bar.CurrentPresetId == "custom" then
+		-- BUG-551: Restore or anchor-reposition saved manual ResizeWindow viewport rect
+		pxPixels, pyPixels, targetW, targetH = Bar.GetCurrentViewportPixels()
+		if anchorId and anchorId ~= prevAnchor then
+			local topMargin = Bar.TopBarOffsetEnabled and 50 or 0
+			if targetH > (sh - topMargin) then
+				targetH = math.max(200, sh - topMargin)
+			end
+			if anchorId == "topleft" then
+				pxPixels, pyPixels = 0, topMargin
+			elseif anchorId == "leftcenter" then
+				pxPixels, pyPixels = 0, math.floor((sh - targetH) * 0.5)
+			elseif anchorId == "center" then
+				pxPixels, pyPixels = math.floor((sw - targetW) * 0.5), math.floor((sh - targetH) * 0.5)
+			elseif anchorId == "topcenter" then
+				pxPixels, pyPixels = math.floor((sw - targetW) * 0.5), topMargin
+			elseif anchorId == "topright" then
+				pxPixels, pyPixels = math.max(0, sw - targetW), topMargin
+			end
+			Bar.CustomViewportX, Bar.CustomViewportY, Bar.CustomViewportW, Bar.CustomViewportH =
+				Bar.ClampCustomViewportRect(pxPixels / sw, pyPixels / sh, targetW / sw, targetH / sh, sw, sh)
+		end
+	else
+		pxPixels, pyPixels, targetW, targetH = Bar.GetCurrentViewportPixels()
+		if Bar.CurrentPresetId == "full" then
+			Bar.CustomViewportX = 0.0
+			Bar.CustomViewportY = 0.0
+			Bar.CustomViewportW = 1.0
+			Bar.CustomViewportH = 1.0
+		end
 	end
 
 	local vx = targetW / sw
@@ -2549,17 +2657,8 @@ function Bar.ApplyViewportPreset(presetId, anchorId, saveSettings)
 		pcall(UpdateViewport, vx, vy, px, py)
 	end
 
-	if saveSettings ~= false and Interface then
-		if Interface.SaveString then
-			Interface.SaveString("ArtemisViewportPresetId", tostring(Bar.CurrentPresetId))
-			Interface.SaveString("ArtemisViewportAnchorId", tostring(Bar.CurrentAnchorId))
-		end
-		if Interface.SaveBoolean then
-			Interface.SaveBoolean("ArtemisViewportTopOffset", Bar.TopBarOffsetEnabled == true)
-			Interface.SaveBoolean("ArtemisViewportLocked", Bar.ViewportLocked == true)
-			Interface.SaveBoolean("ArtemisViewportBorderFrame", Bar.ShowViewportBorder ~= false)
-			Interface.SaveBoolean("ArtemisViewportGuide", Bar.ShowViewportGuide == true)
-		end
+	if saveSettings ~= false then
+		Bar.SaveViewportSettingsToDisk()
 	end
 
 	Bar._LastViewportPhysRect = {
@@ -2575,6 +2674,81 @@ function Bar.ApplyViewportPreset(presetId, anchorId, saveSettings)
 	if Bar.DockMode == "top" or Bar.DockMode == "bottom" then
 		Bar.LayoutButtons()
 	end
+end
+
+-- BUG-551: Persist manual ResizeWindow drag/resize so relogging never reverts to old preset (e.g. 1280x720)
+function Bar.CaptureManualViewportFromResizeWindow()
+	local sw, sh = Bar.GetScreenResolution()
+	local res = SystemData and SystemData.Settings and SystemData.Settings.Resolution
+	local vx = res and res.viewportSize and tonumber(res.viewportSize.x) or nil
+	local vy = res and res.viewportSize and tonumber(res.viewportSize.y) or nil
+	local px = res and res.viewportPos  and tonumber(res.viewportPos.x)  or nil
+	local py = res and res.viewportPos  and tonumber(res.viewportPos.y)  or nil
+
+	if (not vx or not vy or vx <= 0 or vy <= 0) and DoesWindowNameExist("ResizeWindow") then
+		local scale = (InterfaceCore and tonumber(InterfaceCore.scale) and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
+		local rw, rh = WindowGetDimensions("ResizeWindow")
+		local rx, ry = WindowGetOffsetFromParent("ResizeWindow")
+		if rw and rh and rw > 0 and rh > 0 then
+			vx = (rw * scale) / sw
+			vy = (rh * scale) / sh
+			px = ((rx or 0) * scale) / sw
+			py = ((ry or 0) * scale) / sh
+		end
+	end
+	if not vx or not vy then
+		Bar.SyncResizeWindowVisibility()
+		return
+	end
+	px = px or 0.0
+	py = py or 0.0
+
+	-- Snapped to effectively full screen -> persist cleanly as "full" (0, 0, 1, 1) and hide ResizeWindow border
+	if vx >= 0.985 and vy >= 0.985 and px <= 0.015 and py <= 0.015 then
+		Bar.ApplyViewportPreset("full", Bar.CurrentAnchorId, true)
+		return
+	end
+
+	-- Otherwise persist exact manual custom rect across relogs
+	local cx, cy, cw, ch = Bar.ClampCustomViewportRect(px, py, vx, vy, sw, sh)
+	Bar.CurrentPresetId = "custom"
+	Bar.CustomViewportX = cx
+	Bar.CustomViewportY = cy
+	Bar.CustomViewportW = cw
+	Bar.CustomViewportH = ch
+
+	local targetW = math.max(math.min(300, sw), math.min(sw, math.floor(cw * sw + 0.5)))
+	local targetH = math.max(math.min(200, sh), math.min(sh, math.floor(ch * sh + 0.5)))
+	local pxPixels = math.max(0, math.min(sw - targetW, math.floor(cx * sw + 0.5)))
+	local pyPixels = math.max(0, math.min(sh - targetH, math.floor(cy * sh + 0.5)))
+
+	Bar._LastViewportPhysRect = {
+		x = pxPixels,
+		y = pyPixels,
+		w = targetW,
+		h = targetH,
+	}
+
+	Bar.SaveViewportSettingsToDisk()
+	Bar.SyncResizeWindowVisibility()
+	Bar.UpdateViewportGuide(pxPixels, pyPixels, targetW, targetH)
+	Bar.RefreshViewportPanelUI()
+	if Bar.DockMode == "top" or Bar.DockMode == "bottom" then
+		Bar.LayoutButtons()
+	end
+end
+
+function Bar.OnCharacterSettingsReady()
+	Bar.LoadSavedViewportSettings()
+	if Interface and Interface.EnableSnapping == nil then
+		Interface.EnableSnapping = true
+	end
+	if Artemis.ClampToScreen == nil then
+		Artemis.ClampToScreen = false
+	end
+	Artemis.UILock = (Bar.ViewportLocked == true)
+	Bar.SyncSnappableWindows()
+	Bar.ApplyViewportPreset(Bar.CurrentPresetId, Bar.CurrentAnchorId, false)
 end
 
 function Bar.ShouldShowResizeWindowBorder()
@@ -2622,7 +2796,14 @@ function Bar.InstallResizeWindowHook()
 		local origEnd = ResizeWindow.OnResizeEnd
 		ResizeWindow.OnResizeEnd = function(...)
 			origEnd(...)
-			Bar.SyncResizeWindowVisibility()
+			Bar.CaptureManualViewportFromResizeWindow()
+		end
+	end
+	if ResizeWindow.StopMoving then
+		local origStop = ResizeWindow.StopMoving
+		ResizeWindow.StopMoving = function(...)
+			origStop(...)
+			Bar.CaptureManualViewportFromResizeWindow()
 		end
 	end
 end
@@ -3076,26 +3257,7 @@ function Bar.InitViewportPanel()
 		end
 	end
 
-	if Interface then
-		if Interface.LoadString then
-			local savedPreset = Interface.LoadString("ArtemisViewportPresetId", "full")
-			local savedAnchor = Interface.LoadString("ArtemisViewportAnchorId", "topleft")
-			if savedPreset and savedPreset ~= "" then
-				Bar.CurrentPresetId = savedPreset
-			end
-			if savedAnchor and savedAnchor ~= "" then
-				Bar.CurrentAnchorId = savedAnchor
-			end
-		end
-		if Interface.LoadBoolean then
-			Bar.TopBarOffsetEnabled  = Interface.LoadBoolean("ArtemisViewportTopOffset", false)
-			Bar.ViewportLocked       = Interface.LoadBoolean("ArtemisViewportLocked", false)
-			Bar.ShowViewportBorder   = Interface.LoadBoolean("ArtemisViewportBorderFrame", true)
-			Bar.ShowViewportGuide    = Interface.LoadBoolean("ArtemisViewportGuide", false)
-			Interface.EnableSnapping = Interface.LoadBoolean("ArtemisSnapEnabled", true)
-			Artemis.ClampToScreen    = Interface.LoadBoolean("ArtemisClampToScreenV2", false)
-		end
-	end
+	Bar.LoadSavedViewportSettings()
 	if Interface and Interface.EnableSnapping == nil then
 		Interface.EnableSnapping = true
 	end
@@ -3424,9 +3586,7 @@ function Bar.RefreshViewportPanelUI()
 	local UI = Artemis.UI
 	local theme = Artemis.Config.Theme
 	local sw, sh = Bar.GetScreenResolution()
-	local preset = Bar.FindPresetById(Bar.CurrentPresetId)
-	local fw = (preset and preset.w > 0) and math.min(sw, preset.w) or sw
-	local fh = (preset and preset.h > 0) and math.min(sh, preset.h) or sh
+	local _, _, fw, fh = Bar.GetCurrentViewportPixels()
 
 	UI.SetText(
 		pWin .. "StatusLabel",

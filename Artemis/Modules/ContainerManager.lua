@@ -979,12 +979,10 @@ function ContainerWindow.Initialize()
     local loadedMode = ContainerWindow.LoadContainerMode(id, gumpID, isCorpse)
 
     -- Track whether C++ created this container while LegacyContainers was true (or after a Freeform reopen)
+    -- BUG-552: Keep LegacyContainers=true in memory only (do NOT flush UserSettingsChanged to disk)
     local legOn = (SystemData and SystemData.Settings and SystemData.Settings.Interface and SystemData.Settings.Interface.LegacyContainers == true)
     if not legOn and SystemData and SystemData.Settings and SystemData.Settings.Interface then
         SystemData.Settings.Interface.LegacyContainers = true
-        if UserSettingsChanged then
-            pcall(UserSettingsChanged)
-        end
     end
 
     ContainerWindow.FreeformReady = ContainerWindow.FreeformReady or {}
@@ -5603,13 +5601,11 @@ function ContainerWindow.SetHybridMode(id, newMode)
     local prevMode = ContainerWindow.HybridModes[id] or "SA_Grid"
     ContainerWindow.SaveContainerMode(id, newMode)
 
-    -- Always keep LegacyContainers=true while Artemis is running so C++ maintains freeformcontainer_texture<id>
+    -- Always keep LegacyContainers=true in memory while Artemis is running so C++ maintains freeformcontainer_texture<id>
+    -- BUG-552: Do NOT call UserSettingsChanged() here so character XML is never polluted with LegacyContainers=true
     if SystemData and SystemData.Settings and SystemData.Settings.Interface then
         if not SystemData.Settings.Interface.LegacyContainers then
             SystemData.Settings.Interface.LegacyContainers = true
-            if UserSettingsChanged then
-                pcall(UserSettingsChanged)
-            end
         end
     end
 
@@ -8288,7 +8284,9 @@ function Artemis.ContainerManager.OnFastTick()
         ContainerWindow._FlushBpOpenStateAt = nil
         local pidFlush = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
         if pidFlush > 0 and not (Interface and Interface.IsShuttingDown) and now >= 3.0 then
-            if Login and type(Login.org_UserSettingsChanged) == "function" then
+            if Artemis and Artemis.FlushUserSettingsWithCleanLegacy then
+                pcall(Artemis.FlushUserSettingsWithCleanLegacy, false)
+            elseif Login and type(Login.org_UserSettingsChanged) == "function" then
                 pcall(Login.org_UserSettingsChanged)
             elseif type(UserSettingsChanged) == "function" then
                 pcall(UserSettingsChanged)

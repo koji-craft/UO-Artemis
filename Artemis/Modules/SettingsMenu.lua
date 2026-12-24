@@ -2576,11 +2576,17 @@ function SM.GetOptionsForCategory(catId)
 			local sw, sh = (Bar and Bar.GetScreenResolution and Bar.GetScreenResolution()) or 1920, 1080
 			local curPresetId = (Bar and Bar.CurrentPresetId) or "full"
 			local curAnchorId = (Bar and Bar.CurrentAnchorId) or "topleft"
-			local presetObj   = Bar and Bar.FindPresetById and Bar.FindPresetById(curPresetId)
-			local topMargin   = (Bar and Bar.TopBarOffsetEnabled and presetObj and presetObj.id ~= "full") and 50 or 0
-			local availH      = math.max(200, sh - topMargin)
-			local fw = (presetObj and presetObj.w and presetObj.w > 0) and math.min(sw, presetObj.w) or sw
-			local fh = (presetObj and presetObj.h and presetObj.h > 0) and math.min(availH, presetObj.h) or sh
+			local fw, fh = sw, sh
+			if Bar and Bar.GetCurrentViewportPixels then
+				local _, _, curW, curH = Bar.GetCurrentViewportPixels()
+				fw, fh = curW or sw, curH or sh
+			else
+				local presetObj = Bar and Bar.FindPresetById and Bar.FindPresetById(curPresetId)
+				local topMargin = (Bar and Bar.TopBarOffsetEnabled and presetObj and presetObj.id ~= "full") and 50 or 0
+				local availH    = math.max(200, sh - topMargin)
+				fw = (presetObj and presetObj.w and presetObj.w > 0) and math.min(sw, presetObj.w) or sw
+				fh = (presetObj and presetObj.h and presetObj.h > 0) and math.min(availH, presetObj.h) or sh
+			end
 			local marginW = math.max(0, sw - fw)
 			local marginH = math.max(0, sh - fh)
 
@@ -2598,6 +2604,9 @@ function SM.GetOptionsForCategory(catId)
 				topcenter  = "上中央",
 				topright   = "右上寄せ",
 			}
+			local posModeLabel = (curPresetId == "custom")
+				and (isEnVp and "Custom" or "手動調整")
+				or (anchorLabelMap[curAnchorId] or (isEnVp and "Top-Left" or "左上寄せ"))
 
 			local overviewDesc = (Bar and Bar.GetViewportOverviewTooltip and Bar.GetViewportOverviewTooltip())
 				or (
@@ -2609,8 +2618,8 @@ function SM.GetOptionsForCategory(catId)
 				key         = "ViewportCurrentStatus",
 				label       = isEnVp and "1. Current Field Viewport & Fullscreen Reset" or "① 現在のフィールド描画サイズ ＆ 全画面リセット",
 				shortDesc   = isEnVp
-					and string.format("Client: %dx%d px | 3D Field: %dx%d px (%s / Margin: +%d, +%d px)", sw, sh, fw, fh, anchorLabelMap[curAnchorId] or "Top-Left", marginW, marginH)
-					or  string.format("画面全体(枠除く内側): %dx%d px ｜ フィールド: %dx%d px (%s / 余白: 横+%d・縦+%d px)", sw, sh, fw, fh, anchorLabelMap[curAnchorId] or "左上寄せ", marginW, marginH),
+					and string.format("Client: %dx%d px | 3D Field: %dx%d px (%s / Margin: +%d, +%d px)", sw, sh, fw, fh, posModeLabel, marginW, marginH)
+					or  string.format("画面全体(枠除く内側): %dx%d px ｜ フィールド: %dx%d px (%s / 余白: 横+%d・縦+%d px)", sw, sh, fw, fh, posModeLabel, marginW, marginH),
 				desc        = overviewDesc,
 				type        = "action",
 				actionText  = isEnVp

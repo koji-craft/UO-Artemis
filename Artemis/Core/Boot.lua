@@ -152,10 +152,15 @@ function Artemis.InitializeViewportAndEngineFixes()
 
 	-- Keep LegacyContainers=true in C++ while Artemis is active so every open container
 	-- always has both freeformcontainer_texture<id> AND WindowData.ContainerWindow[id] ready for instant 4-mode switching!
+	-- BUG-552: Capture raw LegacyContainers value BEFORE overriding to true in memory so we can restore it on save/logout
+	-- without polluting character XML when the user switches back to Default UI or another custom UI.
 	-- NOTE (R-01-73): Never call UserSettingsChanged() here during login initialization; if C++ LoadCharacterSettings
 	-- failed or is still initializing, flushing settings here would overwrite the character profile XML with defaults.
 	-- NOTE (BUG-022): Do NOT overwrite SystemData.Settings.Resolution.enableVSync here so the user's saved VSync choice in UserSettings.xml is preserved across logins & /reloadui.
 	if SystemData and SystemData.Settings and SystemData.Settings.Interface then
+		if Artemis._BootLegacyContainersRaw == nil then
+			Artemis._BootLegacyContainersRaw = (SystemData.Settings.Interface.LegacyContainers == true)
+		end
 		if not SystemData.Settings.Interface.LegacyContainers then
 			SystemData.Settings.Interface.LegacyContainers = true
 		end
@@ -186,6 +191,80 @@ Artemis.Extensions = Artemis.Extensions or {}
 ----------------------------------------------------------------
 -- 3. Root Event Handlers & C++ Callbacks
 ----------------------------------------------------------------
+-- BUG-552: Preserve original LegacyContainers preference so Artemis never contaminates other UIs' character XML.
+function Artemis.CaptureOriginalLegacyContainers(fromCharacterSettings)
+	local DS = Artemis and Artemis.DataStore
+	local iface = SystemData and SystemData.Settings and SystemData.Settings.Interface
+	if not DS or not DS.LoadBoolean or not DS.SaveBoolean then
+		if Artemis._OrigLegacyContainers == nil then
+			Artemis._OrigLegacyContainers = false
+		end
+		return Artemis._OrigLegacyContainers
+	end
+
+	local recorded = (DS.LoadBoolean("Artemis_OrigLegacyRecorded", false) == true)
+	local origVal = false
+	if recorded then
+		origVal = (DS.LoadBoolean("Artemis_OrigLegacyContainers", false) == true)
+	else
+		local rawLeg = (Artemis._BootLegacyContainersRaw == true)
+			or (fromCharacterSettings and iface and iface.LegacyContainers == true)
+		local defBagMode = (DS.LoadString and DS.LoadString("Artemis_DefaultBagMode", "SA_Grid")) or "SA_Grid"
+		-- Existing chars previously polluted by older Artemis default back to false unless 2D_Freeform is their default bag mode
+		if rawLeg and defBagMode == "2D_Freeform" then
+			origVal = true
+		else
+			origVal = false
+		end
+		DS.SaveBoolean("Artemis_OrigLegacyContainers", origVal)
+		DS.SaveBoolean("Artemis_OrigLegacyRecorded", true)
+	end
+	Artemis._OrigLegacyContainers = origVal
+	if iface then
+		iface.LegacyContainers = true
+	end
+	return origVal
+end
+
+function Artemis.GetRestoreLegacyContainersValue()
+	if Artemis._OrigLegacyContainers ~= nil then
+		return (Artemis._OrigLegacyContainers == true)
+	end
+	local DS = Artemis and Artemis.DataStore
+	if DS and DS.LoadBoolean and DS.LoadBoolean("Artemis_OrigLegacyRecorded", false) == true then
+		local v = (DS.LoadBoolean("Artemis_OrigLegacyContainers", false) == true)
+		Artemis._OrigLegacyContainers = v
+		return v
+	end
+	local defBagMode = (DS and DS.LoadString and DS.LoadString("Artemis_DefaultBagMode", "SA_Grid")) or "SA_Grid"
+	return (defBagMode == "2D_Freeform")
+end
+
+function Artemis.RestoreOriginalLegacyContainersForSave()
+	local iface = SystemData and SystemData.Settings and SystemData.Settings.Interface
+	if iface then
+		iface.LegacyContainers = Artemis.GetRestoreLegacyContainersValue()
+	end
+end
+
+function Artemis.FlushUserSettingsWithCleanLegacy(keepRestored)
+	local iface = SystemData and SystemData.Settings and SystemData.Settings.Interface
+	local prevLeg = iface and iface.LegacyContainers
+	if iface then
+		iface.LegacyContainers = Artemis.GetRestoreLegacyContainersValue()
+	end
+	local okUsc, errUsc = false, "no_fn"
+	if Login and type(Login.org_UserSettingsChanged) == "function" then
+		okUsc, errUsc = pcall(Login.org_UserSettingsChanged)
+	elseif type(UserSettingsChanged) == "function" then
+		okUsc, errUsc = pcall(UserSettingsChanged)
+	end
+	if not keepRestored and iface and prevLeg ~= nil then
+		iface.LegacyContainers = prevLeg
+	end
+	return okUsc, errUsc
+end
+
 -- BUG-086 / BUG-344: Safe one-time V2 migration of UO Particle Filter to 1 (Self: stops other players' EQ screen shake
 -- while keeping DH chest trap particles & player's own UO spells visible). Preserves explicit user choices 2 (Party) / 4 (No Loc).
 -- Must ONLY run inside Interface.RetrieveCharacterSettings() AFTER character settings load (respects BUG-022 & R-01-73).
@@ -199,17 +278,16 @@ function Artemis.ApplyInitialParticleFilterDefaultOnce()
 	local cur = tonumber(res.particleFilter)
 	if cur == nil or cur == 3 or cur == 0 then
 		res.particleFilter = 1
-		if Login and type(Login.org_UserSettingsChanged) == "function" then
-			pcall(Login.org_UserSettingsChanged)
-		elseif type(UserSettingsChanged) == "function" then
-			pcall(UserSettingsChanged)
-		end
+		Artemis.FlushUserSettingsWithCleanLegacy(false)
 	end
 	DS.SaveBoolean("Artemis_ParticleFilterMigratedV1", true)
 	DS.SaveBoolean("Artemis_ParticleFilterMigratedV2", true)
 end
 
 function Interface.RetrieveCharacterSettings()
+	if Artemis.CaptureOriginalLegacyContainers then
+		pcall(Artemis.CaptureOriginalLegacyContainers, true)
+	end
 	if Artemis.ApplyInitialParticleFilterDefaultOnce then
 		pcall(Artemis.ApplyInitialParticleFilterDefaultOnce)
 	end
@@ -267,7 +345,13 @@ function Interface.RetrieveCharacterSettings()
 		end
 	end
 	if Artemis.LayoutTemplates and Artemis.LayoutTemplates.EnsureInitialCharacterProfile then
+		-- BUG-551: Reload saved viewport settings (including custom manual ResizeWindow rect) BEFORE initial profile check
+		if Artemis.ControlBar and Artemis.ControlBar.OnCharacterSettingsReady then
+			pcall(Artemis.ControlBar.OnCharacterSettingsReady)
+		end
 		pcall(Artemis.LayoutTemplates.EnsureInitialCharacterProfile)
+	elseif Artemis.ControlBar and Artemis.ControlBar.OnCharacterSettingsReady then
+		pcall(Artemis.ControlBar.OnCharacterSettingsReady)
 	end
 	if PartyWindow and PartyWindow.OnCharacterSettingsUpdated then
 		pcall(PartyWindow.OnCharacterSettingsUpdated)
@@ -935,6 +1019,11 @@ function Interface.Shutdown()
 			RunShutdownStep("ChatWindow.SaveSettings", ChatWindow.SaveSettings)
 		end
 		RunShutdownStep("Artemis.PreSaveSanitize", Artemis.PreSaveSanitize)
+	end
+
+	-- BUG-552: Always restore original LegacyContainers value before C++ SaveCharacterSettings on exit
+	if Artemis.RestoreOriginalLegacyContainersForSave then
+		RunShutdownStep("Artemis.RestoreOriginalLegacyContainersForSave", Artemis.RestoreOriginalLegacyContainersForSave)
 	end
 
 	if DamageWindow and DamageWindow.Shutdown then
