@@ -1486,27 +1486,34 @@ function MobileHealthBar.UpdateStatus(mobileId)
 		noto = notoIdx,
 	}
 
+	local invulNoto = (NameColor and NameColor.Notoriety and NameColor.Notoriety.INVULNERABLE) or 8
+	local isInvul = (not isDis) and (not isDead) and (notoIdx == invulNoto)
+
 	local pct = 100
-	if maxHealth > 0 then
+	if isInvul then
+		pct = 100
+	elseif maxHealth > 0 then
 		pct = math.max(0, math.min(100, math.floor((curHealth / maxHealth) * 100 + 0.5)))
 	elseif isDead then
 		pct = 0
 	end
 
 	local barPal = MobileHealthBar.ResolveBarPalette(mobileId, curHealth, maxHealth, notoIdx, isDis, isDead)
-	local isSubPctAlive = (not isDis) and (not isDead) and (maxHealth > 0) and (curHealth <= 0)
+	local isSubPctAlive = (not isDis) and (not isDead) and (not isInvul) and (maxHealth > 0) and (curHealth <= 0)
 	local centerText = tostring(pct) .. "%"
 	if isDis then
 		centerText = "--"
 	elseif isDead then
 		centerText = "0%"
+	elseif isInvul then
+		centerText = "100%"
 	elseif isSubPctAlive then
 		centerText = (maxHealth == 25) and "<4%" or "<1%"
 	end
 
 	local hpGaugeName = windowName .. "HPGauge"
 	local safeMax = math.max(1, maxHealth)
-	local displayCur = isSubPctAlive and math.max(0.5, safeMax * 0.025) or curHealth
+	local displayCur = isInvul and safeMax or (isSubPctAlive and math.max(0.5, safeMax * 0.025) or curHealth)
 	-- BUG-421: Unreceived HP placeholder (maxHealth <= 0) while alive & enabled -> full 100% bar
 	if not isDis and not isDead and maxHealth <= 0 then
 		displayCur = 1

@@ -1725,15 +1725,15 @@ function Actions.AllKillNearTarget(notoString, maxDistance, _fromAsyncRetry)
 		SmartTarget.PendingAllKillExpire = now + 2.5
 		SmartTarget.ApplyTarget(bestId)
 
-		if SendChat and ChatSettings and ChatSettings.Channels and SystemData and SystemData.ChatLogFilters then
-			local sayChan = ChatSettings.Channels[SystemData.ChatLogFilters.SAY]
-			if sayChan and sayChan.serverCmd then
-				SendChat(sayChan.serverCmd, L"/say all kill")
-				return
-			end
-		end
 		if SendChat then
-			pcall(SendChat, L"/say all kill")
+			local slash = L"/say"
+			if ChatSettings and ChatSettings.Channels and SystemData and SystemData.ChatLogFilters then
+				local sayChan = ChatSettings.Channels[SystemData.ChatLogFilters.SAY]
+				if sayChan and sayChan.serverCmd and sayChan.serverCmd ~= L"" then
+					slash = sayChan.serverCmd
+				end
+			end
+			pcall(SendChat, slash, L"all kill")
 		end
 	elseif not _fromAsyncRetry then
 		CheckAndArmAsyncRetry(mobiles, "allkill", noto, distLimit)

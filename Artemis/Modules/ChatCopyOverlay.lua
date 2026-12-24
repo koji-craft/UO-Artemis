@@ -22,9 +22,10 @@ Artemis.ChatCopy = Artemis.ChatCopy or {}
 local CC = Artemis.ChatCopy
 ArtemisChatCopy = CC -- 1-dot global alias for XML OnKeyEscape callback
 
-CC.WIN_NAME     = "ArtemisChatCopyWindow"
-CC.MAX_CHARS    = 8000
-CC.Initialized  = false
+CC.WIN_NAME       = "ArtemisChatCopyWindow"
+CC.MAX_UTF8_BYTES = 3500
+CC.MAX_CHARS      = 3500
+CC.Initialized    = false
 CC.Built        = false
 CC.TargetWndNum = 1
 CC.Ctrls        = {}
@@ -203,35 +204,200 @@ local function GatherActiveChatLogLines(wndNum)
 	return lines
 end
 
--- BUG-525: Trim lines from newest -> oldest to stay within MAX_CHARS and compute exact total visual rows for ScrollWindow
-local function PrepareScrollableLogText(lines, editW)
-	if not lines or #lines == 0 then
-		local emptyW = W(IsEn() and "(No log lines in the active tab)" or "（現在のタブに表示中のログがありません）")
-		return emptyW, 1
+-- BUG-545 / BUG-546: Repair UTF-8 mojibake (if available) and strip C0/C1 control chars
+-- (U+0000..0008, U+000B..001F, U+007F..009F) that cause UOSA <EditBox> to truncate text mid-string.
+function CC.SanitizeLogLineW(lineW)
+	if not lineW or lineW == L"" then return L"" end
+	if type(lineW) ~= "wstring" then
+		lineW = W(lineW)
 	end
+	if Artemis and Artemis.RepairUtf8MojibakeW then
+		local okR, rep = pcall(Artemis.RepairUtf8MojibakeW, lineW)
+		if okR and type(rep) == "wstring" and rep ~= L"" then
+			lineW = rep
+		end
+	end
+	if not (wstring and wstring.len and wstring.byte and wstring.sub) then
+		return lineW
+	end
+	local n = wstring.len(lineW)
+	if n <= 0 then return L"" end
 
-	local maxChars = CC.MAX_CHARS or 8000
-	local acc = {}
-	local totalChars = 0
-	local totalRows  = 0
-
-	for i = #lines, 1, -1 do
-		local ln = lines[i]
-		local ch = (wstring and wstring.len and wstring.len(ln)) or 0
-		if #acc > 0 and (totalChars + ch + 1 > maxChars) then
+	-- Fast zero-allocation scan: return immediately if no control chars exist
+	local hasBad = false
+	for i = 1, n do
+		local cp = wstring.byte(lineW, i) or 0
+		if (cp <= 0x08) or (cp >= 0x0B and cp <= 0x1F) or (cp >= 0x7F and cp <= 0x9F) then
+			hasBad = true
 			break
 		end
-		table.insert(acc, 1, ln)
-		totalChars = totalChars + ch + 1
-		totalRows  = totalRows + EstimateLineVisualRows(ln, editW)
+	end
+	if not hasBad then
+		return lineW
 	end
 
+	local out = L""
+	local segStart = 1
+	for i = 1, n do
+		local cp = wstring.byte(lineW, i) or 0
+		if (cp <= 0x08) or (cp >= 0x0B and cp <= 0x1F) or (cp >= 0x7F and cp <= 0x9F) then
+			if i > segStart then
+				out = out .. wstring.sub(lineW, segStart, i - 1)
+			end
+			segStart = i + 1
+		end
+	end
+	if segStart <= n then
+		out = out .. wstring.sub(lineW, segStart, n)
+	end
+	return out
+end
+
+function CC.EstimateUtf8ByteLen(lineW)
+	if not lineW or lineW == L"" then return 0 end
+	if Artemis and Artemis.S then
+		local okS, resS = pcall(Artemis.S, lineW)
+		if okS and type(resS) == "string" then
+			return #resS
+		end
+	end
+	local n = (wstring and wstring.len and wstring.len(lineW)) or 0
+	return n * 3
+end
+
+local function JoinLinesAndRows(accLines, editW)
+	if not accLines or #accLines == 0 then
+		return L"", 1
+	end
 	local nlW = L"\n"
-	local out = acc[1] or L""
-	for i = 2, #acc do
-		out = out .. nlW .. acc[i]
+	local out = accLines[1] or L""
+	local totalRows = EstimateLineVisualRows(out, editW)
+	for i = 2, #accLines do
+		local ln = accLines[i] or L""
+		out = out .. nlW .. ln
+		totalRows = totalRows + EstimateLineVisualRows(ln, editW)
 	end
 	return out, math.max(1, totalRows)
+end
+
+-- BUG-525 / BUG-545: Trim lines from newest -> oldest to stay within BOTH MAX_UTF8_BYTES & MAX_CHARS
+function CC.PrepareScrollableLogText(lines, editW, maxBytes, maxChars)
+	if not lines or #lines == 0 then
+		local emptyW = W(IsEn() and "(No log lines in the active tab)" or "（現在のタブに表示中のログがありません）")
+		return emptyW, 1, { emptyW }
+	end
+
+	local limBytes = tonumber(maxBytes) or CC.MAX_UTF8_BYTES or 3500
+	local limChars = tonumber(maxChars) or CC.MAX_CHARS or 3500
+	local acc = {}
+	local totalBytes = 0
+	local totalChars = 0
+
+	for i = #lines, 1, -1 do
+		local ln = CC.SanitizeLogLineW(lines[i])
+		if ln ~= L"" then
+			local bLen = CC.EstimateUtf8ByteLen(ln)
+			local cLen = (wstring and wstring.len and wstring.len(ln)) or 0
+			if #acc > 0 and ((totalBytes + bLen + 1 > limBytes) or (totalChars + cLen + 1 > limChars)) then
+				break
+			end
+			table.insert(acc, 1, ln)
+			totalBytes = totalBytes + bLen + 1
+			totalChars = totalChars + cLen + 1
+		end
+	end
+
+	if #acc == 0 then
+		local emptyW = W(IsEn() and "(No log lines in the active tab)" or "（現在のタブに表示中のログがありません）")
+		return emptyW, 1, { emptyW }
+	end
+
+	local outW, totalRows = JoinLinesAndRows(acc, editW)
+	return outW, totalRows, acc
+end
+
+-- BUG-545: Verify actual TextEditBox acceptance via TextEditBoxGetText readback;
+-- if UOSA.exe silently truncates below our byte estimate, drop oldest lines until 100% fits intact.
+function CC.SetEditBoxWithAutoFit(inp, accLines, editW)
+	local count = (type(accLines) == "table") and #accLines or 0
+	if count == 0 then
+		local emptyW = L""
+		TextEditBoxSetText(inp, emptyW)
+		return emptyW, 1, {}
+	end
+
+	local function sliceFrom(startIdx)
+		local sub = {}
+		for i = startIdx, count do
+			sub[#sub + 1] = accLines[i]
+		end
+		return sub
+	end
+
+	local function isTruncated(expectedW, gotW)
+		if type(gotW) ~= "wstring" or not (wstring and wstring.len) then
+			return false
+		end
+		local expLen = wstring.len(expectedW)
+		local gotLen = wstring.len(gotW)
+		if gotLen < expLen then
+			return true
+		end
+		if expLen >= 4 and wstring.sub then
+			if wstring.sub(gotW, gotLen - 3, gotLen) ~= wstring.sub(expectedW, expLen - 3, expLen) then
+				return true
+			end
+		end
+		return false
+	end
+
+	local curAcc = accLines
+	local logW, totalRows = JoinLinesAndRows(curAcc, editW)
+	TextEditBoxSetText(inp, logW)
+
+	local gotW = (TextEditBoxGetText and TextEditBoxGetText(inp)) or nil
+	if not isTruncated(logW, gotW) then
+		return logW, totalRows, curAcc
+	end
+
+	-- Binary search smallest startIdx in [2..count] that fits without truncation (max 8 iterations, <1ms)
+	if count > 1 then
+		local lo = 2
+		local hi = count
+		local bestStart = count
+		for _ = 1, 8 do
+			if lo > hi then break end
+			local mid = math.floor((lo + hi) * 0.5)
+			local candAcc = sliceFrom(mid)
+			local candW = JoinLinesAndRows(candAcc, editW)
+			TextEditBoxSetText(inp, candW)
+			local candGot = (TextEditBoxGetText and TextEditBoxGetText(inp)) or nil
+			if not isTruncated(candW, candGot) then
+				bestStart = mid
+				hi = mid - 1
+			else
+				lo = mid + 1
+			end
+		end
+		curAcc = sliceFrom(bestStart)
+		logW, totalRows = JoinLinesAndRows(curAcc, editW)
+		TextEditBoxSetText(inp, logW)
+		gotW = (TextEditBoxGetText and TextEditBoxGetText(inp)) or nil
+	end
+
+	-- Edge guard: even the single newest line alone exceeded EditBox limit -> keep its newest tail safely
+	if #curAcc == 1 and isTruncated(logW, gotW) and type(gotW) == "wstring" and wstring and wstring.len and wstring.sub then
+		local expLen = wstring.len(logW)
+		local gotLen = wstring.len(gotW)
+		if gotLen > 0 and gotLen < expLen then
+			local trimmed = wstring.sub(logW, expLen - gotLen + 1, expLen)
+			curAcc = { trimmed }
+			logW, totalRows = JoinLinesAndRows(curAcc, editW)
+			TextEditBoxSetText(inp, logW)
+		end
+	end
+
+	return logW, totalRows, curAcc
 end
 
 function CC.ApplyTheme()
@@ -498,16 +664,17 @@ function CC.ReloadLogText(selectAll)
 
 	local _, scrollH, childW, editW = CC.GetScrollMetrics()
 	local lines = GatherActiveChatLogLines(CC.TargetWndNum or 1)
-	local logW, totalRows = PrepareScrollableLogText(lines, editW)
+	local _, _, accLines = CC.PrepareScrollableLogText(lines, editW)
 
-	-- BUG-525: Size both EditBox & ScrollChild to full content height so ScrollWindow scrolls seamlessly (ProfileWindow pattern)
+	-- BUG-545: Set text with readback auto-fit FIRST so contentH matches 100% of accepted lines (never blank bottom)
+	local _, totalRows = CC.SetEditBoxWithAutoFit(inp, accLines, editW)
+
+	-- BUG-525: Size both EditBox & ScrollChild to finalized content height so ScrollWindow scrolls seamlessly
 	local contentH = math.max(scrollH, totalRows * 13 + 20)
 	WindowSetDimensions(inp, editW, contentH)
 	if c.editScrollChild and DoesWindowNameExist(c.editScrollChild) then
 		WindowSetDimensions(c.editScrollChild, childW, contentH)
 	end
-
-	TextEditBoxSetText(inp, logW)
 
 	local scrollWin = c.editScroll
 	local scrollbar = c.editScrollbar
@@ -683,12 +850,59 @@ function CC.EnsureHeaderButtons()
 	CC.EnsureHeaderButtonForWindow(2)
 end
 
+-- BUG-546: Non-destructive Rule-6 wrapper on ChatWindow.SyncLogEntries to auto-repair
+-- UTF-8 Latin-1-widened rune/system mojibake lines (e.g. "ã. ¹ã. «...") right in ChatWindow.LogEntries.
+function CC.RepairChatLogEntries(entries)
+	if type(entries) ~= "table" or #entries == 0 then return false end
+	local repairFn = Artemis and Artemis.RepairUtf8MojibakeW
+	if type(repairFn) ~= "function" then return false end
+	local changed = false
+	for i = #entries, 1, -1 do
+		local entry = entries[i]
+		if not entry or entry._artemisUtf8Repaired then
+			break
+		end
+		entry._artemisUtf8Repaired = true
+		if entry.text and entry.text ~= L"" then
+			local okR, fixed = pcall(repairFn, entry.text)
+			if okR and type(fixed) == "wstring" and fixed ~= entry.text then
+				entry.text   = fixed
+				entry._hCache = nil
+				changed = true
+			end
+		end
+	end
+	return changed
+end
+
+function CC.InstallChatUtf8RepairHook()
+	if not ChatWindow or type(ChatWindow.SyncLogEntries) ~= "function" or ChatWindow._ArtemisUtf8RepairWrapped then
+		return
+	end
+	ChatWindow._ArtemisUtf8RepairWrapped = true
+	local origSync = ChatWindow.SyncLogEntries
+	ChatWindow.SyncLogEntries = function(...)
+		local changed = origSync(...)
+		if CC.RepairChatLogEntries(ChatWindow.LogEntries) then
+			changed = true
+		end
+		return changed
+	end
+	-- Repair any existing mojibake lines already in ChatWindow.LogEntries (e.g. after /reloadui)
+	if CC.RepairChatLogEntries(ChatWindow.LogEntries) and type(ChatWindow.RefreshAllWindows) == "function" then
+		pcall(ChatWindow.RefreshAllWindows)
+	end
+end
+
 function CC.InstallHooks()
 	if CC._HooksInstalled then return true end
 	if not (ChatWindow and type(ChatWindow.RefreshAllWindows) == "function") then
 		return false
 	end
 	CC._HooksInstalled = true
+
+	-- BUG-546: Auto-repair UTF-8 mojibake in ChatWindow.LogEntries without touching Source/ChatWindow.lua
+	CC.InstallChatUtf8RepairHook()
 
 	local origRefresh = ChatWindow.RefreshAllWindows
 	ChatWindow.RefreshAllWindows = function(...)
@@ -796,6 +1010,103 @@ function CC.Initialize()
 			Artemis.Scheduler.Register("ChatCopyInit", "slow", CC.PollUntilChatReady)
 		end
 	end
+end
+
+----------------------------------------------------------------
+-- Unit Self-Test Suite (/script Artemis.ChatCopy.RunSelfTestSuite())
+----------------------------------------------------------------
+function CC.RunSelfTestSuite()
+	local passCnt, failCnt = 0, 0
+	local fails = {}
+	local function Check(cond, name)
+		if cond then
+			passCnt = passCnt + 1
+		else
+			failCnt = failCnt + 1
+			fails[#fails + 1] = name
+		end
+	end
+
+	-- 1. BUG-545: 200 Japanese lines (>12,000 UTF-8 bytes) trimmed newest-first within MAX_UTF8_BYTES
+	local testJpW = wstring.char(0x30C6, 0x30B9, 0x30C8) -- "テスト"
+	local jpBodyW = testJpW .. testJpW .. testJpW .. testJpW .. testJpW -- 15 JP chars = 45 UTF-8 bytes
+	local manyLines = {}
+	for i = 1, 200 do
+		manyLines[i] = StringToWString(string.format("[21:%02d:%02d] ", math.floor(i / 60), i % 60))
+			.. jpBodyW .. StringToWString(string.format(" #%03d latest-check", i))
+	end
+	local trimmedW, trimmedRows, trimmedAcc = CC.PrepareScrollableLogText(manyLines, 380)
+	local trimmedBytes = CC.EstimateUtf8ByteLen(trimmedW)
+	local lastLineText = trimmedAcc[#trimmedAcc]
+	Check(trimmedBytes <= CC.MAX_UTF8_BYTES and #trimmedAcc < 200 and lastLineText == manyLines[200] and trimmedRows >= #trimmedAcc,
+		"BUG545_NewestFirstByteCap_KeepsLatest")
+
+	-- 2. BUG-545: Control character sanitizer removes C1 controls (U+0082..009F) without breaking normal Japanese
+	local badCtrlW = L"[21:38:51] " .. StringToWString(string.char(0x82, 0x9F)) .. testJpW
+	local cleanW = CC.SanitizeLogLineW(badCtrlW)
+	Check(cleanW == (L"[21:38:51] " .. testJpW) and wstring.len(cleanW) < wstring.len(badCtrlW),
+		"BUG545_ControlCharSanitize_StripsC1")
+
+	-- 3. BUG-545: TextEditBoxGetText readback auto-fit recovers when engine hard-caps at 1,024 UTF-8 bytes
+	local origSet = TextEditBoxSetText
+	local origGet = TextEditBoxGetText
+	local mockBuf = L""
+	TextEditBoxSetText = function(_, txtW)
+		local s = (Artemis and Artemis.S) and Artemis.S(txtW) or ""
+		if #s > 1024 then
+			-- Simulate C++ truncation at ~340 wchars
+			local cut = math.max(1, math.floor(wstring.len(txtW) * (1024 / #s)))
+			mockBuf = wstring.sub(txtW, 1, cut)
+		else
+			mockBuf = txtW
+		end
+	end
+	TextEditBoxGetText = function(_)
+		return mockBuf
+	end
+
+	local fitW, fitRows, fitAcc = CC.SetEditBoxWithAutoFit("MockCopyInput", trimmedAcc, 380)
+	TextEditBoxSetText = origSet
+	TextEditBoxGetText = origGet
+	local fitBytes = CC.EstimateUtf8ByteLen(fitW)
+	Check(fitBytes <= 1024 and #fitAcc >= 1 and fitAcc[#fitAcc] == manyLines[200] and fitRows < trimmedRows,
+		"BUG545_EditBoxReadbackAutoFit_Recovers1024Cap")
+
+	-- 4. BUG-546: Pure Latin-1 UTF-8 mojibake & mixed JP+mojibake repair + genuine Latin-1 preservation
+	if Artemis and Artemis.RepairUtf8MojibakeW then
+		-- "スカ" in raw UTF-8 bytes: E3 82 B9 E3 82 AB -> U+30B9, U+30AB
+		local rawSuka  = StringToWString(string.char(0xE3, 0x82, 0xB9, 0xE3, 0x82, 0xAB))
+		local expSuka  = wstring.char(0x30B9, 0x30AB)
+		local runeJpW  = wstring.char(0x30EB, 0x30FC, 0x30F3) -- "ルーン"
+		local repPure  = Artemis.RepairUtf8MojibakeW(rawSuka)
+		Check(repPure == expSuka, "BUG546_PureMojibakeRune_Repaired")
+
+		local mixedW   = runeJpW .. L": " .. rawSuka .. L" " .. testJpW
+		local repMixed = Artemis.RepairUtf8MojibakeW(mixedW)
+		Check(repMixed == (runeJpW .. L": " .. expSuka .. L" " .. testJpW), "BUG546_MixedJpAndMojibake_Repaired")
+
+		local normalJp = runeJpW .. testJpW
+		local asciiW   = L"Normal ASCII chat 123"
+		local latinW   = StringToWString("Caf" .. string.char(0xE9) .. " " .. string.char(0xA9) .. " 2026")
+		Check(Artemis.RepairUtf8MojibakeW(normalJp) == normalJp
+			and Artemis.RepairUtf8MojibakeW(asciiW) == asciiW
+			and Artemis.RepairUtf8MojibakeW(latinW) == latinW, "BUG546_ValidJpAsciiLatin1_Untouched")
+
+		local mockEntries = {
+			{ text = rawSuka, _hCache = 13 },
+			{ text = normalJp, _hCache = 13 },
+		}
+		local didRep = CC.RepairChatLogEntries(mockEntries)
+		Check(didRep == true and mockEntries[1].text == expSuka and mockEntries[1]._hCache == nil
+			and mockEntries[1]._artemisUtf8Repaired == true and mockEntries[2].text == normalJp,
+			"BUG546_RepairChatLogEntries_InPlace")
+	end
+
+	local summary = string.format("[ChatCopyOverlay SelfTest] PASS=%d FAIL=%d%s",
+		passCnt, failCnt, (failCnt > 0) and (" (" .. table.concat(fails, ", ") .. ")") or "")
+	if Debug and Debug.Print then Debug.Print(summary) end
+	if Artemis and Artemis.Log then pcall(Artemis.Log, summary) end
+	return failCnt == 0, passCnt, failCnt, fails
 end
 
 function CC.Shutdown()

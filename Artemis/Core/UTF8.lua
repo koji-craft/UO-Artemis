@@ -212,39 +212,26 @@ Artemis.UTF8ToWString = Artemis.W
 -- Repairs wstrings produced when UOSA.exe zero-extends raw UTF-8
 -- bytes (e.g. Japanese book titles in ObjectInfo / ObjectHandle)
 -- into Latin-1 codepoints U+0000..U+00FF ("SAã...").
--- Fast paths (pure ASCII & valid UTF-16 JP) perform 0 allocations.
+-- Fast paths (pure ASCII & valid UTF-16 JP with no 0x80..0xFF) perform 0 allocations.
 -- Single Latin-1 accented chars (e.g. Café / ©) fail strict UTF-8
 -- validation and are preserved untouched.
+-- BUG-546: Also repairs mixed lines containing both valid UTF-16 (>0xFF) and
+-- Latin-1-widened UTF-8 mojibake segments (e.g. Japanese message + mojibake rune name).
 ----------------------------------------------------------------
-function Artemis.RepairUtf8MojibakeW(wstr)
-	if type(wstr) ~= "wstring" then
-		return wstr
-	end
+local function RepairPureLatin1Utf8SegmentW(wstr)
 	local len = wstring.len(wstr)
 	if not len or len <= 0 or len > 1024 then
-		return wstr
+		return wstr, false
 	end
 
-	-- Fast scan: bail with 0 allocations if pure ASCII or already contains genuine >0xFF UTF-16
-	local hasHigh = false
-	for i = 1, len do
-		local cp = wstring.byte(wstr, i)
-		if not cp or cp > 0xFF then
-			return wstr
-		end
-		if cp >= 0x80 then
-			hasHigh = true
-		end
-	end
-	if not hasHigh then
-		return wstr
-	end
-
-	-- Extract raw byte sequence and validate strict whole-string UTF-8 rules
+	-- Extract raw byte sequence and validate strict whole-segment UTF-8 rules
 	local bytes = {}
 	local rawChars = {}
 	for i = 1, len do
 		local b = wstring.byte(wstr, i)
+		if not b or b > 0xFF then
+			return wstr, false
+		end
 		bytes[i] = b
 		rawChars[i] = string.char(b)
 	end
@@ -256,47 +243,47 @@ function Artemis.RepairUtf8MojibakeW(wstr)
 		if b1 < 0x80 then
 			idx = idx + 1
 		elseif b1 >= 0xC2 and b1 <= 0xDF then
-			if idx + 1 > len then return wstr end
+			if idx + 1 > len then return wstr, false end
 			local b2 = bytes[idx + 1]
-			if b2 < 0x80 or b2 > 0xBF then return wstr end
+			if b2 < 0x80 or b2 > 0xBF then return wstr, false end
 			multiCount = multiCount + 1
 			idx = idx + 2
 		elseif b1 >= 0xE0 and b1 <= 0xEF then
-			if idx + 2 > len then return wstr end
+			if idx + 2 > len then return wstr, false end
 			local b2 = bytes[idx + 1]
 			local b3 = bytes[idx + 2]
-			if b2 < 0x80 or b2 > 0xBF or b3 < 0x80 or b3 > 0xBF then return wstr end
+			if b2 < 0x80 or b2 > 0xBF or b3 < 0x80 or b3 > 0xBF then return wstr, false end
 			-- Reject overlong 3-byte sequences & UTF-16 surrogates (U+D800..U+DFFF)
-			if b1 == 0xE0 and b2 < 0xA0 then return wstr end
-			if b1 == 0xED and b2 >= 0xA0 then return wstr end
+			if b1 == 0xE0 and b2 < 0xA0 then return wstr, false end
+			if b1 == 0xED and b2 >= 0xA0 then return wstr, false end
 			multiCount = multiCount + 1
 			idx = idx + 3
 		elseif b1 >= 0xF0 and b1 <= 0xF4 then
-			if idx + 3 > len then return wstr end
+			if idx + 3 > len then return wstr, false end
 			local b2 = bytes[idx + 1]
 			local b3 = bytes[idx + 2]
 			local b4 = bytes[idx + 3]
 			if b2 < 0x80 or b2 > 0xBF or b3 < 0x80 or b3 > 0xBF or b4 < 0x80 or b4 > 0xBF then
-				return wstr
+				return wstr, false
 			end
 			-- Reject overlong 4-byte sequences & codepoints > U+10FFFF
-			if b1 == 0xF0 and b2 < 0x90 then return wstr end
-			if b1 == 0xF4 and b2 > 0x8F then return wstr end
+			if b1 == 0xF0 and b2 < 0x90 then return wstr, false end
+			if b1 == 0xF4 and b2 > 0x8F then return wstr, false end
 			multiCount = multiCount + 1
 			idx = idx + 4
 		else
-			return wstr
+			return wstr, false
 		end
 	end
 	if multiCount <= 0 then
-		return wstr
+		return wstr, false
 	end
 
 	local raw = table.concat(rawChars)
 	if len <= 160 then
 		local cached = MOJIBAKE_CACHE[raw]
 		if cached ~= nil then
-			return cached
+			return cached, true
 		end
 	end
 
@@ -361,7 +348,95 @@ function Artemis.RepairUtf8MojibakeW(wstr)
 		MOJIBAKE_CACHE[raw]  = out
 		MOJIBAKE_CACHE_COUNT = MOJIBAKE_CACHE_COUNT + 1
 	end
-	return out
+	return out, true
+end
+
+function Artemis.RepairUtf8MojibakeW(wstr)
+	if type(wstr) ~= "wstring" then
+		return wstr
+	end
+	local len = wstring.len(wstr)
+	if not len or len <= 0 or len > 1024 then
+		return wstr
+	end
+
+	-- Fast zero-allocation scan: bail immediately if no 0x80..0xFF Latin-1 bytes exist
+	local hasLatin1High = false
+	local hasUnicode    = false
+	for i = 1, len do
+		local cp = wstring.byte(wstr, i)
+		if cp then
+			if cp > 0xFF then
+				hasUnicode = true
+			elseif cp >= 0x80 then
+				hasLatin1High = true
+			end
+		end
+	end
+	if not hasLatin1High then
+		return wstr
+	end
+
+	-- Common case: entire string is <= 0xFF (fast whole-string repair)
+	if not hasUnicode then
+		local rep = RepairPureLatin1Utf8SegmentW(wstr)
+		return rep
+	end
+
+	-- BUG-546: Mixed line containing both >0xFF UTF-16 and 0x80..0xFF segments -> repair <=0xFF segments individually
+	local parts = {}
+	local nParts = 0
+	local anyChanged = false
+	local i = 1
+	while i <= len do
+		local cp = wstring.byte(wstr, i) or 0
+		if cp > 0xFF then
+			local j = i + 1
+			while j <= len and (wstring.byte(wstr, j) or 0) > 0xFF do
+				j = j + 1
+			end
+			nParts = nParts + 1
+			parts[nParts] = wstring.sub(wstr, i, j - 1)
+			i = j
+		else
+			local j = i
+			local segHasHigh = false
+			while j <= len do
+				local c = wstring.byte(wstr, j) or 0
+				if c > 0xFF then break end
+				if c >= 0x80 then segHasHigh = true end
+				j = j + 1
+			end
+			local segW = wstring.sub(wstr, i, j - 1)
+			if segHasHigh then
+				local repSeg, didFix = RepairPureLatin1Utf8SegmentW(segW)
+				if didFix then
+					segW = repSeg
+					anyChanged = true
+				end
+			end
+			nParts = nParts + 1
+			parts[nParts] = segW
+			i = j
+		end
+	end
+
+	if not anyChanged then
+		return wstr
+	end
+	while nParts > 1 do
+		local dst = 0
+		for k = 1, nParts, 2 do
+			dst = dst + 1
+			if k + 1 <= nParts then
+				parts[dst] = parts[k] .. parts[k + 1]
+			else
+				parts[dst] = parts[k]
+			end
+		end
+		nParts = dst
+	end
+	return parts[1] or wstr
 end
 
 -- Legacy CustomMod.W alias so shared snippets work seamlessly
