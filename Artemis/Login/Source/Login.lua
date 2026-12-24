@@ -157,6 +157,14 @@ Login.ExactMap = {
     ["トレハン調査枠"] = "T-Hunt Slot",
     ["トレハン調査員"] = "T-Hunter",
     ["開錠メイジ"] = "Lockpick Mage",
+    -- BUG-553: CustomUiButton tooltip (shared User Data vs UOUILauncher.exe UI_Profiles separation)
+    ["【カスタムUI切替（UO標準）】"] = "[Custom UI Switch (UO Standard)]",
+    ["■ このボタンから切り替えた場合"] = "- Switching here:",
+    ["・全UIで同じ設定フォルダ（User Data）を共有したまま切り替わります。"] = "  All UIs share the same User Data folder directly.",
+    ["・他UIへ戻した際、ウィンドウ配置・ズーム・コンテナ等の設定が混ざり、元UIの表示が崩れる原因になります。"] = "  Layout, zoom, and container settings may mix and alter your other UI.",
+    ["■ ランチャー（UOUILauncher.exe）から切り替えた場合【推奨】"] = "- Switching via UOUILauncher.exe (Recommended):",
+    ["・UIごとに専用プロファイル（UI_Profiles）を自動退避・入れ替えします。"] = "  Automatically backs up and swaps per-UI profiles (UI_Profiles).",
+    ["・他UIへ戻しても元の配置や設定をそのまま安全に復元できます。"] = "  Returning to your previous UI restores its original layout and settings safely.",
 }
 
 Login.PatternRules = {
@@ -1900,6 +1908,26 @@ end
 
 function Login.OpenCustomUiWindow()
     WindowSetShowing("CustomUiWindow",true)
+end
+
+-- BUG-553: Explain the difference between switching Custom UI here (shared User Data)
+-- vs switching via UOUILauncher.exe (automatic UI_Profiles separation & safe restore).
+function Login.OnCustomUiButtonMouseOver()
+    if not Tooltips or not Tooltips.CreateTextOnlyTooltip then return end
+    local msg = Login.W(
+        "【カスタムUI切替（UO標準）】\n"
+        .. "■ このボタンから切り替えた場合\n"
+        .. "・全UIで同じ設定フォルダ（User Data）を共有したまま切り替わります。\n"
+        .. "・他UIへ戻した際、ウィンドウ配置・ズーム・コンテナ等の設定が混ざり、元UIの表示が崩れる原因になります。\n\n"
+        .. "■ ランチャー（UOUILauncher.exe）から切り替えた場合【推奨】\n"
+        .. "・UIごとに専用プロファイル（UI_Profiles）を自動退避・入れ替えします。\n"
+        .. "・他UIへ戻しても元の配置や設定をそのまま安全に復元できます。"
+    )
+    Tooltips.CreateTextOnlyTooltip("CustomUiButton", msg)
+    if Tooltips.Finalize then Tooltips.Finalize() end
+    if Tooltips.AnchorTooltip and Tooltips.ANCHOR_WINDOW_LEFT then
+        Tooltips.AnchorTooltip(Tooltips.ANCHOR_WINDOW_LEFT)
+    end
 end
 
 function Login.OpenHelpPage()

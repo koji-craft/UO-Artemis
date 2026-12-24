@@ -200,6 +200,7 @@
 			</Anchors>
 			<EventHandlers>
 				<EventHandler event="OnLButtonUp" function="Login.OpenCustomUiWindow" />
+				<EventHandler event="OnMouseOver" function="Login.OnCustomUiButtonMouseOver" />
 			</EventHandlers>
 		</Button>
 		<Button name="UOComButton" inherits="UO_Login_UO_Button">
