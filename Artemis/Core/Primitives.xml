@@ -1935,6 +1935,28 @@
 					</Anchors>
 					<Color r="255" g="238" b="110" a="255" />
 				</Label>
+				<!-- [BUG-555] Runebook / Runic Atlas bottom title band (full-width Japanese UMEGOTHIC 10pt) -->
+				<FullResizeImage name="$parentBookTitleBg" inherits="ArtemisSolidRectTemplate" handleinput="false" layer="overlay" showing="false">
+					<Size>
+						<AbsPoint x="40" y="13" />
+					</Size>
+					<Anchors>
+						<Anchor point="bottom" relativePoint="bottom">
+							<AbsPoint x="0" y="-1" />
+						</Anchor>
+					</Anchors>
+				</FullResizeImage>
+				<Label name="$parentBookTitle" font="UO_Chat_UMEGOTHIC_10pt" maxchars="24" textalign="center" wordwrap="false" handleinput="false" layer="overlay" showing="false">
+					<Size>
+						<AbsPoint x="44" y="15" />
+					</Size>
+					<Anchors>
+						<Anchor point="bottom" relativePoint="bottom">
+							<AbsPoint x="0" y="-1" />
+						</Anchor>
+					</Anchors>
+					<Color r="245" g="248" b="255" a="255" />
+				</Label>
 				<DynamicImage name="$parentProtectMark" texture="ui_icon_pd_insured" filtering="true" texturescale="1.0" handleinput="false" layer="overlay" showing="false">
 					<Size>
 						<AbsPoint x="14" y="14" />

@@ -1564,6 +1564,9 @@ function ContainerWindow.Shutdown()
     if ContainerWindow._LastLootBlockReason then
         ContainerWindow._LastLootBlockReason[id] = nil
     end
+    if ContainerWindow._ProtectMarkTopRight then
+        ContainerWindow._ProtectMarkTopRight[id] = nil
+    end
     if ContainerWindow.LiveContainerOplRegs and ContainerWindow.LiveContainerOplRegs[id] then
         ContainerWindow.LiveContainerOplRegs[id] = nil
         if WindowData and WindowData.ItemProperties and WindowData.ItemProperties[id] and WindowData.ItemProperties.CurrentHover ~= id then
@@ -2134,6 +2137,12 @@ function ContainerWindow.ApplyContainerScale(id)
         end
         if DoesWindowNameExist(sock .. "ProtectMark") then
             WindowSetScale(sock .. "ProtectMark", winScale)
+        end
+        if DoesWindowNameExist(sock .. "BookTitleBg") then
+            WindowSetScale(sock .. "BookTitleBg", winScale)
+        end
+        if DoesWindowNameExist(sock .. "BookTitle") then
+            WindowSetScale(sock .. "BookTitle", 0.85 * winScale)
         end
     end
 
@@ -3148,7 +3157,65 @@ function ContainerWindow.ApplySlotVisualState(windowName, gridIndex, item, objec
         WindowSetAlpha(socketName .. "Quantity", iconAlpha)
     end
 
+    -- [BUG-555] Runebook (8901) / Runic Atlas (39958/39959) bottom title band (full-width Japanese UMEGOTHIC 10pt)
+    local bookTitleBgWin  = socketName .. "BookTitleBg"
+    local bookTitleLblWin = socketName .. "BookTitle"
+    local showBookTitle   = false
+    if DoesWindowNameExist(bookTitleLblWin) then
+        local bookTitleW = nil
+        if hasItem and containerId and containerId ~= 0
+            and ContainerWindow.GetGridOption("GridBookTitles")
+            and ContainerWindow.IsBookTitleTargetItem
+            and ContainerWindow.IsBookTitleTargetItem(item)
+            and ContainerWindow.GetItemBookTitle
+        then
+            bookTitleW = ContainerWindow.GetItemBookTitle(objectId, item, containerId)
+        end
+        if bookTitleW and bookTitleW ~= L"" then
+            local winScale = ContainerWindow.GetContainerScale(containerId)
+            if DoesWindowNameExist(bookTitleBgWin) then
+                WindowSetTintColor(bookTitleBgWin, 6, 8, 14)
+                WindowSetAlpha(bookTitleBgWin, 0.78 * iconAlpha)
+                WindowSetScale(bookTitleBgWin, winScale)
+                WindowSetShowing(bookTitleBgWin, true)
+            end
+            WindowSetDimensions(bookTitleLblWin, 44, 15)
+            WindowSetScale(bookTitleLblWin, 0.85 * winScale)
+            LabelSetText(bookTitleLblWin, bookTitleW)
+            -- [BUG-556] One-time C++ LabelGetTextDimensions clamp (logical <= 44px => 37.4px at 0.85 scale <= 40px inner slot)
+            local btCache = ContainerWindow.BookTitleCache and ContainerWindow.BookTitleCache[objectId]
+            if (not btCache or not btCache.measuredFitted) and LabelGetTextDimensions and wstring and wstring.len and wstring.sub then
+                local fittedW = bookTitleW
+                local rawDim = tonumber((LabelGetTextDimensions(bookTitleLblWin))) or 0
+                if rawDim > 44 then
+                    local curLen = wstring.len(fittedW) or 0
+                    while curLen > 1 and rawDim > 44 do
+                        curLen = curLen - 1
+                        fittedW = wstring.sub(fittedW, 1, curLen)
+                        LabelSetText(bookTitleLblWin, fittedW)
+                        rawDim = tonumber((LabelGetTextDimensions(bookTitleLblWin))) or 0
+                    end
+                end
+                bookTitleW = fittedW
+                if btCache then
+                    btCache.titleW = fittedW
+                    btCache.measuredFitted = true
+                end
+            end
+            LabelSetTextColor(bookTitleLblWin, 245, 248, 255)
+            WindowSetAlpha(bookTitleLblWin, iconAlpha)
+            WindowSetShowing(bookTitleLblWin, true)
+            showBookTitle = true
+        else
+            if DoesWindowNameExist(bookTitleBgWin) then
+                WindowSetShowing(bookTitleBgWin, false)
+            end
+            WindowSetShowing(bookTitleLblWin, false)
+        end
+    end
+
     -- [BUG-496] Backpack (incl. sub-bags) Insured / Blessed bottom-right badge matching Paperdoll mark
+    -- [BUG-555] When a book title band is visible on the bottom edge, shift ProtectMark to top-right to avoid overlap
     local markWin = socketName .. "ProtectMark"
     if DoesWindowNameExist(markWin) then
         local showMark = false
@@ -3178,6 +3245,25 @@ function ContainerWindow.ApplySlotVisualState(windowName, gridIndex, item, objec
                         showMark = true
                     end
                 end
+            end
+        end
+        if containerId and containerId ~= 0 then
+            ContainerWindow._ProtectMarkTopRight = ContainerWindow._ProtectMarkTopRight or {}
+            local cPosMap = ContainerWindow._ProtectMarkTopRight[containerId]
+            local wasTopRight = (cPosMap and cPosMap[gridIndex] == true)
+            local wantTopRight = (showMark and showBookTitle)
+            if wantTopRight and not wasTopRight then
+                WindowClearAnchors(markWin)
+                WindowAddAnchor(markWin, "topright", socketName, "topright", -1, 1)
+                if not cPosMap then
+                    cPosMap = {}
+                    ContainerWindow._ProtectMarkTopRight[containerId] = cPosMap
+                end
+                cPosMap[gridIndex] = true
+            elseif (not wantTopRight) and wasTopRight then
+                WindowClearAnchors(markWin)
+                WindowAddAnchor(markWin, "bottomright", socketName, "bottomright", -1, -1)
+                cPosMap[gridIndex] = nil
             end
         end
         WindowSetShowing(markWin, showMark)
@@ -3240,6 +3326,14 @@ function ContainerWindow.CreateGridViewSockets(dialog, lower, upper, isTranspare
         if DoesWindowNameExist(socketName .. "ProtectMark") then
             WindowSetScale(socketName .. "ProtectMark", winScale)
             WindowSetShowing(socketName .. "ProtectMark", false)
+        end
+        if DoesWindowNameExist(socketName .. "BookTitleBg") then
+            WindowSetScale(socketName .. "BookTitleBg", winScale)
+            WindowSetShowing(socketName .. "BookTitleBg", false)
+        end
+        if DoesWindowNameExist(socketName .. "BookTitle") then
+            WindowSetScale(socketName .. "BookTitle", 0.85 * winScale)
+            WindowSetShowing(socketName .. "BookTitle", false)
         end
         ContainerWindow.ApplySlotVisualState(dialog, i, nil, 0, false)
 
@@ -4493,6 +4587,10 @@ ContainerWindow.ChargeCache                  = ContainerWindow.ChargeCache      
 ContainerWindow.ChargeCacheCount             = ContainerWindow.ChargeCacheCount             or 0
 ContainerWindow.ProtectCache                 = ContainerWindow.ProtectCache                 or {}
 ContainerWindow.ProtectCacheCount            = ContainerWindow.ProtectCacheCount            or 0
+ContainerWindow.BookTitleCache               = ContainerWindow.BookTitleCache               or {}
+ContainerWindow.BookTitleCacheCount          = ContainerWindow.BookTitleCacheCount          or 0
+ContainerWindow.PendingBookTitleReprobes     = ContainerWindow.PendingBookTitleReprobes     or {}
+ContainerWindow._ProtectMarkTopRight         = ContainerWindow._ProtectMarkTopRight         or {}
 ContainerWindow.ChargeQueueList              = ContainerWindow.ChargeQueueList              or {}
 ContainerWindow.ChargeQueueHead              = ContainerWindow.ChargeQueueHead              or 1
 ContainerWindow.ChargeQueued                 = ContainerWindow.ChargeQueued                 or {}
@@ -4509,6 +4607,8 @@ local CHARGE_CACHE_MAX        = 1024
 local CHARGE_CACHE_TARGET     = 768
 local PROTECT_CACHE_MAX       = 512
 local PROTECT_CACHE_TARGET    = 384
+local BOOK_TITLE_CACHE_MAX    = 256
+local BOOK_TITLE_CACHE_TARGET = 192
 
 -- [BUG-404] Bounded ChargeCache writer with amortized oldest-first eviction for non-owned/closed items (prevents VA growth)
 function ContainerWindow.SetChargeCacheEntry(oid, entry)
@@ -4744,6 +4844,398 @@ function ContainerWindow.GetItemProtectionMark(oid, item, containerId)
     return nil
 end
 
+-- [BUG-555] O(1) Runebook (8901) / Runic Atlas (39958/39959) filter & bounded OPL book-title cache
+local BOOK_TITLE_IGNORE_TIDS = {
+    [1038021] = true, -- blessed
+    [1075210] = true, -- blessed (alt)
+    [1061682] = true, -- insured
+    [1076228] = true, -- insured (alt)
+    [1049643] = true, -- cursed
+    [1155536] = true, -- shard bound
+    [1072788] = true, -- weight (1 stone)
+    [1072789] = true, -- weight (N stones)
+    [1061119] = true, -- charges
+    [1061120] = true, -- max charges
+    [1060636] = true, -- exceptional
+    [1050043] = true, -- crafted by
+    [1153540] = true, -- rune count / max
+    [1156443] = true, -- runic atlas name
+    [1070966] = true, -- runic atlas alt
+    [1041267] = true, -- runebook name
+    [1028901] = true, -- runebook alt
+    [1072241] = true, -- contents
+    [1073839] = true, -- contents
+    [1073840] = true, -- contents
+    [1073841] = true, -- contents
+    [501643]  = true, -- locked down
+    [501644]  = true, -- locked down & secure
+    [1061837] = true, -- locked down & secure
+    [1061277] = true, -- security level
+    [1061278] = true, -- security level
+    [1061279] = true, -- security level
+    [1061600] = true, -- owner only
+    [1061601] = true, -- co-owners
+    [1061602] = true, -- friends
+}
+
+function ContainerWindow.IsBookTitleTargetItem(item)
+    if not item then return false end
+    local ot = tonumber(item.objectType) or 0
+    return (ot == 8901 or ot == 39958 or ot == 39959)
+end
+
+function ContainerWindow.SetBookTitleCacheEntry(oid, entry)
+    oid = tonumber(oid) or 0
+    if oid <= 0 then return end
+    ContainerWindow.BookTitleCache = ContainerWindow.BookTitleCache or {}
+    local existed = (ContainerWindow.BookTitleCache[oid] ~= nil)
+    if entry == nil then
+        if existed then
+            ContainerWindow.BookTitleCache[oid] = nil
+            ContainerWindow.BookTitleCacheCount = math.max(0, (ContainerWindow.BookTitleCacheCount or 1) - 1)
+        end
+        return
+    end
+    ContainerWindow.BookTitleCache[oid] = entry
+    if not existed then
+        ContainerWindow.BookTitleCacheCount = (ContainerWindow.BookTitleCacheCount or 0) + 1
+        if ContainerWindow.BookTitleCacheCount > BOOK_TITLE_CACHE_MAX then
+            local evictCandidates = {}
+            local fallbackCandidates = {}
+            local openConts = ContainerWindow.OpenContainers or {}
+            local locMap    = ContainerWindow.ItemLocationMap or {}
+            local totalLive = 0
+            for k, v in pairs(ContainerWindow.BookTitleCache) do
+                totalLive = totalLive + 1
+                if k ~= oid then
+                    local atVal  = (type(v) == "table" and tonumber(v.at)) or 0
+                    local owned  = (DoesPlayerHaveItem and DoesPlayerHaveItem(k) == true)
+                    local loc    = locMap[k]
+                    local inOpen = (loc and loc.containerId and openConts[loc.containerId] ~= nil) == true
+                    if not owned and not inOpen then
+                        evictCandidates[#evictCandidates + 1] = { id = k, at = atVal }
+                    else
+                        fallbackCandidates[#fallbackCandidates + 1] = { id = k, at = atVal }
+                    end
+                end
+            end
+            ContainerWindow.BookTitleCacheCount = totalLive
+            if totalLive > BOOK_TITLE_CACHE_MAX then
+                if #evictCandidates > 0 then
+                    table.sort(evictCandidates, function(a, b) return a.at < b.at end)
+                    local toDrop = math.min(#evictCandidates, math.max(1, totalLive - BOOK_TITLE_CACHE_TARGET))
+                    for i = 1, toDrop do
+                        ContainerWindow.BookTitleCache[evictCandidates[i].id] = nil
+                        totalLive = totalLive - 1
+                    end
+                end
+                if totalLive > BOOK_TITLE_CACHE_MAX and #fallbackCandidates > 0 then
+                    table.sort(fallbackCandidates, function(a, b) return a.at < b.at end)
+                    local toDrop = math.min(#fallbackCandidates, math.max(1, totalLive - BOOK_TITLE_CACHE_TARGET))
+                    for i = 1, toDrop do
+                        ContainerWindow.BookTitleCache[fallbackCandidates[i].id] = nil
+                        totalLive = totalLive - 1
+                    end
+                end
+                ContainerWindow.BookTitleCacheCount = totalLive
+            end
+        end
+    end
+end
+
+local function TrimBookTitleUtf8(s)
+    if type(s) ~= "string" then return "" end
+    s = s:gsub("<[^>]+>", "")
+    s = s:gsub("[\r\n\t]+", " ")
+    while true do
+        local prev = s
+        s = s:gsub("^%s+", ""):gsub("%s+$", "")
+        s = s:gsub("^\227\128\128+", ""):gsub("\227\128\128+$", "")
+        if s == prev then break end
+    end
+    return s
+end
+
+local function IsBoilerplateBookOplLine(s)
+    if not s or s == "" then return true end
+    local low = string.lower(s)
+    if s == "ルーンブック" or s == "ルニックアトラス"
+        or low == "runebook" or low == "a runebook"
+        or low == "runic atlas" or low == "a runic atlas"
+        or low == "blessed" or low == "insured" or low == "cursed"
+        or low == "exceptional" or low == "shard bound"
+    then
+        return true
+    end
+    if string.find(s, "^ブレス") or string.find(s, "^祝福")
+        or string.find(s, "^保険") or string.find(s, "^呪い")
+        or string.find(s, "^シャード帰属") or string.find(s, "^高品質")
+        or string.find(s, "^重量") or string.find(low, "^weight")
+        or string.find(s, "^製作者") or string.find(s, "^作成者")
+        or string.find(low, "^crafted by")
+        or string.find(s, "チャージ", 1, true) or string.find(low, "charge", 1, true)
+        or string.find(s, "^中身") or string.find(low, "^contents")
+        or string.find(s, "ロックダウン", 1, true) or string.find(low, "locked down", 1, true)
+        or string.find(s, "セキュア", 1, true) or string.find(low, "secure", 1, true)
+        or string.find(s, "セキュリティ", 1, true) or string.find(low, "security", 1, true)
+        or string.find(s, "アクセスレベル", 1, true) or string.find(low, "access level", 1, true)
+        or string.find(s, "^%d+%s*/%s*%d+$")
+        or string.find(low, "^runes?%s*[:：]%s*%d+")
+        or string.find(s, "^ルーン%s*[:：]%s*%d+")
+    then
+        return true
+    end
+    return false
+end
+
+local BOOK_TITLE_MAX_UNITS = 6 -- [BUG-556] 6 half-width units (up to 6 ASCII or 3 full-width JP chars)
+
+-- [BUG-556] UTF-8 character-boundary truncation by half-width (1) / full-width (2) units (no ellipsis)
+function ContainerWindow.TruncateBookTitleForSlot(utf8Str, maxUnits)
+    if type(utf8Str) ~= "string" or utf8Str == "" then
+        return ""
+    end
+    local limit = tonumber(maxUnits) or BOOK_TITLE_MAX_UNITS
+    if limit <= 0 then
+        return ""
+    end
+    local len = #utf8Str
+    local pos = 1
+    local units = 0
+    local endPos = 0
+    while pos <= len do
+        local b1 = string.byte(utf8Str, pos)
+        if not b1 then break end
+        local charLen = 1
+        local charUnits = 1
+        if b1 < 0x80 then
+            charLen = 1
+            charUnits = 1
+        elseif b1 >= 0xC0 and b1 < 0xE0 then
+            charLen = 2
+            charUnits = 2
+        elseif b1 >= 0xE0 and b1 < 0xF0 then
+            charLen = 3
+            -- Half-width Katakana U+FF61..U+FF9F (EF BD A1 .. EF BE 9F) count as 1 unit
+            local b2 = string.byte(utf8Str, pos + 1) or 0
+            local b3 = string.byte(utf8Str, pos + 2) or 0
+            if b1 == 0xEF and ((b2 == 0xBD and b3 >= 0xA1) or (b2 == 0xBE and b3 <= 0x9F)) then
+                charUnits = 1
+            else
+                charUnits = 2
+            end
+        elseif b1 >= 0xF0 then
+            charLen = 4
+            charUnits = 2
+        end
+        if (pos + charLen - 1) > len then
+            break
+        end
+        if (units + charUnits) > limit then
+            break
+        end
+        units = units + charUnits
+        endPos = pos + charLen - 1
+        pos = pos + charLen
+    end
+    if endPos <= 0 then
+        return ""
+    end
+    return string.sub(utf8Str, 1, endPos)
+end
+
+local function NormalizeBookTitleLineW(lineW)
+    if not lineW or lineW == L"" then return nil end
+    local repairedW = lineW
+    if Artemis and Artemis.RepairUtf8MojibakeW and type(repairedW) == "wstring" then
+        repairedW = Artemis.RepairUtf8MojibakeW(repairedW) or repairedW
+    end
+    local s = (Artemis and Artemis.S) and Artemis.S(repairedW) or tostring(repairedW)
+    s = TrimBookTitleUtf8(s)
+    if s == "" then return nil end
+    if IsBoilerplateBookOplLine(s) then return nil end
+
+    -- Strip optional "Runebook: " / "Runic Atlas: " prefix (e.g. when server combines title on line 1)
+    local stripped = s
+    stripped = stripped:gsub("^ルニックアトラス[%s:：%-]+", "")
+    stripped = stripped:gsub("^ルーンブック[%s:：%-]+", "")
+    stripped = stripped:gsub("^[Aa]%s+[Rr]unic%s+[Aa]tlas[%s:：%-]+", "")
+    stripped = stripped:gsub("^[Rr]unic%s+[Aa]tlas[%s:：%-]+", "")
+    stripped = stripped:gsub("^[Aa]%s+[Rr]unebook[%s:：%-]+", "")
+    stripped = stripped:gsub("^[Rr]unebook[%s:：%-]+", "")
+    stripped = TrimBookTitleUtf8(stripped)
+    if stripped == "" or IsBoilerplateBookOplLine(stripped) then
+        return nil
+    end
+    -- [BUG-556] Keep only leading characters within 6 half-width units (6 ASCII / 3 full-width JP)
+    stripped = TrimBookTitleUtf8(ContainerWindow.TruncateBookTitleForSlot(stripped, BOOK_TITLE_MAX_UNITS))
+    if stripped == "" then
+        return nil
+    end
+    -- Use raw UTF-8 -> UTF-16 converter so user book titles (incl. full-width Japanese) are never altered in EN mode
+    if Artemis and Artemis.W_Raw then
+        return Artemis.W_Raw(stripped)
+    end
+    return W(stripped)
+end
+
+function ContainerWindow.ExtractBookTitleFromProps(props)
+    if not props then return nil end
+    local list = props.PropertiesList
+    if type(list) ~= "table" or #list == 0 then
+        return nil
+    end
+    local tids = (type(props.PropertiesTids) == "table") and props.PropertiesTids or nil
+
+    -- Pass 1: Highest priority for Cliloc 1042971 (custom description / book title)
+    if tids then
+        for i = 1, #list do
+            local tid = tonumber(tids[i]) or 0
+            if tid == 1042971 then
+                local titleW = NormalizeBookTitleLineW(list[i])
+                if titleW and titleW ~= L"" then
+                    return {
+                        titleW = titleW,
+                        at     = (Interface and tonumber(Interface.TimeSinceLogin)) or 0,
+                    }
+                end
+            end
+        end
+    end
+
+    -- Pass 2: Fallback scan across non-boilerplate OPL lines
+    for i = 1, #list do
+        local tid = (tids and tonumber(tids[i])) or 0
+        if not BOOK_TITLE_IGNORE_TIDS[tid] then
+            local titleW = NormalizeBookTitleLineW(list[i])
+            if titleW and titleW ~= L"" then
+                return {
+                    titleW = titleW,
+                    at     = (Interface and tonumber(Interface.TimeSinceLogin)) or 0,
+                }
+            end
+        end
+    end
+
+    -- Confirmed untitled book: negative-cache so we never re-probe OPL in a loop
+    return {
+        titleW = false,
+        at     = (Interface and tonumber(Interface.TimeSinceLogin)) or 0,
+    }
+end
+
+function ContainerWindow.GetItemBookTitle(oid, item, containerId)
+    oid = tonumber(oid) or 0
+    containerId = tonumber(containerId) or 0
+    if oid <= 0 or containerId <= 0 then return nil end
+    if not ContainerWindow.IsBookTitleTargetItem(item) then
+        return nil
+    end
+    if not ContainerWindow.GetGridOption("GridBookTitles") then
+        return nil
+    end
+
+    local cached = ContainerWindow.BookTitleCache and ContainerWindow.BookTitleCache[oid]
+    if cached ~= nil then
+        if cached.titleW and cached.titleW ~= false and cached.titleW ~= L"" then
+            return cached.titleW
+        end
+        return nil
+    end
+
+    -- Reuse live WindowData.ItemProperties or Bridge CachedObjectProps (0 extra OPL packets)
+    local liveProps = (WindowData and WindowData.ItemProperties and WindowData.ItemProperties[oid])
+        or (ItemProperties and ItemProperties.CachedObjectProps and ItemProperties.CachedObjectProps[oid])
+        or nil
+    if liveProps then
+        local parsed = ContainerWindow.ExtractBookTitleFromProps(liveProps)
+        if parsed then
+            ContainerWindow.SetBookTitleCacheEntry(oid, parsed)
+            if parsed.titleW and parsed.titleW ~= false and parsed.titleW ~= L"" then
+                return parsed.titleW
+            end
+            return nil
+        end
+    end
+
+    -- Queue throttled zero-leak async OPL probe for open containers
+    if ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[containerId] and ContainerWindow.EnqueueChargeOpl then
+        ContainerWindow.EnqueueChargeOpl(oid, containerId, false, 0, false, true)
+    end
+    return nil
+end
+
+function ContainerWindow.InvalidateBookTitleCache(oid, shouldReprobe)
+    oid = tonumber(oid) or 0
+    if oid > 0 then
+        ContainerWindow.SetBookTitleCacheEntry(oid, nil)
+        if ItemProperties and ItemProperties.InvalidateObjectPropsCache then
+            pcall(ItemProperties.InvalidateObjectPropsCache, oid, "rename")
+        end
+        if shouldReprobe ~= false then
+            local loc = ContainerWindow.ItemLocationMap and ContainerWindow.ItemLocationMap[oid]
+            local cid = loc and tonumber(loc.containerId) or 0
+            if cid <= 0 and ContainerWindow.OpenContainers and ContainerWindow.RegisteredItems then
+                for openCid, _ in pairs(ContainerWindow.OpenContainers) do
+                    if ContainerWindow.RegisteredItems[openCid] and ContainerWindow.RegisteredItems[openCid][oid] then
+                        cid = openCid
+                        break
+                    end
+                end
+            end
+            if cid > 0 and ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[cid] then
+                if ContainerWindow.EnqueueChargeOpl then
+                    ContainerWindow.EnqueueChargeOpl(oid, cid, false, 0, false, true)
+                end
+                if ContainerWindow.UpdateObject then
+                    ContainerWindow.UpdateObject("ContainerWindow_" .. cid, oid)
+                end
+            end
+        end
+        return
+    end
+
+    -- Fallback when caller could not resolve book serial: refresh only open Runebook / Runic Atlas slots
+    if ContainerWindow.OpenContainers and ContainerWindow.RegisteredItems then
+        for openCid, _ in pairs(ContainerWindow.OpenContainers) do
+            local reg = ContainerWindow.RegisteredItems[openCid]
+            if reg then
+                for itemId, _ in pairs(reg) do
+                    local obj = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[itemId]
+                    if ContainerWindow.IsBookTitleTargetItem(obj) then
+                        ContainerWindow.SetBookTitleCacheEntry(itemId, nil)
+                        if ItemProperties and ItemProperties.InvalidateObjectPropsCache then
+                            pcall(ItemProperties.InvalidateObjectPropsCache, itemId, "rename")
+                        end
+                        if shouldReprobe ~= false and ContainerWindow.EnqueueChargeOpl then
+                            ContainerWindow.EnqueueChargeOpl(itemId, openCid, false, 0, false, true)
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
+function ContainerWindow.ScheduleBookTitleReprobe(oid, delaySec)
+    oid = tonumber(oid) or 0
+    local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+    local wait = tonumber(delaySec) or 0.65
+    if wait < 0.1 then wait = 0.1 end
+    ContainerWindow.PendingBookTitleReprobes = ContainerWindow.PendingBookTitleReprobes or {}
+    if oid > 0 then
+        ContainerWindow.PendingBookTitleReprobes[oid] = {
+            oid = oid,
+            at  = now + wait,
+        }
+    else
+        ContainerWindow.PendingBookTitleReprobes[0] = {
+            oid = 0,
+            at  = now + wait,
+        }
+    end
+end
+
 function ContainerWindow.SnapshotPlayerSubBagItems(containerId, allowTempObjInfoReg)
     containerId = tonumber(containerId) or 0
     if containerId <= 0 then return end
@@ -4934,14 +5426,30 @@ function ContainerWindow.ReleaseChargeQueueForContainer(containerId, keepAllowCl
             end
         end
     end
+    -- [BUG-555] Sweep unowned entries from BookTitleCache on container close to keep memory bounded
+    if not keepAllowClosed and ContainerWindow.BookTitleCache and (ContainerWindow.BookTitleCacheCount or 0) > 0 and DoesPlayerHaveItem then
+        local openConts = ContainerWindow.OpenContainers or {}
+        local locMap    = ContainerWindow.ItemLocationMap or {}
+        for oid, _ in pairs(ContainerWindow.BookTitleCache) do
+            local loc = locMap[oid]
+            local inOtherOpen = (loc and loc.containerId and loc.containerId ~= containerId and openConts[loc.containerId] ~= nil)
+            if not inOtherOpen and DoesPlayerHaveItem(oid) ~= true then
+                ContainerWindow.SetBookTitleCacheEntry(oid, nil)
+            end
+        end
+    end
 end
 
-function ContainerWindow.EnqueueChargeOpl(oid, containerId, allowClosed, retries, forProtect)
+function ContainerWindow.EnqueueChargeOpl(oid, containerId, allowClosed, retries, forProtect, forBookTitle)
     if not oid or oid == 0 or not containerId or containerId == 0 then return end
-    local wantProtect = (forProtect == true)
+    local wantProtect   = (forProtect == true)
+    local wantBookTitle = (forBookTitle == true)
     if ContainerWindow.ChargeInFlight[oid] then
         if wantProtect then
             ContainerWindow.ChargeInFlight[oid].forProtect = true
+        end
+        if wantBookTitle then
+            ContainerWindow.ChargeInFlight[oid].forBookTitle = true
         end
         return
     end
@@ -4949,19 +5457,28 @@ function ContainerWindow.EnqueueChargeOpl(oid, containerId, allowClosed, retries
         if wantProtect then
             ContainerWindow.ChargeQueued[oid].forProtect = true
         end
+        if wantBookTitle then
+            ContainerWindow.ChargeQueued[oid].forBookTitle = true
+        end
         return
     end
     local allow = (allowClosed == true)
     if allow then
         ContainerWindow._HadSilentChargeProbes = true
     end
-    ContainerWindow.ChargeQueued[oid] = { containerId = containerId, allowClosed = allow, forProtect = wantProtect }
+    ContainerWindow.ChargeQueued[oid] = {
+        containerId  = containerId,
+        allowClosed  = allow,
+        forProtect   = wantProtect,
+        forBookTitle = wantBookTitle,
+    }
     ContainerWindow.ChargeQueueList[#ContainerWindow.ChargeQueueList + 1] = {
-        oid         = oid,
-        containerId = containerId,
-        allowClosed = allow,
-        retries     = tonumber(retries) or 0,
-        forProtect  = wantProtect,
+        oid          = oid,
+        containerId  = containerId,
+        allowClosed  = allow,
+        retries      = tonumber(retries) or 0,
+        forProtect   = wantProtect,
+        forBookTitle = wantBookTitle,
     }
 end
 
@@ -5104,6 +5621,25 @@ function ContainerWindow.OnItemOplArrived(oid, liveData)
         end
     end
 
+    -- [BUG-555] Update Runebook / Runic Atlas title cache & detect title delta
+    local bookTitleChanged = false
+    if (inFlightReq and inFlightReq.forBookTitle)
+        or (ContainerWindow.IsBookTitleTargetItem and ContainerWindow.IsBookTitleTargetItem(itemObj))
+    then
+        local newBook = ContainerWindow.ExtractBookTitleFromProps and ContainerWindow.ExtractBookTitleFromProps(props) or nil
+        if newBook then
+            local prevBook = ContainerWindow.BookTitleCache and ContainerWindow.BookTitleCache[oid]
+            ContainerWindow.SetBookTitleCacheEntry(oid, newBook)
+            if prevBook == nil then
+                if newBook.titleW and newBook.titleW ~= false and newBook.titleW ~= L"" then
+                    bookTitleChanged = true
+                end
+            elseif prevBook.titleW ~= newBook.titleW then
+                bookTitleChanged = true
+            end
+        end
+    end
+
     local info = (ItemProperties and ItemProperties.ParseHotbarDisplayInfoFromProps)
         and ItemProperties.ParseHotbarDisplayInfoFromProps(oid, props, itemObj)
         or nil
@@ -5145,19 +5681,19 @@ function ContainerWindow.OnItemOplArrived(oid, liveData)
             and ContainerWindow.RegisteredItems[targetCid][oid]
         then
             local hadPrev = (prev ~= nil) and (prev.charges ~= false or (prev.transcendencePoints ~= nil and prev.transcendencePoints ~= false))
-            if newVal ~= false or newSot ~= false or hadPrev or protectChanged then
+            if newVal ~= false or newSot ~= false or hadPrev or protectChanged or bookTitleChanged then
                 ContainerWindow.UpdateObject("ContainerWindow_" .. targetCid, oid)
             end
         end
     elseif inFlightReq then
         SafeReleaseChargeInFlight(oid)
-        if protectChanged and targetCid and ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[targetCid]
+        if (protectChanged or bookTitleChanged) and targetCid and ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[targetCid]
             and ContainerWindow.RegisteredItems and ContainerWindow.RegisteredItems[targetCid]
             and ContainerWindow.RegisteredItems[targetCid][oid]
         then
             ContainerWindow.UpdateObject("ContainerWindow_" .. targetCid, oid)
         end
-    elseif protectChanged and targetCid and ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[targetCid]
+    elseif (protectChanged or bookTitleChanged) and targetCid and ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[targetCid]
         and ContainerWindow.RegisteredItems and ContainerWindow.RegisteredItems[targetCid]
         and ContainerWindow.RegisteredItems[targetCid][oid]
     then
@@ -5170,6 +5706,7 @@ function ContainerWindow.StepChargeOplQueue(now)
     if (ContainerWindow.ChargeInFlightCount or 0) == 0
         and (ContainerWindow.ChargeQueueHead or 1) > qLen
         and next(ContainerWindow.PendingChargeReprobes) == nil
+        and next(ContainerWindow.PendingBookTitleReprobes) == nil
     then
         if ContainerWindow._HadSilentChargeProbes then
             ContainerWindow._HadSilentChargeProbes = false
@@ -5196,6 +5733,18 @@ function ContainerWindow.StepChargeOplQueue(now)
         end
     end
 
+    -- 1b. [BUG-555] Trigger delayed re-probes after Runebook / Runic Atlas Rename Book submission
+    if ContainerWindow.PendingBookTitleReprobes and next(ContainerWindow.PendingBookTitleReprobes) ~= nil then
+        for keyId, req in pairs(ContainerWindow.PendingBookTitleReprobes) do
+            if not req or now >= (req.at or 0) then
+                ContainerWindow.PendingBookTitleReprobes[keyId] = nil
+                if req then
+                    ContainerWindow.InvalidateBookTitleCache(req.oid, true)
+                end
+            end
+        end
+    end
+
     -- 2. Reap ready, closed-container (unless allowClosed & player still owns item), or timed-out in-flight OPL probes
     if (ContainerWindow.ChargeInFlightCount or 0) > 0 then
         for oid, req in pairs(ContainerWindow.ChargeInFlight) do
@@ -5214,13 +5763,14 @@ function ContainerWindow.StepChargeOplQueue(now)
                 if pData and ((pData.PropertiesTids and #pData.PropertiesTids > 0) or (pData.PropertiesList and #pData.PropertiesList > 0)) then
                     ContainerWindow.OnItemOplArrived(oid, pData)
                 elseif (now - (req.startedAt or now)) >= CHARGE_OPL_TIMEOUT_SEC then
-                    local rCid     = req.containerId
-                    local rAllow   = (req.allowClosed == true)
-                    local rRetries = tonumber(req.retries) or 0
-                    local rProtect = (req.forProtect == true)
+                    local rCid       = req.containerId
+                    local rAllow     = (req.allowClosed == true)
+                    local rRetries   = tonumber(req.retries) or 0
+                    local rProtect   = (req.forProtect == true)
+                    local rBookTitle = (req.forBookTitle == true)
                     SafeReleaseChargeInFlight(oid)
                     if rRetries < CHARGE_OPL_MAX_RETRIES and rCid then
-                        ContainerWindow.EnqueueChargeOpl(oid, rCid, rAllow, rRetries + 1, rProtect)
+                        ContainerWindow.EnqueueChargeOpl(oid, rCid, rAllow, rRetries + 1, rProtect, rBookTitle)
                     end
                 end
             end
@@ -5243,20 +5793,22 @@ function ContainerWindow.StepChargeOplQueue(now)
             local allowClosed = (entry.allowClosed == true)
             local qRec = ContainerWindow.ChargeQueued[oid]
             local stillQueued = (qRec ~= nil)
-            local wantProtect = (entry.forProtect == true) or (type(qRec) == "table" and qRec.forProtect == true)
+            local wantProtect   = (entry.forProtect == true) or (type(qRec) == "table" and qRec.forProtect == true)
+            local wantBookTitle = (entry.forBookTitle == true) or (type(qRec) == "table" and qRec.forBookTitle == true)
             ContainerWindow.ChargeQueued[oid] = nil
             local targetAlive = (ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[cid] ~= nil)
                 or (allowClosed and (not DoesPlayerHaveItem or DoesPlayerHaveItem(oid)))
-            local needCharge  = (ContainerWindow.ChargeCache[oid] == nil)
-            local needProtect = wantProtect and (ContainerWindow.ProtectCache[oid] == nil)
+            local needCharge    = (ContainerWindow.ChargeCache[oid] == nil)
+            local needProtect   = wantProtect and (ContainerWindow.ProtectCache[oid] == nil)
+            local needBookTitle = wantBookTitle and (ContainerWindow.BookTitleCache[oid] == nil)
             if stillQueued and targetAlive
-                and (needCharge or needProtect)
+                and (needCharge or needProtect or needBookTitle)
                 and not ContainerWindow.ChargeInFlight[oid]
             then
                 local itemObj = (WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[oid]) or metaTbl[oid]
-                if needProtect or not ShouldSkipChargeProbe(oid, itemObj, cid) then
+                if needProtect or needBookTitle or not ShouldSkipChargeProbe(oid, itemObj, cid) then
                     local liveData = (WindowData and WindowData.ItemProperties and WindowData.ItemProperties[oid])
-                        or (needProtect and ItemProperties and ItemProperties.CachedObjectProps and ItemProperties.CachedObjectProps[oid])
+                        or ((needProtect or needBookTitle) and ItemProperties and ItemProperties.CachedObjectProps and ItemProperties.CachedObjectProps[oid])
                         or nil
                     if liveData and ((liveData.PropertiesTids and #liveData.PropertiesTids > 0) or (liveData.PropertiesList and #liveData.PropertiesList > 0)) then
                         ContainerWindow.OnItemOplArrived(oid, liveData)
@@ -5275,6 +5827,7 @@ function ContainerWindow.StepChargeOplQueue(now)
                             allowClosed    = allowClosed,
                             retries        = tonumber(entry.retries) or 0,
                             forProtect     = wantProtect,
+                            forBookTitle   = wantBookTitle,
                         }
                         ContainerWindow.ChargeInFlightCount = (ContainerWindow.ChargeInFlightCount or 0) + 1
                         dispatched = dispatched + 1
@@ -5560,9 +6113,10 @@ function ContainerWindow.HandleUpdateObjectEvent()
         ContainerWindow.UpdateContainerHeaderIcon(updateId)
     end
 
-    -- [BUG-387 / BUG-398 / BUG-496] Invalidate cached charge, protection badge & OPL snapshot on live ObjectInfo update
+    -- [BUG-387 / BUG-398 / BUG-496 / BUG-555] Invalidate cached charge, protection badge, book title & OPL snapshot on live ObjectInfo update
     if (ContainerWindow.ChargeCache and ContainerWindow.ChargeCache[updateId] ~= nil)
         or (ContainerWindow.ProtectCache and ContainerWindow.ProtectCache[updateId] ~= nil)
+        or (ContainerWindow.BookTitleCache and ContainerWindow.BookTitleCache[updateId] ~= nil)
     then
         if ContainerWindow.SetChargeCacheEntry then
             ContainerWindow.SetChargeCacheEntry(updateId, nil)
@@ -5573,6 +6127,11 @@ function ContainerWindow.HandleUpdateObjectEvent()
             ContainerWindow.SetProtectCacheEntry(updateId, nil)
         elseif ContainerWindow.ProtectCache then
             ContainerWindow.ProtectCache[updateId] = nil
+        end
+        if ContainerWindow.SetBookTitleCacheEntry then
+            ContainerWindow.SetBookTitleCacheEntry(updateId, nil)
+        elseif ContainerWindow.BookTitleCache then
+            ContainerWindow.BookTitleCache[updateId] = nil
         end
         if ItemProperties and ItemProperties.InvalidateObjectPropsCache then
             pcall(ItemProperties.InvalidateObjectPropsCache, updateId)
@@ -8763,6 +9322,15 @@ function ContainerWindow.RegisterSettingsModule()
             onChange  = function() ContainerWindow.RefreshAllOpenGrids() end,
         },
         {
+            key       = "GridBookTitles",
+            label     = "ルーンブック／アトラスのタイトルをグリッド下部に表示",
+            shortDesc = "コンテナのグリッド枠下部に本のタイトル（全角日本語対応）を表示",
+            desc      = "バックパックやコンテナのグリッド表示で、ルーンブックおよびルニックアトラスの枠下部に本のタイトル（全角日本語対応）を半透明帯付きで表示します。Blessed 盾アイコン表示時は自動で右上へ退避して重なりを防ぎます。",
+            type      = "boolean",
+            default   = true,
+            onChange  = function() ContainerWindow.RefreshAllOpenGrids() end,
+        },
+        {
             key       = "LoginSubBagScanDepth",
             label     = "⑩ ログイン時サブバッグ自動読込（ホットバー残数同期）",
             shortDesc = "ログイン後に指定階層までのサブコンテナを裏で読み込み残数を同期",
@@ -8880,4 +9448,89 @@ function Artemis.ContainerManager.Shutdown()
     if Artemis.Scheduler then
         Artemis.Scheduler.Unregister("ContainerManagerDirtySync")
     end
+end
+
+-- [BUG-555] Self-test for Runebook / Runic Atlas OPL title extraction & O(1) objectType filter
+function ContainerWindow.RunBookTitleSelfTest()
+    local failures = {}
+    local function check(cond, msg)
+        if not cond then
+            failures[#failures + 1] = msg
+        end
+    end
+
+    check(ContainerWindow.IsBookTitleTargetItem({ objectType = 8901 }) == true, "8901 should match")
+    check(ContainerWindow.IsBookTitleTargetItem({ objectType = 39958 }) == true, "39958 should match")
+    check(ContainerWindow.IsBookTitleTargetItem({ objectType = 39959 }) == true, "39959 should match")
+    check(ContainerWindow.IsBookTitleTargetItem({ objectType = 3701 }) == false, "non-book should not match")
+
+    -- 1. English title via Cliloc 1042971 (highest priority)
+    local pEn = ContainerWindow.ExtractBookTitleFromProps({
+        PropertiesTids = { 1156443, 1038021, 1072788, 1042971, 1061119 },
+        PropertiesList = { L"Runic Atlas", L"Blessed", L"Weight: 1 stone", L"BASE", L"Charges: 50 / 100" },
+    })
+    check(pEn and pEn.titleW == L"BASE", "EN 1042971 title BASE")
+
+    -- 2. Full-width Japanese title (U+30C6 U+30B9 U+30C8) via 1042971
+    local jpTestW = wstring.char(0x30C6, 0x30B9, 0x30C8)
+    local pJp = ContainerWindow.ExtractBookTitleFromProps({
+        PropertiesTids = { 1041267, 1038021, 1042971 },
+        PropertiesList = { L"Runebook", L"Blessed", jpTestW },
+    })
+    check(pJp and pJp.titleW == jpTestW, "JP full-width 1042971 title")
+
+    -- 3. Mojibake-repaired Japanese title (UTF-8 bytes of U+30C6 U+30B9 U+30C8 widened to Latin-1)
+    local jpGarbledW = wstring.char(0xE3, 0x83, 0x86, 0xE3, 0x82, 0xB9, 0xE3, 0x83, 0x88)
+    local pFix = ContainerWindow.ExtractBookTitleFromProps({
+        PropertiesTids = { 1041267, 1042971 },
+        PropertiesList = { L"Runebook", jpGarbledW },
+    })
+    check(pFix and pFix.titleW == jpTestW, "Mojibake JP title repaired")
+
+    -- 4. Locked Down 1042971 must be skipped so real custom title wins (truncated to 6 units: DUNGEO)
+    local pLock = ContainerWindow.ExtractBookTitleFromProps({
+        PropertiesTids = { 1041267, 1042971, 1042971 },
+        PropertiesList = { L"Runebook", L"Locked Down & Secure", L"DUNGEON" },
+    })
+    check(pLock and pLock.titleW == L"DUNGEO", "Locked Down skipped and truncated to DUNGEO")
+
+    -- 5. Untitled book -> negative cache (titleW == false)
+    local pEmpty = ContainerWindow.ExtractBookTitleFromProps({
+        PropertiesTids = { 1041267, 1038021, 1072788, 1061119 },
+        PropertiesList = { L"Runebook", L"Blessed", L"Weight: 1 stone", L"Charges: 10 / 10" },
+    })
+    check(pEmpty and pEmpty.titleW == false, "Untitled book negative-cached as false")
+
+    -- 6. [BUG-556] Long English / wide uppercase / long full-width JP / mixed truncation regression cases
+    local pLongEn = ContainerWindow.ExtractBookTitleFromProps({
+        PropertiesTids = { 1156443, 1042971 },
+        PropertiesList = { L"Runic Atlas", L"PSC-Champion" },
+    })
+    check(pLongEn and pLongEn.titleW == L"PSC-Ch", "Long EN truncated to PSC-Ch (6 units)")
+
+    local pWide = ContainerWindow.ExtractBookTitleFromProps({
+        PropertiesTids = { 1156443, 1042971 },
+        PropertiesList = { L"Runic Atlas", L"WWWWWWWW" },
+    })
+    check(pWide and pWide.titleW == L"WWWWWW", "Wide uppercase truncated to 6 chars before LabelGetTextDimensions clamp")
+
+    -- Long full-width JP: U+30E0 U+30FC U+30F3 U+30B2 U+30FC U+30C8 (ムーンゲート -> ムーン)
+    local jpLongW = wstring.char(0x30E0, 0x30FC, 0x30F3, 0x30B2, 0x30FC, 0x30C8)
+    local jpHeadW = wstring.char(0x30E0, 0x30FC, 0x30F3)
+    local pLongJp = ContainerWindow.ExtractBookTitleFromProps({
+        PropertiesTids = { 1041267, 1042971 },
+        PropertiesList = { L"Runebook", jpLongW },
+    })
+    check(pLongJp and pLongJp.titleW == jpHeadW, "Long JP truncated cleanly to 3 full-width chars (6 units)")
+
+    -- Mixed ASCII + JP: "1" (1u) + U+30C6(2u) + U+30B9(2u) + U+30C8(2u) -> "1" + U+30C6 + U+30B9 (5u <= 6u)
+    local jpMixW    = wstring.char(0x31, 0x30C6, 0x30B9, 0x30C8)
+    local jpMixExpW = wstring.char(0x31, 0x30C6, 0x30B9)
+    local pMix = ContainerWindow.ExtractBookTitleFromProps({
+        PropertiesTids = { 1041267, 1042971 },
+        PropertiesList = { L"Runebook", jpMixW },
+    })
+    check(pMix and pMix.titleW == jpMixExpW, "Mixed ASCII+JP truncated cleanly at 5 units without breaking UTF-8")
+
+    return (#failures == 0), failures
 end

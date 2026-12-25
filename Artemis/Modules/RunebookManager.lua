@@ -670,6 +670,19 @@ function RB.OnTextEntryClosed(senderObjId, gumpObjId, wasSubmitted)
 			local delaySec = 0.15
 			if wasSubmitted then
 				delaySec = (state.lastActionKey == "RENAME_RUNE") and 0.35 or 0.22
+				-- [BUG-555] Immediately invalidate & schedule delayed OPL re-probe for renamed Runebook / Runic Atlas
+				if state.lastActionKey == "RENAME_BOOK" and ContainerWindow then
+					local renamedBookId = RB.ResolveBookObjectId(state)
+					if (not renamedBookId or renamedBookId <= 0) and validObjId > 0 and RB.IsBookItemId(validObjId, state.isAtlas) then
+						renamedBookId = validObjId
+					end
+					if ContainerWindow.InvalidateBookTitleCache then
+						pcall(ContainerWindow.InvalidateBookTitleCache, renamedBookId, true)
+					end
+					if ContainerWindow.ScheduleBookTitleReprobe then
+						pcall(ContainerWindow.ScheduleBookTitleReprobe, renamedBookId, 0.75)
+					end
+				end
 			end
 			RB.ScheduleBookReopen(state, delaySec)
 		end

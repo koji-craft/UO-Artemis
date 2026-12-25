@@ -2446,7 +2446,8 @@ function AdvancedBuff.ApplyLockButtonTexture(windowName, isLocked)
 	local imgWin = windowName .. "Image"
 	if DoesWindowNameExist(imgWin) then
 		WindowSetTintColor(imgWin, 255, 255, 255)
-		WindowSetAlpha(imgWin, isLocked and 0.16 or 0.92)
+		-- BUG-557: Raise locked alpha from 0.16 -> 0.42 so the L-arrow stays clearly visible over roofs/terrain
+		WindowSetAlpha(imgWin, isLocked and 0.42 or 0.92)
 	end
 end
 
@@ -2459,7 +2460,7 @@ function AdvancedBuff.OnMouseOver()
 	local isLocked = isGood and AdvancedBuff.GoodLocked or AdvancedBuff.EvilLocked
 	local imgWin = activeName .. "Image"
 	if DoesWindowNameExist(imgWin) then
-		WindowSetAlpha(imgWin, isLocked and 0.78 or 1.0)
+		WindowSetAlpha(imgWin, isLocked and 0.85 or 1.0)
 	end
 	if Tooltips and Tooltips.CreateTextOnlyTooltip then
 		local W = (Artemis and Artemis.W) or StringToWString
@@ -2558,6 +2559,16 @@ function AdvancedBuff.Shutdown()
 end
 
 function AdvancedBuff.UpdateDirections(isRotating)
+	-- BUG-557: Guard against invalid imported direction numbers (Good: 1/3/5/8 -> default 5, Evil: 2/4/6/7 -> default 2)
+	local gDir = tonumber(AdvancedBuff.GoodDirection)
+	if gDir ~= 1 and gDir ~= 3 and gDir ~= 5 and gDir ~= 8 then
+		AdvancedBuff.GoodDirection = 5
+	end
+	local eDir = tonumber(AdvancedBuff.EvilDirection)
+	if eDir ~= 2 and eDir ~= 4 and eDir ~= 6 and eDir ~= 7 then
+		AdvancedBuff.EvilDirection = 2
+	end
+
 	-- GOOD (BUG-137: Modern Slim L-Rail A-2 18x72 + Soft-Bloom Node, 256x256 Atlas)
 	local goodWin = AdvancedBuff.WindowNameGood
 	if DoesWindowNameExist(goodWin) then

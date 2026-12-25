@@ -554,14 +554,14 @@ function Bar.ApplyDockPosition(savePos)
 		targetX = math.max(4, math.min(math.max(4, logicalSW - barW - 4), targetX))
 	end
 
-	-- BUG-380 confirmed spec: inside top/bottom edge of Viewport (overlap with 3D field allowed)
+	-- BUG-554: Flush 0px against top/bottom edge of Viewport (no 6px/4px gap)
 	local targetY
 	if mode == "top" then
-		targetY = math.max(4, vpY + 6)
+		targetY = vpY
 	else
-		targetY = math.min(logicalSH - barH - 4, vpY + vpH - barH - 6)
+		targetY = vpY + vpH - barH
 	end
-	targetY = math.max(4, math.min(math.max(4, logicalSH - barH - 4), targetY))
+	targetY = math.max(0, math.min(math.max(0, logicalSH - barH), targetY))
 
 	Artemis.UI.Anchor(win, "topleft", "Root", "topleft", targetX, targetY)
 	if savePos == true and Interface and Interface.SaveNumber then
@@ -1114,7 +1114,7 @@ function Bar.Initialize()
 	if not restoredPos then
 		local sw = Bar.GetScreenResolution()
 		local defX = (sw >= 1600) and math.max(12, math.floor((sw - 1046) * 0.5)) or 12
-		UI.Anchor(win, "topleft", "Root", "topleft", defX, 6)
+		UI.Anchor(win, "topleft", "Root", "topleft", defX, 0)
 	end
 
 	-- Clean up any legacy flat widgets if hot-reloading from an older build
@@ -2957,6 +2957,13 @@ function Bar.ClampWindowToScreen(winName)
 			Artemis.UI.SetWindowScale(winName, targetScale)
 		else
 			WindowSetScale(winName, targetScale)
+		end
+		if winName == Bar.WindowName then
+			local dockMode = Bar.GetDockMode()
+			if dockMode == "top" or dockMode == "bottom" then
+				Bar.ApplyDockPosition(false)
+				return
+			end
 		end
 	end
 

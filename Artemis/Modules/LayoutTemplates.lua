@@ -1290,11 +1290,19 @@ function LT._ApplyLayoutCore(slot, slotIdx, opts)
 			if Interface and Interface.SaveBoolean then pcall(Interface.SaveBoolean, "AdvancedBuffEvilLocked", AdvancedBuff.EvilLocked) end
 		end
 		if kv.Buff_GoodDir then
-			AdvancedBuff.GoodDirection = tonumber(kv.Buff_GoodDir) or 2
+			local gDir = tonumber(kv.Buff_GoodDir)
+			if gDir ~= 1 and gDir ~= 3 and gDir ~= 5 and gDir ~= 8 then
+				gDir = 5
+			end
+			AdvancedBuff.GoodDirection = gDir
 			if Interface and Interface.SaveNumber then pcall(Interface.SaveNumber, "AdvancedBuffGoodDirection", AdvancedBuff.GoodDirection) end
 		end
 		if kv.Buff_EvilDir then
-			AdvancedBuff.EvilDirection = tonumber(kv.Buff_EvilDir) or 1
+			local eDir = tonumber(kv.Buff_EvilDir)
+			if eDir ~= 2 and eDir ~= 4 and eDir ~= 6 and eDir ~= 7 then
+				eDir = 2
+			end
+			AdvancedBuff.EvilDirection = eDir
 			if Interface and Interface.SaveNumber then pcall(Interface.SaveNumber, "AdvancedBuffEvilDirection", AdvancedBuff.EvilDirection) end
 		end
 		if AdvancedBuff.UpdateDirections then pcall(AdvancedBuff.UpdateDirections) end
@@ -3099,10 +3107,14 @@ function LT.CaptureSnapshotIntoSlot(slot, captureOpts)
 	wins.BuffGood = LT.CaptureWindowGeometry(goodWin, 1.0)
 	wins.BuffEvil = LT.CaptureWindowGeometry(evilWin, 1.0)
 	if AdvancedBuff then
+		local gDir = tonumber(AdvancedBuff.GoodDirection)
+		if gDir ~= 1 and gDir ~= 3 and gDir ~= 5 and gDir ~= 8 then gDir = 5 end
+		local eDir = tonumber(AdvancedBuff.EvilDirection)
+		if eDir ~= 2 and eDir ~= 4 and eDir ~= 6 and eDir ~= 7 then eDir = 2 end
 		kv.Buff_GoodLocked = BoolToStr(AdvancedBuff.GoodLocked == true)
 		kv.Buff_EvilLocked = BoolToStr(AdvancedBuff.EvilLocked == true)
-		kv.Buff_GoodDir    = tostring(tonumber(AdvancedBuff.GoodDirection) or 2)
-		kv.Buff_EvilDir    = tostring(tonumber(AdvancedBuff.EvilDirection) or 1)
+		kv.Buff_GoodDir    = tostring(gDir)
+		kv.Buff_EvilDir    = tostring(eDir)
 	end
 
 	local mhbPct = (MobileHealthBar and MobileHealthBar.GetScalePct and MobileHealthBar.GetScalePct())
