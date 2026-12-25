@@ -165,6 +165,7 @@
 		<Script file="Modules/PetWindow.lua" />
 		<Script file="Modules/MonsterNameReplacer.lua" />
 		<Script file="Modules/MobilesOnScreen.lua" />
+		<Script file="Modules/PlayerSpotter.lua" />
 		<Script file="Modules/SmartTarget.lua" />
 		<Script file="Modules/AutoTarget.lua" />
 		<Script file="Modules/PartyWindow.lua" />

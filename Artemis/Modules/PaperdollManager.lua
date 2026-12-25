@@ -1423,10 +1423,9 @@ function PaperdollWindow.ExtractSlotMetadata(objectId, ignoreOptimistic)
             end
         end
 
-        -- 2. Scan PropertiesTidsParams for Durability (@1060639), Quiver Ammo (@1075085), Container Contents (@1072241/1073839/1073840/1073841)
+        -- 2. Scan PropertiesTidsParams for Durability (@1060639) & Ninja Belt (@1060584);
+        --    Quiver Ammo / First Aid Belt bandage count / Container Contents use shared ItemProperties.ResolveSpecialContainerCount (BUG-562)
         local params = data.PropertiesTidsParams
-        local ammoQty = nil
-        local contQty = nil
         local beltQty = nil
         if params then
             for i = 1, #params do
@@ -1441,20 +1440,6 @@ function PaperdollWindow.ExtractSlotMetadata(objectId, ignoreOptimistic)
                             meta.hasDurability = true
                             meta.dur = { Current = curVal, Max = maxVal }
                         end
-                    elseif tidNum == 1075085 then
-                        -- Quiver Ammo: ~1_val~/~2_val~
-                        local raw = string.gsub(tostring(params[i + 1] or ""), ",", "")
-                        local q = tonumber(raw)
-                        if q ~= nil then
-                            ammoQty = q
-                        end
-                    elseif tidNum == 1072241 or tidNum == 1073839 or tidNum == 1073840 or tidNum == 1073841 then
-                        -- Container Contents: ~1_COUNT~...
-                        local raw = string.gsub(tostring(params[i + 1] or ""), ",", "")
-                        local q = tonumber(raw)
-                        if q ~= nil then
-                            contQty = q
-                        end
                     elseif hasNinjaBelt and tidNum == 1060584 then
                         local raw = string.gsub(tostring(params[i + 1] or ""), ",", "")
                         local q = tonumber(raw)
@@ -1466,54 +1451,38 @@ function PaperdollWindow.ExtractSlotMetadata(objectId, ignoreOptimistic)
             end
         end
 
-        -- Also check if ContainerWindow has live ContainedItems sum (e.g. open Quiver / Pouch)
-        local liveContSum = nil
-        if (ammoQty ~= nil or hasContainerTid) and WindowData.ContainerWindow and WindowData.ContainerWindow[objectId] then
-            local cData = WindowData.ContainerWindow[objectId]
-            if cData.ContainedItems and cData.numItems and cData.numItems > 0 then
-                local totalStack = 0
-                for k = 1, cData.numItems do
-                    local cEntry = cData.ContainedItems[k]
-                    local cObjId = cEntry and cEntry.objectId or 0
-                    local cInfo  = (cObjId ~= 0 and WindowData.ObjectInfo) and WindowData.ObjectInfo[cObjId] or nil
-                    if cInfo and cInfo.quantity and cInfo.quantity > 0 then
-                        totalStack = totalStack + cInfo.quantity
-                    else
-                        totalStack = totalStack + 1
-                    end
-                end
-                liveContSum = totalStack
-            elseif cData.numItems == 0 then
-                liveContSum = 0
-            end
+        local objInf = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[objectId]
+        local spCnt, spText = nil, nil
+        if ItemProperties and ItemProperties.ResolveSpecialContainerCount then
+            spCnt, spText = ItemProperties.ResolveSpecialContainerCount(objectId, data, objInf)
         end
 
-        if ammoQty ~= nil then
-            meta.containerQty = ammoQty
-        elseif liveContSum ~= nil then
-            meta.containerQty = liveContSum
-        elseif contQty ~= nil then
-            meta.containerQty = contQty
+        if spCnt ~= nil then
+            meta.containerQty     = spCnt
+            meta.containerQtyText = spText
         elseif beltQty ~= nil then
-            meta.containerQty = beltQty
+            meta.containerQty     = beltQty
+            meta.containerQtyText = nil
         end
 
         PaperdollWindow.LastValidSlotMeta[objectId] = {
-            hasDurability = meta.hasDurability,
-            dur           = meta.dur,
-            isInsured     = meta.isInsured,
-            isBlessed     = meta.isBlessed,
-            isCursed      = meta.isCursed,
-            containerQty  = meta.containerQty,
+            hasDurability    = meta.hasDurability,
+            dur              = meta.dur,
+            isInsured        = meta.isInsured,
+            isBlessed        = meta.isBlessed,
+            isCursed         = meta.isCursed,
+            containerQty     = meta.containerQty,
+            containerQtyText = meta.containerQtyText,
         }
     elseif PaperdollWindow.LastValidSlotMeta and PaperdollWindow.LastValidSlotMeta[objectId] then
         local cached = PaperdollWindow.LastValidSlotMeta[objectId]
-        meta.hasDurability = cached.hasDurability
-        meta.dur           = cached.dur
-        meta.isInsured     = cached.isInsured
-        meta.isBlessed     = cached.isBlessed
-        meta.isCursed      = cached.isCursed
-        meta.containerQty  = cached.containerQty
+        meta.hasDurability    = cached.hasDurability
+        meta.dur              = cached.dur
+        meta.isInsured        = cached.isInsured
+        meta.isBlessed        = cached.isBlessed
+        meta.isCursed         = cached.isCursed
+        meta.containerQty     = cached.containerQty
+        meta.containerQtyText = cached.containerQtyText
     end
 
     if needUnreg then
@@ -1710,9 +1679,9 @@ function PaperdollWindow.UpdatePaperdoll(windowName, paperdollId)
                         PaperdollWindow.ApplyInsuredBadgeVisual(elementInsRing, meta)
                     end
 
-                    -- (C) Bottom-Left Container / Quiver Quantity (only shown for container/ammo items)
+                    -- (C) Bottom-Left Container / Quiver / First Aid Belt Quantity (BUG-562: supports "~320" estimate text)
                     if meta.containerQty ~= nil and DoesWindowNameExist(elementQtyLabel) then
-                        LabelSetText(elementQtyLabel, W(tostring(meta.containerQty)))
+                        LabelSetText(elementQtyLabel, W(meta.containerQtyText or tostring(meta.containerQty)))
                         LabelSetTextColor(elementQtyLabel, 255, 255, 255)
                         WindowSetShowing(elementQtyLabel, true)
                     end

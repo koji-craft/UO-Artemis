@@ -1067,6 +1067,7 @@ SM.Categories = {
 			{ id = "overhead", title = "頭上表示",             tooltip = "対象別（自分 / 他PC / NPC・敵 / 頭上共通）の頭上表示・HPバー・死体名を設定します（ハンドルは右クリックで完結）。" },
 			{ id = "combatfx", title = "戦闘エフェクト・警告", tooltip = "WWA斬撃・AFK/ベンダー安全圏リング・画面中央2D警告を設定します（武士道Evasion・探知DH・魔法EQ・霊媒Witherは左端『スキル』レールへ集約）。" },
 			{ id = "camera",   title = "視点・基準校正",       tooltip = "足元1マス＆3マス基準グリッド、3Dカメラズーム自動追従、掘る動作/騎乗揺れ防止ロック、高さ微調整を設定します。" },
+			{ id = "spotter",  title = "視界通知", enTitle = "Sight Alert", tooltip = "視界に入った他プレイヤー（PC）を悪名5色分け＆8方向の方角付きでチャット欄へ自動通知します（既定OFF）。" },
 		},
 	},
 	{
@@ -2496,6 +2497,11 @@ function SM.GetOptionsForCategory(catId)
 								if s == "soft" then return isEn and "Soft" or "ソフト" end
 								if s == "strong" then return isEn and "Strong" or "強" end
 								return isEn and "Normal" or "標準"
+							elseif schemaKey == "Container" and opt.key == "LootBagHighlightColor" then
+								local s = tostring(c)
+								if s == "blue" then return isEn and "Blue" or "青" end
+								if s == "ruby" then return isEn and "Ruby" or "赤" end
+								return isEn and "Purple" or "紫"
 							elseif schemaKey == "Container" and opt.key == "LoginSubBagScanDepth" then
 								local s = tostring(c)
 								if s == "1" then return isEn and "1 Level" or "1階層" end
@@ -5620,6 +5626,91 @@ function SM.GetOptionsForCategory(catId)
 				if FE.SaveSettings then FE.SaveSettings() end
 				if FE.RefreshStudioUI then FE.RefreshStudioUI() end
 			end
+		end
+
+		if subTab == "spotter" then
+			local PS = Artemis and Artemis.PlayerSpotter
+			return {
+				{
+					key       = "PlayerSpotterEnabled",
+					label     = "① 視界プレイヤーをチャット欄へ通知",
+					shortDesc = "視界に入った他プレイヤーを悪名5色分け＆8方向の方角付きでチャット出力（既定OFF）",
+					desc      = "キャラクターの視界に入った他プレイヤー（PC）を、悪名に応じた5色分け（青=無罪 / 緑=同盟 / 橙=敵対 / 灰=犯罪 / 赤=PK）と8方向の方角付きでチャット欄へ自動出力します。NPC・ガード・ベンダー・モンスター・自ペットは自動除外され、機能OFF時は負荷完全0.00msです。",
+					type      = "boolean",
+					getValue  = function()
+						return (PS and PS.GetSetting and PS.GetSetting("Enabled")) == true
+					end,
+					setValue  = function(val)
+						if PS and PS.SetSetting then
+							PS.SetSetting("Enabled", val == true)
+						end
+					end,
+				},
+				{
+					key             = "PlayerSpotterFilter",
+					label           = "② 通知対象フィルタ",
+					shortDesc       = "チャット通知する他プレイヤーの悪名範囲を選択",
+					desc            = "視界プレイヤー通知の対象を『全プレイヤー』『警戒対象のみ(赤・橙・灰)』『青以外(緑・橙・灰・赤)』の3モードから選択します。フェルッカやチャンピオン湧きで警戒対象だけを通知したい場合に便利です。",
+					type            = "string",
+					choices         = { "all", "hostile", "nonblue" },
+					choiceBtnWidth  = 118,
+					choiceBtnGap    = 5,
+					choiceFontScale = 0.72,
+					getValue        = function()
+						return (PS and PS.GetSetting and PS.GetSetting("Filter")) or "all"
+					end,
+					setValue        = function(val)
+						if PS and PS.SetSetting then
+							PS.SetSetting("Filter", tostring(val or "all"))
+						end
+					end,
+					formatChoice    = function(c)
+						local isEn = (Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
+						if c == "hostile" then return isEn and "Hostile Only" or "警戒対象のみ" end
+						if c == "nonblue" then return isEn and "Non-Blue" or "青以外" end
+						return isEn and "All Players" or "全プレイヤー"
+					end,
+				},
+				{
+					key       = "PlayerSpotterExcludeParty",
+					label     = "③ パーティメンバーを除外",
+					shortDesc = "同じパーティのメンバーは視界通知から除外（既定ON）",
+					desc      = "ON（既定）にすると、現在パーティを組んでいる味方メンバーが視界に入り直してもチャット通知を行いません。",
+					type      = "boolean",
+					getValue  = function()
+						return (PS and PS.GetSetting and PS.GetSetting("ExcludeParty")) ~= false
+					end,
+					setValue  = function(val)
+						if PS and PS.SetSetting then
+							PS.SetSetting("ExcludeParty", val == true)
+						end
+					end,
+				},
+				{
+					key             = "PlayerSpotterCooldown",
+					label           = "④ 再通知クールダウン",
+					shortDesc       = "一度視界外へ出た同一プレイヤーを再通知するまでの待機時間（既定60秒）",
+					desc            = "視界内に滞在中は1回のみ通知し、一度視界外へ出たプレイヤーが再び視界へ入った際に再通知を抑止するクールダウン時間（30秒 / 60秒 / 180秒）を設定します。",
+					type            = "number",
+					choices         = { 30, 60, 180 },
+					choiceBtnWidth  = 78,
+					choiceBtnGap    = 6,
+					choiceFontScale = 0.76,
+					getValue        = function()
+						return (PS and PS.GetSetting and PS.GetSetting("Cooldown")) or 60
+					end,
+					setValue        = function(val)
+						if PS and PS.SetSetting then
+							PS.SetSetting("Cooldown", tonumber(val) or 60)
+						end
+					end,
+					formatChoice    = function(c)
+						local isEn = (Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
+						local n = tonumber(c) or 60
+						return isEn and (tostring(n) .. "s") or (tostring(n) .. "秒")
+					end,
+				},
+			}
 		end
 
 		if subTab == "skillfx" then

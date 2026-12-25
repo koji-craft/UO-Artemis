@@ -1567,6 +1567,9 @@ function ContainerWindow.Shutdown()
     if ContainerWindow._ProtectMarkTopRight then
         ContainerWindow._ProtectMarkTopRight[id] = nil
     end
+    if ContainerWindow._QuantityTopLeft then
+        ContainerWindow._QuantityTopLeft[id] = nil
+    end
     if ContainerWindow.LiveContainerOplRegs and ContainerWindow.LiveContainerOplRegs[id] then
         ContainerWindow.LiveContainerOplRegs[id] = nil
         if WindowData and WindowData.ItemProperties and WindowData.ItemProperties[id] and WindowData.ItemProperties.CurrentHover ~= id then
@@ -2928,6 +2931,42 @@ function ContainerWindow.ClassifyItemVisualCategory(item, objectId)
     return "standard"
 end
 
+-- [BUG-564] Loot Bag dedicated slot frame/background/bottom LOOT band 3-color palettes (Default: "purple")
+ContainerWindow.LOOT_BAG_COLOR_PALETTES = {
+    purple = {
+        bdr    = { r = 184, g = 110, b = 255 }, -- #B86EFF Royal Purple
+        bg     = { r = 44,  g = 22,  b = 68  }, -- #2C1644
+        bandBg = { r = 18,  g = 10,  b = 28  },
+        text   = { r = 234, g = 210, b = 255 },
+    },
+    blue = {
+        bdr    = { r = 82,  g = 156, b = 255 }, -- #529CFF Royal Blue
+        bg     = { r = 16,  g = 36,  b = 74  }, -- #10244A
+        bandBg = { r = 8,   g = 16,  b = 32  },
+        text   = { r = 198, g = 228, b = 255 },
+    },
+    ruby = {
+        bdr    = { r = 235, g = 92,  b = 118 }, -- #EB5C76 Ruby Red
+        bg     = { r = 62,  g = 18,  b = 28  }, -- #3E121C
+        bandBg = { r = 28,  g = 10,  b = 14  },
+        text   = { r = 255, g = 210, b = 220 },
+    },
+}
+
+function ContainerWindow.GetLootBagHighlightPalette(colorKey)
+    local key = colorKey
+    if key == nil then
+        if Artemis and Artemis.Settings and Artemis.Settings.Get then
+            key = Artemis.Settings.Get("Container", "LootBagHighlightColor", "purple")
+        end
+        if key == nil and Artemis and Artemis.DataStore and Artemis.DataStore.LoadString then
+            key = Artemis.DataStore.LoadString("Container_LootBagHighlightColor", "purple")
+        end
+    end
+    local s = tostring(key or "purple")
+    return ContainerWindow.LOOT_BAG_COLOR_PALETTES[s] or ContainerWindow.LOOT_BAG_COLOR_PALETTES.purple
+end
+
 -- Apply the 4 Modern Grid Slot Visual Enhancements (Each individually user-toggleable via Artemis.Settings "Container" module):
 --   1. GridOccupancyContrast : Recessed dark empty slots vs. raised bright occupied tiles
 --   2. GridCategoryColors    : Category / Rarity Color Frames (Gold / Container Amber / Consumable Teal / Magic Purple / Standard Steel)
@@ -2960,6 +2999,9 @@ function ContainerWindow.ApplySlotVisualState(windowName, gridIndex, item, objec
     local uniBg  = { r = 10,  g = 13,  b = 18,  a = math.min(0.88, baseA * 0.85) }
 
     local hasItem = (item ~= nil and objectId ~= nil and objectId ~= 0)
+    local lootBoxId = tonumber(Interface and Interface.LootBoxID) or 0
+    local isLootBag = (hasItem and lootBoxId > 0 and objectId == lootBoxId)
+    local lootPal   = isLootBag and ContainerWindow.GetLootBagHighlightPalette() or nil
     local br, bg, bb, ba
     local sr, sg, sb, sa
 
@@ -2995,6 +3037,10 @@ function ContainerWindow.ApplySlotVisualState(windowName, gridIndex, item, objec
         -- [4] NEW Item Highlight (Vibrant Neon Mint/Emerald until inspected)
         br, bg, bb, ba = 64, 255, 158, 1.00
         sr, sg, sb, sa = 14, 52, 36, (isTransparent2D and 0.64 or occBg.a)
+    elseif isLootBag and lootPal then
+        -- [BUG-564] Dedicated Loot Bag slot frame & background (always distinct from amber container / NEW green / hover cyan)
+        br, bg, bb, ba = lootPal.bdr.r, lootPal.bdr.g, lootPal.bdr.b, 0.96
+        sr, sg, sb, sa = lootPal.bg.r, lootPal.bg.g, lootPal.bg.b, (isTransparent2D and 0.62 or occBg.a)
     elseif optCatColors then
         -- BUG-070: Highlight only nested sub-containers (bags/pouches/boxes/chests) with amber border
         -- (Avoids color collision with Container Loot Filter gold/cyan/purple highlights)
@@ -3157,60 +3203,99 @@ function ContainerWindow.ApplySlotVisualState(windowName, gridIndex, item, objec
         WindowSetAlpha(socketName .. "Quantity", iconAlpha)
     end
 
-    -- [BUG-555] Runebook (8901) / Runic Atlas (39958/39959) bottom title band (full-width Japanese UMEGOTHIC 10pt)
+    -- [BUG-555 / BUG-564] Bottom band: Loot Bag ("LOOT" in palette color) or Runebook / Runic Atlas title
     local bookTitleBgWin  = socketName .. "BookTitleBg"
     local bookTitleLblWin = socketName .. "BookTitle"
     local showBookTitle   = false
     if DoesWindowNameExist(bookTitleLblWin) then
-        local bookTitleW = nil
-        if hasItem and containerId and containerId ~= 0
-            and ContainerWindow.GetGridOption("GridBookTitles")
-            and ContainerWindow.IsBookTitleTargetItem
-            and ContainerWindow.IsBookTitleTargetItem(item)
-            and ContainerWindow.GetItemBookTitle
-        then
-            bookTitleW = ContainerWindow.GetItemBookTitle(objectId, item, containerId)
-        end
-        if bookTitleW and bookTitleW ~= L"" then
+        if isLootBag and lootPal then
             local winScale = ContainerWindow.GetContainerScale(containerId)
             if DoesWindowNameExist(bookTitleBgWin) then
-                WindowSetTintColor(bookTitleBgWin, 6, 8, 14)
-                WindowSetAlpha(bookTitleBgWin, 0.78 * iconAlpha)
+                WindowSetTintColor(bookTitleBgWin, lootPal.bandBg.r, lootPal.bandBg.g, lootPal.bandBg.b)
+                WindowSetAlpha(bookTitleBgWin, 0.82 * iconAlpha)
                 WindowSetScale(bookTitleBgWin, winScale)
                 WindowSetShowing(bookTitleBgWin, true)
             end
             WindowSetDimensions(bookTitleLblWin, 44, 15)
             WindowSetScale(bookTitleLblWin, 0.85 * winScale)
-            LabelSetText(bookTitleLblWin, bookTitleW)
-            -- [BUG-556] One-time C++ LabelGetTextDimensions clamp (logical <= 44px => 37.4px at 0.85 scale <= 40px inner slot)
-            local btCache = ContainerWindow.BookTitleCache and ContainerWindow.BookTitleCache[objectId]
-            if (not btCache or not btCache.measuredFitted) and LabelGetTextDimensions and wstring and wstring.len and wstring.sub then
-                local fittedW = bookTitleW
-                local rawDim = tonumber((LabelGetTextDimensions(bookTitleLblWin))) or 0
-                if rawDim > 44 then
-                    local curLen = wstring.len(fittedW) or 0
-                    while curLen > 1 and rawDim > 44 do
-                        curLen = curLen - 1
-                        fittedW = wstring.sub(fittedW, 1, curLen)
-                        LabelSetText(bookTitleLblWin, fittedW)
-                        rawDim = tonumber((LabelGetTextDimensions(bookTitleLblWin))) or 0
-                    end
-                end
-                bookTitleW = fittedW
-                if btCache then
-                    btCache.titleW = fittedW
-                    btCache.measuredFitted = true
-                end
-            end
-            LabelSetTextColor(bookTitleLblWin, 245, 248, 255)
+            LabelSetText(bookTitleLblWin, L"LOOT")
+            LabelSetTextColor(bookTitleLblWin, lootPal.text.r, lootPal.text.g, lootPal.text.b)
             WindowSetAlpha(bookTitleLblWin, iconAlpha)
             WindowSetShowing(bookTitleLblWin, true)
             showBookTitle = true
         else
-            if DoesWindowNameExist(bookTitleBgWin) then
-                WindowSetShowing(bookTitleBgWin, false)
+            local bookTitleW = nil
+            if hasItem and containerId and containerId ~= 0
+                and ContainerWindow.GetGridOption("GridBookTitles")
+                and ContainerWindow.IsBookTitleTargetItem
+                and ContainerWindow.IsBookTitleTargetItem(item)
+                and ContainerWindow.GetItemBookTitle
+            then
+                bookTitleW = ContainerWindow.GetItemBookTitle(objectId, item, containerId)
             end
-            WindowSetShowing(bookTitleLblWin, false)
+            if bookTitleW and bookTitleW ~= L"" then
+                local winScale = ContainerWindow.GetContainerScale(containerId)
+                if DoesWindowNameExist(bookTitleBgWin) then
+                    WindowSetTintColor(bookTitleBgWin, 6, 8, 14)
+                    WindowSetAlpha(bookTitleBgWin, 0.78 * iconAlpha)
+                    WindowSetScale(bookTitleBgWin, winScale)
+                    WindowSetShowing(bookTitleBgWin, true)
+                end
+                WindowSetDimensions(bookTitleLblWin, 44, 15)
+                WindowSetScale(bookTitleLblWin, 0.85 * winScale)
+                LabelSetText(bookTitleLblWin, bookTitleW)
+                -- [BUG-556] One-time C++ LabelGetTextDimensions clamp (logical <= 44px => 37.4px at 0.85 scale <= 40px inner slot)
+                local btCache = ContainerWindow.BookTitleCache and ContainerWindow.BookTitleCache[objectId]
+                if (not btCache or not btCache.measuredFitted) and LabelGetTextDimensions and wstring and wstring.len and wstring.sub then
+                    local fittedW = bookTitleW
+                    local rawDim = tonumber((LabelGetTextDimensions(bookTitleLblWin))) or 0
+                    if rawDim > 44 then
+                        local curLen = wstring.len(fittedW) or 0
+                        while curLen > 1 and rawDim > 44 do
+                            curLen = curLen - 1
+                            fittedW = wstring.sub(fittedW, 1, curLen)
+                            LabelSetText(bookTitleLblWin, fittedW)
+                            rawDim = tonumber((LabelGetTextDimensions(bookTitleLblWin))) or 0
+                        end
+                    end
+                    bookTitleW = fittedW
+                    if btCache then
+                        btCache.titleW = fittedW
+                        btCache.measuredFitted = true
+                    end
+                end
+                LabelSetTextColor(bookTitleLblWin, 245, 248, 255)
+                WindowSetAlpha(bookTitleLblWin, iconAlpha)
+                WindowSetShowing(bookTitleLblWin, true)
+                showBookTitle = true
+            else
+                if DoesWindowNameExist(bookTitleBgWin) then
+                    WindowSetShowing(bookTitleBgWin, false)
+                end
+                WindowSetShowing(bookTitleLblWin, false)
+            end
+        end
+    end
+
+    -- [BUG-564] Shift $parentQuantity to top-left while bottom LOOT band is shown (prevent overlap with "0"/"14")
+    local qtyAnchorWin = socketName .. "Quantity"
+    if containerId and containerId ~= 0 and DoesWindowNameExist(qtyAnchorWin) then
+        ContainerWindow._QuantityTopLeft = ContainerWindow._QuantityTopLeft or {}
+        local qPosMap = ContainerWindow._QuantityTopLeft[containerId]
+        local wasTopLeft = (qPosMap and qPosMap[gridIndex] == true)
+        local wantTopLeft = (isLootBag == true)
+        if wantTopLeft and not wasTopLeft then
+            WindowClearAnchors(qtyAnchorWin)
+            WindowAddAnchor(qtyAnchorWin, "topleft", socketName, "topleft", 2, 1)
+            if not qPosMap then
+                qPosMap = {}
+                ContainerWindow._QuantityTopLeft[containerId] = qPosMap
+            end
+            qPosMap[gridIndex] = true
+        elseif (not wantTopLeft) and wasTopLeft then
+            WindowClearAnchors(qtyAnchorWin)
+            WindowAddAnchor(qtyAnchorWin, "bottomleft", socketName, "bottomleft", 2, -1)
+            qPosMap[gridIndex] = nil
         end
     end
 
@@ -4374,7 +4459,7 @@ local function EnsureKnownContainerObjTypes()
     if KNOWN_CONTAINER_OBJTYPES then return KNOWN_CONTAINER_OBJTYPES end
     local tbl = {
         -- Extra quiver / container types not always listed in ContainersInfo
-        [11010] = true, [12215] = true, -- Elven Quiver / Quiver of Infinity
+        [11010] = true, [11011] = true, [12215] = true, [12657] = true, -- Elven / Serpent Skin / Infinity Quivers
         [9002]  = true, [9003]  = true, -- Gift Box
         [2482]  = true, [3701]  = true, [3702] = true, [3705] = true, -- Backpack / Bag / Pouch
     }
@@ -4411,13 +4496,17 @@ local function IsSubContainerOrQuiverCandidate(item, objectId)
             local s = (Artemis and Artemis.S and Artemis.S(nameW)) or (WStringToString and WStringToString(nameW)) or ""
             if s ~= "" then
                 local low = string.lower(s)
-                if string.find(s, "矢筒", 1, true)
+                if string.find(s, "矢筒", 1, true) -- loc-skip:opl-match
                     or string.find(low, "quiver", 1, true)
-                    or string.find(s, "ボックス", 1, true)
-                    or string.find(s, "箱", 1, true)
-                    or string.find(s, "バッグ", 1, true)
-                    or string.find(s, "袋", 1, true)
-                    or string.find(s, "ポーチ", 1, true)
+                    or string.find(s, "応急処置", 1, true) -- loc-skip:opl-match
+                    or string.find(low, "first aid", 1, true)
+                    or string.find(s, "ベルト", 1, true) -- loc-skip:opl-match
+                    or string.find(low, "belt", 1, true)
+                    or string.find(s, "ボックス", 1, true) -- loc-skip:opl-match
+                    or string.find(s, "箱", 1, true) -- loc-skip:opl-match
+                    or string.find(s, "バッグ", 1, true) -- loc-skip:opl-match
+                    or string.find(s, "袋", 1, true) -- loc-skip:opl-match
+                    or string.find(s, "ポーチ", 1, true) -- loc-skip:opl-match
                     or string.find(low, "box", 1, true)
                     or string.find(low, "bag", 1, true)
                     or string.find(low, "pouch", 1, true)
@@ -4432,33 +4521,58 @@ local function IsSubContainerOrQuiverCandidate(item, objectId)
     return false
 end
 
--- Extract the item count of a sub-container (bag/pouch/box/chest/quiver) located inside a container grid.
--- Returns numeric item count (including 0 for empty bags), or nil if not a container / not yet loaded.
+-- Extract the item/ammo/bandage count of a sub-container (bag/pouch/box/chest/quiver/first aid belt).
+-- Returns: numericCount (number|nil), optionalDisplayText (string|nil, e.g. "~320" for unloaded First Aid Belt)
 function ContainerWindow.GetSubContainerItemCount(objectId, item, containerId, forceRefresh)
     if not objectId or objectId == 0 then
-        return nil
+        return nil, nil
     end
 
-    -- 1. If the sub-container is currently open, WindowData.ContainerWindow[objectId].numItems is live and authoritative
+    if not item and WindowData and WindowData.ObjectInfo then
+        item = WindowData.ObjectInfo[objectId]
+    end
+    local existingProps = (WindowData and WindowData.ItemProperties and WindowData.ItemProperties[objectId])
+        or (ItemProperties and ItemProperties.CachedObjectProps and ItemProperties.CachedObjectProps[objectId] and ItemProperties.CachedObjectProps[objectId].data)
+        or nil
+    local isQuiverOrBelt = (ItemProperties and ItemProperties.IsQuiverItem and ItemProperties.IsQuiverItem(item, existingProps))
+        or (ItemProperties and ItemProperties.IsFirstAidBeltItem and ItemProperties.IsFirstAidBeltItem(item, existingProps))
+
+    -- 1. If the sub-container is currently open:
+    --    For Quiver / First Aid Belt return total stack quantity sum (not stack count 1); for regular bags return numItems.
     if ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[objectId]
         and WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[objectId]
         and WindowData.ContainerWindow[objectId].numItems ~= nil then
-        return tonumber(WindowData.ContainerWindow[objectId].numItems)
+        if isQuiverOrBelt and ItemProperties and ItemProperties.SumLiveOrSnapshotContainerQuantity then
+            local liveSum = ItemProperties.SumLiveOrSnapshotContainerQuantity(objectId, true)
+            if liveSum ~= nil then
+                return liveSum, nil
+            end
+        end
+        return tonumber(WindowData.ContainerWindow[objectId].numItems), nil
     end
 
-    -- 2. Inspect ItemProperties for Container Contents TIDs (1072241/1073839/1073840/1073841) or Quiver Ammo (1075085)
-    -- [BUG-404] Passive read if already registered; only issue new RegisterWindowData for sub-container/quiver candidates!
+    -- 1b. [BUG-562] For loaded First Aid Belt snapshot (after login scan or open), return exact bandage count with 0 extra OPL!
+    if ItemProperties and ItemProperties.IsFirstAidBeltItem and ItemProperties.IsFirstAidBeltItem(item, existingProps)
+        and ItemProperties.SumLiveOrSnapshotContainerQuantity
+    then
+        local snapSum = ItemProperties.SumLiveOrSnapshotContainerQuantity(objectId, false)
+        if snapSum ~= nil then
+            return snapSum, nil
+        end
+    end
+
+    -- 2. Inspect ItemProperties via shared ItemProperties.ResolveSpecialContainerCount (Quiver / First Aid Belt / Container)
+    -- [BUG-404] Passive read if already registered; only issue new RegisterWindowData for sub-container/quiver/belt candidates!
     if WindowData and WindowData.ItemProperties then
         local isSubCand = IsSubContainerOrQuiverCandidate(item, objectId)
         local isHovered = (WindowData.ItemProperties.CurrentHover == objectId)
         local hasExisting = (WindowData.ItemProperties[objectId] ~= nil)
         if not hasExisting and not isSubCand then
-            -- Skip OPL burst on regular non-container items (scrolls/tools/gear handled by paced ChargeOplQueue)
             if WindowData.ContainerWindow and WindowData.ContainerWindow[objectId]
                 and WindowData.ContainerWindow[objectId].numItems ~= nil then
-                return tonumber(WindowData.ContainerWindow[objectId].numItems)
+                return tonumber(WindowData.ContainerWindow[objectId].numItems), nil
             end
-            return nil
+            return nil, nil
         end
         if forceRefresh and isSubCand and not isHovered and hasExisting and UnregisterWindowData then
             pcall(UnregisterWindowData, WindowData.ItemProperties.Type, objectId)
@@ -4469,49 +4583,10 @@ function ContainerWindow.GetSubContainerItemCount(objectId, item, containerId, f
         end
 
         local data = WindowData.ItemProperties[objectId]
-        if data and data.PropertiesTids and #data.PropertiesTids > 0 then
-            local contQty = nil
-            local ammoQty = nil
-            local params = data.PropertiesTidsParams
-            if params then
-                for i = 1, #params do
-                    local p = params[i]
-                    local pStr = (p ~= nil) and tostring(p) or ""
-                    if string.sub(pStr, 1, 1) == "@" then
-                        local tidNum = tonumber(string.sub(pStr, 2))
-                        if tidNum == 1072241 or tidNum == 1073839 or tidNum == 1073840 or tidNum == 1073841 then
-                            local raw = string.gsub(tostring(params[i + 1] or ""), ",", "")
-                            local q = tonumber(raw)
-                            if q ~= nil then
-                                contQty = q
-                            end
-                        elseif tidNum == 1075085 then
-                            local raw = string.gsub(tostring(params[i + 1] or ""), ",", "")
-                            local q = tonumber(raw)
-                            if q ~= nil then
-                                ammoQty = q
-                            end
-                        end
-                    end
-                end
-            end
-
-            if contQty == nil and ammoQty == nil and ItemProperties and ItemProperties.BuildParamsArray and ItemPropertiesInfo and ItemPropertiesInfo.QuantityTid then
-                local pMap = ItemProperties.BuildParamsArray(data)
-                if pMap then
-                    for j = 1, #data.PropertiesTids do
-                        local tid = data.PropertiesTids[j]
-                        local tok = ItemPropertiesInfo.QuantityTid[tid]
-                        if tok and pMap[tid] and pMap[tid][tok] then
-                            local raw = string.gsub(tostring(pMap[tid][tok]), ",", "")
-                            local q = tonumber(raw)
-                            if q ~= nil then
-                                contQty = q
-                                break
-                            end
-                        end
-                    end
-                end
+        if data and ((data.PropertiesTids and #data.PropertiesTids > 0) or (data.PropertiesList and #data.PropertiesList > 0)) then
+            local spCnt, spText, spKind = nil, nil, nil
+            if ItemProperties and ItemProperties.ResolveSpecialContainerCount then
+                spCnt, spText, spKind = ItemProperties.ResolveSpecialContainerCount(objectId, data, item)
             end
 
             local isPinned = (ItemProperties and ItemProperties.IsPinnedObjectProps and ItemProperties.IsPinnedObjectProps(objectId))
@@ -4523,10 +4598,11 @@ function ContainerWindow.GetSubContainerItemCount(objectId, item, containerId, f
                 ContainerWindow.PendingSubContProps[objectId] = nil
             end
 
-            if ammoQty ~= nil then
-                return ammoQty
-            elseif contQty ~= nil then
-                return contQty
+            if spCnt ~= nil then
+                return spCnt, spText
+            end
+            if spKind == "first_aid_belt" then
+                return nil, nil
             end
             -- [BUG-387 / BUG-404] Harvest charges/SoT from already-loaded OPL data with 0 extra packets before returning
             if ItemProperties and ItemProperties.ParseHotbarDisplayInfoFromProps then
@@ -4570,10 +4646,17 @@ function ContainerWindow.GetSubContainerItemCount(objectId, item, containerId, f
     -- 3. Fallback to cached WindowData.ContainerWindow[objectId] if previously opened
     if WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[objectId]
         and WindowData.ContainerWindow[objectId].numItems ~= nil then
-        return tonumber(WindowData.ContainerWindow[objectId].numItems)
+        if isQuiverOrBelt and ItemProperties and ItemProperties.SumLiveOrSnapshotContainerQuantity then
+            local sumVal = ItemProperties.SumLiveOrSnapshotContainerQuantity(objectId, false)
+            if sumVal ~= nil then
+                return sumVal, nil
+            end
+            return nil, nil
+        end
+        return tonumber(WindowData.ContainerWindow[objectId].numItems), nil
     end
 
-    return nil
+    return nil, nil
 end
 
 ----------------------------------------------------------------
@@ -5321,6 +5404,14 @@ function ContainerWindow.SnapshotPlayerSubBagItems(containerId, allowTempObjInfo
     if changed then
         ContainerWindow.PlayerSubBagChangeSeq = (ContainerWindow.PlayerSubBagChangeSeq or 0) + 1
     end
+    -- [BUG-562] Refresh open parent container slot so First Aid Belt / Quiver switches immediately from "~320" to exact count
+    if ContainerWindow.OpenContainers and ContainerWindow.RegisteredItems then
+        for parentCid, _ in pairs(ContainerWindow.OpenContainers) do
+            if parentCid ~= containerId and ContainerWindow.RegisteredItems[parentCid] and ContainerWindow.RegisteredItems[parentCid][containerId] then
+                ContainerWindow.UpdateObject("ContainerWindow_" .. parentCid, containerId)
+            end
+        end
+    end
 end
 
 local function IsVendorChargeProbeExempt(item)
@@ -6055,10 +6146,10 @@ function ContainerWindow.UpdateObject(windowName, updateId)
                 if DoesWindowNameExist(iconName .. "Multi") then
                     WindowSetShowing(iconName .. "Multi", false)
                 end
-                local subCnt = ContainerWindow.GetSubContainerItemCount(updateId, item, containerId)
+                local subCnt, subText = ContainerWindow.GetSubContainerItemCount(updateId, item, containerId)
                 if subCnt ~= nil then
                     LabelSetTextColor(qtyLbl, 255, 224, 110)
-                    LabelSetText(qtyLbl, towstring(subCnt))
+                    LabelSetText(qtyLbl, towstring(subText or tostring(subCnt)))
                     if Artemis and Artemis.UI and Artemis.UI.ForceLabelColor then
                         Artemis.UI.ForceLabelColor(qtyLbl, 255, 224, 110, false)
                     end
@@ -6141,6 +6232,45 @@ function ContainerWindow.HandleUpdateObjectEvent()
     for id, _ in pairs(ContainerWindow.OpenContainers) do
         if ContainerWindow.RegisteredItems[id] and ContainerWindow.RegisteredItems[id][updateId] then
             ContainerWindow.UpdateObject("ContainerWindow_" .. id, updateId)
+        end
+    end
+
+    -- [BUG-562] When bandage/ammo quantity inside a First Aid Belt or Quiver updates, refresh its parent slot & Paperdoll
+    local updObj = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[updateId]
+    if updObj and ContainerWindow.KnownSubBagItemMeta and ContainerWindow.KnownSubBagItemMeta[updateId] then
+        ContainerWindow.KnownSubBagItemMeta[updateId].quantity = tonumber(updObj.quantity) or 1
+    end
+    local parentContId = nil
+    if ContainerWindow.ItemLocationMap and ContainerWindow.ItemLocationMap[updateId] then
+        parentContId = tonumber(ContainerWindow.ItemLocationMap[updateId].containerId)
+    end
+    if (not parentContId or parentContId <= 0) and ContainerWindow.KnownPlayerSubBagItems then
+        for subCid, idList in pairs(ContainerWindow.KnownPlayerSubBagItems) do
+            if type(idList) == "table" then
+                for k = 1, #idList do
+                    if tonumber(idList[k]) == updateId then
+                        parentContId = tonumber(subCid)
+                        break
+                    end
+                end
+            end
+            if parentContId and parentContId > 0 then break end
+        end
+    end
+    if parentContId and parentContId > 0 and ContainerWindow.OpenContainers and ContainerWindow.RegisteredItems then
+        local pObj = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[parentContId]
+        local pProps = WindowData and WindowData.ItemProperties and WindowData.ItemProperties[parentContId]
+        local isSpecialParent = (ItemProperties and ItemProperties.IsFirstAidBeltItem and ItemProperties.IsFirstAidBeltItem(pObj, pProps))
+            or (ItemProperties and ItemProperties.IsQuiverItem and ItemProperties.IsQuiverItem(pObj, pProps))
+        if isSpecialParent then
+            for openCid, _ in pairs(ContainerWindow.OpenContainers) do
+                if openCid ~= parentContId and ContainerWindow.RegisteredItems[openCid] and ContainerWindow.RegisteredItems[openCid][parentContId] then
+                    ContainerWindow.UpdateObject("ContainerWindow_" .. openCid, parentContId)
+                end
+            end
+            if PaperdollWindow and PaperdollWindow.LastValidSlotMeta and PaperdollWindow.LastValidSlotMeta[parentContId] then
+                PaperdollWindow.LastValidSlotMeta[parentContId] = nil
+            end
         end
     end
 end
@@ -7798,15 +7928,8 @@ function ContainerWindow.OnItemGet(flags)
     -- Fast Right-Click Loot on Corpses & Non-Protected World Chests (DH / T-Map / Dragon Nest) via ActionGate!
     if not isShift and ContainerWindow.IsEligibleForRightClickLoot(containerId, cData) then
         sup.fastLootGraceUntil = now + 0.35
-        local destBag = ContainerWindow.PlayerBackpack
-        if (not destBag or destBag == 0) and WindowData and WindowData.PlayerEquipmentSlot and EquipmentData then
-            local bp = WindowData.PlayerEquipmentSlot[EquipmentData.EQPOS_BACKPACK]
-            if bp and bp.objectId and bp.objectId ~= 0 then
-                destBag = bp.objectId
-                ContainerWindow.PlayerBackpack = destBag
-            end
-        end
         local itemInfo = WindowData.ObjectInfo[objectId]
+        local destBag = ContainerWindow.ResolveLootDestination(itemInfo and itemInfo.objectType, containerId)
         local qty = (itemInfo and itemInfo.quantity and itemInfo.quantity > 0) and itemInfo.quantity or 1
 
         if Artemis.RareDropAlert and Artemis.RareDropAlert.MarkSelfMoved then
@@ -7875,6 +7998,63 @@ function ContainerWindow.OnItemRButtonUp(flags)
     end
 end
 
+-- [BUG-563] Official Default UI compatible Loot Bag destination resolver (Interface.LootBoxID / Action 5740)
+-- Gold (3821) always routes to main backpack; missing/banked/self-referential LootBoxID falls back safely to backpack.
+function ContainerWindow.ResolveLootDestination(objType, sourceContainerId, opts)
+    local bpId = tonumber(opts and opts.backpackId) or tonumber(ContainerWindow.PlayerBackpack) or 0
+    if bpId <= 0 and WindowData and WindowData.PlayerEquipmentSlot and EquipmentData then
+        local bp = WindowData.PlayerEquipmentSlot[EquipmentData.EQPOS_BACKPACK]
+        if bp and bp.objectId and bp.objectId ~= 0 then
+            bpId = tonumber(bp.objectId) or 0
+            if not (opts and opts.backpackId) then
+                ContainerWindow.PlayerBackpack = bpId
+            end
+        end
+    end
+
+    -- Official Default UI compatibility: Gold (3821) always goes into the main backpack
+    if tonumber(objType) == 3821 then
+        return bpId
+    end
+
+    local lootId = tonumber((opts and opts.lootBoxId ~= nil) and opts.lootBoxId or (Interface and Interface.LootBoxID)) or 0
+    local srcId  = tonumber(sourceContainerId) or 0
+    if lootId <= 0 or lootId == bpId or (srcId > 0 and lootId == srcId) then
+        return bpId
+    end
+
+    -- Verify LootBoxID is actually owned inside the player's backpack hierarchy (banked/lost/other-char -> safe fallback)
+    local isOwned = false
+    if opts and opts.hasItemFn then
+        isOwned = (opts.hasItemFn(lootId) == true)
+    else
+        if DoesPlayerHaveItem and DoesPlayerHaveItem(lootId) == true then
+            isOwned = true
+        elseif ContainerWindow.IsInPlayerBackpackHierarchy and ContainerWindow.IsInPlayerBackpackHierarchy(lootId) == true then
+            isOwned = true
+        elseif ContainerWindow.KnownBackpackDirectChildren and ContainerWindow.KnownBackpackDirectChildren[lootId] == true then
+            isOwned = true
+        elseif ContainerWindow.KnownPlayerSubBagItems then
+            for _, idList in pairs(ContainerWindow.KnownPlayerSubBagItems) do
+                if type(idList) == "table" then
+                    for k = 1, #idList do
+                        if tonumber(idList[k]) == lootId then
+                            isOwned = true
+                            break
+                        end
+                    end
+                end
+                if isOwned then break end
+            end
+        end
+    end
+
+    if isOwned then
+        return lootId
+    end
+    return bpId
+end
+
 function ContainerWindow.LootAllBtn()
     local dialog = WindowUtils.GetActiveDialog()
     local containerId = WindowGetId(dialog)
@@ -7886,13 +8066,13 @@ function ContainerWindow.LootAllBtn()
         return
     end
 
-    local destBag = ContainerWindow.PlayerBackpack
     for i = 1, cData.numItems do
         local entry = cData.ContainedItems[i]
         local objId = entry and entry.objectId or 0
         if objId ~= 0 and Artemis.ActionGate and Artemis.ActionGate.Enqueue then
             local itemInfo = WindowData.ObjectInfo[objId]
             local qty = (itemInfo and itemInfo.quantity and itemInfo.quantity > 0) and itemInfo.quantity or 1
+            local destBag = ContainerWindow.ResolveLootDestination(itemInfo and itemInfo.objectType, containerId)
             Artemis.ActionGate.Enqueue("itemMove", "LootAll_" .. tostring(objId), function()
                 if destBag and destBag ~= 0 then
                     MoveItemToContainer(objId, qty, destBag)
@@ -9331,6 +9511,21 @@ function ContainerWindow.RegisterSettingsModule()
             onChange  = function() ContainerWindow.RefreshAllOpenGrids() end,
         },
         {
+            key       = "LootBagHighlightColor",
+            label     = "ルートバッグの背景・枠色",
+            shortDesc = "ルート先指定サブバッグのグリッド背景色を選択（既定：紫）",
+            desc      = "死体ルート先に登録したサブバッグ（Action 5740）のグリッド背景色・枠色を選択します。通常コンテナ（オレンジ茶）・新規アイテム（緑）・ホバー（水色）と区別しやすい 3 色から選べ、バッグ本体の色は変えずに下端へ LOOT ラベルを表示します。",
+            type      = "string",
+            default   = "purple",
+            choices   = { "purple", "blue", "ruby" },
+            onChange  = function(val)
+                if Artemis and Artemis.DataStore and Artemis.DataStore.SaveString then
+                    Artemis.DataStore.SaveString("Container_LootBagHighlightColor", tostring(val or "purple"))
+                end
+                ContainerWindow.RefreshAllOpenGrids()
+            end,
+        },
+        {
             key       = "LoginSubBagScanDepth",
             label     = "⑩ ログイン時サブバッグ自動読込（ホットバー残数同期）",
             shortDesc = "ログイン後に指定階層までのサブコンテナを裏で読み込み残数を同期",
@@ -9531,6 +9726,48 @@ function ContainerWindow.RunBookTitleSelfTest()
         PropertiesList = { L"Runebook", jpMixW },
     })
     check(pMix and pMix.titleW == jpMixExpW, "Mixed ASCII+JP truncated cleanly at 5 units without breaking UTF-8")
+
+    return (#failures == 0), failures
+end
+
+-- [BUG-563] Regression Self-Test: Official LootBoxID destination routing & Action 5740 icon integrity (5 cases)
+function ContainerWindow.RunLootBoxSelfTest()
+    local failures = {}
+    local function check(cond, msg)
+        if not cond then
+            failures[#failures + 1] = msg
+        end
+    end
+
+    local bpId = 8000
+    -- Case 1: LootBoxID == 0 -> both normal items and gold route to backpack
+    check(ContainerWindow.ResolveLootDestination(3921, 7000, { backpackId = bpId, lootBoxId = 0 }) == bpId, "Case1 normal -> bp")
+    check(ContainerWindow.ResolveLootDestination(3821, 7000, { backpackId = bpId, lootBoxId = 0 }) == bpId, "Case1 gold -> bp")
+
+    -- Case 2: LootBoxID == 9001 (owned sub-bag) -> normal items to 9001, gold (3821) to bpId
+    local ownedFn = function(id) return id == 9001 end
+    check(ContainerWindow.ResolveLootDestination(3921, 7000, { backpackId = bpId, lootBoxId = 9001, hasItemFn = ownedFn }) == 9001, "Case2 normal -> LootBoxID 9001")
+    check(ContainerWindow.ResolveLootDestination(3821, 7000, { backpackId = bpId, lootBoxId = 9001, hasItemFn = ownedFn }) == bpId, "Case2 gold 3821 -> bp")
+
+    -- Case 3: LootBoxID == 9002 (banked / missing) -> safe fallback to bpId
+    check(ContainerWindow.ResolveLootDestination(3921, 7000, { backpackId = bpId, lootBoxId = 9002, hasItemFn = ownedFn }) == bpId, "Case3 missing bag -> bp fallback")
+
+    -- Case 4: LootBoxID == sourceContainerId (self-reference) -> safe fallback to bpId
+    check(ContainerWindow.ResolveLootDestination(3921, 9001, { backpackId = bpId, lootBoxId = 9001, hasItemFn = ownedFn }) == bpId, "Case4 self-reference -> bp fallback")
+
+    -- Case 5: ActionsWindow.ActionData[5740] restored with official iconId 875115
+    local act5740 = ActionsWindow and ActionsWindow.ActionData and ActionsWindow.ActionData[5740]
+    check(act5740 ~= nil and act5740.inActionWindow == true and tonumber(act5740.iconId) == 875115, "Case5 Action 5740 visible with official icon 875115")
+
+    -- Case 6: [BUG-564] 3-color Loot Bag highlight palette resolution & fallback
+    local pDef  = ContainerWindow.GetLootBagHighlightPalette("purple")
+    local pBlue = ContainerWindow.GetLootBagHighlightPalette("blue")
+    local pRuby = ContainerWindow.GetLootBagHighlightPalette("ruby")
+    local pBad  = ContainerWindow.GetLootBagHighlightPalette("invalid_key")
+    check(pDef and pDef.bdr.r == 184 and pDef.bg.r == 44, "Case6a purple palette")
+    check(pBlue and pBlue.bdr.r == 82 and pBlue.bg.b == 74, "Case6b blue palette")
+    check(pRuby and pRuby.bdr.r == 235 and pRuby.bg.r == 62, "Case6c ruby palette")
+    check(pBad == pDef, "Case6d invalid key falls back to purple")
 
     return (#failures == 0), failures
 end

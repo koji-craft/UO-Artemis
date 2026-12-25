@@ -1355,17 +1355,17 @@ end
 -- Helper Functions for Item / Container / Icon Resolution
 ----------------------------------------------------------------
 function HotbarSystem.GetContainerItemCount(contId)
-	if not contId or contId == 0 then return nil end
+	if not contId or contId == 0 then return nil, nil end
 	if ContainerWindow and ContainerWindow.GetSubContainerItemCount then
-		local cCnt = ContainerWindow.GetSubContainerItemCount(contId)
+		local cCnt, cText = ContainerWindow.GetSubContainerItemCount(contId)
 		if cCnt ~= nil then
-			return cCnt
+			return cCnt, cText
 		end
 	end
 	if WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[contId] and WindowData.ContainerWindow[contId].numItems ~= nil then
-		return tonumber(WindowData.ContainerWindow[contId].numItems)
+		return tonumber(WindowData.ContainerWindow[contId].numItems), nil
 	end
-	return nil
+	return nil, nil
 end
 
 HotbarSystem.SlotPreferredObjectId  = HotbarSystem.SlotPreferredObjectId or {}
@@ -2302,9 +2302,9 @@ function HotbarSystem.ResolveSlotQuantityLabel(element, actType, actId, rawQuant
 		if q > 1 then
 			return HotbarSystem.FormatQuantityText(q), false, q, false
 		end
-		local contCnt = HotbarSystem.GetContainerItemCount(actId)
+		local contCnt, contText = HotbarSystem.GetContainerItemCount(actId)
 		if contCnt ~= nil then
-			return Knumber(contCnt), false, contCnt, false
+			return (contText and towstring(contText) or Knumber(contCnt)), false, contCnt, false
 		end
 		local _, _, info = HotbarSystem.FindBestMatchingObjectInBackpack(element, 0, objType, hueId, actId, targetObj)
 		if not info and ItemProperties and ItemProperties.GetHotbarItemDisplayInfo then
@@ -2312,7 +2312,7 @@ function HotbarSystem.ResolveSlotQuantityLabel(element, actType, actId, rawQuant
 		end
 		if info then
 			if info.isContainer and info.containerCount ~= nil then
-				return Knumber(info.containerCount), false, info.containerCount, false
+				return (info.containerCountText and towstring(info.containerCountText) or Knumber(info.containerCount)), false, info.containerCount, false
 			elseif info.transcendencePoints ~= nil then
 				-- BUG-396: Distinct Scroll of Transcendence (per-skill) — show individual points without cross-skill sum or low-stock alert
 				return towstring(string.format("%.1f", info.transcendencePoints)), true, nil, false
@@ -2342,9 +2342,9 @@ function HotbarSystem.ResolveSlotQuantityLabel(element, actType, actId, rawQuant
 			return HotbarSystem.FormatQuantityText(eff), false, eff, false
 		end
 
-		-- 2. Sub-Container or Quiver
+		-- 2. Sub-Container, Quiver, or First Aid Belt (BUG-562: supports "~320" unloaded estimate)
 		if info and info.isContainer and info.containerCount ~= nil then
-			return Knumber(info.containerCount), false, info.containerCount, false
+			return (info.containerCountText and towstring(info.containerCountText) or Knumber(info.containerCount)), false, info.containerCount, false
 		end
 
 		-- 3. Item with Charges / Uses Remaining

@@ -2498,12 +2498,23 @@ function EquipmentData.ResolveVisualTileArtId(objType, quantity)
     return objType
 end
 
-function EquipmentData.UpdateItemIcon(elementIcon, item)
+function EquipmentData.UpdateItemIcon(elementIcon, item, optObjectId)
     if not elementIcon or not item or not DoesWindowNameExist(elementIcon) then
         return 45, 45, 1.0
     end
 
     local hueId   = item.hueId or 0
+    local isSpecialBoxHue = false
+    local itemId  = tonumber(optObjectId) or tonumber(item.id) or tonumber(item.objectId) or 0
+    if itemId > 0 and Interface then
+        -- [BUG-564] Keep original bag hue for LootBoxID (visual marker moved to slot frame/bg + bottom LOOT band);
+        -- preserve official TrapBoxID visual marker (Hue 1152).
+        local trapId = tonumber(Interface.TrapBoxID) or 0
+        if trapId > 0 and itemId == trapId then
+            hueId = 1152
+            isSpecialBoxHue = true
+        end
+    end
     local objType = tonumber(item.objectType) or tonumber(string.match(tostring(item.iconName or ""), "^(%d+)")) or 0
     local rawQty  = item.quantity
     if rawQty == nil then rawQty = item.amount end
@@ -2578,7 +2589,7 @@ function EquipmentData.UpdateItemIcon(elementIcon, item)
     DynamicImageSetCustomShader(elementIcon, "UOSpriteUIShader", { hueId, visualType })
     DynamicImageSetTextureScale(elementIcon, sc)
 
-    if item.hue and ((tonumber(item.hue.r) or 0) > 0 or (tonumber(item.hue.g) or 0) > 0 or (tonumber(item.hue.b) or 0) > 0) then
+    if (not isSpecialBoxHue) and item.hue and ((tonumber(item.hue.r) or 0) > 0 or (tonumber(item.hue.g) or 0) > 0 or (tonumber(item.hue.b) or 0) > 0) then
         WindowSetTintColor(elementIcon, tonumber(item.hue.r) or 255, tonumber(item.hue.g) or 255, tonumber(item.hue.b) or 255)
         local a = tonumber(item.hue.a) or 255
         if a <= 0 then a = 255 end
@@ -4219,12 +4230,336 @@ local VENDOR_PRICE_LINE_TIDS = {
     [1043304] = true, [1043305] = true, [1043306] = true, [1043307] = true, [1062468] = true,
 }
 
+-- [BUG-562] Shared Quiver Ammo & First Aid Belt Count / Weight-Estimate Helpers
+-- Single source of truth shared by ContainerManager, PaperdollManager, and HotbarSystem.
+local QUIVER_OBJ_TYPES = {
+    [11010] = true,
+    [11011] = true,
+    [12215] = true,
+    [12657] = true,
+}
+
+local function ParseLeadingNumberToken(str)
+    if type(str) ~= "string" or str == "" then
+        return nil
+    end
+    local trimmed = str:gsub("^%s+", "")
+    if string.sub(trimmed, 1, 1) == "#" then
+        return nil -- Cliloc reference token, not a quantity
+    end
+    local digits = string.match(trimmed, "^([%d,]+)")
+    if not digits then
+        return nil
+    end
+    return tonumber((digits:gsub(",", "")))
+end
+
+function ItemProperties.IsQuiverItem(itemObj, props)
+    local ot = tonumber(itemObj and itemObj.objectType) or 0
+    if ot > 0 and QUIVER_OBJ_TYPES[ot] then
+        return true
+    end
+    local nameW = (itemObj and itemObj.name) or (props and props.PropertiesList and props.PropertiesList[1]) or nil
+    if nameW and nameW ~= L"" then
+        local s = ToUTF8String(nameW)
+        if s ~= "" then
+            local low = string.lower(s)
+            if string.find(low, "quiver", 1, true) or string.find(s, "矢筒", 1, true) then -- loc-skip:opl-match
+                return true
+            end
+        end
+    end
+    if props and type(props.PropertiesTids) == "table" then
+        for i = 1, #props.PropertiesTids do
+            local tid = tonumber(props.PropertiesTids[i]) or 0
+            if tid == 1075085 or tid == 1075265 or tid == 1075266 or tid == 1075208 then
+                return true
+            end
+        end
+    end
+    if props and type(props.PropertiesList) == "table" then
+        for i = 1, #props.PropertiesList do
+            local lineW = props.PropertiesList[i]
+            if lineW and lineW ~= L"" then
+                local s = ToUTF8String((WindowUtils and WindowUtils.translateMarkup and WindowUtils.translateMarkup(lineW)) or lineW)
+                local low = string.lower(s)
+                if string.find(s, "矢弾", 1, true) -- loc-skip:opl-match
+                    or string.find(low, "ammo:", 1, true)
+                    or string.find(low, "lower ammo cost", 1, true)
+                then
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
+function ItemProperties.IsFirstAidBeltItem(itemObj, props)
+    local nameW = (itemObj and itemObj.name) or (props and props.PropertiesList and props.PropertiesList[1]) or nil
+    if nameW and nameW ~= L"" then
+        local s = ToUTF8String(nameW)
+        if s ~= "" then
+            local low = string.lower(s)
+            if string.find(low, "first aid belt", 1, true) or string.find(s, "応急処置ベルト", 1, true) then -- loc-skip:opl-match
+                return true
+            end
+        end
+    end
+    if props and type(props.PropertiesList) == "table" then
+        for i = 1, #props.PropertiesList do
+            local lineW = props.PropertiesList[i]
+            if lineW and lineW ~= L"" then
+                local s = ToUTF8String((WindowUtils and WindowUtils.translateMarkup and WindowUtils.translateMarkup(lineW)) or lineW)
+                local low = string.lower(s)
+                if string.find(low, "first aid belt", 1, true)
+                    or string.find(s, "応急処置ベルト", 1, true) -- loc-skip:opl-match
+                    or string.find(s, "包帯による回復ボーナス", 1, true) -- loc-skip:opl-match
+                    or string.find(low, "bandage healing bonus", 1, true)
+                then
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
+function ItemProperties.ExtractContainerMetaFromProps(props, itemObj)
+    local meta = {
+        isQuiver       = ItemProperties.IsQuiverItem(itemObj, props),
+        isFirstAidBelt = ItemProperties.IsFirstAidBeltItem(itemObj, props),
+        ammoQty        = nil,
+        contQty        = nil,
+        contWeight     = nil,
+    }
+    if not props then
+        return meta
+    end
+
+    -- 1. Priority 1 for Quiver Ammo: PropertiesList localized lines ("矢弾: 232/500 (矢)" / "Ammo: 150/500 (Bolt)")
+    if type(props.PropertiesList) == "table" then
+        for i = 1, #props.PropertiesList do
+            local lineW = props.PropertiesList[i]
+            if lineW and lineW ~= L"" then
+                local cleanW = (WindowUtils and WindowUtils.translateMarkup and WindowUtils.translateMarkup(lineW)) or lineW
+                local s = ToUTF8String(cleanW)
+                if s ~= "" then
+                    if meta.ammoQty == nil then
+                        local mJp = string.match(s, "矢弾[:：]%s*([%d,]+)%s*/") -- loc-skip:opl-match
+                        local mEn = string.match(s, "[Aa]mmo[:：]%s*([%d,]+)%s*/")
+                        local hit = mJp or mEn
+                        if hit then
+                            local q = tonumber((hit:gsub(",", "")))
+                            if q ~= nil then
+                                meta.ammoQty = q
+                                meta.isQuiver = true
+                            end
+                        end
+                    end
+                    if meta.contQty == nil then
+                        local cJp = string.match(s, "内容[:：]%s*([%d,]+)%s*/") or string.match(s, "中身[:：]%s*([%d,]+)%s*/") -- loc-skip:opl-match
+                        local cEn = string.match(s, "[Cc]ontents[:：]%s*([%d,]+)%s*/")
+                        local cHit = cJp or cEn
+                        if cHit then
+                            meta.contQty = tonumber((cHit:gsub(",", "")))
+                        end
+                    end
+                    if meta.contWeight == nil then
+                        local wJp = string.match(s, "重量[:：]%s*([%d,]+)%s*/") -- loc-skip:opl-match
+                        local wEn = string.match(s, "([%d,]+)%s*/%s*[%d,]+%s*[Ss]tones?")
+                            or string.match(s, ",%s*([%d,]+)%s*[Ss]tones?")
+                        local wHit = wJp or wEn
+                        if wHit then
+                            meta.contWeight = tonumber((wHit:gsub(",", "")))
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    -- 2. Scan PropertiesTidsParams for Ammo TIDs (1075085/1075265/1075266) and Container Contents/Weight TIDs
+    local rawParams = props.PropertiesTidsParams
+    if type(rawParams) == "table" then
+        for i = 1, #rawParams do
+            local pStr = ToUTF8String(rawParams[i])
+            if string.sub(pStr, 1, 1) == "@" then
+                local tidNum = tonumber(string.sub(pStr, 2))
+                if tidNum == 1075085 or tidNum == 1075265 or tidNum == 1075266 then
+                    meta.isQuiver = true
+                    if meta.ammoQty == nil then
+                        local q = ParseLeadingNumberToken(ToUTF8String(rawParams[i + 1] or ""))
+                            or ParseLeadingNumberToken(ToUTF8String(rawParams[i + 2] or ""))
+                        if q ~= nil then
+                            meta.ammoQty = q
+                        end
+                    end
+                elseif tidNum == 1072241 or tidNum == 1073841 then
+                    local q = ParseLeadingNumberToken(ToUTF8String(rawParams[i + 1] or ""))
+                    if q ~= nil and meta.contQty == nil then
+                        meta.contQty = q
+                    end
+                    local w = ParseLeadingNumberToken(ToUTF8String(rawParams[i + 3] or ""))
+                    if w ~= nil and meta.contWeight == nil then
+                        meta.contWeight = w
+                    end
+                elseif tidNum == 1073839 or tidNum == 1073840 then
+                    local q = ParseLeadingNumberToken(ToUTF8String(rawParams[i + 1] or ""))
+                    if q ~= nil and meta.contQty == nil then
+                        meta.contQty = q
+                    end
+                    local w = ParseLeadingNumberToken(ToUTF8String(rawParams[i + 2] or ""))
+                    if w ~= nil and meta.contWeight == nil then
+                        meta.contWeight = w
+                    end
+                end
+            end
+        end
+    end
+
+    -- 3. BuildParamsArray fallback for contQty
+    if meta.contQty == nil and ItemProperties.BuildParamsArray and ItemPropertiesInfo and ItemPropertiesInfo.QuantityTid and type(props.PropertiesTids) == "table" then
+        local pMap = ItemProperties.BuildParamsArray(props)
+        if pMap then
+            for j = 1, #props.PropertiesTids do
+                local tid = tonumber(props.PropertiesTids[j]) or 0
+                local qTok = ItemPropertiesInfo.QuantityTid[tid]
+                if qTok and pMap[tid] and pMap[tid][qTok] then
+                    local q = ParseLeadingNumberToken(ToUTF8String(pMap[tid][qTok]))
+                    if q ~= nil then
+                        meta.contQty = q
+                        break
+                    end
+                end
+            end
+        end
+    end
+
+    return meta
+end
+
+function ItemProperties.SumLiveOrSnapshotContainerQuantity(objectId, liveOnly)
+    objectId = tonumber(objectId) or 0
+    if objectId <= 0 then
+        return nil
+    end
+
+    -- 1. Live WindowData.ContainerWindow[objectId]
+    local cData = WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[objectId]
+    if cData and (cData.ContainedItems ~= nil or cData.numItems ~= nil) then
+        local num = tonumber(cData.numItems) or (type(cData.ContainedItems) == "table" and #cData.ContainedItems) or 0
+        if num == 0 then
+            return 0
+        end
+        if type(cData.ContainedItems) == "table" then
+            local total = 0
+            for k = 1, num do
+                local ent = cData.ContainedItems[k]
+                local cid = ent and tonumber(ent.objectId) or 0
+                local obj = (cid > 0 and WindowData.ObjectInfo) and WindowData.ObjectInfo[cid] or nil
+                local q = (obj and tonumber(obj.quantity))
+                    or (cid > 0 and ContainerWindow and ContainerWindow.KnownSubBagItemMeta and ContainerWindow.KnownSubBagItemMeta[cid] and tonumber(ContainerWindow.KnownSubBagItemMeta[cid].quantity))
+                    or 1
+                if q <= 0 then q = 1 end
+                total = total + q
+            end
+            return total
+        end
+    end
+
+    if liveOnly then
+        return nil
+    end
+
+    -- 2. Snapshot ContainerWindow.KnownPlayerSubBagItems[objectId]
+    local snap = ContainerWindow and ContainerWindow.KnownPlayerSubBagItems and ContainerWindow.KnownPlayerSubBagItems[objectId]
+    if type(snap) == "table" then
+        if #snap == 0 then
+            return 0
+        end
+        local total = 0
+        local metaTbl = ContainerWindow.KnownSubBagItemMeta or {}
+        for i = 1, #snap do
+            local cid = tonumber(snap[i]) or 0
+            if cid > 0 then
+                local obj = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[cid]
+                local q = (obj and tonumber(obj.quantity))
+                    or (metaTbl[cid] and tonumber(metaTbl[cid].quantity))
+                    or 1
+                if q <= 0 then q = 1 end
+                total = total + q
+            end
+        end
+        return total
+    end
+
+    return nil
+end
+
+-- Returns: countNum (number|nil), displayText (string|nil, e.g. "~320"), kind ("quiver"|"first_aid_belt"|"container"|nil)
+function ItemProperties.ResolveSpecialContainerCount(objectId, props, itemObj)
+    objectId = tonumber(objectId) or 0
+    local meta = ItemProperties.ExtractContainerMetaFromProps(props, itemObj)
+
+    -- 1. Quiver (Serpent Skin Quiver, Elven Quiver, Quiver of Infinity, etc.)
+    if meta.isQuiver or meta.ammoQty ~= nil then
+        local isOpen = (objectId > 0 and ContainerWindow and ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[objectId] ~= nil)
+        if isOpen then
+            local liveSum = ItemProperties.SumLiveOrSnapshotContainerQuantity(objectId, true)
+            if liveSum ~= nil then
+                return liveSum, nil, "quiver"
+            end
+        end
+        if meta.ammoQty ~= nil then
+            return meta.ammoQty, nil, "quiver"
+        end
+        if meta.contQty == 0 then
+            return 0, nil, "quiver"
+        end
+        local snapSum = ItemProperties.SumLiveOrSnapshotContainerQuantity(objectId, false)
+        if snapSum ~= nil then
+            return snapSum, nil, "quiver"
+        end
+        return nil, nil, "quiver"
+    end
+
+    -- 2. First Aid Belt (Plan A: exact count when loaded, weight*10 "~N" estimate when unloaded, 0 when empty)
+    if meta.isFirstAidBelt then
+        local liveOrSnap = ItemProperties.SumLiveOrSnapshotContainerQuantity(objectId, false)
+        if liveOrSnap ~= nil then
+            return liveOrSnap, nil, "first_aid_belt"
+        end
+        if meta.contQty == 0 then
+            return 0, nil, "first_aid_belt"
+        end
+        if meta.contQty ~= nil and meta.contQty >= 1 and meta.contWeight ~= nil and meta.contWeight > 0 then
+            local est = meta.contWeight * 10
+            return est, "~" .. tostring(est), "first_aid_belt"
+        end
+        return nil, nil, "first_aid_belt"
+    end
+
+    -- 3. Regular Sub-Container (Bag / Pouch / Box / Chest)
+    if objectId > 0 and ContainerWindow and ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[objectId]
+        and WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[objectId]
+        and WindowData.ContainerWindow[objectId].numItems ~= nil
+    then
+        return tonumber(WindowData.ContainerWindow[objectId].numItems), nil, "container"
+    end
+    if meta.contQty ~= nil then
+        return meta.contQty, nil, "container"
+    end
+    return nil, nil, nil
+end
+
 function ItemProperties.ParseHotbarDisplayInfoFromProps(objectId, props, itemObj)
     local info = {
         ready               = false,
         itemName            = nil,
         isContainer         = false,
         containerCount      = nil,
+        containerCountText  = nil,
         charges             = nil,
         chargeTid           = nil,
         chargeText          = nil,
@@ -4274,6 +4609,18 @@ function ItemProperties.ParseHotbarDisplayInfoFromProps(objectId, props, itemObj
         end
         local isThrowTube = info.isNinjaBelt or info.isFukiya
 
+        -- [BUG-562] Resolve Quiver ammo / First Aid Belt bandage count (or weight estimate) / Regular container count
+        -- BEFORE per-TID scanning so container Contents (1/1) never short-circuits Quiver Ammo (232/500).
+        local spCnt, spText, spKind = ItemProperties.ResolveSpecialContainerCount(objectId, props, itemObj)
+        if spKind ~= nil then
+            info.isContainer = true
+            if spCnt ~= nil then
+                info.containerCount     = spCnt
+                info.containerCountText = spText
+                return info
+            end
+        end
+
         -- 2A. Scan PropertiesTidsParams directly using '@<tid>' markers
         local rawParams = props.PropertiesTidsParams
         if rawParams then
@@ -4283,15 +4630,7 @@ function ItemProperties.ParseHotbarDisplayInfoFromProps(objectId, props, itemObj
                 if string.sub(pStr, 1, 1) == "@" then
                     local tidNum = tonumber(string.sub(pStr, 2))
                     if tidNum then
-                        if tidNum == 1072241 or tidNum == 1073839 or tidNum == 1073840 or tidNum == 1073841 or tidNum == 1075085 then
-                            local raw = string.gsub(ToUTF8String(rawParams[i + 1] or ""), ",", "")
-                            local q = tonumber(raw)
-                            if q ~= nil then
-                                info.isContainer    = true
-                                info.containerCount = q
-                                return info
-                            end
-                        elseif ItemPropertiesInfo and ItemPropertiesInfo.ChargesTid and ItemPropertiesInfo.ChargesTid[tidNum] then
+                        if ItemPropertiesInfo and ItemPropertiesInfo.ChargesTid and ItemPropertiesInfo.ChargesTid[tidNum] then
                             local tok = ItemPropertiesInfo.ChargesTid[tidNum]
                             local raw = string.gsub(ToUTF8String(rawParams[i + tok] or ""), ",", "")
                             local q = tonumber(raw)
@@ -4312,22 +4651,12 @@ function ItemProperties.ParseHotbarDisplayInfoFromProps(objectId, props, itemObj
             end
         end
 
-        -- 2B. Also check BuildParamsArray if charges/container were not yet found (or Ninja Belt / Fukiya still prefers 1060584)
+        -- 2B. Also check BuildParamsArray if charges were not yet found (or Ninja Belt / Fukiya still prefers 1060584)
         if (info.charges == nil or (isThrowTube and info.chargeTid ~= 1060584)) and ItemPropertiesInfo then
             local pMap = ItemProperties.BuildParamsArray(props)
             if pMap and props.PropertiesTids then
                 for j = 1, #props.PropertiesTids do
                     local tid = tonumber(props.PropertiesTids[j]) or 0
-                    local qTok = ItemPropertiesInfo.QuantityTid and ItemPropertiesInfo.QuantityTid[tid]
-                    if qTok and pMap[tid] and pMap[tid][qTok] then
-                        local raw = string.gsub(ToUTF8String(pMap[tid][qTok]), ",", "")
-                        local q = tonumber(raw)
-                        if q ~= nil then
-                            info.isContainer    = true
-                            info.containerCount = q
-                            return info
-                        end
-                    end
                     local cTok = ItemPropertiesInfo.ChargesTid and ItemPropertiesInfo.ChargesTid[tid]
                     if cTok and pMap[tid] and pMap[tid][cTok] then
                         local raw = string.gsub(ToUTF8String(pMap[tid][cTok]), ",", "")
@@ -4674,4 +5003,123 @@ end
 function Tooltips.ClearTooltip()
     Tooltips._Pending = nil
     ItemProperties.ClearMouseOverItem()
+end
+
+-- [BUG-562] Regression Self-Test: Quiver Ammo & First Aid Belt Count / Weight Estimate (6 cases)
+function ItemProperties.RunQuiverBeltCountSelfTest()
+    local failures = {}
+    local function check(cond, msg)
+        if not cond then
+            failures[#failures + 1] = msg
+        end
+    end
+    local function wr(s)
+        if Artemis and Artemis.W_Raw then return Artemis.W_Raw(s) end
+        return towstring(s or "")
+    end
+
+    -- Case 1: JP Quiver OPL ("矢弾: 232/500 (矢)" + "矢弾コスト: -30%" + "内容: 1/1, 重量: 24/50") -> 232 (never 1)
+    local pQuivJp = {
+        PropertiesTids = { 1075265, 1075208, 1072241 },
+        PropertiesTidsParams = { "@1072241", "1", "1", "24", "50" },
+        PropertiesList = {
+            L"Serpent Skin Quiver",
+            wr("矢弾: 232/500 (矢)"), -- loc-skip:opl-match
+            wr("矢弾コスト: -30%"), -- loc-skip:opl-match
+            wr("内容: 1/1, 重量: 24/50"), -- loc-skip:opl-match
+        },
+    }
+    local c1, t1, k1 = ItemProperties.ResolveSpecialContainerCount(910001, pQuivJp, { objectType = 11011, name = L"Serpent Skin Quiver" })
+    check(c1 == 232 and t1 == nil and k1 == "quiver", "Case1 JP Quiver -> 232")
+    local h1 = ItemProperties.ParseHotbarDisplayInfoFromProps(910001, pQuivJp, { objectType = 11011, name = L"Serpent Skin Quiver" })
+    check(h1 and h1.isContainer and h1.containerCount == 232, "Case1 Hotbar JP Quiver -> 232")
+
+    -- Case 2: EN Quiver OPL ("Ammo: 150/500 (Bolt)" + "Lower Ammo Cost 30%" + "Contents: 1/1 items, 15/50 stones") -> 150
+    local pQuivEn = {
+        PropertiesTids = { 1075265, 1075208, 1072241 },
+        PropertiesTidsParams = { "@1072241", "1", "1", "15", "50" },
+        PropertiesList = {
+            L"Elven Quiver",
+            L"Ammo: 150/500 (Bolt)",
+            L"Lower Ammo Cost 30%",
+            L"Contents: 1/1 items, 15/50 stones",
+        },
+    }
+    local c2, t2 = ItemProperties.ResolveSpecialContainerCount(910002, pQuivEn, { objectType = 11010, name = L"Elven Quiver" })
+    check(c2 == 150 and t2 == nil, "Case2 EN Quiver -> 150")
+
+    -- Case 3: Empty Quiver OPL (no Ammo line + Contents 0/1) -> 0
+    local pQuivEmpty = {
+        PropertiesTids = { 1075208, 1072241 },
+        PropertiesTidsParams = { "@1072241", "0", "1", "0", "50" },
+        PropertiesList = {
+            L"Serpent Skin Quiver",
+            wr("矢弾コスト: -30%"), -- loc-skip:opl-match
+            wr("内容: 0/1, 重量: 0/50"), -- loc-skip:opl-match
+        },
+    }
+    local c3, t3 = ItemProperties.ResolveSpecialContainerCount(910003, pQuivEmpty, { objectType = 11011, name = L"Serpent Skin Quiver" })
+    check(c3 == 0 and t3 == nil, "Case3 Empty Quiver -> 0")
+
+    -- Case 4: Multiple quivers independent (A=232, B=500, C=0)
+    local pQuivB = {
+        PropertiesTids = { 1075265, 1072241 },
+        PropertiesList = { L"Quiver B", L"Ammo: 500/500 (Arrow)", L"Contents: 1/1 items, 50/50 stones" },
+    }
+    local c4a = ItemProperties.ResolveSpecialContainerCount(910011, pQuivJp, { objectType = 11011 })
+    local c4b = ItemProperties.ResolveSpecialContainerCount(910012, pQuivB, { objectType = 11011 })
+    local c4c = ItemProperties.ResolveSpecialContainerCount(910013, pQuivEmpty, { objectType = 11011 })
+    check(c4a == 232 and c4b == 500 and c4c == 0, "Case4 Multi-quiver independent")
+
+    -- Case 5: First Aid Belt (unloaded with contents -> ~320, unloaded empty -> 0, loaded snapshot -> exact 318)
+    local beltNameW = wr("応急処置ベルト") -- loc-skip:opl-match
+    local pBeltFull = {
+        PropertiesTids = { 1072241 },
+        PropertiesTidsParams = { "@1072241", "1", "1", "32", "100" },
+        PropertiesList = {
+            beltNameW,
+            wr("10%包帯による回復ボーナス"), -- loc-skip:opl-match
+            wr("内容: 1/1, 重量: 32/100"), -- loc-skip:opl-match
+            wr("重量軽減: 50%"), -- loc-skip:opl-match
+        },
+    }
+    local c5a, t5a = ItemProperties.ResolveSpecialContainerCount(910021, pBeltFull, { name = beltNameW })
+    check(c5a == 320 and t5a == "~320", "Case5a Unloaded First Aid Belt -> 320, ~320")
+
+    local pBeltEmpty = {
+        PropertiesTids = { 1072241 },
+        PropertiesTidsParams = { "@1072241", "0", "1", "0", "100" },
+        PropertiesList = {
+            beltNameW,
+            wr("10%包帯による回復ボーナス"), -- loc-skip:opl-match
+            wr("内容: 0/1, 重量: 0/100"), -- loc-skip:opl-match
+        },
+    }
+    local c5b, t5b = ItemProperties.ResolveSpecialContainerCount(910022, pBeltEmpty, { name = beltNameW })
+    check(c5b == 0 and t5b == nil, "Case5b Empty First Aid Belt -> 0, nil")
+
+    -- Loaded snapshot exact count (318 bandages)
+    local savedSnap = ContainerWindow and ContainerWindow.KnownPlayerSubBagItems and ContainerWindow.KnownPlayerSubBagItems[910023]
+    local savedMeta = ContainerWindow and ContainerWindow.KnownSubBagItemMeta and ContainerWindow.KnownSubBagItemMeta[910099]
+    if ContainerWindow then
+        ContainerWindow.KnownPlayerSubBagItems = ContainerWindow.KnownPlayerSubBagItems or {}
+        ContainerWindow.KnownSubBagItemMeta    = ContainerWindow.KnownSubBagItemMeta    or {}
+        ContainerWindow.KnownPlayerSubBagItems[910023] = { 910099 }
+        ContainerWindow.KnownSubBagItemMeta[910099]    = { objectType = 3617, hueId = 0, quantity = 318 }
+        local c5c, t5c = ItemProperties.ResolveSpecialContainerCount(910023, pBeltFull, { name = beltNameW })
+        check(c5c == 318 and t5c == nil, "Case5c Loaded First Aid Belt -> exact 318")
+        ContainerWindow.KnownPlayerSubBagItems[910023] = savedSnap
+        ContainerWindow.KnownSubBagItemMeta[910099]    = savedMeta
+    end
+
+    -- Case 6: Regular container (Pouch: Contents 14/125, Weight 42/400) -> 14
+    local pPouch = {
+        PropertiesTids = { 1072241 },
+        PropertiesTidsParams = { "@1072241", "14", "125", "42", "400" },
+        PropertiesList = { L"Pouch", wr("内容: 14/125, 重量: 42/400") }, -- loc-skip:opl-match
+    }
+    local c6, t6, k6 = ItemProperties.ResolveSpecialContainerCount(910030, pPouch, { objectType = 3705, name = L"Pouch" })
+    check(c6 == 14 and t6 == nil and k6 == "container", "Case6 Regular container -> 14")
+
+    return (#failures == 0), failures
 end

@@ -603,7 +603,7 @@ local ACTION_LOCALIZATION_OVERRIDES = {
 	[5737] = { name = "掴んでいる装備を装着 (Dress)", detail = "カーソルでドラッグ中の装備品をそのまま自キャラに装着します。", kw = "dress holding equip 掴む ドラッグ 装着", clearTid = true },
 	[5738] = { name = "掴んでいる物をバックパックへ戻す", detail = "カーソルでドラッグ中のアイテムを自分のバックパックへ戻します。", kw = "drop holding backpack 掴む ドラッグ バックパック カバン 戻す", clearTid = true },
 	[5739] = { name = "トラップ箱 / ポーチを登録・解除", detail = "バックパック内のマジックトラップポーチや木箱を未開封のまま登録・解除します（自動読込からも保護されます）。", kw = "trap box pouch magic trap トラップ ポーチ 箱 罠 登録 解除", clearTid = true },
-	[5740] = { name = "ルートバッグを登録・解除", detail = "バックパック内の戦利品回収用サブバッグを登録・解除します。", kw = "loot bag lootbag ルートバッグ 戦利品 バッグ 袋 登録 解除", clearTid = true },
+	[5740] = { name = "ルートバッグを登録・解除", detail = "バックパック内のサブバッグを死体ルート先として登録・解除します（ゴールドはメインバックパックへ収納）。登録中は専用背景色と LOOT ラベルが表示されます（色は設定→コンテナで変更可）。", kw = "loot bag lootbag ルートバッグ 戦利品 バッグ 袋 登録 解除", clearTid = true },
 	[5744] = { name = "対象のHPバーを引き出す", detail = "指定した対象のステータスバー（HPバー）を取り出して表示します。", kw = "get healthbar pull bar hpバー 引き出す", clearTid = true },
 	[5745] = { name = "対象の Type ID を調べる", detail = "指定したアイテムやモバイルの Object Type ID をシステムログに表示します。", kw = "get type id objectid 調べる 調査", clearTid = true },
 	[5746] = { name = "対象の Hue (色番号) を調べる", detail = "指定した対象の Hue ID（色番号）をシステムログに表示します。", kw = "get hue id color 色番号 カラー 調べる", clearTid = true },
@@ -1030,8 +1030,9 @@ function ActionsWindow.ApplyArtemisActionEnhancements()
 	end
 
 	-- Hide broken/unimplemented 5123 (Actions.AllRelease does not exist in Source/Actions.lua)
-	-- BUG-512: Also hide dead (5749/5741/5742/5740/5722), duplicate (5732/5733/5762), and dev-only (5765) actions
+	-- BUG-512: Also hide dead (5749/5741/5742/5722), duplicate (5732/5733/5762), and dev-only (5765) actions
 	-- BUG-539: Also hide non-functional OSI anchor actions (51 Drop Anchor / 52 Raise Anchor)
+	-- BUG-563: Restored official 5740 (ToggleLootbag, iconId=875115) connected to ContainerWindow.ResolveLootDestination
 	-- from the action catalog while keeping ActionData/callback intact for legacy hotbar slot compatibility.
 	local hiddenActionIds = {
 		[51]   = true,
@@ -1040,7 +1041,6 @@ function ActionsWindow.ApplyArtemisActionEnhancements()
 		[5749] = true,
 		[5741] = true,
 		[5742] = true,
-		[5740] = true,
 		[5722] = true,
 		[5732] = true,
 		[5733] = true,
@@ -1462,15 +1462,39 @@ function Actions.TrapboxTargetReceived()
 	end
 end
 
+local function RefreshPlayerContainersForLootBag(targetObjId)
+	local bpId = GetSafePlayerBackpackId()
+	local refreshed = {}
+	if bpId > 0 and ContainerWindow and ContainerWindow.UpdateContents then
+		refreshed[bpId] = true
+		pcall(ContainerWindow.UpdateContents, bpId)
+	end
+	if ContainerWindow and ContainerWindow.OpenContainers then
+		for cid, _ in pairs(ContainerWindow.OpenContainers) do
+			if cid and cid > 0 and not refreshed[cid] then
+				local isOwn = (ContainerWindow.IsInPlayerBackpackHierarchy and ContainerWindow.IsInPlayerBackpackHierarchy(cid)) == true
+					or (targetObjId and targetObjId > 0 and ContainerWindow.RegisteredItems and ContainerWindow.RegisteredItems[cid] and ContainerWindow.RegisteredItems[cid][targetObjId])
+				if isOwn then
+					refreshed[cid] = true
+					if ContainerWindow.UpdateContents then
+						pcall(ContainerWindow.UpdateContents, cid)
+					end
+					if targetObjId and targetObjId > 0 and ContainerWindow.UpdateObject then
+						pcall(ContainerWindow.UpdateObject, "ContainerWindow_" .. tostring(cid), targetObjId)
+					end
+				end
+			end
+		end
+	end
+end
+
 function Actions.ToggleLootbag()
-	if (tonumber(Interface and Interface.LootBoxID) or 0) > 0 then
-		Interface.oldLootBoxID = Interface.LootBoxID
+	local prevId = tonumber(Interface and Interface.LootBoxID) or 0
+	if prevId > 0 then
+		Interface.oldLootBoxID = prevId
 		Interface.LootBoxID = 0
 		if Interface.SaveNumber then Interface.SaveNumber("LootBoxID", 0) end
-		local bpId = GetSafePlayerBackpackId()
-		if bpId > 0 and ContainerWindow and ContainerWindow.UpdateContents then
-			pcall(ContainerWindow.UpdateContents, bpId)
-		end
+		RefreshPlayerContainersForLootBag(prevId)
 		if WindowUtils and WindowUtils.ChatPrint then
 			WindowUtils.ChatPrint(GetStringFromTid(1155152), SystemData.ChatLogFilters.SYSTEM)
 		end
@@ -1505,9 +1529,7 @@ function Actions.LootbagTargetReceived()
 		if IsObjectInsidePlayerBackpack(objectId) then
 			Interface.LootBoxID = objectId
 			if Interface.SaveNumber then Interface.SaveNumber("LootBoxID", objectId) end
-			if backpackId > 0 and ContainerWindow and ContainerWindow.UpdateContents then
-				pcall(ContainerWindow.UpdateContents, backpackId)
-			end
+			RefreshPlayerContainersForLootBag(objectId)
 			if WindowUtils and WindowUtils.ChatPrint then
 				WindowUtils.ChatPrint(GetStringFromTid(1155154), SystemData.ChatLogFilters.SYSTEM)
 			end
