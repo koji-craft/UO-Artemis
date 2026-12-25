@@ -53,8 +53,7 @@
 	<Include file="Modules/OneOnReferee.xml" />
 	<Include file="Modules/HuePickerWindow.xml" />
 	<!-- === ARTEMIS_ADDON_INCLUDES_START === -->
-        <Include file="Addons/CombatAssist/CombatAssist.xml" />
-        <!-- === ARTEMIS_ADDON_INCLUDES_END === -->
+	<!-- === ARTEMIS_ADDON_INCLUDES_END === -->
 
 	<!-- ================================================================ -->
 	<!-- 3. Artemis Micro-Kernel, C++ Bridges & Combat HUD Modules        -->
@@ -203,17 +202,7 @@
 		<Script file="Modules/MainMenu.lua" />
 		<Script file="Modules/TestStudio.lua" />
 		<!-- === ARTEMIS_ADDON_SCRIPTS_START === -->
-        <Script file="Addons/AddonBoot.lua" />
-        <Script file="Addons/CombatAssist/CombatAssist.lua" />
-        <Script file="Addons/GateAssist/RGCombatSensor.lua" />
-        <Script file="Addons/GateAssist/RGKernel.lua" />
-        <Script file="Addons/GateAssist/RGHUDAndHotbar.lua" />
-        <Script file="Addons/GateAssist/RGMacroRunner.lua" />
-        <Script file="Addons/GateAssist/RGSpellTiming.lua" />
-        <Script file="Addons/GateAssist/RGComboManager.lua" />
-        <Script file="Addons/GateAssist/RGTriggerManager.lua" />
-        <Script file="Addons/GateAssist/RGStudioWindow.lua" />
-        <!-- === ARTEMIS_ADDON_SCRIPTS_END === -->
+	<!-- === ARTEMIS_ADDON_SCRIPTS_END === -->
 
 		<!-- Bootstrap Entry Point -->
 		<Script file="Core/Boot.lua" />

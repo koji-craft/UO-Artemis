@@ -590,7 +590,7 @@ function Login.Initialize()
     
     local  verMajor, verMinor, verSub, verBuild = GetBuildVersion()
     if DoesWindowNameExist("LoginBuildArtemisVersion") then
-        LabelSetText("LoginBuildArtemisVersion", L"Artemis v1.0.0 (Build 2026.12.25.1957)")
+        LabelSetText("LoginBuildArtemisVersion", L"Artemis v1.0.0 (Build 2026.12.25.2055)")
         LabelSetTextColor("LoginBuildArtemisVersion", 96, 196, 255)
     end
     LabelSetText("LoginBuildVersion", L"UOSA Client Build: " .. verMajor .. L"." .. verMinor .. L"." .. verSub .. L"." .. verBuild)
@@ -1215,7 +1215,28 @@ function Login.HideAllSortButtons()
     WindowSetShowing("ServerSelectWindowPopulationHeaderSortButton", false)
 end
 
+function Login.DestroyAllShardListItems()
+    local stageData = Login.LoginStages and Login.LoginStages[Login.STAGE_SERVERSELECT]
+    local curNum = (Login.CurStageData and tonumber(Login.CurStageData.NumShards))
+        or (stageData and tonumber(stageData.NumShards)) or 0
+    local maxCreated = tonumber(Login.MaxCreatedShardRows) or 0
+    local limit = math.max(curNum, maxCreated, 64)
+    for i = 1, limit do
+        local listItem = "shard_" .. i
+        if DoesWindowNameExist and DoesWindowNameExist(listItem) then
+            DestroyWindow(listItem)
+        end
+    end
+    Login.MaxCreatedShardRows = 0
+    if Login.CurStageData then
+        Login.CurStageData.NumShards = 0
+    end
+end
+
 Login.LoginStages[Login.STAGE_SERVERSELECT].Initialize = function ()
+    -- BUG-568: Clean up any stale shard_* rows before rebuilding the list
+    Login.DestroyAllShardListItems()
+
     Login.CurStageData.CurShardNum = nil
     Login.CurStageData.NumShards = 0
     Login.CurStageData.Timer = 0.0
@@ -1232,16 +1253,42 @@ Login.LoginStages[Login.STAGE_SERVERSELECT].Initialize = function ()
 
     ButtonSetDisabledFlag("ServerSelectWindowOKButton", true)
 
-    for index, shard in pairs(SystemData.Login.shardList) do
-        
-        local serverId = SystemData.Login.shardList[index].shardNum
-        local shardName =  SystemData.Login.shardList[index].shardName
-        
-        if ((shardName ~= nil) and (serverId ~= -1)) then      
-            Login.CurStageData.SortedShardList[Login.CurStageData.NumShards + 1] = shard
-            Login.CurStageData.NumShards = Login.CurStageData.NumShards + 1
-            local currentServerListItem = "shard_"..Login.CurStageData.NumShards
-            CreateWindowFromTemplate( currentServerListItem, "ServerListItemTemplate", "ServerSelectContent" )
+    -- BUG-568: Traverse shardList in stable ascending numeric key order & deduplicate by serverId (shardNum)
+    local shardList = (SystemData and SystemData.Login and SystemData.Login.shardList) or {}
+    local orderedKeys = {}
+    local extraKeys = {}
+    for k, _ in pairs(shardList) do
+        if type(k) == "number" then
+            table.insert(orderedKeys, k)
+        else
+            table.insert(extraKeys, k)
+        end
+    end
+    table.sort(orderedKeys)
+    for i = 1, #extraKeys do
+        table.insert(orderedKeys, extraKeys[i])
+    end
+
+    local seenServerIds = {}
+    for _, key in ipairs(orderedKeys) do
+        local shard = shardList[key]
+        if type(shard) == "table" then
+            local serverId = tonumber(shard.shardNum)
+            local rawName = (type(shard.shardName) == "string") and shard.shardName or ""
+            local trimmedName = string.gsub(string.gsub(rawName, "^%s+", ""), "%s+$", "")
+
+            if serverId ~= nil and serverId >= 0 and trimmedName ~= "" and not seenServerIds[serverId] then
+                seenServerIds[serverId] = true
+                Login.CurStageData.SortedShardList[Login.CurStageData.NumShards + 1] = shard
+                Login.CurStageData.NumShards = Login.CurStageData.NumShards + 1
+                if Login.CurStageData.NumShards > (Login.MaxCreatedShardRows or 0) then
+                    Login.MaxCreatedShardRows = Login.CurStageData.NumShards
+                end
+                local currentServerListItem = "shard_" .. Login.CurStageData.NumShards
+                if not DoesWindowNameExist(currentServerListItem) then
+                    CreateWindowFromTemplate( currentServerListItem, "ServerListItemTemplate", "ServerSelectContent" )
+                end
+            end
         end
     end
     
@@ -1422,22 +1469,30 @@ function Login.DrawShardList(bOrderByRegion)
     local remainingProductionShardList = {}
     local remainingTestShardList = {}
     
-    for index, shard in pairs(sortedShardList) do
-        local serverId = sortedShardList[index].shardNum
-        local shardName = sortedShardList[index].shardName
+    local seenDrawIds = {}
+    for index, shard in ipairs(sortedShardList) do
+        local serverId = tonumber(shard and shard.shardNum)
+        local shardName = shard and shard.shardName
 
-        if ((shardName ~= nil) and (serverId ~= -1)) then
-            local pct = sortedShardList[index].percentFull or 0
+        if (shardName ~= nil and shardName ~= "" and serverId ~= nil and serverId >= 0 and not seenDrawIds[serverId]) then
+            seenDrawIds[serverId] = true
+            local pct = shard.percentFull or 0
             local popLabel = "Low"
-            if (sortedShardList[index].population == SystemData.Login.MEDIUM_POPULATION) then
+            if (shard.population == SystemData.Login.MEDIUM_POPULATION) then
                 popLabel = "Medium"
-            elseif (sortedShardList[index].population == SystemData.Login.HIGH_POPULATION) then
+            elseif (shard.population == SystemData.Login.HIGH_POPULATION) then
                 popLabel = "High"
             end
             local population = StringToWString(string.format("%s (%d%%)", popLabel, pct))
             
             Login.CurStageData.NumShards = Login.CurStageData.NumShards + 1
             local currentServerListItem = "shard_"..Login.CurStageData.NumShards
+            if not DoesWindowNameExist(currentServerListItem) then
+                CreateWindowFromTemplate( currentServerListItem, "ServerListItemTemplate", "ServerSelectContent" )
+                if Login.CurStageData.NumShards > (Login.MaxCreatedShardRows or 0) then
+                    Login.MaxCreatedShardRows = Login.CurStageData.NumShards
+                end
+            end
             local isFav = Login.IsFavoriteShard(serverId)
 
             WindowClearAnchors(currentServerListItem)
@@ -1546,10 +1601,7 @@ function Login.SearchShardNumTable(t, searchValue)
 end
 
 Login.LoginStages[Login.STAGE_SERVERSELECT].Shutdown = function ()
-    for i=1, Login.CurStageData.NumShards do
-        local listItem = "shard_"..i
-        DestroyWindow(listItem)
-    end
+    Login.DestroyAllShardListItems()
 end
 
 function Login.UpdateServerPings()
@@ -3379,5 +3431,167 @@ function Login.OnStreamerControlMouseOver()
         Tooltips.Finalize()
         Tooltips.AnchorTooltip(Tooltips.ANCHOR_WINDOW_TOP)
     end
+end
+
+----------------------------------------------------------------
+-- BUG-568: Regression Self-Test (STAGE_SERVERSELECT Duplicate Shard Deduplication & Cleanup)
+----------------------------------------------------------------
+function Login.RunBug568ServerSelectDedupSelfTest()
+    local res = { passed = 0, failed = 0, checks = {} }
+    local function assertCheck(cond, name)
+        if cond then
+            res.passed = res.passed + 1
+            res.checks[#res.checks + 1] = { name = name, ok = true }
+        else
+            res.failed = res.failed + 1
+            res.checks[#res.checks + 1] = { name = name, ok = false }
+        end
+    end
+
+    -- Save live globals
+    local origCurStageData       = Login.CurStageData
+    local origMaxCreated         = Login.MaxCreatedShardRows
+    local origShardList          = SystemData and SystemData.Login and SystemData.Login.shardList
+    local origDoesWinExist       = DoesWindowNameExist
+    local origCreateWin          = CreateWindowFromTemplate
+    local origDestroyWin         = DestroyWindow
+    local origAssignFocus        = WindowAssignFocus
+    local origLabelSetText       = LabelSetText
+    local origBtnSetDisabled     = ButtonSetDisabledFlag
+    local origBtnSetText         = ButtonSetText
+    local origBtnSetPressed      = ButtonSetPressedFlag
+    local origWinClearAnchors    = WindowClearAnchors
+    local origWinAddAnchor       = WindowAddAnchor
+    local origWinSetShowing      = WindowSetShowing
+    local origWinSetId           = WindowSetId
+    local origWinGetId           = WindowGetId
+    local origDynImgSetTex       = DynamicImageSetTexture
+    local origScrollRect         = ScrollWindowUpdateScrollRect
+    local origScrollOffset       = ScrollWindowSetOffset
+    local origGetPing            = GetShardPingInfo
+    local origLoadFav            = Login.LoadFavoriteShards
+    local origLearnShards        = Login.LearnShardListFromServer
+
+    local okRun, runErr = pcall(function()
+        local mockWindows = {}
+        local mockIds     = {}
+        local createCalls = 0
+
+        DoesWindowNameExist      = function(n) return mockWindows[n] == true end
+        CreateWindowFromTemplate = function(n) mockWindows[n] = true; createCalls = createCalls + 1 end
+        DestroyWindow            = function(n) mockWindows[n] = nil; mockIds[n] = nil end
+        WindowAssignFocus        = function() end
+        LabelSetText             = function() end
+        ButtonSetDisabledFlag    = function() end
+        ButtonSetText            = function() end
+        ButtonSetPressedFlag     = function() end
+        WindowClearAnchors       = function() end
+        WindowAddAnchor          = function() end
+        WindowSetShowing         = function() end
+        WindowSetId              = function(n, id) mockIds[n] = id end
+        WindowGetId              = function(n) return mockIds[n] or 0 end
+        DynamicImageSetTexture   = function() end
+        ScrollWindowUpdateScrollRect = function() end
+        ScrollWindowSetOffset    = function() end
+        GetShardPingInfo         = function() return 45, 0 end
+        Login.LoadFavoriteShards = function() end
+        Login.LearnShardListFromServer = function() end
+
+        Login.CurStageData = {}
+        Login.MaxCreatedShardRows = 0
+        SystemData = SystemData or {}
+        SystemData.Login = SystemData.Login or { MEDIUM_POPULATION = 2, HIGH_POPULATION = 3 }
+        SystemData.Settings = SystemData.Settings or { Language = { type = 1, LANGUAGE_JPN = 1 } }
+        UserData = UserData or { Settings = { Login = { lastShardSelected = 61 } } }
+
+        -- Inject duplicate shardNum=61 (JPN New Legacy S2) at indices 28 & 30 plus invalid rows
+        SystemData.Login.shardList = {
+            [28] = { shardNum = 61, shardName = "JPN New Legacy S2", timeZone = 247, population = 1, percentFull = 10 },
+            [29] = { shardNum = 47, shardName = "New Legacy S2",     timeZone = 5,   population = 1, percentFull = 15 },
+            [30] = { shardNum = 61, shardName = "JPN New Legacy S2", timeZone = 247, population = 1, percentFull = 10 },
+            [31] = { shardNum = 54, shardName = "Test Center 1",     timeZone = 50,  population = 1, percentFull = 5  },
+            [32] = { shardNum = -1, shardName = "InvalidMinusOne",   timeZone = 0,   population = 0, percentFull = 0  },
+            [33] = { shardNum = 99, shardName = "   ",               timeZone = 0,   population = 0, percentFull = 0  },
+        }
+
+        -- First Initialize
+        Login.LoginStages[Login.STAGE_SERVERSELECT].Initialize()
+        local counts = {}
+        for _, sh in ipairs(Login.CurStageData.SortedShardList or {}) do
+            counts[sh.shardNum] = (counts[sh.shardNum] or 0) + 1
+        end
+        local activeWinCount = 0
+        for wn, alive in pairs(mockWindows) do
+            if alive and string.find(wn, "^shard_") then
+                activeWinCount = activeWinCount + 1
+            end
+        end
+        assertCheck(
+            #(Login.CurStageData.SortedShardList or {}) == 3
+                and Login.CurStageData.NumShards == 3
+                and counts[61] == 1 and counts[47] == 1 and counts[54] == 1
+                and activeWinCount == 3 and mockWindows["shard_4"] == nil,
+            "CASE1_DEDUP_DUPLICATE_SHARD_61_AND_SKIP_INVALID"
+        )
+
+        -- Second Initialize without Shutdown (stale row cleanup safety)
+        mockWindows["shard_9"] = true
+        Login.MaxCreatedShardRows = 9
+        Login.LoginStages[Login.STAGE_SERVERSELECT].Initialize()
+        local activeWinCount2 = 0
+        for wn, alive in pairs(mockWindows) do
+            if alive and string.find(wn, "^shard_") then
+                activeWinCount2 = activeWinCount2 + 1
+            end
+        end
+        assertCheck(
+            #(Login.CurStageData.SortedShardList or {}) == 3
+                and Login.CurStageData.NumShards == 3
+                and activeWinCount2 == 3 and mockWindows["shard_9"] == nil,
+            "CASE2_REINIT_CLEANUP_STALE_SHARD_WINDOWS"
+        )
+
+        -- Shutdown cleans up all rows safely
+        Login.LoginStages[Login.STAGE_SERVERSELECT].Shutdown()
+        local remainAfterShutdown = 0
+        for wn, alive in pairs(mockWindows) do
+            if alive and string.find(wn, "^shard_") then
+                remainAfterShutdown = remainAfterShutdown + 1
+            end
+        end
+        assertCheck(remainAfterShutdown == 0 and Login.CurStageData.NumShards == 0, "CASE3_SHUTDOWN_DESTROYS_ALL_ROWS")
+    end)
+
+    -- Restore live globals unconditionally
+    Login.CurStageData             = origCurStageData
+    Login.MaxCreatedShardRows      = origMaxCreated
+    if SystemData and SystemData.Login then
+        SystemData.Login.shardList = origShardList
+    end
+    DoesWindowNameExist            = origDoesWinExist
+    CreateWindowFromTemplate       = origCreateWin
+    DestroyWindow                  = origDestroyWin
+    WindowAssignFocus              = origAssignFocus
+    LabelSetText                   = origLabelSetText
+    ButtonSetDisabledFlag          = origBtnSetDisabled
+    ButtonSetText                  = origBtnSetText
+    ButtonSetPressedFlag           = origBtnSetPressed
+    WindowClearAnchors             = origWinClearAnchors
+    WindowAddAnchor                = origWinAddAnchor
+    WindowSetShowing               = origWinSetShowing
+    WindowSetId                    = origWinSetId
+    WindowGetId                    = origWinGetId
+    DynamicImageSetTexture         = origDynImgSetTex
+    ScrollWindowUpdateScrollRect   = origScrollRect
+    ScrollWindowSetOffset          = origScrollOffset
+    GetShardPingInfo               = origGetPing
+    Login.LoadFavoriteShards       = origLoadFav
+    Login.LearnShardListFromServer = origLearnShards
+
+    if not okRun then
+        res.failed = res.failed + 1
+        res.checks[#res.checks + 1] = { name = "RUNTIME_ERROR: " .. tostring(runErr), ok = false }
+    end
+    return res
 end
 
