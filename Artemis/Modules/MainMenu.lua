@@ -260,7 +260,12 @@ function MM.RefreshMenuStates()
 	Artemis.UI.SetText(win .. "Title", isEn and "Main Menu" or "メインメニュー")
 	if DoesWindowNameExist(win .. "VerFooter") then
 		local cfg = MM.CreditsConfig or MainMenuWindow.CreditsConfig or {}
-		local verStr = string.format("%s %s (Build %s)", cfg.packageName or "UO_Artemis", cfg.version or "v1.0.0", cfg.build or "2026.12.24")
+		local verStr = string.format(
+			"%s %s (Build %s)",
+			cfg.packageName or "UO_Artemis",
+			(Artemis and Artemis.Version) and ("v" .. tostring(Artemis.Version)) or (cfg.version or "v1.0.0"),
+			(Artemis and Artemis.Build) or cfg.build or "2026.12.25.1120"
+		)
 		Artemis.UI.SetText(win .. "VerFooter", verStr)
 	end
 	if DoesWindowNameExist(MM.AboutWindowName) and MM.RefreshAboutWindow then
@@ -785,10 +790,15 @@ function MM.EnsureWindowBuilt()
 	curY = curY + 4
 	local cfg = MM.CreditsConfig or MainMenuWindow.CreditsConfig or {}
 	UI.CreateLabel(win, win .. "VerFooter", {
-		text      = string.format("%s %s (Build %s)", cfg.packageName or "UO_Artemis", cfg.version or "v1.0.0", cfg.build or "2026.12.24"),
-		x         = 10,
+		text      = string.format(
+			"%s %s (Build %s)",
+			cfg.packageName or "UO_Artemis",
+			(Artemis and Artemis.Version) and ("v" .. tostring(Artemis.Version)) or (cfg.version or "v1.0.0"),
+			(Artemis and Artemis.Build) or cfg.build or "2026.12.25.1120"
+		),
+		x         = 6,
 		y         = curY,
-		width     = winW - 20,
+		width     = winW - 12,
 		height    = 18,
 		align     = "center",
 		fontScale = 0.64,
@@ -862,7 +872,15 @@ function MM.RefreshAboutWindow()
 	local isEn = (Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
 
 	UI.SetText(win .. "Title", isEn and "✦ UO_Artemis — Credits & About" or "✦ UO_Artemis — クレジット・権利表記")
-	UI.SetText(win .. "PkgTitle", string.format("%s  %s  (Build %s)", cfg.packageName or "UO_Artemis", cfg.version or "v1.0.0", cfg.build or "2026.12.24"))
+	UI.SetText(
+		win .. "PkgTitle",
+		string.format(
+			"%s  %s  (Build %s)",
+			cfg.packageName or "UO_Artemis",
+			(Artemis and Artemis.Version) and ("v" .. tostring(Artemis.Version)) or (cfg.version or "v1.0.0"),
+			(Artemis and Artemis.Build) or cfg.build or "2026.12.25.1120"
+		)
+	)
 	UI.SetText(win .. "PkgSub", isEn and (cfg.subtitleEn or "") or (cfg.subtitleJp or ""))
 	UI.SetText(
 		win .. "AuthorLine",
@@ -972,8 +990,14 @@ function MM.EnsureAboutWindowBuilt()
 		width  = cardW,
 		height = 78,
 	})
+	local aboutCfg = MM.CreditsConfig or MainMenuWindow.CreditsConfig or {}
 	UI.CreateLabel(win, win .. "PkgTitle", {
-		text      = "UO_Artemis  v1.0.0 (Build 2026.12.24)",
+		text      = string.format(
+			"%s  %s  (Build %s)",
+			aboutCfg.packageName or "UO_Artemis",
+			(Artemis and Artemis.Version) and ("v" .. tostring(Artemis.Version)) or (aboutCfg.version or "v1.0.0"),
+			(Artemis and Artemis.Build) or aboutCfg.build or "2026.12.25.1120"
+		),
 		x         = padX + 12,
 		y         = 49,
 		width     = cardW - 24,
