@@ -54,6 +54,9 @@ function UI.IsExcludedFromLightInk(winOrElemName)
 	if type(winOrElemName) ~= "string" then
 		return false
 	end
+	if string.find(winOrElemName, "ArtemisObjHandleKeyword", 1, true) == 1 then
+		return false
+	end
 	if string.find(winOrElemName, "ArtemisRunebookWindow", 1, true) == 1
 		or string.find(winOrElemName, "ArtemisRunicAtlasWindow", 1, true) == 1
 		or string.find(winOrElemName, "ArtemisJewelryBoxWindow", 1, true) == 1

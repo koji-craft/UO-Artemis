@@ -2176,9 +2176,45 @@ Loc.ExactMap = {
 	["⑦ 右クリックで一時除外（イグノア記憶）"] = "7. Right-Click Handle to Ignore Temporarily",
 	["右クリックで閉じた死体・不要品を押し直し時も再表示しない"] = "Remember handles closed via right-click so Ctrl+Shift won't re-show them",
 	["⑧ クイック切替・ピン留めバーの表示"] = "8. Handle Quick-Filter & Pin Mini-Bar",
+	["戦闘FX・警告"] = "Combat FX",
+	["対象別（自分 / 他PC / NPC・敵 / 頭上共通）の頭上表示・HPバー・死体名を設定します。"] = "Configure overhead names, HP bars & corpse names per group (Self / Players / NPCs / Common).",
+	["Ctrl+Shift オブジェクトハンドルの対象フィルタ・透過度・サイズ・最大件数・開封済み死体表示・3スロットキーワードフィルタを設定します。"] = "Configure Ctrl+Shift Object Handle target filters, opacity, scale, max count, opened corpses & 3-slot keyword filter.",
+	["設定したい対象グループ（自分・他プレイヤー・モンスター/NPC・頭上共通）を切り替えます。※Ctrl+Shiftオブジェクトハンドルは『ハンドル』タブまたはミニバー右クリックから設定できます。"] = "Switch target group (Self / Other Players / Monsters & NPCs / Common). *Ctrl+Shift Object Handles can be configured in the 'Handles' tab or via mini-bar right-click.",
 	["固定(Pin)・対象切替・除外解除を行う小型ミニバー"] = "Show mini-bar for pinning handles, switching filters & clearing ignores",
 	["連動表示"] = "Auto",
 	["常時表示"] = "Always",
+	["⑨ キーワードフィルタ（カスタム 3 スロット）"] = "9. Keyword Filter (3 Custom Slots)",
+	["3スロットに複数キーワード（OR / -除外）を登録して抽出"] = "Filter handles by custom keywords across 3 slots (OR / -Exclude)",
+	["任意のキーワード（カンマ・読点・改行区切りで複数 OR 指定、先頭『-』で除外 NOT 指定）を最大 3 スロットまで登録し、死体・モバイル・アイテム・箱を横断して一致するオブジェクトハンドルだけを抽出表示します。クイックバーの［指定1〜3］ボタン（左クリックで ON / スロット切替・右クリックで編集）からも即時操作できます。"] = "Register custom keywords (comma/newline-separated OR match, leading '-' for NOT exclude) across up to 3 preset slots to filter object handles across corpses, mobiles, items, and containers. Also accessible directly from the Quick Bar [Kw1-3] button (L-Click: ON / Cycle Slot, R-Click: Edit).",
+	["キーワード編集..."] = "Edit Keywords...",
+	["指定1"] = "Kw1",
+	["指定2"] = "Kw2",
+	["指定3"] = "Kw3",
+	["対象フィルタ: キーワード指定（左クリック: ON/切替 | 右クリック: 編集）"] = "Target Filter: Keyword Match (L-Click: ON/Cycle | R-Click: Edit)",
+	["対象フィルタ: キーワード指定"] = "Target Filter: Keyword Match",
+	["未登録（クリックでキーワード設定を開く）"] = "Not configured (Click to open Keyword Editor)",
+	["左クリック: ON / スロット切替 | 右クリック: キーワード編集"] = "L-Click: ON / Cycle Slot | R-Click: Edit Keywords",
+	["★ キーワードフィルタを編集 (3スロット)..."] = "* Edit Keyword Filter (3 Slots)...",
+	[" (未設定)"] = " (Empty)",
+	["オブジェクトハンドル キーワードフィルタ編集"] = "Object Handle Keyword Filter Editor",
+	["スロット 1"] = "Slot 1",
+	["スロット 2"] = "Slot 2",
+	["スロット 3"] = "Slot 3",
+	["編集するプリセットスロットを切り替え（最大3スロット保存可能）"] = "Switch preset slot to edit (up to 3 slots saved)",
+	["スロット名 (任意):"] = "Slot Name (Optional):",
+	["キーワード (OR一致 / -除外):"] = "Keywords (OR Match / -Exclude):",
+	["カンマ(,) / 読点(、) / 改行で複数指定（OR）・先頭「-」で除外（NOT）"] = "Separate by comma (,), semicolon (;), or newline (OR); prefix '-' to exclude (NOT)",
+	["対象: 0件 / 除外: 0件"] = "Match: 0 / Exclude: 0",
+	["対象: %d件 / 除外: %d件"] = "Match: %d / Exclude: %d",
+	["保存して適用"] = "Save & Apply",
+	["このスロットを保存し、即座にキーワードフィルタをONにしてハンドルへ反映します"] = "Save this slot and immediately enable Keyword Filter on Object Handles",
+	["保存のみ"] = "Save Only",
+	["フィルタ状態を変えずにこのスロットの設定だけ保存します"] = "Save this slot without changing the active handle filter",
+	["このスロットの名前とキーワード入力欄を空にします"] = "Clear the slot name and keyword input fields for this slot",
+	["キーワード編集ウィンドウを閉じます"] = "Close the Keyword Filter Editor window",
+	["未登録（3スロットに複数キーワードを保存可能）"] = "None configured (save keywords in up to 3 slots)",
+	["使用中: スロット%d [%s]"] = "Active: Slot %d [%s]",
+	["3スロット中 %d件登録済み（現在OFF）"] = "%d/3 slots configured (OFF)",
 	["① エフェクト全体ON/OFF ＆ 描画負荷モード"] = "1. Master Field Effects & Performance Mode",
 	["標準フル(2層) / 省負荷ライト(1層) / 超軽量リングのみ / 全体OFF"] = "Full 2-Layer 3D Sprites / Light 1-Layer / Ring Only / Master OFF",
 	["標準フル"] = "Full (2L)",
@@ -10042,6 +10078,9 @@ Loc.ExactMap = {
 }
 
 Loc.PatternRules = {
+	{ "^対象:%s*(%d+)件%s*/%s*除外:%s*(%d+)件$", "Match: %1 / Exclude: %2" },
+	{ "^使用中:%s*スロット(%d+)%s*%[(.*)%]$", "Active: Slot %1 [%2]" },
+	{ "^3スロット中%s*(%d+)件登録済み（現在OFF）$", "%1/3 slots configured (OFF)" },
 	{ "^ラボ %((%d+)%)$", "Labs (%1)" },
 	{ "^待機中（残 (%d+)s・解除）$", "Wait (%1s - Cancel)" },
 	{ "^%[注意%] 戦闘直後のため、あと (%d+) 秒間は即時ログアウトできません（今すぐ抜けると5分間ワールドに残留します）$", "[Notice] Combat cooldown: %1s left until safe logout (forcing now leaves character for 5 min)" },
@@ -12088,6 +12127,9 @@ function Loc.ApplyLanguageChange()
 	end
 	if PartyWindow and PartyWindow.RefreshLanguageUI then
 		pcall(PartyWindow.RefreshLanguageUI)
+	end
+	if ObjectHandleWindow and ObjectHandleWindow.RefreshLanguageUI then
+		pcall(ObjectHandleWindow.RefreshLanguageUI)
 	end
 	if ChatWindow and ChatWindow.RefreshAllWindows then
 		pcall(ChatWindow.RefreshAllWindows, false)

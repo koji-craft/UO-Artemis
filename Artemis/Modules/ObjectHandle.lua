@@ -52,6 +52,20 @@ ObjectHandleWindow.CascadeEnabled    = true   -- Auto vertical unstacking
 ObjectHandleWindow.CorpseOpenedMode  = "check" -- "check" | "hide" | "normal"
 ObjectHandleWindow.EmptyContainerMode = "hide" -- "hide" | "dim" | "normal" (0 Items confirmed world containers)
 ObjectHandleWindow.ContainersOnly    = false   -- QuickBar [箱] filter mode
+ObjectHandleWindow.KeywordFilterOnly = false   -- BUG-566: Exclusive 3-slot keyword filter mode
+ObjectHandleWindow.ActiveKeywordSlot = 1       -- BUG-566: Active slot (1..3)
+ObjectHandleWindow.KEYWORD_SLOT_COUNT = 3
+ObjectHandleWindow.KeywordPresets    = {
+	[1] = { name = "", raw = "", includes = {}, excludes = {} },
+	[2] = { name = "", raw = "", includes = {}, excludes = {} },
+	[3] = { name = "", raw = "", includes = {}, excludes = {} },
+}
+ObjectHandleWindow.KeywordEditorName      = "ArtemisObjHandleKeywordWindow"
+ObjectHandleWindow.KeywordEditorOpen      = false
+ObjectHandleWindow.KeywordEditorSlot      = 1
+ObjectHandleWindow.KeywordEditorDrafts    = nil
+ObjectHandleWindow.KeywordEditorLastRaw   = nil
+ObjectHandleWindow.KeywordEditorPollTimer = 0
 ObjectHandleWindow.RightClickIgnore  = true   -- Remember R-clicked handles as ignored
 ObjectHandleWindow.QuickBarMode      = "auto" -- "auto" | "always" | "off"
 ObjectHandleWindow.QuickBarLocked    = false
@@ -196,6 +210,353 @@ local function W(str)
 	if type(str) == "wstring" then return str end
 	if Artemis and Artemis.W then return Artemis.W(tostring(str or "")) end
 	return StringToWString(tostring(str or ""))
+end
+
+local function W_Raw(str)
+	if type(str) == "wstring" then return str end
+	if Artemis and Artemis.W_Raw then return Artemis.W_Raw(tostring(str or "")) end
+	if Artemis and Artemis.UTF8 and Artemis.UTF8.ToWString then
+		return Artemis.UTF8.ToWString(tostring(str or ""))
+	end
+	return W(str)
+end
+
+local function S(ws)
+	if type(ws) == "string" then return ws end
+	if Artemis and Artemis.S then return Artemis.S(ws) end
+	if Artemis and Artemis.UTF8 and Artemis.UTF8.FromWString then
+		return Artemis.UTF8.FromWString(ws)
+	end
+	return tostring(ws or "")
+end
+
+local function IsEnglishLocale()
+	return (Artemis and Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
+end
+
+local KW_BTN_LABELS  = { "指定1", "指定2", "指定3" }
+local KW_SLOT_LABELS = { "スロット 1", "スロット 2", "スロット 3" }
+
+local function TrimKeywordToken(str)
+	if type(str) ~= "string" or str == "" then return "" end
+	local s = str
+	while true do
+		local nextS = string.gsub(s, "^[%s\t]+", "")
+		nextS = string.gsub(nextS, "[%s\t]+$", "")
+		nextS = string.gsub(nextS, "^\227\128\128+", "")
+		nextS = string.gsub(nextS, "\227\128\128+$", "")
+		if nextS == s then break end
+		s = nextS
+	end
+	return s
+end
+
+local function EncodeUtf8Ascii(str)
+	if type(str) ~= "string" or str == "" then return "" end
+	return (string.gsub(str, "([^%w%-%._~ ,])", function(c)
+		return string.format("%%%02X", string.byte(c))
+	end))
+end
+
+local function DecodeUtf8Ascii(str)
+	if type(str) ~= "string" or str == "" then return "" end
+	return (string.gsub(str, "%%(%x%x)", function(hex)
+		return string.char(tonumber(hex, 16) or 32)
+	end))
+end
+
+local function GetPrefStore()
+	if Artemis and Artemis.DataStore and Artemis.DataStore.SaveString then
+		return Artemis.DataStore
+	end
+	return Interface
+end
+
+-- BUG-566: Parse comma / ideographic comma / semicolon / newline expression (preserving spaces inside phrases)
+function ObjectHandleWindow.ParseKeywordExpression(rawStr)
+	local includes = {}
+	local excludes = {}
+	if type(rawStr) ~= "string" or rawStr == "" then
+		return includes, excludes
+	end
+	local norm = string.gsub(rawStr, "\r\n", "\n")
+	norm = string.gsub(norm, "\r", "\n")
+	norm = string.gsub(norm, "\227\128\129", "\n") -- Full-width Japanese reading comma
+	norm = string.gsub(norm, "\239\188\140", "\n") -- Full-width comma
+	norm = string.gsub(norm, "\239\188\155", "\n") -- Full-width semicolon
+	norm = string.gsub(norm, "[,;]", "\n")
+
+	local seenInc = {}
+	local seenExc = {}
+	for part in string.gmatch(norm, "[^\n]+") do
+		local tok = TrimKeywordToken(part)
+		if tok ~= "" then
+			local isExclude = false
+			if string.sub(tok, 1, 1) == "-" then
+				isExclude = true
+				tok = TrimKeywordToken(string.sub(tok, 2))
+			elseif string.sub(tok, 1, 3) == "\239\188\141" then
+				isExclude = true
+				tok = TrimKeywordToken(string.sub(tok, 4))
+			end
+			if tok ~= "" then
+				local low = string.lower(tok)
+				if isExclude then
+					if not seenExc[low] then
+						seenExc[low] = true
+						excludes[#excludes + 1] = low
+					end
+				else
+					if not seenInc[low] then
+						seenInc[low] = true
+						includes[#includes + 1] = low
+					end
+				end
+			end
+		end
+	end
+	return includes, excludes
+end
+
+function ObjectHandleWindow.EnsureKeywordPresetsTable()
+	if type(ObjectHandleWindow.KeywordPresets) ~= "table" then
+		ObjectHandleWindow.KeywordPresets = {}
+	end
+	for i = 1, (ObjectHandleWindow.KEYWORD_SLOT_COUNT or 3) do
+		local p = ObjectHandleWindow.KeywordPresets[i]
+		if type(p) ~= "table" then
+			ObjectHandleWindow.KeywordPresets[i] = { name = "", raw = "", includes = {}, excludes = {} }
+		else
+			p.name     = tostring(p.name or "")
+			p.raw      = tostring(p.raw or "")
+			p.includes = type(p.includes) == "table" and p.includes or {}
+			p.excludes = type(p.excludes) == "table" and p.excludes or {}
+		end
+	end
+end
+
+function ObjectHandleWindow.HasKeywordInSlot(slotIdx)
+	ObjectHandleWindow.EnsureKeywordPresetsTable()
+	local idx = math.max(1, math.min(ObjectHandleWindow.KEYWORD_SLOT_COUNT or 3, tonumber(slotIdx) or ObjectHandleWindow.ActiveKeywordSlot or 1))
+	local p = ObjectHandleWindow.KeywordPresets[idx]
+	if not p then return false end
+	return ((#p.includes) + (#p.excludes)) > 0
+end
+
+-- Zero-GC matcher: supports UTF-8 string or wstring, case-insensitive ASCII + Japanese substring, NOT > OR priority
+function ObjectHandleWindow.MatchesKeywordSlot(nameStrOrW, slotIdx, objectId, isCorpse)
+	ObjectHandleWindow.EnsureKeywordPresetsTable()
+	local idx = math.max(1, math.min(ObjectHandleWindow.KEYWORD_SLOT_COUNT or 3, tonumber(slotIdx) or ObjectHandleWindow.ActiveKeywordSlot or 1))
+	local p = ObjectHandleWindow.KeywordPresets[idx]
+	if not p then return false end
+
+	local inc  = p.includes
+	local exc  = p.excludes
+	local incN = #inc
+	local excN = #exc
+	if incN == 0 and excN == 0 then
+		return false
+	end
+
+	local rawStr = ""
+	local nameW  = nil
+	if type(nameStrOrW) == "wstring" then
+		nameW = nameStrOrW
+		if Artemis and Artemis.RepairUtf8MojibakeW then
+			nameW = Artemis.RepairUtf8MojibakeW(nameW)
+		end
+		rawStr = S(nameW)
+	elseif type(nameStrOrW) == "string" then
+		rawStr = nameStrOrW
+	end
+	if rawStr == "" then
+		return false
+	end
+	local lowStr = string.lower(rawStr)
+
+	local jaLow = nil
+	if nameW and Artemis and Artemis.MonsterNameReplacer and Artemis.MonsterNameReplacer.ResolveForFilter then
+		local jaW = Artemis.MonsterNameReplacer.ResolveForFilter(nameW, objectId, isCorpse)
+		if jaW and jaW ~= L"" then
+			local jaS = S(jaW)
+			if jaS ~= "" and jaS ~= rawStr then
+				jaLow = string.lower(jaS)
+			end
+		end
+	end
+
+	for i = 1, excN do
+		local pat = exc[i]
+		if string.find(lowStr, pat, 1, true) or (jaLow and string.find(jaLow, pat, 1, true)) then
+			return false
+		end
+	end
+
+	if incN == 0 then
+		return true
+	end
+
+	for i = 1, incN do
+		local pat = inc[i]
+		if string.find(lowStr, pat, 1, true) or (jaLow and string.find(jaLow, pat, 1, true)) then
+			return true
+		end
+	end
+	return false
+end
+
+function ObjectHandleWindow.GetKeywordSlotPreview(slotIdx, maxLen)
+	ObjectHandleWindow.EnsureKeywordPresetsTable()
+	local idx = math.max(1, math.min(ObjectHandleWindow.KEYWORD_SLOT_COUNT or 3, tonumber(slotIdx) or 1))
+	local p = ObjectHandleWindow.KeywordPresets[idx]
+	if not p then return "" end
+	local parts = {}
+	for i = 1, #p.includes do
+		parts[#parts + 1] = p.includes[i]
+	end
+	for i = 1, #p.excludes do
+		parts[#parts + 1] = "-" .. p.excludes[i]
+	end
+	local s = table.concat(parts, ", ")
+	local cap = tonumber(maxLen) or 48
+	if #s > cap then
+		local cut = cap
+		while cut > 1 do
+			local b = string.byte(s, cut)
+			if b < 128 or b >= 192 then
+				if b >= 192 then cut = cut - 1 end
+				break
+			end
+			cut = cut - 1
+		end
+		s = string.sub(s, 1, math.max(1, cut)) .. "..."
+	end
+	return s
+end
+
+function ObjectHandleWindow.GetKeywordSummaryText()
+	ObjectHandleWindow.EnsureKeywordPresetsTable()
+	local regCount = 0
+	for i = 1, (ObjectHandleWindow.KEYWORD_SLOT_COUNT or 3) do
+		if ObjectHandleWindow.HasKeywordInSlot(i) then
+			regCount = regCount + 1
+		end
+	end
+	if regCount == 0 then
+		return "未登録（3スロットに複数キーワードを保存可能）"
+	end
+	if ObjectHandleWindow.KeywordFilterOnly then
+		local slotIdx = ObjectHandleWindow.ActiveKeywordSlot or 1
+		local prev = ObjectHandleWindow.GetKeywordSlotPreview(slotIdx, 36)
+		if IsEnglishLocale() then
+			return string.format("Active: Slot %d [%s]", slotIdx, prev)
+		end
+		return string.format("使用中: スロット%d [%s]", slotIdx, prev)
+	end
+	if IsEnglishLocale() then
+		return string.format("%d/3 slots configured (OFF)", regCount)
+	end
+	return string.format("3スロット中 %d件登録済み（現在OFF）", regCount)
+end
+
+function ObjectHandleWindow.SaveKeywordPreferences()
+	ObjectHandleWindow.EnsureKeywordPresetsTable()
+	local store = GetPrefStore()
+	if not store then return end
+	if store.SaveBoolean then
+		store.SaveBoolean("Artemis_ObjHandleKwOnly", ObjectHandleWindow.KeywordFilterOnly == true)
+	end
+	if store.SaveNumber then
+		store.SaveNumber("Artemis_ObjHandleKwSlot", tonumber(ObjectHandleWindow.ActiveKeywordSlot) or 1)
+	end
+	if store.SaveString then
+		for i = 1, (ObjectHandleWindow.KEYWORD_SLOT_COUNT or 3) do
+			local p = ObjectHandleWindow.KeywordPresets[i]
+			local encName = EncodeUtf8Ascii(p.name or "")
+			local encRaw  = EncodeUtf8Ascii(p.raw or "")
+			local chunkA  = string.sub(encRaw, 1, 460)
+			local chunkB  = (#encRaw > 460) and string.sub(encRaw, 461, 920) or ""
+			store.SaveString("Artemis_ObjHandleKwName_" .. i, encName)
+			store.SaveString("Artemis_ObjHandleKwRawA_" .. i, chunkA)
+			store.SaveString("Artemis_ObjHandleKwRawB_" .. i, chunkB)
+		end
+	end
+end
+
+function ObjectHandleWindow.LoadKeywordPreferences()
+	ObjectHandleWindow.EnsureKeywordPresetsTable()
+	local store = GetPrefStore()
+	if not store then return end
+	if store.LoadNumber then
+		local sl = math.floor((tonumber(store.LoadNumber("Artemis_ObjHandleKwSlot", 1)) or 1) + 0.5)
+		if sl < 1 or sl > (ObjectHandleWindow.KEYWORD_SLOT_COUNT or 3) then sl = 1 end
+		ObjectHandleWindow.ActiveKeywordSlot = sl
+	end
+	if store.LoadString then
+		for i = 1, (ObjectHandleWindow.KEYWORD_SLOT_COUNT or 3) do
+			local encName = store.LoadString("Artemis_ObjHandleKwName_" .. i, "") or ""
+			local chunkA  = store.LoadString("Artemis_ObjHandleKwRawA_" .. i, "") or ""
+			local chunkB  = store.LoadString("Artemis_ObjHandleKwRawB_" .. i, "") or ""
+			local nameStr = TrimKeywordToken(DecodeUtf8Ascii(encName))
+			local rawStr  = DecodeUtf8Ascii(chunkA .. chunkB)
+			local inc, exc = ObjectHandleWindow.ParseKeywordExpression(rawStr)
+			ObjectHandleWindow.KeywordPresets[i] = {
+				name     = nameStr,
+				raw      = rawStr,
+				includes = inc,
+				excludes = exc,
+			}
+		end
+	end
+	if store.LoadBoolean then
+		local kwOnly = (store.LoadBoolean("Artemis_ObjHandleKwOnly", false) == true)
+		if kwOnly and not ObjectHandleWindow.HasKeywordInSlot(ObjectHandleWindow.ActiveKeywordSlot) then
+			kwOnly = false
+		end
+		ObjectHandleWindow.KeywordFilterOnly = kwOnly
+		if kwOnly then
+			ObjectHandleWindow.ContainersOnly = false
+		end
+	end
+end
+
+function ObjectHandleWindow.SaveKeywordSlot(slotIdx, slotName, rawText, applyNow)
+	ObjectHandleWindow.EnsureKeywordPresetsTable()
+	local idx = math.max(1, math.min(ObjectHandleWindow.KEYWORD_SLOT_COUNT or 3, tonumber(slotIdx) or 1))
+	local cleanName = TrimKeywordToken(tostring(slotName or ""))
+	local cleanRaw  = tostring(rawText or "")
+	local inc, exc  = ObjectHandleWindow.ParseKeywordExpression(cleanRaw)
+	ObjectHandleWindow.KeywordPresets[idx] = {
+		name     = cleanName,
+		raw      = cleanRaw,
+		includes = inc,
+		excludes = exc,
+	}
+	if applyNow then
+		ObjectHandleWindow.ActiveKeywordSlot = idx
+		if (#inc + #exc) > 0 then
+			ObjectHandleWindow.SaveKeywordPreferences()
+			ObjectHandleWindow.SetFilterPreset("custom" .. tostring(idx))
+		else
+			ObjectHandleWindow.KeywordFilterOnly = false
+			ObjectHandleWindow.SaveKeywordPreferences()
+			ObjectHandleWindow.SetFilterPreset("all")
+		end
+	else
+		if ObjectHandleWindow.KeywordFilterOnly and ObjectHandleWindow.ActiveKeywordSlot == idx and (#inc + #exc) == 0 then
+			ObjectHandleWindow.KeywordFilterOnly = false
+		end
+		ObjectHandleWindow.SaveKeywordPreferences()
+		if ObjectHandleWindow.KeywordFilterOnly and ObjectHandleWindow.ActiveKeywordSlot == idx
+			and (ObjectHandleWindow.Active or ObjectHandleWindow.Pinned) and ObjectHandleWindow.LastSnapshot then
+			ObjectHandleWindow.RebuildFromLastSnapshot()
+		end
+		ObjectHandleWindow.RefreshQuickBar()
+		if Artemis and Artemis.SettingsMenu and Artemis.SettingsMenu.RefreshUI
+			and DoesWindowNameExist("ArtemisSettingsWindow") and WindowGetShowing("ArtemisSettingsWindow") then
+			pcall(Artemis.SettingsMenu.RefreshUI)
+		end
+	end
 end
 
 local function NowSec()
@@ -1150,14 +1511,18 @@ function ObjectHandleWindow.RefreshQuickBar()
 	local fMobile  = (flt.eMobileFilter ~= nil)    and flt.eMobileFilter    or 4
 	local fItems   = (flt.eItemsOnlyFilter ~= nil) and flt.eItemsOnlyFilter or 5
 	local isContOnly = (ObjectHandleWindow.ContainersOnly == true)
+	local isKwOnly   = (ObjectHandleWindow.KeywordFilterOnly == true)
+	local activeSlot = math.max(1, math.min(ObjectHandleWindow.KEYWORD_SLOT_COUNT or 3, tonumber(ObjectHandleWindow.ActiveKeywordSlot) or 1))
+	local kwBtnLabel = KW_BTN_LABELS[activeSlot] or "指定1"
 
 	StyleBarButtonFixed(bar .. "BtnPin",     ObjectHandleWindow.Pinned and "pin" or "normal", ObjectHandleWindow.Pinned and "📌固定" or "固定")
-	StyleBarButtonFixed(bar .. "BtnAll",     (not isContOnly and cur == fDynamic) and "active" or "normal", "全")
-	StyleBarButtonFixed(bar .. "BtnCorpse",  (not isContOnly and cur == fCorpse)  and "active" or "normal", "死体")
-	StyleBarButtonFixed(bar .. "BtnBox",     isContOnly and "active" or "normal", "箱")
-	StyleBarButtonFixed(bar .. "BtnMobile",  (not isContOnly and cur == fMobile)  and "active" or "normal", "モバ")
-	StyleBarButtonFixed(bar .. "BtnItems",   (not isContOnly and cur == fItems)   and "active" or "normal", "物")
-	StyleBarButtonFixed(bar .. "BtnNPC",     (not isContOnly and cur == fNPC)     and "active" or "normal", "NPC")
+	StyleBarButtonFixed(bar .. "BtnAll",     (not isContOnly and not isKwOnly and cur == fDynamic) and "active" or "normal", "全")
+	StyleBarButtonFixed(bar .. "BtnCorpse",  (not isContOnly and not isKwOnly and cur == fCorpse)  and "active" or "normal", "死体")
+	StyleBarButtonFixed(bar .. "BtnBox",     (isContOnly and not isKwOnly) and "active" or "normal", "箱")
+	StyleBarButtonFixed(bar .. "BtnMobile",  (not isContOnly and not isKwOnly and cur == fMobile)  and "active" or "normal", "モバ")
+	StyleBarButtonFixed(bar .. "BtnItems",   (not isContOnly and not isKwOnly and cur == fItems)   and "active" or "normal", "物")
+	StyleBarButtonFixed(bar .. "BtnNPC",     (not isContOnly and not isKwOnly and cur == fNPC)     and "active" or "normal", "NPC")
+	StyleBarButtonFixed(bar .. "BtnCustom",  isKwOnly and "active" or "normal", kwBtnLabel)
 	StyleBarButtonFixed(bar .. "BtnCascade", ObjectHandleWindow.CascadeEnabled and "active" or "normal", "整列")
 
 	local ignCnt = ObjectHandleWindow.GetIgnoredCount()
@@ -1169,13 +1534,61 @@ function ObjectHandleWindow.RefreshQuickBar()
 	end
 end
 
+function ObjectHandleWindow.OnQuickBarCustomClick()
+	ObjectHandleWindow.EnsureKeywordPresetsTable()
+	local maxSlots = ObjectHandleWindow.KEYWORD_SLOT_COUNT or 3
+	local curSlot  = math.max(1, math.min(maxSlots, tonumber(ObjectHandleWindow.ActiveKeywordSlot) or 1))
+
+	if not ObjectHandleWindow.KeywordFilterOnly then
+		if ObjectHandleWindow.HasKeywordInSlot(curSlot) then
+			ObjectHandleWindow.SetFilterPreset("custom" .. tostring(curSlot))
+			return
+		end
+		for s = 1, maxSlots do
+			if ObjectHandleWindow.HasKeywordInSlot(s) then
+				ObjectHandleWindow.SetFilterPreset("custom" .. tostring(s))
+				return
+			end
+		end
+		ObjectHandleWindow.OpenKeywordEditor(curSlot)
+	else
+		for step = 1, maxSlots - 1 do
+			local cand = ((curSlot - 1 + step) % maxSlots) + 1
+			if ObjectHandleWindow.HasKeywordInSlot(cand) then
+				ObjectHandleWindow.SetFilterPreset("custom" .. tostring(cand))
+				return
+			end
+		end
+		ObjectHandleWindow.OpenKeywordEditor(curSlot)
+	end
+end
+
+function ObjectHandleWindow.BuildCustomButtonTooltipW()
+	ObjectHandleWindow.EnsureKeywordPresetsTable()
+	local idx = math.max(1, math.min(ObjectHandleWindow.KEYWORD_SLOT_COUNT or 3, tonumber(ObjectHandleWindow.ActiveKeywordSlot) or 1))
+	local p = ObjectHandleWindow.KeywordPresets[idx]
+	local slotLabelW = W(KW_SLOT_LABELS[idx] or "スロット 1")
+	if p and p.name ~= "" then
+		slotLabelW = slotLabelW .. W_Raw(" [" .. p.name .. "]")
+	end
+	local bodyW = W("対象フィルタ: キーワード指定") .. W_Raw(" (") .. slotLabelW .. W_Raw(")\n")
+	if ObjectHandleWindow.HasKeywordInSlot(idx) then
+		local prev = ObjectHandleWindow.GetKeywordSlotPreview(idx, 120)
+		bodyW = bodyW .. W_Raw(prev) .. W_Raw("\n")
+	else
+		bodyW = bodyW .. W("未登録（クリックでキーワード設定を開く）") .. W_Raw("\n")
+	end
+	bodyW = bodyW .. W("左クリック: ON / スロット切替 | 右クリック: キーワード編集")
+	return bodyW
+end
+
 function ObjectHandleWindow.EnsureQuickBarCreated()
 	local UI = Artemis and Artemis.UI
 	if not UI then return end
 	local bar = ObjectHandleWindow.QuickBarName
 	if DoesWindowNameExist(bar) then return end
 
-	local barW = 360
+	local barW = 408
 	local barH = 26
 
 	UI.CreateWindow({
@@ -1199,7 +1612,7 @@ function ObjectHandleWindow.EnsureQuickBarCreated()
 	})
 
 	local x = 4
-	local function AddBarBtn(suffix, w, text, tip, onClickFn)
+	local function AddBarBtn(suffix, w, text, tip, onClickFn, onRClickFn, onHoverFn)
 		local bName = bar .. suffix
 		UI.CreateButton(bar, bName, {
 			text       = text,
@@ -1215,7 +1628,8 @@ function ObjectHandleWindow.EnsureQuickBarCreated()
 			textColor  = { r = 226, g = 234, b = 246 },
 			tooltip    = tip,
 			onClick    = onClickFn,
-			onRClick   = function()
+			onHover    = onHoverFn,
+			onRClick   = onRClickFn or function()
 				ObjectHandleWindow.OpenQuickContextMenu()
 			end,
 		})
@@ -1243,6 +1657,27 @@ function ObjectHandleWindow.EnsureQuickBarCreated()
 	AddBarBtn("BtnNPC", 36, "NPC", "対象フィルタ: NPCのみ表示", function()
 		ObjectHandleWindow.SetFilterPreset("npc")
 	end)
+	AddBarBtn("BtnCustom", 42, "指定1", "対象フィルタ: キーワード指定（左クリック: ON/切替 | 右クリック: 編集）", function()
+		ObjectHandleWindow.OnQuickBarCustomClick()
+	end, function()
+		ObjectHandleWindow.OpenKeywordEditor(ObjectHandleWindow.ActiveKeywordSlot)
+	end, function(btnName)
+		local bodyW = ObjectHandleWindow.BuildCustomButtonTooltipW()
+		if ItemProperties and ItemProperties.SetActiveItem and WindowData and WindowData.ItemProperties then
+			ItemProperties.SetActiveItem({
+				windowName = btnName,
+				itemId     = 998002,
+				itemType   = WindowData.ItemProperties.TYPE_WSTRINGDATA,
+				detail     = ItemProperties.DETAIL_LONG,
+				title      = L"",
+				body       = bodyW,
+			})
+		elseif Tooltips and Tooltips.CreateTextOnlyTooltip then
+			Tooltips.CreateTextOnlyTooltip(btnName, bodyW)
+			Tooltips.Finalize()
+			Tooltips.AnchorTooltip(Tooltips.ANCHOR_WINDOW_TOP)
+		end
+	end)
 	AddBarBtn("BtnCascade", 38, "整列", "【重なり自動縦ずらし】\n同じマスや横並びで重なるハンドルを自動で段違いに展開します。", function()
 		ObjectHandleWindow.SetCascadeEnabled(not ObjectHandleWindow.CascadeEnabled)
 	end)
@@ -1254,6 +1689,379 @@ function ObjectHandleWindow.EnsureQuickBarCreated()
 	end)
 
 	ObjectHandleWindow.RefreshQuickBar()
+end
+
+----------------------------------------------------------------
+-- 5b. Keyword Filter Editor Popup (3-Slot, Theme-Aware, JP/EN)
+----------------------------------------------------------------
+function ObjectHandleWindow.UpdateKeywordEditorLiveCount(rawOverride)
+	local win = ObjectHandleWindow.KeywordEditorName
+	if not DoesWindowNameExist(win .. "CountLbl") then return end
+	local rawStr = rawOverride
+	if rawStr == nil and DoesWindowNameExist(win .. "KwEditInput") and TextEditBoxGetText then
+		rawStr = S(TextEditBoxGetText(win .. "KwEditInput"))
+	end
+	local inc, exc = ObjectHandleWindow.ParseKeywordExpression(tostring(rawStr or ""))
+	if IsEnglishLocale() then
+		LabelSetText(win .. "CountLbl", W_Raw(string.format("Match: %d / Exclude: %d", #inc, #exc)))
+	else
+		LabelSetText(win .. "CountLbl", W(string.format("対象: %d件 / 除外: %d件", #inc, #exc)))
+	end
+end
+
+function ObjectHandleWindow.FlushKeywordEditorDraft()
+	local win = ObjectHandleWindow.KeywordEditorName
+	if not DoesWindowNameExist(win) or not ObjectHandleWindow.KeywordEditorDrafts then return end
+	local s = ObjectHandleWindow.KeywordEditorSlot or 1
+	local nameStr = ""
+	local rawStr  = ""
+	if DoesWindowNameExist(win .. "NameEditInput") and TextEditBoxGetText then
+		nameStr = S(TextEditBoxGetText(win .. "NameEditInput"))
+	end
+	if DoesWindowNameExist(win .. "KwEditInput") and TextEditBoxGetText then
+		rawStr = S(TextEditBoxGetText(win .. "KwEditInput"))
+	end
+	ObjectHandleWindow.KeywordEditorDrafts[s] = { name = nameStr, raw = rawStr }
+end
+
+function ObjectHandleWindow.RefreshKeywordEditorUI()
+	local win = ObjectHandleWindow.KeywordEditorName
+	if not DoesWindowNameExist(win) then return end
+	local UI = Artemis and Artemis.UI
+	local theme = (Artemis and Artemis.Config and Artemis.Config.Theme) or {}
+	local curSlot = math.max(1, math.min(ObjectHandleWindow.KEYWORD_SLOT_COUNT or 3, tonumber(ObjectHandleWindow.KeywordEditorSlot) or 1))
+	ObjectHandleWindow.EnsureKeywordPresetsTable()
+
+	if DoesWindowNameExist(win .. "Title") then
+		LabelSetText(win .. "Title", W("オブジェクトハンドル キーワードフィルタ編集"))
+	end
+	if DoesWindowNameExist(win .. "NameLbl") then
+		LabelSetText(win .. "NameLbl", W("スロット名 (任意):"))
+	end
+	if DoesWindowNameExist(win .. "KwLbl") then
+		LabelSetText(win .. "KwLbl", W("キーワード (OR一致 / -除外):"))
+	end
+	if DoesWindowNameExist(win .. "GuideLbl") then
+		LabelSetText(win .. "GuideLbl", W("カンマ(,) / 読点(、) / 改行で複数指定（OR）・先頭「-」で除外（NOT）"))
+	end
+	if DoesWindowNameExist(win .. "BtnApplyLabel") then LabelSetText(win .. "BtnApplyLabel", W("保存して適用")) end
+	if DoesWindowNameExist(win .. "BtnSaveLabel")  then LabelSetText(win .. "BtnSaveLabel",  W("保存のみ")) end
+	if DoesWindowNameExist(win .. "BtnClearLabel") then LabelSetText(win .. "BtnClearLabel", W("クリア")) end
+	if DoesWindowNameExist(win .. "BtnCloseLabel") then LabelSetText(win .. "BtnCloseLabel", W("閉じる")) end
+
+	for i = 1, (ObjectHandleWindow.KEYWORD_SLOT_COUNT or 3) do
+		local bName = win .. "SlotBtn" .. i
+		local draft = ObjectHandleWindow.KeywordEditorDrafts and ObjectHandleWindow.KeywordEditorDrafts[i]
+		local p     = ObjectHandleWindow.KeywordPresets[i]
+		local nm    = TrimKeywordToken((draft and draft.name) or (p and p.name) or "")
+		local rw    = (draft and draft.raw) or (p and p.raw) or ""
+		local inc, exc = ObjectHandleWindow.ParseKeywordExpression(rw)
+		local cnt   = #inc + #exc
+		local lblW  = W(KW_SLOT_LABELS[i] or "スロット 1")
+		if nm ~= "" then
+			local shortNm = (#nm > 12) and (string.sub(nm, 1, 12) .. "..") or nm
+			lblW = lblW .. W_Raw(": " .. shortNm)
+		elseif cnt > 0 then
+			lblW = lblW .. W_Raw(" (" .. tostring(cnt) .. ")")
+		end
+		if DoesWindowNameExist(bName .. "Label") then
+			LabelSetText(bName .. "Label", lblW)
+		end
+		if UI and UI.Buttons and UI.Buttons[bName] then
+			local isSel = (i == curSlot)
+			local meta = UI.Buttons[bName]
+			meta.btnStyle = isSel and "primary" or "default"
+			local bg  = isSel and (theme.BtnPrimaryBG     or { r = 24, g = 88, b = 148, a = 0.96 }) or (theme.BtnBG     or { r = 30, g = 38, b = 52, a = 0.92 })
+			local bdr = isSel and (theme.BtnPrimaryBorder or { r = 76, g = 194, b = 255, a = 1.0 }) or (theme.BtnBorder or { r = 64, g = 82, b = 108, a = 0.92 })
+			meta.bg = bg
+			meta.border = bdr
+			UI.ApplyStyle(bName .. "BG", bg)
+			UI.ApplyStyle(bName .. "Border", bdr)
+			if UI.ApplyButtonTextColor then
+				UI.ApplyButtonTextColor(bName, meta, false, nil, false)
+			end
+		end
+	end
+
+	ObjectHandleWindow.UpdateKeywordEditorLiveCount()
+end
+
+function ObjectHandleWindow.LoadSlotIntoKeywordEditor(slotIdx)
+	local win = ObjectHandleWindow.KeywordEditorName
+	if not DoesWindowNameExist(win) then return end
+	local idx = math.max(1, math.min(ObjectHandleWindow.KEYWORD_SLOT_COUNT or 3, tonumber(slotIdx) or 1))
+	ObjectHandleWindow.KeywordEditorSlot = idx
+	ObjectHandleWindow.EnsureKeywordPresetsTable()
+	local draft = ObjectHandleWindow.KeywordEditorDrafts and ObjectHandleWindow.KeywordEditorDrafts[idx]
+	local p     = ObjectHandleWindow.KeywordPresets[idx]
+	local nm    = (draft and draft.name) or (p and p.name) or ""
+	local rw    = (draft and draft.raw) or (p and p.raw) or ""
+	if DoesWindowNameExist(win .. "NameEditInput") and TextEditBoxSetText then
+		TextEditBoxSetText(win .. "NameEditInput", W_Raw(nm))
+	end
+	if DoesWindowNameExist(win .. "KwEditInput") and TextEditBoxSetText then
+		TextEditBoxSetText(win .. "KwEditInput", W_Raw(rw))
+	end
+	ObjectHandleWindow.KeywordEditorLastRaw = rw
+	ObjectHandleWindow.RefreshKeywordEditorUI()
+	ObjectHandleWindow.UpdateKeywordEditorLiveCount(rw)
+end
+
+function ObjectHandleWindow.CloseKeywordEditor()
+	local win = ObjectHandleWindow.KeywordEditorName
+	if Artemis and Artemis.UI and Artemis.UI.BlurAllEditBoxes then
+		pcall(Artemis.UI.BlurAllEditBoxes, true)
+	end
+	ObjectHandleWindow.KeywordEditorOpen   = false
+	ObjectHandleWindow.KeywordEditorDrafts = nil
+	if DoesWindowNameExist(win) then
+		WindowSetShowing(win, false)
+	end
+end
+
+function ObjectHandleWindow.EnsureKeywordEditorCreated()
+	local UI = Artemis and Artemis.UI
+	if not UI then return end
+	local win = ObjectHandleWindow.KeywordEditorName
+	if DoesWindowNameExist(win) then return end
+
+	local winW = 440
+	local winH = 310
+
+	UI.CreateWindow({
+		name       = win,
+		width      = winW,
+		height     = winH,
+		point      = "center",
+		relativeTo = "Root",
+		x          = 0,
+		y          = -20,
+		visible    = false,
+		movable    = true,
+		savePos    = true,
+		showAccent = true,
+	})
+
+	UI.CreateLabel(win, win .. "Title", {
+		text      = "オブジェクトハンドル キーワードフィルタ編集",
+		x         = 14,
+		y         = 10,
+		width     = winW - 56,
+		height    = 22,
+		font      = "UO_Chat_UMEGOTHIC_14pt",
+		fontScale = 0.96,
+	})
+
+	UI.CreateButton(win, win .. "CloseX", {
+		text      = "×",
+		x         = winW - 34,
+		y         = 8,
+		width     = 24,
+		height    = 22,
+		fontScale = 0.86,
+		noStripe  = true,
+		btnStyle  = "danger",
+		tooltip   = "ウィンドウを閉じる",
+		onClick   = function()
+			ObjectHandleWindow.CloseKeywordEditor()
+		end,
+	})
+
+	UI.CreateDivider(win, win .. "DivTop", {
+		x = 12, y = 35, width = winW - 24, height = 1,
+	})
+
+	-- 3 Slot Selector Buttons
+	local slotW = 134
+	local slotGap = 7
+	for i = 1, (ObjectHandleWindow.KEYWORD_SLOT_COUNT or 3) do
+		local sx = 14 + (i - 1) * (slotW + slotGap)
+		UI.CreateButton(win, win .. "SlotBtn" .. i, {
+			text      = KW_SLOT_LABELS[i] or "スロット 1",
+			x         = sx,
+			y         = 44,
+			width     = slotW,
+			height    = 24,
+			fontScale = 0.80,
+			noStripe  = true,
+			tooltip   = "編集するプリセットスロットを切り替え（最大3スロット保存可能）",
+			onClick   = function()
+				ObjectHandleWindow.FlushKeywordEditorDraft()
+				ObjectHandleWindow.LoadSlotIntoKeywordEditor(i)
+			end,
+		})
+	end
+
+	-- Slot Name input
+	UI.CreateLabel(win, win .. "NameLbl", {
+		text      = "スロット名 (任意):",
+		x         = 14,
+		y         = 80,
+		width     = 134,
+		height    = 20,
+		fontScale = 0.84,
+	})
+
+	UI.CreateEditBox(win, win .. "NameEdit", {
+		template = "ArtemisCrispEditBoxTemplate",
+		x        = 150,
+		y        = 76,
+		width    = winW - 164,
+		height   = 26,
+		onEscape = function()
+			if Artemis and Artemis.UI and Artemis.UI.BlurAllEditBoxes then
+				Artemis.UI.BlurAllEditBoxes(true)
+			end
+		end,
+	})
+
+	-- Keyword header + live count
+	UI.CreateLabel(win, win .. "KwLbl", {
+		text      = "キーワード (OR一致 / -除外):",
+		x         = 14,
+		y         = 110,
+		width     = 226,
+		height    = 20,
+		fontScale = 0.84,
+	})
+
+	UI.CreateLabel(win, win .. "CountLbl", {
+		text      = "対象: 0件 / 除外: 0件",
+		x         = 242,
+		y         = 110,
+		width     = winW - 256,
+		height    = 20,
+		align     = "right",
+		fontScale = 0.82,
+		role      = "accent",
+	})
+
+	UI.CreateLabel(win, win .. "GuideLbl", {
+		text      = "カンマ(,) / 読点(、) / 改行で複数指定（OR）・先頭「-」で除外（NOT）",
+		x         = 14,
+		y         = 130,
+		width     = winW - 28,
+		height    = 18,
+		fontScale = 0.76,
+		role      = "muted",
+	})
+
+	UI.CreateEditBox(win, win .. "KwEdit", {
+		template = "ArtemisMultilineMonoEditBoxTemplate",
+		x        = 14,
+		y        = 150,
+		width    = winW - 28,
+		height   = 106,
+		onEscape = function()
+			if Artemis and Artemis.UI and Artemis.UI.BlurAllEditBoxes then
+				Artemis.UI.BlurAllEditBoxes(true)
+			end
+		end,
+	})
+
+	-- Bottom action bar
+	UI.CreateButton(win, win .. "BtnApply", {
+		text      = "保存して適用",
+		x         = 14,
+		y         = 268,
+		width     = 136,
+		height    = 28,
+		fontScale = 0.84,
+		noStripe  = true,
+		btnStyle  = "primary",
+		tooltip   = "このスロットを保存し、即座にキーワードフィルタをONにしてハンドルへ反映します",
+		onClick   = function()
+			ObjectHandleWindow.FlushKeywordEditorDraft()
+			local s = ObjectHandleWindow.KeywordEditorSlot or 1
+			local d = ObjectHandleWindow.KeywordEditorDrafts and ObjectHandleWindow.KeywordEditorDrafts[s]
+			ObjectHandleWindow.SaveKeywordSlot(s, d and d.name or "", d and d.raw or "", true)
+			ObjectHandleWindow.CloseKeywordEditor()
+		end,
+	})
+
+	UI.CreateButton(win, win .. "BtnSave", {
+		text      = "保存のみ",
+		x         = 156,
+		y         = 268,
+		width     = 96,
+		height    = 28,
+		fontScale = 0.84,
+		noStripe  = true,
+		tooltip   = "フィルタ状態を変えずにこのスロットの設定だけ保存します",
+		onClick   = function()
+			ObjectHandleWindow.FlushKeywordEditorDraft()
+			local s = ObjectHandleWindow.KeywordEditorSlot or 1
+			local d = ObjectHandleWindow.KeywordEditorDrafts and ObjectHandleWindow.KeywordEditorDrafts[s]
+			ObjectHandleWindow.SaveKeywordSlot(s, d and d.name or "", d and d.raw or "", false)
+			ObjectHandleWindow.RefreshKeywordEditorUI()
+		end,
+	})
+
+	UI.CreateButton(win, win .. "BtnClear", {
+		text      = "クリア",
+		x         = 258,
+		y         = 268,
+		width     = 80,
+		height    = 28,
+		fontScale = 0.84,
+		noStripe  = true,
+		btnStyle  = "danger",
+		tooltip   = "このスロットの名前とキーワード入力欄を空にします",
+		onClick   = function()
+			local s = ObjectHandleWindow.KeywordEditorSlot or 1
+			if ObjectHandleWindow.KeywordEditorDrafts then
+				ObjectHandleWindow.KeywordEditorDrafts[s] = { name = "", raw = "" }
+			end
+			if DoesWindowNameExist(win .. "NameEditInput") and TextEditBoxSetText then
+				TextEditBoxSetText(win .. "NameEditInput", L"")
+			end
+			if DoesWindowNameExist(win .. "KwEditInput") and TextEditBoxSetText then
+				TextEditBoxSetText(win .. "KwEditInput", L"")
+			end
+			ObjectHandleWindow.KeywordEditorLastRaw = ""
+			ObjectHandleWindow.RefreshKeywordEditorUI()
+			ObjectHandleWindow.UpdateKeywordEditorLiveCount("")
+		end,
+	})
+
+	UI.CreateButton(win, win .. "BtnClose", {
+		text      = "閉じる",
+		x         = 344,
+		y         = 268,
+		width     = 82,
+		height    = 28,
+		fontScale = 0.84,
+		noStripe  = true,
+		tooltip   = "キーワード編集ウィンドウを閉じます",
+		onClick   = function()
+			ObjectHandleWindow.CloseKeywordEditor()
+		end,
+	})
+
+	if UI.ApplyThemeToAll then
+		pcall(UI.ApplyThemeToAll)
+	end
+end
+
+function ObjectHandleWindow.OpenKeywordEditor(slotIdx)
+	ObjectHandleWindow.EnsureKeywordPresetsTable()
+	ObjectHandleWindow.EnsureKeywordEditorCreated()
+	local win = ObjectHandleWindow.KeywordEditorName
+	if not DoesWindowNameExist(win) then return end
+
+	ObjectHandleWindow.KeywordEditorDrafts = {}
+	for i = 1, (ObjectHandleWindow.KEYWORD_SLOT_COUNT or 3) do
+		local p = ObjectHandleWindow.KeywordPresets[i]
+		ObjectHandleWindow.KeywordEditorDrafts[i] = {
+			name = (p and p.name) or "",
+			raw  = (p and p.raw) or "",
+		}
+	end
+	local targetSlot = math.max(1, math.min(ObjectHandleWindow.KEYWORD_SLOT_COUNT or 3, tonumber(slotIdx) or ObjectHandleWindow.ActiveKeywordSlot or 1))
+	ObjectHandleWindow.KeywordEditorOpen      = true
+	ObjectHandleWindow.KeywordEditorPollTimer = 0
+	WindowSetShowing(win, true)
+	ObjectHandleWindow.LoadSlotIntoKeywordEditor(targetSlot)
 end
 
 ----------------------------------------------------------------
@@ -1300,6 +2108,7 @@ function ObjectHandleWindow.LoadSavedPreferences()
 			ObjectHandleWindow.QuickBarMode = "auto"
 		end
 	end
+	ObjectHandleWindow.LoadKeywordPreferences()
 end
 
 function ObjectHandleWindow.SetScalePct(pct)
@@ -1605,7 +2414,18 @@ function ObjectHandleWindow.SetFilterPreset(presetKey)
 
 	local targetVal  = fDynamic
 	local isContOnly = false
-	if presetKey == "containers" then
+	local isKwOnly   = false
+	if presetKey == "custom" or presetKey == "custom1" or presetKey == "custom2" or presetKey == "custom3" then
+		targetVal = fDynamic
+		isKwOnly  = true
+		if presetKey == "custom1" then
+			ObjectHandleWindow.ActiveKeywordSlot = 1
+		elseif presetKey == "custom2" then
+			ObjectHandleWindow.ActiveKeywordSlot = 2
+		elseif presetKey == "custom3" then
+			ObjectHandleWindow.ActiveKeywordSlot = 3
+		end
+	elseif presetKey == "containers" then
 		targetVal  = fDynamic
 		isContOnly = true
 	elseif presetKey == "corpse" then
@@ -1624,12 +2444,14 @@ function ObjectHandleWindow.SetFilterPreset(presetKey)
 		targetVal = presetKey
 	end
 
-	ObjectHandleWindow.ContainersOnly = isContOnly
-	ObjectHandleWindow.ItemsOnly      = false
-	ObjectHandleWindow.LostItemsOnly  = false
+	ObjectHandleWindow.ContainersOnly    = isContOnly
+	ObjectHandleWindow.KeywordFilterOnly = isKwOnly
+	ObjectHandleWindow.ItemsOnly         = false
+	ObjectHandleWindow.LostItemsOnly     = false
 	if Interface and Interface.SaveBoolean then
 		Interface.SaveBoolean("Artemis_ObjectHandleContOnly", isContOnly)
 	end
+	ObjectHandleWindow.SaveKeywordPreferences()
 
 	if SystemData and SystemData.Settings and SystemData.Settings.GameOptions then
 		SystemData.Settings.GameOptions.objectHandleFilter = targetVal
@@ -1689,8 +2511,11 @@ function ObjectHandleWindow.OpenQuickContextMenu()
 	local fItems   = (flt.eItemsOnlyFilter ~= nil) and flt.eItemsOnlyFilter or 5
 	local fNPC     = (flt.eNPCFilter ~= nil)       and flt.eNPCFilter       or 2
 	local isContOnly = (ObjectHandleWindow.ContainersOnly == true)
+	local isKwOnly   = (ObjectHandleWindow.KeywordFilterOnly == true)
+	local activeSlot = tonumber(ObjectHandleWindow.ActiveKeywordSlot) or 1
 
 	ContextMenu.CreateLuaContextMenuItemWithString(W("★ コンテナ・戦利品フィルター設定を開く..."), 0, "open_cont_flt", nil, false)
+	ContextMenu.CreateLuaContextMenuItemWithString(W("★ キーワードフィルタを編集 (3スロット)..."), 0, "open_kw_editor", nil, false)
 	ContextMenu.CreateLuaContextMenuItemWithString(L"", 0, "sep0", nil, false)
 
 	ContextMenu.CreateLuaContextMenuItemWithString(W("ピン留め固定表示 (Ctrl+Shift離しても維持)"), 0, "toggle_pin", nil, ObjectHandleWindow.Pinned == true)
@@ -1699,14 +2524,32 @@ function ObjectHandleWindow.OpenQuickContextMenu()
 
 	ContextMenu.CreateLuaContextMenuItemWithString(L"", 0, "sep1", nil, false)
 
+	ObjectHandleWindow.EnsureKeywordPresetsTable()
 	local filterSub = {
-		{ str = W("すべて表示"),                     flags = 0, returnCode = "flt_all",    pressed = (not isContOnly and curFlt == fDynamic) },
-		{ str = W("死体のみ"),                       flags = 0, returnCode = "flt_corpse", pressed = (not isContOnly and curFlt == fCorpse)  },
-		{ str = W("箱・コンテナのみ (宝箱/竜の巣/設置箱)"), flags = 0, returnCode = "flt_cont",   pressed = isContOnly },
-		{ str = W("モバイルのみ"),                   flags = 0, returnCode = "flt_mobile", pressed = (not isContOnly and curFlt == fMobile)  },
-		{ str = W("アイテムのみ"),                   flags = 0, returnCode = "flt_items",  pressed = (not isContOnly and curFlt == fItems)   },
-		{ str = W("NPCのみ"),                        flags = 0, returnCode = "flt_npc",    pressed = (not isContOnly and curFlt == fNPC)     },
+		{ str = W("すべて表示"),                     flags = 0, returnCode = "flt_all",    pressed = (not isContOnly and not isKwOnly and curFlt == fDynamic) },
+		{ str = W("死体のみ"),                       flags = 0, returnCode = "flt_corpse", pressed = (not isContOnly and not isKwOnly and curFlt == fCorpse)  },
+		{ str = W("箱・コンテナのみ (宝箱/竜の巣/設置箱)"), flags = 0, returnCode = "flt_cont",   pressed = (isContOnly and not isKwOnly) },
+		{ str = W("モバイルのみ"),                   flags = 0, returnCode = "flt_mobile", pressed = (not isContOnly and not isKwOnly and curFlt == fMobile)  },
+		{ str = W("アイテムのみ"),                   flags = 0, returnCode = "flt_items",  pressed = (not isContOnly and not isKwOnly and curFlt == fItems)   },
+		{ str = W("NPCのみ"),                        flags = 0, returnCode = "flt_npc",    pressed = (not isContOnly and not isKwOnly and curFlt == fNPC)     },
 	}
+	for s = 1, (ObjectHandleWindow.KEYWORD_SLOT_COUNT or 3) do
+		local p = ObjectHandleWindow.KeywordPresets[s]
+		local entryW = W(KW_BTN_LABELS[s] or "指定1")
+		if p and p.name ~= "" then
+			entryW = entryW .. W_Raw(" [" .. p.name .. "]")
+		elseif ObjectHandleWindow.HasKeywordInSlot(s) then
+			entryW = entryW .. W_Raw(" [" .. ObjectHandleWindow.GetKeywordSlotPreview(s, 22) .. "]")
+		else
+			entryW = entryW .. W(" (未設定)")
+		end
+		filterSub[#filterSub + 1] = {
+			str        = entryW,
+			flags      = 0,
+			returnCode = "flt_custom" .. tostring(s),
+			pressed    = (isKwOnly and activeSlot == s),
+		}
+	end
 	ContextMenu.CreateLuaContextMenuItemWithString(W("表示対象フィルタ"), 0, "sub_flt", nil, false, filterSub)
 
 	local eMode = ObjectHandleWindow.EmptyContainerMode or "hide"
@@ -1779,6 +2622,15 @@ function ObjectHandleWindow.OpenQuickContextMenu()
 			if Artemis and Artemis.ContainerFilter and Artemis.ContainerFilter.ToggleWindow then
 				Artemis.ContainerFilter.ToggleWindow()
 			end
+		elseif code == "open_kw_editor" then
+			ObjectHandleWindow.OpenKeywordEditor(ObjectHandleWindow.ActiveKeywordSlot)
+		elseif code == "flt_custom1" or code == "flt_custom2" or code == "flt_custom3" then
+			local sIdx = tonumber(string.sub(code, 11)) or 1
+			if ObjectHandleWindow.HasKeywordInSlot(sIdx) then
+				ObjectHandleWindow.SetFilterPreset("custom" .. tostring(sIdx))
+			else
+				ObjectHandleWindow.OpenKeywordEditor(sIdx)
+			end
 		elseif code == "open_mnr" then
 			if Artemis and Artemis.MonsterNameReplacer and Artemis.MonsterNameReplacer.OpenWindow then
 				Artemis.MonsterNameReplacer.OpenWindow()
@@ -1846,10 +2698,22 @@ function ObjectHandleWindow.OpenQuickContextMenu()
 	end)
 end
 
--- Intentionally theme-immune: UI Gump Themes never alter ObjectHandle colors!
+-- QuickBar & field plates stay theme-immune; Keyword Editor Popup follows all 7 UI themes
 function ObjectHandleWindow.ApplyTheme()
 	if DoesWindowNameExist(ObjectHandleWindow.QuickBarName) then
 		ObjectHandleWindow.RefreshQuickBar()
+	end
+	if DoesWindowNameExist(ObjectHandleWindow.KeywordEditorName) then
+		ObjectHandleWindow.RefreshKeywordEditorUI()
+	end
+end
+
+function ObjectHandleWindow.RefreshLanguageUI()
+	if DoesWindowNameExist(ObjectHandleWindow.QuickBarName) then
+		ObjectHandleWindow.RefreshQuickBar()
+	end
+	if DoesWindowNameExist(ObjectHandleWindow.KeywordEditorName) then
+		ObjectHandleWindow.RefreshKeywordEditorUI()
 	end
 end
 
@@ -2040,6 +2904,8 @@ local function PopulateHandlesFromData(objectsData, queueScavenger)
 	local isItemsOnly      = ObjectHandleWindow.ItemsOnly or (fltEnum and activeFilter == fltEnum.eItemsOnlyFilter)
 	local isLostItemsOnly  = ObjectHandleWindow.LostItemsOnly or (fltEnum and activeFilter == fltEnum.eLostItemsOnlyFilter)
 	local isContainersOnly = (ObjectHandleWindow.ContainersOnly == true)
+	local isKeywordOnly    = (ObjectHandleWindow.KeywordFilterOnly == true)
+	local activeKwSlot     = ObjectHandleWindow.ActiveKeywordSlot or 1
 	local emptyMode        = ObjectHandleWindow.EmptyContainerMode or "hide"
 	local playerId         = (WindowData and WindowData.PlayerStatus and WindowData.PlayerStatus.PlayerId) or 0
 	local fltTokens        = BuildTextFilterTokens()
@@ -2083,6 +2949,8 @@ local function PopulateHandlesFromData(objectsData, queueScavenger)
 			elseif IsObjectIgnored(objectId) then
 				skip = true
 			elseif fltTokens and not MatchesTextFilter(nameW, fltTokens, objectId, not isMob and IsCorpseObject(objectId, nameW)) then
+				skip = true
+			elseif isKeywordOnly and not ObjectHandleWindow.MatchesKeywordSlot(nameW, activeKwSlot, objectId, not isMob and IsCorpseObject(objectId, nameW)) then
 				skip = true
 			end
 
@@ -2319,6 +3187,10 @@ function ObjectHandleWindow.CreateSingle(objectId, name, noto, isMobile)
 	local isCorpse   = (not isMob and contKind ~= "special_chest") and IsCorpseObject(objectId, nameW) or false
 	if isCorpse then contKind = nil end
 
+	if ObjectHandleWindow.KeywordFilterOnly
+		and not ObjectHandleWindow.MatchesKeywordSlot(nameW, ObjectHandleWindow.ActiveKeywordSlot, objectId, isCorpse) then
+		return
+	end
 	if ObjectHandleWindow.ContainersOnly and contKind ~= "special_chest" and contKind ~= "world_container" then
 		return
 	end
@@ -2639,6 +3511,26 @@ function ObjectHandleWindow.UpdateActive(timePassed)
 		end
 	end
 
+	-- BUG-566: Live keyword count update only while editor popup is open (0.00ms when closed)
+	if ObjectHandleWindow.KeywordEditorOpen then
+		local kwWin = ObjectHandleWindow.KeywordEditorName
+		if not DoesWindowNameExist(kwWin) or not WindowGetShowing(kwWin) then
+			ObjectHandleWindow.KeywordEditorOpen = false
+		else
+			ObjectHandleWindow.KeywordEditorPollTimer = (ObjectHandleWindow.KeywordEditorPollTimer or 0) + dt
+			if ObjectHandleWindow.KeywordEditorPollTimer >= 0.12 then
+				ObjectHandleWindow.KeywordEditorPollTimer = 0
+				if DoesWindowNameExist(kwWin .. "KwEditInput") and TextEditBoxGetText then
+					local curRaw = S(TextEditBoxGetText(kwWin .. "KwEditInput"))
+					if curRaw ~= ObjectHandleWindow.KeywordEditorLastRaw then
+						ObjectHandleWindow.KeywordEditorLastRaw = curRaw
+						ObjectHandleWindow.UpdateKeywordEditorLiveCount(curRaw)
+					end
+				end
+			end
+		end
+	end
+
 	if not ObjectHandleWindow.Active then
 		return
 	end
@@ -2754,4 +3646,132 @@ end
 
 function ObjectHandleWindow.OnUpdate(timePassed)
 	ObjectHandleWindow.UpdateActive(timePassed)
+end
+
+----------------------------------------------------------------
+-- BUG-566: Regression Self-Test (Parser / OR+NOT / Blacklist / 3-Slot & Exclusive Mode)
+----------------------------------------------------------------
+function ObjectHandleWindow.RunKeywordFilterSelfTest()
+	local res = { passed = 0, failed = 0, checks = {} }
+	local function assertCheck(cond, name)
+		if cond then
+			res.passed = res.passed + 1
+			res.checks[#res.checks + 1] = { name = name, ok = true }
+		else
+			res.failed = res.failed + 1
+			res.checks[#res.checks + 1] = { name = name, ok = false }
+		end
+	end
+
+	-- Save live state
+	local origKwOnly   = ObjectHandleWindow.KeywordFilterOnly
+	local origContOnly = ObjectHandleWindow.ContainersOnly
+	local origActiveSl = ObjectHandleWindow.ActiveKeywordSlot
+	local origPresets  = {}
+	ObjectHandleWindow.EnsureKeywordPresetsTable()
+	for i = 1, (ObjectHandleWindow.KEYWORD_SLOT_COUNT or 3) do
+		local p = ObjectHandleWindow.KeywordPresets[i]
+		origPresets[i] = { name = p.name, raw = p.raw, includes = p.includes, excludes = p.excludes }
+	end
+	local origFilterVal = SystemData and SystemData.Settings and SystemData.Settings.GameOptions and SystemData.Settings.GameOptions.objectHandleFilter
+	local origDS        = Artemis and Artemis.DataStore
+
+	local okRun, runErr = pcall(function()
+		local jpChest  = "\229\174\157\231\174\177"       -- UTF-8: Treasure Chest (JP)
+		local jpReag   = "\231\167\152\232\150\172"       -- UTF-8: Reagent (JP)
+		local jpComma  = "\227\128\129"                   -- UTF-8: Ideographic comma
+
+		-- Case 1: Multi-delimiter parse preserving spaces inside phrases
+		local expr1 = "Ancient Dragon, " .. jpChest .. jpComma .. jpReag .. "\n-Door; -Chair"
+		local inc1, exc1 = ObjectHandleWindow.ParseKeywordExpression(expr1)
+		assertCheck(
+			#inc1 == 3 and inc1[1] == "ancient dragon" and inc1[2] == jpChest and inc1[3] == jpReag
+				and #exc1 == 2 and exc1[1] == "door" and exc1[2] == "chair",
+			"CASE1_MULTI_DELIMITER_AND_PHRASE_SPACE_PRESERVED"
+		)
+
+		-- Case 2: OR match (case-insensitive + JP) & NOT takes precedence over OR
+		ObjectHandleWindow.KeywordPresets[1] = { name = "Boss", raw = expr1, includes = inc1, excludes = exc1 }
+		assertCheck(
+			ObjectHandleWindow.MatchesKeywordSlot("ANCIENT DRAGON", 1) == true
+				and ObjectHandleWindow.MatchesKeywordSlot("Golden " .. jpChest, 1) == true
+				and ObjectHandleWindow.MatchesKeywordSlot("Blood Moss " .. jpReag, 1) == true
+				and ObjectHandleWindow.MatchesKeywordSlot("Ancient Dragon Door", 1) == false
+				and ObjectHandleWindow.MatchesKeywordSlot("Orc Captain", 1) == false,
+			"CASE2_OR_MATCH_AND_NOT_PRECEDENCE"
+		)
+
+		-- Case 3: Exclude-only blacklist mode
+		local inc3, exc3 = ObjectHandleWindow.ParseKeywordExpression("-Door, -Chair")
+		ObjectHandleWindow.KeywordPresets[2] = { name = "NoJunk", raw = "-Door, -Chair", includes = inc3, excludes = exc3 }
+		assertCheck(
+			#inc3 == 0 and #exc3 == 2
+				and ObjectHandleWindow.MatchesKeywordSlot("Treasure Chest", 2) == true
+				and ObjectHandleWindow.MatchesKeywordSlot("Wooden Door", 2) == false
+				and ObjectHandleWindow.MatchesKeywordSlot("Fancy Chair", 2) == false,
+			"CASE3_EXCLUDE_ONLY_BLACKLIST"
+		)
+
+		-- Case 4: 3-slot independent UTF-8 save/load & exclusive preset switching
+		local mem = {}
+		if Artemis then
+			Artemis.DataStore = {
+				SaveBoolean = function(k, v) mem[k] = (v == true) end,
+				LoadBoolean = function(k, d) if mem[k] == nil then return d end return mem[k] == true end,
+				SaveNumber  = function(k, v) mem[k] = tonumber(v) or 0 end,
+				LoadNumber  = function(k, d) if mem[k] == nil then return d end return tonumber(mem[k]) end,
+				SaveString  = function(k, v)
+					local s = string.gsub(tostring(v or ""), "[%z\1-\8\11\12\14-\31\127-\255]", "")
+					mem[k] = string.sub(s, 1, 512)
+				end,
+				LoadString  = function(k, d) if mem[k] == nil then return d end return tostring(mem[k]) end,
+			}
+		end
+		ObjectHandleWindow.SaveKeywordSlot(1, jpChest, expr1, false)
+		ObjectHandleWindow.SaveKeywordSlot(2, "SlotTwo", "-Door, -Chair", false)
+		ObjectHandleWindow.SaveKeywordSlot(3, "SlotThree", "Paragon", true)
+		local activeAfterCustom3 = (ObjectHandleWindow.KeywordFilterOnly == true and ObjectHandleWindow.ActiveKeywordSlot == 3 and ObjectHandleWindow.ContainersOnly == false)
+
+		-- Reload from ASCII-only DataStore mock to verify UTF-8 + newline lossless round-trip
+		ObjectHandleWindow.KeywordPresets = {}
+		ObjectHandleWindow.LoadKeywordPreferences()
+		local roundTripOk = (ObjectHandleWindow.KeywordPresets[1].name == jpChest)
+			and (ObjectHandleWindow.KeywordPresets[1].raw == expr1)
+			and (ObjectHandleWindow.MatchesKeywordSlot("ANCIENT DRAGON", 1) == true)
+			and (ObjectHandleWindow.MatchesKeywordSlot("Paragon Wyrm", 3) == true)
+			and (ObjectHandleWindow.KeywordFilterOnly == true and ObjectHandleWindow.ActiveKeywordSlot == 3)
+
+		-- Exclusive deactivation when switching to all / corpse / containers
+		ObjectHandleWindow.SetFilterPreset("all")
+		local offAfterAll = (ObjectHandleWindow.KeywordFilterOnly == false)
+		ObjectHandleWindow.SetFilterPreset("custom2")
+		local onAfterCustom2 = (ObjectHandleWindow.KeywordFilterOnly == true and ObjectHandleWindow.ActiveKeywordSlot == 2)
+		ObjectHandleWindow.SetFilterPreset("corpse")
+		local offAfterCorpse = (ObjectHandleWindow.KeywordFilterOnly == false)
+		ObjectHandleWindow.SetFilterPreset("custom1")
+		ObjectHandleWindow.SetFilterPreset("containers")
+		local offAfterCont = (ObjectHandleWindow.KeywordFilterOnly == false and ObjectHandleWindow.ContainersOnly == true)
+
+		assertCheck(
+			activeAfterCustom3 and roundTripOk and offAfterAll and onAfterCustom2 and offAfterCorpse and offAfterCont,
+			"CASE4_THREE_SLOT_UTF8_ROUNDTRIP_AND_EXCLUSIVE_RESET"
+		)
+	end)
+
+	-- Restore live state unconditionally
+	if Artemis then Artemis.DataStore = origDS end
+	ObjectHandleWindow.KeywordFilterOnly = origKwOnly
+	ObjectHandleWindow.ContainersOnly    = origContOnly
+	ObjectHandleWindow.ActiveKeywordSlot = origActiveSl
+	ObjectHandleWindow.KeywordPresets    = origPresets
+	if SystemData and SystemData.Settings and SystemData.Settings.GameOptions and origFilterVal ~= nil then
+		SystemData.Settings.GameOptions.objectHandleFilter = origFilterVal
+	end
+	ObjectHandleWindow.RefreshQuickBar()
+
+	if not okRun then
+		res.failed = res.failed + 1
+		res.checks[#res.checks + 1] = { name = "RUNTIME_ERROR: " .. tostring(runErr), ok = false }
+	end
+	return res
 end

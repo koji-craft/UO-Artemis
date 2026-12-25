@@ -1064,10 +1064,11 @@ SM.Categories = {
 		headerTitle   = "頭上表示・戦闘エフェクト/警告・視点基準校正",
 		isImplemented = true,
 		subTabs       = {
-			{ id = "overhead", title = "頭上表示",             tooltip = "対象別（自分 / 他PC / NPC・敵 / 頭上共通）の頭上表示・HPバー・死体名を設定します（ハンドルは右クリックで完結）。" },
-			{ id = "combatfx", title = "戦闘エフェクト・警告", tooltip = "WWA斬撃・AFK/ベンダー安全圏リング・画面中央2D警告を設定します（武士道Evasion・探知DH・魔法EQ・霊媒Witherは左端『スキル』レールへ集約）。" },
-			{ id = "camera",   title = "視点・基準校正",       tooltip = "足元1マス＆3マス基準グリッド、3Dカメラズーム自動追従、掘る動作/騎乗揺れ防止ロック、高さ微調整を設定します。" },
-			{ id = "spotter",  title = "視界通知", enTitle = "Sight Alert", tooltip = "視界に入った他プレイヤー（PC）を悪名5色分け＆8方向の方角付きでチャット欄へ自動通知します（既定OFF）。" },
+			{ id = "overhead", title = "頭上表示",      enTitle = "Overhead",    tooltip = "対象別（自分 / 他PC / NPC・敵 / 頭上共通）の頭上表示・HPバー・死体名を設定します。" },
+			{ id = "handle",   title = "ハンドル",      enTitle = "Handles",     tooltip = "Ctrl+Shift オブジェクトハンドルの対象フィルタ・透過度・サイズ・最大件数・開封済み死体表示・3スロットキーワードフィルタを設定します。" },
+			{ id = "combatfx", title = "戦闘FX・警告",  enTitle = "Combat FX",   tooltip = "WWA斬撃・AFK/ベンダー安全圏リング・画面中央2D警告を設定します（武士道Evasion・探知DH・魔法EQ・霊媒Witherは左端『スキル』レールへ集約）。" },
+			{ id = "camera",   title = "視点・基準校正", enTitle = "Camera",     tooltip = "足元1マス＆3マス基準グリッド、3Dカメラズーム自動追従、掘る動作/騎乗揺れ防止ロック、高さ微調整を設定します。" },
+			{ id = "spotter",  title = "視界通知",      enTitle = "Sight Alert", tooltip = "視界に入った他プレイヤー（PC）を悪名5色分け＆8方向の方角付きでチャット欄へ自動通知します（既定OFF）。" },
 		},
 	},
 	{
@@ -3657,47 +3658,51 @@ function SM.GetOptionsForCategory(catId)
 
 	if catId == "ChatLog"
 		or (catId == "ViewEffects" and ((SM.ActiveSubTabs and SM.ActiveSubTabs.ViewEffects) == "overhead"))
-		or (catId == "OverheadFxView" and (((SM.ActiveSubTabs and SM.ActiveSubTabs.OverheadFxView) or "overhead") == "overhead"))
+		or (catId == "OverheadFxView" and ((((SM.ActiveSubTabs and SM.ActiveSubTabs.OverheadFxView) or "overhead") == "overhead")
+			or ((SM.ActiveSubTabs and SM.ActiveSubTabs.OverheadFxView) == "handle")))
 	then
 		local uiSet  = (SystemData and SystemData.Settings and SystemData.Settings.Interface) or {}
 		local go     = (SystemData and SystemData.Settings and SystemData.Settings.GameOptions) or {}
 		local flt    = (SystemData and SystemData.Settings and SystemData.Settings.ObjectHandleFilter) or {}
-		local subTab = SM.OverheadTargetGroup or (SM.ActiveSubTabs and SM.ActiveSubTabs.ChatLog) or "self"
-		if subTab == "handle" then
+		local isHandleSubTab = (catId == "OverheadFxView" and (SM.ActiveSubTabs and SM.ActiveSubTabs.OverheadFxView) == "handle")
+		local subTab = isHandleSubTab and "handle" or (SM.OverheadTargetGroup or (SM.ActiveSubTabs and SM.ActiveSubTabs.ChatLog) or "self")
+		if not isHandleSubTab and subTab == "handle" then
 			subTab = "self"
 			SM.OverheadTargetGroup = "self"
 		end
 
-		table.insert(list, {
-			key             = "OverheadTargetGroupSelector",
-			label           = "★ 設定対象の切り替え（頭上表示）",
-			shortDesc       = "対象別カテゴリを切替（4種）",
-			desc            = "設定したい対象グループ（自分・他プレイヤー・モンスター/NPC・頭上共通）を切り替えます。※Ctrl+Shiftオブジェクトハンドルはミニバー右クリックから直接設定できます。",
-			type            = "string",
-			noAutoNum       = true,
-			choices         = { "self", "player", "npc", "common" },
-			choiceBtnWidth  = 80,
-			choiceBtnGap    = 5,
-			choiceFontScale = 0.78,
-			getValue        = function()
-				return SM.OverheadTargetGroup or "self"
-			end,
-			setValue        = function(val)
-				local g = tostring(val or "self")
-				SM.OverheadTargetGroup = g
-				if SM.ActiveSubTabs then
-					SM.ActiveSubTabs.ChatLog = g
-				end
-				SM.ActivePages = SM.ActivePages or {}
-				SM.ActivePages["OverheadFxView:overhead:" .. g] = 1
-			end,
-			formatChoice    = function(c)
-				if c == "player" then return "他PC" end
-				if c == "npc"    then return "NPC・敵" end
-				if c == "common" then return "頭上共通" end
-				return "自分"
-			end,
-		})
+		if not isHandleSubTab then
+			table.insert(list, {
+				key             = "OverheadTargetGroupSelector",
+				label           = "★ 設定対象の切り替え（頭上表示）",
+				shortDesc       = "対象別カテゴリを切替（4種）",
+				desc            = "設定したい対象グループ（自分・他プレイヤー・モンスター/NPC・頭上共通）を切り替えます。※Ctrl+Shiftオブジェクトハンドルは『ハンドル』タブまたはミニバー右クリックから設定できます。",
+				type            = "string",
+				noAutoNum       = true,
+				choices         = { "self", "player", "npc", "common" },
+				choiceBtnWidth  = 80,
+				choiceBtnGap    = 5,
+				choiceFontScale = 0.78,
+				getValue        = function()
+					return SM.OverheadTargetGroup or "self"
+				end,
+				setValue        = function(val)
+					local g = tostring(val or "self")
+					SM.OverheadTargetGroup = g
+					if SM.ActiveSubTabs then
+						SM.ActiveSubTabs.ChatLog = g
+					end
+					SM.ActivePages = SM.ActivePages or {}
+					SM.ActivePages["OverheadFxView:overhead:" .. g] = 1
+				end,
+				formatChoice    = function(c)
+					if c == "player" then return "他PC" end
+					if c == "npc"    then return "NPC・敵" end
+					if c == "common" then return "頭上共通" end
+					return "自分"
+				end,
+			})
+		end
 
 		local fDynamic = (flt.eDynamicFilter ~= nil)   and flt.eDynamicFilter   or 0
 		local fCorpse  = (flt.eCorpseFilter ~= nil)    and flt.eCorpseFilter    or 1
@@ -4182,6 +4187,21 @@ function SM.GetOptionsForCategory(catId)
 					if c == "always" then return "常時表示" end
 					if c == "off"    then return "非表示" end
 					return "連動表示"
+				end,
+			})
+			table.insert(list, {
+				key         = "ObjectHandleKeywordFilter",
+				label       = "⑨ キーワードフィルタ（カスタム 3 スロット）",
+				shortDesc   = (ObjectHandleWindow and ObjectHandleWindow.GetKeywordSummaryText and ObjectHandleWindow.GetKeywordSummaryText())
+					or "3スロットに複数キーワード（OR / -除外）を登録して抽出",
+				desc        = "任意のキーワード（カンマ・読点・改行区切りで複数 OR 指定、先頭『-』で除外 NOT 指定）を最大 3 スロットまで登録し、死体・モバイル・アイテム・箱を横断して一致するオブジェクトハンドルだけを抽出表示します。クイックバーの［指定1〜3］ボタン（左クリックで ON / スロット切替・右クリックで編集）からも即時操作できます。",
+				type        = "action",
+				actionText  = "キーワード編集...",
+				actionStyle = (ObjectHandleWindow and ObjectHandleWindow.KeywordFilterOnly == true) and "primary" or "default",
+				onAction    = function()
+					if ObjectHandleWindow and ObjectHandleWindow.OpenKeywordEditor then
+						ObjectHandleWindow.OpenKeywordEditor()
+					end
 				end,
 			})
 			return list
@@ -7405,6 +7425,9 @@ function SM.ResolveCategoryAndSubTab(catId, subTabId)
 		return "Party", (sId == "arrow") and "arrow" or "pt_sync"
 	elseif cId == "ChatLog" then
 		local legacyChatSub = sId or (SM.ActiveSubTabs and SM.ActiveSubTabs.ChatLog) or "self"
+		if legacyChatSub == "handle" then
+			return "OverheadFxView", "handle"
+		end
 		if legacyChatSub == "self" or legacyChatSub == "player" or legacyChatSub == "npc" or legacyChatSub == "common" then
 			SM.OverheadTargetGroup = legacyChatSub
 		end
