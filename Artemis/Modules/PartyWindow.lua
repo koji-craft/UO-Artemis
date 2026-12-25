@@ -409,7 +409,7 @@ PartySync.Config = {
 	FocusHUDPosSaved   = false,
 
 	-- Party Sync & Outgoing Triggers
-	SyncPeerMode       = 1,      -- 1 = Auto-detect Artemis peers via 1-time /t ping, 2 = Marked peers only, 0 = Off
+	SyncPeerMode       = 0,      -- 0 = Off (default; prevents @ART: green party chat to non-Artemis users), 1 = On (auto-detect Artemis peers), 2 = Marked peers only (legacy)
 	SendPassiveTarget  = true,   -- Send debounced @ART:TGT when Sticky Enemy Target changes
 	PublicPartyCall    = false,  -- Also emit readable "/p [Target] <Enemy>" on explicit Call / Auto-Trigger
 	TrigHonor          = true,   -- Auto-call on Honor virtue
@@ -473,6 +473,7 @@ PartySync.MemberTargets       = {} -- [mobileId] = { enemyId, name, hpPct, wx, w
 PartySync.SelfEnemyId         = 0  -- Sticky Enemy Target ID (never cleared by friendly heals)
 PartySync.SelfPinnedId        = 0  -- Explicitly pinned [固定] Self Focus ID
 PartySync.SharedFocus         = nil -- { enemyId, name, hpPct, wx, wy, callerId, callerName, updatedAt, reason }
+PartySync.DEFAULT_SYNC_PEER_MODE = 0
 PartySync.VerifiedPeers       = {} -- [mobileId] = true (confirmed UO_Artemis user)
 PartySync.PingedPeers         = {} -- [mobileId] = timestamp (prevents duplicate @ART:PING)
 PartySync.PendingHandshakeAt  = 0
@@ -688,6 +689,13 @@ function PartyWindow.LoadSettings()
 		DS.SaveBoolean(SAVE_PREFIX .. "DockPosSaved", cfg.DockPosSaved == true)
 		DS.SaveBoolean(SAVE_PREFIX .. "FocusHUDPosSaved", cfg.FocusHUDPosSaved == true)
 		DS.SaveBoolean(SAVE_PREFIX .. "PosSavedMigratedV1", true)
+	end
+
+	-- One-time migration (BUG-565): switch legacy default SyncPeerMode=1 to 0 (OFF) so non-Artemis party members never receive green @ART: chat spam
+	if not DS.LoadBoolean(SAVE_PREFIX .. "SyncPeerDefaultOffMigratedV1", false) then
+		cfg.SyncPeerMode = 0
+		DS.SaveNumber(SAVE_PREFIX .. "SyncPeerMode", 0)
+		DS.SaveBoolean(SAVE_PREFIX .. "SyncPeerDefaultOffMigratedV1", true)
 	end
 end
 
@@ -3680,12 +3688,13 @@ local function SanitizeProtocolText(str)
 end
 
 local function SendTargetedTellToSlot(slotIdx, payload)
+	if (tonumber(PartySync.Config.SyncPeerMode) or 0) == 0 then return end
 	if not SendChat or slotIdx < 1 or slotIdx > 10 then return end
 	pcall(SendChat, L"/party", W("/t" .. tostring(slotIdx) .. " " .. payload))
 end
 
 function PartySync.BroadcastArtPacket(payload, sendToUnverifiedPing)
-	local mode = PartySync.Config.SyncPeerMode
+	local mode = tonumber(PartySync.Config.SyncPeerMode) or 0
 	if mode == 0 then return 0 end
 	local myId = GetPlayerId()
 	local count = GetPartyCount()
@@ -3717,6 +3726,10 @@ function PartySync.BroadcastArtPacket(payload, sendToUnverifiedPing)
 end
 
 function PartySync.SchedulePeerHandshake(forceNow)
+	if (tonumber(PartySync.Config.SyncPeerMode) or 0) == 0 then
+		PartySync.PendingHandshakeAt = 0
+		return
+	end
 	local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
 	PartySync.PendingHandshakeAt = forceNow and (now + 0.1) or (now + 1.2)
 end
@@ -3728,12 +3741,70 @@ local function NormalizePartySenderName(nameStr)
 	return TrimString(s)
 end
 
+local function IsSelfPartySenderPrefix(prefixStr, myId)
+	myId = tonumber(myId) or 0
+	if myId <= 0 or type(prefixStr) ~= "string" or prefixStr == "" then
+		return false
+	end
+
+	local selfNames = {}
+	local function addCandidate(raw)
+		local norm = NormalizePartySenderName(raw)
+		if norm ~= "" then
+			selfNames[norm] = true
+		end
+	end
+
+	addCandidate(PartyWindow.GetMobileNameStr(myId))
+	if WindowData and WindowData.MobileName and WindowData.MobileName[myId] and WindowData.MobileName[myId].MobName then
+		addCandidate(S(WindowData.MobileName[myId].MobName))
+	end
+	local count = GetPartyCount()
+	for i = 1, count do
+		local pm = WindowData and WindowData.PartyMember and WindowData.PartyMember[i]
+		local slotId = PartyWindow.SlotMobileId[i] or (pm and tonumber(pm.memberId)) or 0
+		if slotId == myId and pm and pm.name then
+			addCandidate(S(pm.name))
+		end
+	end
+	if not next(selfNames) then
+		return false
+	end
+
+	-- Check bracketed tokens like "[Lieselotte]: " or "[Party][Lieselotte]: "
+	local foundBracket = false
+	for tok in string.gmatch(prefixStr, "%[([^%]]+)%]") do
+		foundBracket = true
+		local normTok = NormalizePartySenderName(tok)
+		if normTok ~= "" and normTok ~= "party" and selfNames[normTok] then
+			return true
+		end
+	end
+
+	-- Fallback for non-bracketed format like "Lieselotte: "
+	if not foundBracket then
+		local stripped = string.gsub(prefixStr, "[:%s]+$", "")
+		local normPre = NormalizePartySenderName(stripped)
+		if normPre ~= "" and selfNames[normPre] then
+			return true
+		end
+	end
+
+	return false
+end
+
 local function ResolveSenderMemberId(chatTextStr, fallbackId)
 	-- UO party chat/tell prefixes sender name in brackets or before colon: e.g. "[Alice]: @ART:..." or "[Party][Alice]: @ART:..."
 	local count = GetPartyCount()
 	local myId  = GetPlayerId()
+	local fb    = tonumber(fallbackId) or 0
+
+	-- BUG-565: Reject self-echo before resolving to any party member
+	if (fb > 0 and myId > 0 and fb == myId) or IsSelfPartySenderPrefix(chatTextStr, myId) then
+		return 0, 0, ""
+	end
+
 	local prefixLow = string.lower(tostring(chatTextStr or ""))
-	local otherCount, onlyOtherId, onlyOtherSlot, onlyOtherName = 0, 0, 0, ""
 
 	for i = 1, count do
 		local mid = PartyWindow.SlotMobileId[i] or 0
@@ -3743,8 +3814,6 @@ local function ResolveSenderMemberId(chatTextStr, fallbackId)
 			if WindowData and WindowData.PartyMember and WindowData.PartyMember[i] and WindowData.PartyMember[i].name then
 				pmName = TrimString(S(WindowData.PartyMember[i].name))
 			end
-			otherCount = otherCount + 1
-			onlyOtherId, onlyOtherSlot, onlyOtherName = mid, i, (mName ~= "" and mName or pmName)
 
 			local cand1 = NormalizePartySenderName(mName)
 			local cand2 = NormalizePartySenderName(pmName)
@@ -3755,8 +3824,7 @@ local function ResolveSenderMemberId(chatTextStr, fallbackId)
 		end
 	end
 
-	-- Fallback 1: explicit peerId embedded in PING/PONG payload
-	local fb = tonumber(fallbackId) or 0
+	-- Fallback 1: explicit peerId embedded in PING/PONG/VREQ/VIT payload (strictly non-self)
 	if fb > 0 and fb ~= myId then
 		local fbSlot = PartyWindow.MobileSlotIdx[fb] or 0
 		if fbSlot <= 0 then
@@ -3772,15 +3840,12 @@ local function ResolveSenderMemberId(chatTextStr, fallbackId)
 		end
 	end
 
-	-- Fallback 2: in a 2-member party, the sender is uniquely the single other member
-	if otherCount == 1 and onlyOtherId > 0 then
-		return onlyOtherId, onlyOtherSlot, onlyOtherName
-	end
-
+	-- BUG-565: Removed unsafe 2-member party fallback that misattributed self-echoes to the single other member
 	return 0, 0, ""
 end
 
 local function SendSelfVitalsToSlot(slotIdx)
+	if (tonumber(PartySync.Config.SyncPeerMode) or 0) == 0 then return end
 	slotIdx = tonumber(slotIdx) or 0
 	if slotIdx < 1 or slotIdx > 10 then return end
 	local myId = GetPlayerId()
@@ -3810,6 +3875,7 @@ local function SendSelfVitalsToSlot(slotIdx)
 end
 
 local function PushCurrentSelfTargetAfterHandshake()
+	if (tonumber(PartySync.Config.SyncPeerMode) or 0) == 0 then return end
 	local curEnemy = (tonumber(PartySync.SelfPinnedId) or 0)
 	if curEnemy <= 0 then
 		curEnemy = tonumber(PartySync.SelfEnemyId) or 0
@@ -3859,37 +3925,50 @@ function PartySync.HandleIncomingArtLine(fullLineStr)
 	elseif cmd == "VIT" then
 		fallbackId = tonumber(string.match(rest or "", "^(%d+)")) or 0
 	end
-	local senderId, senderSlot, senderName = ResolveSenderMemberId(string.sub(fullLineStr, 1, tagStart - 1), fallbackId)
+
+	local myId = GetPlayerId()
+	local prefixStr = string.sub(fullLineStr, 1, tagStart - 1)
+	-- BUG-565: Ignore self-echoed @ART: lines immediately (never register self/other as VerifiedPeers or reply)
+	if (fallbackId > 0 and myId > 0 and fallbackId == myId) or IsSelfPartySenderPrefix(prefixStr, myId) then
+		return true
+	end
+
+	local senderId, senderSlot, senderName = ResolveSenderMemberId(prefixStr, fallbackId)
+	local syncEnabled = ((tonumber(PartySync.Config.SyncPeerMode) or 0) ~= 0)
 
 	local wasVerified = (senderId > 0 and PartySync.VerifiedPeers[senderId] == true)
-	if senderId > 0 then
+	if senderId > 0 and senderId ~= myId then
 		PartySync.VerifiedPeers[senderId] = true
 	end
 
 	local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
 
 	if cmd == "PING" then
-		if senderSlot > 0 then
-			SendTargetedTellToSlot(senderSlot, "@ART:PONG:" .. tostring(GetPlayerId()))
-			SendSelfVitalsToSlot(senderSlot)
+		if syncEnabled then
+			if senderSlot > 0 then
+				SendTargetedTellToSlot(senderSlot, "@ART:PONG:" .. tostring(myId))
+				SendSelfVitalsToSlot(senderSlot)
+			end
+			PushCurrentSelfTargetAfterHandshake()
 		end
-		PushCurrentSelfTargetAfterHandshake()
 		return true
 	elseif cmd == "PONG" then
 		local peerId = tonumber(rest) or senderId
 		local peerWasVerified = (peerId > 0 and PartySync.VerifiedPeers[peerId] == true) and wasVerified
-		if peerId > 0 then
+		if peerId > 0 and peerId ~= myId then
 			PartySync.VerifiedPeers[peerId] = true
 		end
-		if senderSlot > 0 then
-			SendSelfVitalsToSlot(senderSlot)
-		end
-		if not peerWasVerified then
-			PushCurrentSelfTargetAfterHandshake()
+		if syncEnabled then
+			if senderSlot > 0 then
+				SendSelfVitalsToSlot(senderSlot)
+			end
+			if not peerWasVerified then
+				PushCurrentSelfTargetAfterHandshake()
+			end
 		end
 		return true
 	elseif cmd == "VREQ" then
-		if senderSlot > 0 then
+		if syncEnabled and senderSlot > 0 then
 			SendSelfVitalsToSlot(senderSlot)
 		end
 		return true
@@ -5894,6 +5973,7 @@ function PartySync.Telemetry.UnregisterLocalDebuffListener(id)
 end
 
 local function CanSendPartyTelemetry()
+	if (tonumber(PartySync.Config.SyncPeerMode) or 0) == 0 then return false end
 	local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
 	if now <= 5.0 then return false end
 	if BuffDebuff and BuffDebuff.IsRestoring == true then return false end
@@ -7030,8 +7110,183 @@ function PartyWindow.RunSelfTestSuite()
 	PartySync.Config.DockY            = prevDockY
 	PartySync.Config.FocusHUDX        = prevFocusX
 	PartySync.Config.FocusHUDY        = prevFocusY
+	-- 9. BUG-565: Default-OFF / Zero-Send / Self-Echo / One-Time Migration Regression Self-Test
+	if PartySync.RunBug565SelfTest then
+		local b565 = PartySync.RunBug565SelfTest()
+		Check(b565 and b565.failed == 0 and (b565.passed or 0) >= 5, "BUG565_REGRESSION_SELF_TEST")
+		if b565 and b565.checks then
+			for _, ck in ipairs(b565.checks) do
+				if not ck.ok then
+					res.failures[#res.failures + 1] = "BUG565:" .. tostring(ck.name)
+				end
+			end
+		end
+	end
+
 	PartyWindow.SaveSettings()
 	PartyWindow.RestoreSavedPositions()
 
 	return res
+end
+
+----------------------------------------------------------------
+-- BUG-565: Regression Self-Test (Default OFF / Zero-Send / Self-Echo / Migration)
+----------------------------------------------------------------
+function PartySync.RunBug565SelfTest()
+	local results = { passed = 0, failed = 0, checks = {} }
+	local function assertCheck(cond, name)
+		if cond then
+			results.passed = results.passed + 1
+			table.insert(results.checks, { name = name, ok = true })
+		else
+			results.failed = results.failed + 1
+			table.insert(results.checks, { name = name, ok = false })
+		end
+	end
+
+	-- Save live environment (deep-copy Config keys so Case 4 LoadSettings has zero side effects)
+	local origSendChat        = SendChat
+	local origConfigBackup    = {}
+	for k, v in pairs(PartySync.Config) do
+		origConfigBackup[k] = v
+	end
+	local origSyncPeerMode    = PartySync.Config.SyncPeerMode
+	local origVerified        = PartySync.VerifiedPeers
+	local origPinged          = PartySync.PingedPeers
+	local origPendingAt       = PartySync.PendingHandshakeAt
+	local origSlotMobileId    = PartyWindow.SlotMobileId
+	local origMobileSlotIdx   = PartyWindow.MobileSlotIdx
+	local origSelfEnemyId     = PartySync.SelfEnemyId
+	local origSelfPinnedId    = PartySync.SelfPinnedId
+	local origWindowData      = WindowData
+	local origDS              = Artemis and Artemis.DataStore
+
+	local okRun, runErr = pcall(function()
+		local sentLog = {}
+		SendChat = function(ch, msg)
+			table.insert(sentLog, { ch = ch, msg = msg })
+		end
+
+		local MY_ID    = 1586626
+		local OTHER_ID = 999001
+
+		WindowData = {
+			PlayerStatus = {
+				PlayerId       = MY_ID,
+				CurrentHealth  = 120, MaxHealth  = 130,
+				CurrentMana    = 100, MaxMana    = 100,
+				CurrentStamina = 50,  MaxStamina = 50,
+			},
+			PartyMember = {
+				NUM_PARTY_MEMBERS = 2,
+				partyLeaderId     = MY_ID,
+				[1] = { memberId = MY_ID,    name = W("Lieselotte") },
+				[2] = { memberId = OTHER_ID, name = W("Alice") },
+			},
+			MobileName = {
+				[MY_ID]    = { MobName = W("Lieselotte") },
+				[OTHER_ID] = { MobName = W("Alice") },
+			},
+		}
+		PartyWindow.SlotMobileId  = { [1] = MY_ID, [2] = OTHER_ID }
+		PartyWindow.MobileSlotIdx = { [MY_ID] = 1, [OTHER_ID] = 2 }
+		PartySync.SelfEnemyId     = 0
+		PartySync.SelfPinnedId    = 0
+
+		-- Case 1: Default SyncPeerMode is 0 (OFF) on clean install / default table
+		local emptyStore = {}
+		Artemis.DataStore = {
+			LoadBoolean = function(k, def) if emptyStore[k] == nil then return def end return emptyStore[k] == true end,
+			LoadNumber  = function(k, def) if emptyStore[k] == nil then return def end return tonumber(emptyStore[k]) end,
+			LoadString  = function(k, def) if emptyStore[k] == nil then return def end return tostring(emptyStore[k]) end,
+			SaveBoolean = function(k, v) emptyStore[k] = (v == true) end,
+			SaveNumber  = function(k, v) emptyStore[k] = tonumber(v) or 0 end,
+			SaveString  = function(k, v) emptyStore[k] = tostring(v or "") end,
+		}
+		PartySync.Config.SyncPeerMode = PartySync.DEFAULT_SYNC_PEER_MODE
+		PartyWindow.LoadSettings()
+		assertCheck(PartySync.DEFAULT_SYNC_PEER_MODE == 0 and PartySync.Config.SyncPeerMode == 0, "CASE1_DEFAULT_SYNC_PEER_MODE_OFF")
+
+		-- Case 2: SyncPeerMode == 0 produces 0 SendChat calls on all send/reply paths
+		PartySync.Config.SyncPeerMode = 0
+		PartySync.VerifiedPeers       = { [OTHER_ID] = true }
+		PartySync.PingedPeers         = {}
+		PartySync.PendingHandshakeAt  = 0
+		sentLog = {}
+		local bSent = PartySync.BroadcastArtPacket("@ART:PING:" .. tostring(MY_ID), true)
+		SendTargetedTellToSlot(2, "@ART:PONG:" .. tostring(MY_ID))
+		PartySync.SchedulePeerHandshake(true)
+		PartySync.HandleIncomingArtLine("[Alice]: @ART:PING:" .. tostring(OTHER_ID))
+		PartySync.HandleIncomingArtLine("[Alice]: @ART:VREQ:" .. tostring(OTHER_ID))
+		assertCheck(bSent == 0 and #sentLog == 0 and PartySync.PendingHandshakeAt == 0 and CanSendPartyTelemetry() == false, "CASE2_MODE0_ZERO_SENDCHAT")
+
+		-- Case 3: SyncPeerMode == 1 (ON) in 2-member PT rejects self-echo and replies to valid peer PING
+		PartySync.Config.SyncPeerMode = 1
+		PartySync.VerifiedPeers       = {}
+		PartySync.PingedPeers         = {}
+		sentLog = {}
+		PartySync.HandleIncomingArtLine("[Lieselotte]: @ART:PING:" .. tostring(MY_ID))
+		PartySync.HandleIncomingArtLine("[Lieselotte]: @ART:PING:0")
+		assertCheck(#sentLog == 0 and PartySync.VerifiedPeers[OTHER_ID] == nil and PartySync.VerifiedPeers[MY_ID] == nil, "CASE3A_SELF_ECHO_ZERO_SEND_AND_NO_MISVERIFY")
+
+		sentLog = {}
+		PartySync.HandleIncomingArtLine("[Alice]: @ART:PING:" .. tostring(OTHER_ID))
+		assertCheck(PartySync.VerifiedPeers[OTHER_ID] == true and #sentLog >= 1, "CASE3B_REAL_PEER_PING_VERIFIES_AND_REPLIES")
+
+		-- Case 4: One-time migration resets legacy 1 -> 0 once, then preserves user-chosen 1
+		local memStore = {
+			[SAVE_PREFIX .. "SyncPeerMode"] = 1,
+		}
+		Artemis.DataStore = {
+			LoadBoolean = function(k, def)
+				if memStore[k] == nil then return def end
+				return memStore[k] == true
+			end,
+			LoadNumber = function(k, def)
+				if memStore[k] == nil then return def end
+				return tonumber(memStore[k])
+			end,
+			LoadString = function(k, def)
+				if memStore[k] == nil then return def end
+				return tostring(memStore[k])
+			end,
+			SaveBoolean = function(k, v) memStore[k] = (v == true) end,
+			SaveNumber  = function(k, v) memStore[k] = tonumber(v) or 0 end,
+			SaveString  = function(k, v) memStore[k] = tostring(v or "") end,
+		}
+		PartySync.Config.SyncPeerMode = 1
+		PartyWindow.LoadSettings()
+		local afterFirstLoad = PartySync.Config.SyncPeerMode
+		local migFlag = memStore[SAVE_PREFIX .. "SyncPeerDefaultOffMigratedV1"]
+		-- User explicitly turns SyncPeerMode ON (1) after migration
+		memStore[SAVE_PREFIX .. "SyncPeerMode"] = 1
+		PartySync.Config.SyncPeerMode = 0
+		PartyWindow.LoadSettings()
+		local afterUserOnLoad = PartySync.Config.SyncPeerMode
+		assertCheck(afterFirstLoad == 0 and migFlag == true and afterUserOnLoad == 1, "CASE4_ONE_TIME_MIGRATION_AND_PRESERVE_USER_ON")
+	end)
+
+	-- Restore live environment unconditionally
+	SendChat = origSendChat
+	for k, v in pairs(origConfigBackup) do
+		PartySync.Config[k] = v
+	end
+	if PartyWindow.ApplyStyleConstants then
+		PartyWindow.ApplyStyleConstants(PartySync.Config.BarStyle)
+	end
+	PartySync.VerifiedPeers       = origVerified
+	PartySync.PingedPeers         = origPinged
+	PartySync.PendingHandshakeAt  = origPendingAt
+	PartyWindow.SlotMobileId      = origSlotMobileId
+	PartyWindow.MobileSlotIdx     = origMobileSlotIdx
+	PartySync.SelfEnemyId         = origSelfEnemyId
+	PartySync.SelfPinnedId        = origSelfPinnedId
+	WindowData                    = origWindowData
+	if Artemis then Artemis.DataStore = origDS end
+
+	if not okRun then
+		results.failed = results.failed + 1
+		table.insert(results.checks, { name = "RUNTIME_ERROR: " .. tostring(runErr), ok = false })
+	end
+	return results
 end

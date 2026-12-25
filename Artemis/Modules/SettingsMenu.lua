@@ -6932,21 +6932,28 @@ function SM.GetOptionsForCategory(catId)
 					end,
 				})
 				table.insert(list, {
-					key            = "PartySyncPeerMode",
-					label          = "Artemis サイレント同期モード",
-					shortDesc      = "Artemis同士のみ個別同期（他UI保護）",
-					desc           = "【自動検出】PT参加時に1回だけ確認し、UO_Artemis導入者同士のみ裏でターゲット同期します（Default UI / Cepa / Onion 等の他UIメンバーに暗号文字列を送り続けることはありません）。\n【指定のみ】右クリックメニューで指定した相手にのみ送信します。",
-					type           = "number",
-					choices        = { 1, 2, 0 },
-					choiceBtnWidth = 96,
-					choiceBtnGap   = 5,
-					getValue       = function() return tonumber(cfg.SyncPeerMode) or 1 end,
-					setValue       = function(val) cfg.SyncPeerMode = tonumber(val) or 0; saveAndRefreshParty() end,
-					formatChoice   = function(c)
-						local v = tonumber(c) or 0
-						if v == 1 then return "自動検出" end
-						if v == 2 then return "指定のみ" end
-						return "送信OFF"
+					key       = "PartySyncPeerMode",
+					label     = "Artemis パーティ同期通信（@ART: 送信）",
+					shortDesc = "Artemis同士のターゲット・HP/MP/ST自動同期を送信（既定OFF・非Artemis混在PTはOFF推奨）",
+					desc      = "ONにするとパーティメンバーへ @ART: 通信を送信し、UO_Artemis同士でターゲットやHP/MP/STを自動同期します。OFF（既定）ではパーティチャットへの @ART: 送信を一切行わないため、Default UI・CC・他UIの相手チャットへ緑色の @ART: メッセージが出なくなります（自分のチャット欄の @ART: 非表示フィルタは常時有効です）。",
+					type      = "boolean",
+					getValue  = function() return (tonumber(cfg.SyncPeerMode) or 0) ~= 0 end,
+					setValue  = function(val)
+						if val == true then
+							cfg.SyncPeerMode = 1
+							if PartySync and PartySync.SchedulePeerHandshake then
+								PartySync.SchedulePeerHandshake(true)
+							end
+						else
+							cfg.SyncPeerMode = 0
+							if PartySync then
+								PartySync.PendingHandshakeAt = 0
+								PartySync.VerifiedPeers      = {}
+								PartySync.PingedPeers        = {}
+								PartySync.PingRetriedPeers   = {}
+							end
+						end
+						saveAndRefreshParty()
 					end,
 				})
 				table.insert(list, {
