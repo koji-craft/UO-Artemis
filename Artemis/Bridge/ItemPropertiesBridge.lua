@@ -2774,15 +2774,21 @@ function ItemProperties.OnUpdateItemPropertiesEvent()
         if ItemProperties._HotbarDisplayInfoCache then
             ItemProperties._HotbarDisplayInfoCache[updId] = nil
         end
+        if ItemProperties.FailedPropsCooldown then
+            ItemProperties.FailedPropsCooldown[updId] = nil
+        end
+        local liveData = WindowData and WindowData.ItemProperties and WindowData.ItemProperties[updId]
+        local wasBridgePending = (ItemProperties.BridgeOwnedProps and ItemProperties.BridgeOwnedProps[updId] == true)
+            and (ItemProperties.PendingRegisteredProps and ItemProperties.PendingRegisteredProps[updId] ~= nil)
+        if wasBridgePending and liveData and ItemProperties.CacheObjectPropsSnapshot then
+            ItemProperties.CacheObjectPropsSnapshot(updId, liveData)
+        end
         local thn = Artemis and Artemis.TreasureHuntNavi
         if thn and thn.OnLiveObjectPropsObserved then
             local isTrackedMap = (thn.MapById and thn.MapById[updId] ~= nil)
                 or (thn.StandaloneDigWatch and thn.StandaloneDigWatch.mapId == updId)
-            if isTrackedMap then
-                local liveData = WindowData and WindowData.ItemProperties and WindowData.ItemProperties[updId]
-                if liveData then
-                    pcall(thn.OnLiveObjectPropsObserved, updId, liveData)
-                end
+            if isTrackedMap and liveData then
+                pcall(thn.OnLiveObjectPropsObserved, updId, liveData)
             end
         end
         -- [BUG-321] Immediately recover timed-out ContainerFilter/ContainerSearch item when background OPL arrives
@@ -2796,6 +2802,35 @@ function ItemProperties.OnUpdateItemPropertiesEvent()
         end
         if HotbarSystem and HotbarSystem.OnItemOplArrived then
             pcall(HotbarSystem.OnItemOplArrived, updId)
+        end
+        -- [BUG-572] Snapshot & release bridge-owned one-shot async OPL subscription (ML-03)
+        if ItemProperties.BridgeOwnedProps and ItemProperties.BridgeOwnedProps[updId] == true then
+            liveData = liveData or (WindowData and WindowData.ItemProperties and WindowData.ItemProperties[updId])
+            local snap = (ItemProperties.CachedObjectProps and ItemProperties.CachedObjectProps[updId] and ItemProperties.CachedObjectProps[updId].data)
+                or (liveData and ItemProperties.CacheObjectPropsSnapshot and ItemProperties.CacheObjectPropsSnapshot(updId, liveData))
+                or nil
+            if snap and IsMobile and IsMobile(updId) and snap.PropertiesList and snap.PropertiesList[1]
+                and Artemis and Artemis.DataStore and Artemis.DataStore.RecordMobileMeta then
+                local firstLine = snap.PropertiesList[1]
+                if WindowUtils and WindowUtils.translateMarkup then
+                    firstLine = WindowUtils.translateMarkup(firstLine)
+                end
+                Artemis.DataStore.RecordMobileMeta(updId, firstLine)
+            end
+            if ItemProperties.PendingRegisteredProps then
+                ItemProperties.PendingRegisteredProps[updId] = nil
+            end
+            ItemProperties.BridgeOwnedProps[updId] = nil
+            if ItemProperties.PendingPropsRetries then
+                ItemProperties.PendingPropsRetries[updId] = nil
+            end
+            local isHovered = (WindowData.ItemProperties and WindowData.ItemProperties.CurrentHover == updId)
+            local isPinned  = (ItemProperties.IsPinnedObjectProps and ItemProperties.IsPinnedObjectProps(updId))
+                or (thn and thn.IsPinnedOplMap and thn.IsPinnedOplMap(updId) == true)
+            local inCharge  = (ContainerWindow and ContainerWindow.ChargeInFlight and ContainerWindow.ChargeInFlight[updId] ~= nil)
+            if not isHovered and not isPinned and not inCharge and UnregisterWindowData then
+                pcall(UnregisterWindowData, WindowData.ItemProperties.Type, updId)
+            end
         end
         return
     end
@@ -3757,6 +3792,8 @@ end
 
 ItemProperties.PendingRegisteredProps = ItemProperties.PendingRegisteredProps or {}
 ItemProperties.BridgeOwnedProps       = ItemProperties.BridgeOwnedProps or {}
+ItemProperties.PendingPropsRetries    = ItemProperties.PendingPropsRetries or {}
+ItemProperties.FailedPropsCooldown    = ItemProperties.FailedPropsCooldown or {}
 ItemProperties.CachedObjectProps      = ItemProperties.CachedObjectProps or {}
 ItemProperties.PinnedHotbarProps      = ItemProperties.PinnedHotbarProps or {}
 ItemProperties.LastPropsCacheSweepAt  = ItemProperties.LastPropsCacheSweepAt or 0
@@ -3795,6 +3832,7 @@ function ItemProperties.PinHotbarObjectProps(slotKey, objectId)
         end
         ItemProperties.PendingRegisteredProps[oldOid] = nil
         ItemProperties.BridgeOwnedProps[oldOid] = nil
+        ItemProperties.PendingPropsRetries[oldOid] = nil
     end
 end
 
@@ -3819,6 +3857,8 @@ function ItemProperties.InvalidateObjectPropsCache(objectId, forceReregister)
     ItemProperties.CachedObjectProps[oid] = nil
     ItemProperties.PendingRegisteredProps[oid] = nil
     ItemProperties.BridgeOwnedProps[oid] = nil
+    ItemProperties.PendingPropsRetries[oid] = nil
+    ItemProperties.FailedPropsCooldown[oid] = nil
     if ItemProperties._HotbarDisplayInfoCache then
         ItemProperties._HotbarDisplayInfoCache[oid] = nil
     end
@@ -3853,6 +3893,11 @@ local function ClonePropsDataSnapshot(data)
         for i = 1, #data.PropertiesTidsParams do pp[i] = data.PropertiesTidsParams[i] end
         copy.PropertiesTidsParams = pp
     end
+    if type(data.PropertiesStrings) == "table" then
+        local ps = {}
+        for i = 1, #data.PropertiesStrings do ps[i] = data.PropertiesStrings[i] end
+        copy.PropertiesStrings = ps
+    end
     if type(data.ColorList) == "table" then
         local cl = {}
         for k, v in pairs(data.ColorList) do cl[k] = v end
@@ -3864,7 +3909,9 @@ end
 function ItemProperties.CacheObjectPropsSnapshot(objectId, liveProps)
     local oid = tonumber(objectId) or 0
     if oid <= 0 or type(liveProps) ~= "table" then return nil end
-    if not ((liveProps.PropertiesTids and #liveProps.PropertiesTids > 0) or (liveProps.PropertiesList and #liveProps.PropertiesList > 0)) then
+    if not ((liveProps.PropertiesTids and #liveProps.PropertiesTids > 0)
+        or (liveProps.PropertiesStrings and #liveProps.PropertiesStrings > 0)
+        or (liveProps.PropertiesList and #liveProps.PropertiesList > 0)) then
         return nil
     end
     local snap = ClonePropsDataSnapshot(liveProps)
@@ -3876,6 +3923,8 @@ function ItemProperties.CacheObjectPropsSnapshot(objectId, liveProps)
     end
     return snap
 end
+
+local MAX_OPL_REREQUEST_RETRIES = 3
 
 function ItemProperties.GetObjectPropertiesArray(objectId, caller)
     if not objectId or objectId == 0 or not WindowData or not WindowData.ItemProperties then
@@ -3889,6 +3938,29 @@ function ItemProperties.GetObjectPropertiesArray(objectId, caller)
             local maxAge = (DoesPlayerHaveItem and DoesPlayerHaveItem(cid)) and 360.0 or 15.0
             if not entry or (now - (entry.time or 0)) > maxAge then
                 ItemProperties.CachedObjectProps[cid] = nil
+            end
+        end
+        -- [BUG-572] Safely release >10s expired PendingRegisteredProps & purge stale retry/cooldown records
+        for pid, since in pairs(ItemProperties.PendingRegisteredProps) do
+            if (now - (tonumber(since) or 0)) > 10.0 then
+                local wasOwned = (ItemProperties.BridgeOwnedProps[pid] == true)
+                ItemProperties.PendingRegisteredProps[pid] = nil
+                ItemProperties.BridgeOwnedProps[pid] = nil
+                ItemProperties.PendingPropsRetries[pid] = nil
+                if wasOwned and UnregisterWindowData then
+                    local pHov = (WindowData.ItemProperties.CurrentHover == pid)
+                    local pPin = ItemProperties.IsPinnedObjectProps(pid)
+                        or (Artemis and Artemis.TreasureHuntNavi and Artemis.TreasureHuntNavi.IsPinnedOplMap and Artemis.TreasureHuntNavi.IsPinnedOplMap(pid) == true)
+                    local pChg = (ContainerWindow and ContainerWindow.ChargeInFlight and ContainerWindow.ChargeInFlight[pid] ~= nil)
+                    if not pHov and not pPin and not pChg then
+                        pcall(UnregisterWindowData, WindowData.ItemProperties.Type, pid)
+                    end
+                end
+            end
+        end
+        for fid, expAt in pairs(ItemProperties.FailedPropsCooldown) do
+            if now >= (tonumber(expAt) or 0) then
+                ItemProperties.FailedPropsCooldown[fid] = nil
             end
         end
         -- [BUG-404] Evict stale non-owned entries from _HotbarDisplayInfoCache to prevent VA/heap growth
@@ -3920,28 +3992,52 @@ function ItemProperties.GetObjectPropertiesArray(objectId, caller)
         return cached.data
     end
 
-    -- BUG-345: Distinguish subscriptions newly created by this bridge (ownedByBridge=true)
-    -- from live subscriptions already owned by external modules (e.g., ContainerWindow.Initialize).
-    -- Never auto-unregister an externally owned live subscription when OPL arrives.
+    -- BUG-345 / BUG-572: Distinguish subscriptions newly created by this bridge (ownedByBridge=true)
+    -- from live subscriptions already owned by external modules (e.g., ContainerWindow.Initialize),
+    -- and cap 1.0s re-requests to MAX_OPL_REREQUEST_RETRIES (3) so unreachable IDs never re-request forever.
     local pendingSince  = tonumber(ItemProperties.PendingRegisteredProps[objectId])
     local ownedByBridge = (ItemProperties.BridgeOwnedProps[objectId] == true)
+    local cooldownUntil = tonumber(ItemProperties.FailedPropsCooldown[objectId]) or 0
+    if cooldownUntil > 0 and now >= cooldownUntil then
+        ItemProperties.FailedPropsCooldown[objectId] = nil
+        cooldownUntil = 0
+    end
     if not curRaw then
-        pcall(RegisterWindowData, WindowData.ItemProperties.Type, objectId)
-        ItemProperties.PendingRegisteredProps[objectId] = now
-        ItemProperties.BridgeOwnedProps[objectId] = true
-        ownedByBridge = true
+        if cooldownUntil <= now then
+            pcall(RegisterWindowData, WindowData.ItemProperties.Type, objectId)
+            ItemProperties.PendingRegisteredProps[objectId] = now
+            ItemProperties.BridgeOwnedProps[objectId] = true
+            ItemProperties.PendingPropsRetries[objectId] = 0
+            ownedByBridge = true
+        end
     elseif not hasPopulatedProps then
         if not pendingSince then
             ItemProperties.PendingRegisteredProps[objectId] = now
         elseif (now - pendingSince) >= 1.0 and not isHovered then
-            -- Re-request OPL (Packet 0xD6) if WindowData.ItemProperties[objectId] remained an empty table for >= 1.0s
-            -- Preserve original ownership flag so externally owned containers remain live-subscribed
-            if UnregisterWindowData then
-                pcall(UnregisterWindowData, WindowData.ItemProperties.Type, objectId)
+            local retries = tonumber(ItemProperties.PendingPropsRetries[objectId]) or 0
+            if retries < MAX_OPL_REREQUEST_RETRIES then
+                -- Re-request OPL (Packet 0xD6) up to 3 times if WindowData.ItemProperties[objectId] remained empty for >= 1.0s
+                -- Preserve original ownership flag so externally owned containers remain live-subscribed
+                ItemProperties.PendingPropsRetries[objectId] = retries + 1
+                if UnregisterWindowData then
+                    pcall(UnregisterWindowData, WindowData.ItemProperties.Type, objectId)
+                end
+                pcall(RegisterWindowData, WindowData.ItemProperties.Type, objectId)
+                ItemProperties.PendingRegisteredProps[objectId] = now
+                ItemProperties.BridgeOwnedProps[objectId] = ownedByBridge and true or nil
+            else
+                -- Retry budget exhausted: stop re-requesting and release if bridge-owned
+                ItemProperties.PendingRegisteredProps[objectId] = nil
+                ItemProperties.PendingPropsRetries[objectId] = nil
+                ItemProperties.FailedPropsCooldown[objectId] = now + 10.0
+                if ownedByBridge then
+                    ItemProperties.BridgeOwnedProps[objectId] = nil
+                    local inCharge = (ContainerWindow and ContainerWindow.ChargeInFlight and ContainerWindow.ChargeInFlight[objectId] ~= nil)
+                    if not isPinned and not inCharge and UnregisterWindowData then
+                        pcall(UnregisterWindowData, WindowData.ItemProperties.Type, objectId)
+                    end
+                end
             end
-            pcall(RegisterWindowData, WindowData.ItemProperties.Type, objectId)
-            ItemProperties.PendingRegisteredProps[objectId] = now
-            ItemProperties.BridgeOwnedProps[objectId] = ownedByBridge and true or nil
         end
     end
     local data = WindowData.ItemProperties[objectId]
@@ -3971,6 +4067,8 @@ function ItemProperties.GetObjectPropertiesArray(objectId, caller)
         end
         ItemProperties.PendingRegisteredProps[objectId] = nil
         ItemProperties.BridgeOwnedProps[objectId] = nil
+        ItemProperties.PendingPropsRetries[objectId] = nil
+        ItemProperties.FailedPropsCooldown[objectId] = nil
         return snap or data
     end
     return (cached and cached.data) or data or nil

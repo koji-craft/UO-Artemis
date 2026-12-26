@@ -9,7 +9,7 @@
 
 Artemis = Artemis or {}
 Artemis.Version     = "1.0.0"
-Artemis.Build       = "2026.12.25.2055"
+Artemis.Build       = "2026.12.26.2157"
 Artemis.VersionFull = "v" .. Artemis.Version .. " (Build " .. Artemis.Build .. ")"
 Interface = Interface or {}
 Interface.DebugMode = false
@@ -83,6 +83,8 @@ end
 
 function Artemis.ReloadUI()
 	-- BUG-189: Mark one-shot buff restore permission strictly for intentional /reloadui
+	-- BUG-581: Mark one-shot target keep flag strictly for intentional /reloadui
+	_G._ArtemisTargetKeepOnReload = true
 	if BuffDebuff and BuffDebuff.MarkReloadRestoreAllowed then
 		pcall(BuffDebuff.MarkReloadRestoreAllowed)
 	end
@@ -94,11 +96,12 @@ function Artemis.ReloadUI()
 	end
 end
 
--- BUG-189: Also hook InterfaceCore.ReloadUI so chat '/reloadui' sets one-shot buff restore flag & saves state
+-- BUG-189 / BUG-581: Also hook InterfaceCore.ReloadUI so chat '/reloadui' sets one-shot restore flags & saves state
 if InterfaceCore and type(InterfaceCore.ReloadUI) == "function" and not InterfaceCore._ArtemisReloadHooked then
 	InterfaceCore._ArtemisReloadHooked = true
 	local _origInterfaceCoreReloadUI = InterfaceCore.ReloadUI
 	InterfaceCore.ReloadUI = function(...)
+		_G._ArtemisTargetKeepOnReload = true
 		if BuffDebuff and BuffDebuff.MarkReloadRestoreAllowed then
 			pcall(BuffDebuff.MarkReloadRestoreAllowed)
 		end
@@ -763,10 +766,13 @@ function Interface.CreatePlayWindowSet()
 		Artemis.Theme._LastAppliedSignature = Artemis.Theme.GetSettingsSignature()
 	end
 
-	-- Register GenericGump UTF-8 label fixer and GumpsParsing on frame (when pending) + FastTick
+	-- Register GenericGump UTF-8 label fixer and GumpsParsing on frame (when pending) + FastTick (dirty-gated)
 	if Artemis.Scheduler and GenericGump and GenericGump.FixGarbledLabels then
 		Artemis.Scheduler.Register("GenericGumpFrame", "frame", function()
-			if GenericGump.HasPendingLabels or (GenericGump.LastGump and GenericGump.LastGump ~= "") or (GenericGump.PendingRefreshedGumps and #GenericGump.PendingRefreshedGumps > 0) then
+			if GenericGump.HasPendingLabels
+				or (GenericGump.LastGump and GenericGump.LastGump ~= "")
+				or (GenericGump.PendingRefreshedGumps and next(GenericGump.PendingRefreshedGumps) ~= nil)
+			then
 				if GumpsParsing and GumpsParsing.CheckGumpType then
 					GumpsParsing.CheckGumpType(0)
 				elseif GenericGump.HasPendingLabels then
@@ -775,6 +781,21 @@ function Interface.CreatePlayWindowSet()
 			end
 		end)
 		Artemis.Scheduler.Register("GenericGumpFix", "fast", function()
+			local needWork = (GenericGump.IsDirty == true)
+				or (GenericGump.HasPendingLabels == true)
+				or (GenericGump.LastGump ~= nil and GenericGump.LastGump ~= "")
+				or (GenericGump.PendingRefreshedGumps ~= nil and next(GenericGump.PendingRefreshedGumps) ~= nil)
+				or (PaperdollWindow and PaperdollWindow.IsSilentInsuranceActive and PaperdollWindow.IsSilentInsuranceActive() == true)
+				or (Artemis.VeteranReward and Artemis.VeteranReward.OnGumpTick ~= nil)
+			if not needWork and GumpData and GumpData.Gumps and GumpsParsing and GumpsParsing.ParsedGumps then
+				for gId, _ in pairs(GumpData.Gumps) do
+					if not GumpsParsing.ParsedGumps[gId] then
+						needWork = true
+						break
+					end
+				end
+			end
+			if not needWork then return end
 			if GumpsParsing and GumpsParsing.CheckGumpType then
 				GumpsParsing.CheckGumpType(0)
 			elseif GenericGump.HasPendingLabels then

@@ -29,15 +29,33 @@ end
 local W_CACHE              = {}
 local W_CACHE_COUNT        = 0
 local W_CACHE_MAX          = 2048
+local W_LOC_CACHE          = { ja = {}, en = {} }
+local W_LOC_SYM            = { ja = {}, en = {} }
+local W_LOC_COUNT          = { ja = 0,  en = 0  }
+local W_LOC_MAX            = 2048
 local MOJIBAKE_CACHE       = {}
 local MOJIBAKE_CACHE_COUNT = 0
 local MOJIBAKE_CACHE_MAX   = 256
 
+function Artemis.ClearWLocCache()
+	W_LOC_CACHE = { ja = {}, en = {} }
+	W_LOC_SYM   = { ja = {}, en = {} }
+	W_LOC_COUNT = { ja = 0,  en = 0  }
+end
+
 function Artemis.ClearWCache()
 	W_CACHE              = {}
 	W_CACHE_COUNT        = 0
+	W_LOC_CACHE          = { ja = {}, en = {} }
+	W_LOC_SYM            = { ja = {}, en = {} }
+	W_LOC_COUNT          = { ja = 0,  en = 0  }
 	MOJIBAKE_CACHE       = {}
 	MOJIBAKE_CACHE_COUNT = 0
+	local loc = Artemis.Locale
+	if loc then
+		loc._WLeadSymCache      = {}
+		loc._WLeadSymCacheCount = 0
+	end
 end
 
 function Artemis.W_Raw(str)
@@ -144,14 +162,33 @@ function Artemis.W(str)
 		return L""
 	end
 
-	local loc = Artemis.Locale
+	local rawInput = str
+	local rawLen   = string.len(rawInput)
+	local loc      = Artemis.Locale
+	local canCache = (rawLen <= 128) and (loc ~= nil and loc.Translate ~= nil and loc.GetLang ~= nil)
+	local langKey  = canCache and loc.GetLang() or nil
+	if langKey then
+		local lCache = W_LOC_CACHE[langKey]
+		if lCache then
+			local hit = lCache[rawInput]
+			if hit ~= nil then
+				local sMap = W_LOC_SYM[langKey]
+				local symRec = sMap and sMap[rawInput]
+				if symRec and loc._WLeadSymCache and loc._WLeadSymCache[hit] == nil and loc.RecordWStringLeadSymbol then
+					loc.RecordWStringLeadSymbol(hit, symRec.sym, symRec.body, symRec.indent)
+				end
+				return hit
+			end
+		end
+	end
+
 	local symInfo, cleanBody, indent = nil, nil, ""
 	if loc and loc.Translate then
 		local tr = loc.Translate(str, true)
 		if loc.ExtractLeadingSymbol then
 			symInfo, cleanBody, indent = loc.ExtractLeadingSymbol(tr, true)
 		end
-		if loc.GetLang and loc.GetLang() == "en" and loc.SanitizeEnglishText then
+		if (langKey == "en" or (not langKey and loc.GetLang and loc.GetLang() == "en")) and loc.SanitizeEnglishText then
 			str = loc.SanitizeEnglishText(tr)
 			if symInfo and cleanBody then
 				cleanBody = loc.SanitizeEnglishText(cleanBody)
@@ -164,6 +201,25 @@ function Artemis.W(str)
 	local out = Artemis.W_Raw(str)
 	if symInfo and loc and loc.RecordWStringLeadSymbol then
 		loc.RecordWStringLeadSymbol(out, symInfo, cleanBody, indent)
+	end
+	if langKey then
+		local lCache = W_LOC_CACHE[langKey]
+		if not lCache or (W_LOC_COUNT[langKey] or 0) >= W_LOC_MAX then
+			lCache = {}
+			W_LOC_CACHE[langKey] = lCache
+			W_LOC_SYM[langKey]   = {}
+			W_LOC_COUNT[langKey] = 0
+		end
+		lCache[rawInput] = out
+		W_LOC_COUNT[langKey] = (W_LOC_COUNT[langKey] or 0) + 1
+		if symInfo then
+			W_LOC_SYM[langKey] = W_LOC_SYM[langKey] or {}
+			W_LOC_SYM[langKey][rawInput] = {
+				sym    = symInfo,
+				body   = cleanBody or "",
+				indent = indent or "",
+			}
+		end
 	end
 	return out
 end
@@ -3581,6 +3637,12 @@ Loc.ExactMap = {
 	["▲ ステータス上昇: %s %d → %d (+%d / +%.1f%%)"] = "^ Stat Increased: %s %d -> %d (+%d / +%.1f%%)",
 	["▲ ステータス上昇: %s %d → %d (+%d)"] = "^ Stat Increased: %s %d -> %d (+%d)",
 	["▼ ステータス下降: %s %d → %d (%d)"] = "v Stat Decreased: %s %d -> %d (%d)",
+	["▲ ステータス上昇: "] = "^ Stat Increased: ",
+	["▼ ステータス下降: "] = "v Stat Decreased: ",
+	["%s %d→%d (+%d / +%.1f%%)"] = "%s %d->%d (+%d / +%.1f%%)",
+	["%s %d→%d (+%d)"] = "%s %d->%d (+%d)",
+	["%s %d→%d (%d / %.1f%%)"] = "%s %d->%d (%d / %.1f%%)",
+	["%s %d→%d (%d)"] = "%s %d->%d (%d)",
 	["32bit 仮想アドレス(VA)使用量を常時表示し、1850 MB 以上で赤点滅＋チャット警告、1900 MB 以上で強点滅＋緊急警告します（左クリック: PC情報・2GB監視 / 右クリック: メモリ診断・GCメニュー）"] = "Displays 32-bit Virtual Address (VA) usage with red blink & chat warning at 1850 MB+ and urgent strobe at 1900 MB+ (L-Click: System Info / R-Click: Memory & GC Menu)",
 	["危険: 1900 MB 以上 - 直ちに再起動推奨！"] = "CRITICAL: >= 1900 MB - Restart Immediately!",
 	["警告: 1850 MB 以上 - 再起動をおすすめ"] = "WARNING: >= 1850 MB - Plan Restart Soon",
@@ -10074,7 +10136,152 @@ Loc.ExactMap = {
 	["目的地が内陸のため海路を生成できません。沿岸または海上にピンを置いてください。"] = "Destination is inland; place the pin on water or near a coastline.",
 	["目的地への航行可能な海路が見つかりませんでした。"] = "Could not find a navigable sea route to the destination.",
 	["目的地が内陸に変更されたため自動航行を停止しました。"] = "Autopilot stopped: destination pin moved inland.",
+	["1チャージ単価: %s gp (%s)"] = "@%s gp/ch (%s)",
+	["チャージ残数: 0"] = "0 charges",
 	["手動調整"] = "Custom",
+	-- BUG-580: ClassicPaperdoll (Labs 2D Viewer)
+	["CC 2D 立ち絵"] = "CC 2D Paperdoll",
+	["CC (2D) 立ち絵ビューア（Labs テスト実装）"] = "Classic Client (2D) Paperdoll Viewer (Labs)",
+	["ローカルの Classic Client (2D) 装備画像から自キャラ立ち絵を再現する独立ビューア（肌色パレット・倍率・背景・シェーダー切替）を設定します。"] = "Configure the standalone Classic Client (2D) character paperdoll viewer with skin tone palette, pixel scaling, background, and hue shader options.",
+	["CC 2D 立ち絵ビューア（テスト）を表示"] = "Show CC 2D Paperdoll Viewer (Labs)",
+	["Classic Client (2D) の装備グラフィックで自キャラ立ち絵を表示する独立ウィンドウを有効化します（OFF時は毎フレーム負荷0.00ms）。既存のSA版ペーパードールには影響しません。"] = "Enable the standalone Classic Client (2D) portrait viewer for your character (0.00ms idle when OFF). Leaves the standard SA Paperdoll untouched.",
+	["ローカルCCアセット読込済（%dパーツ / %d枚アトラス）"] = "Local CC assets loaded (%d gumps / %d atlases)",
+	["ローカルCCアセット未抽出（scripts/extract_cc_paperdoll.py を実行後に /reloadui）"] = "Local CC assets not extracted (run scripts/extract_cc_paperdoll.py then /reloadui)",
+	["CC 2D 立ち絵ウィンドウを開く / 前面表示"] = "Open / Focus CC 2D Paperdoll Window",
+	["ビューアをONにして画面前面に表示します"] = "Enable and bring the CC 2D viewer window to front",
+	["CC (2D) 立ち絵ビューアを有効化し、ウィンドウを最前面へ表示します。"] = "Enable the CC (2D) Paperdoll Viewer and focus its window.",
+	["ウィンドウを開く"] = "Open Window",
+	["表示倍率（ドット等倍基準 260×237）"] = "Display Scale (Base 260x237 px)",
+	["1.0x（CC原寸・既定）/ 1.5x / 2.0x（Ctrl+ホイール対応）"] = "1.0x (CC native default) / 1.5x / 2.0x (Ctrl+Wheel supported)",
+	["ドット絵のにじみを防ぐ filtering=false 固定で表示倍率を切り替えます。ウィンドウ上で Ctrl+マウスホイール を回しても変更できます。"] = "Switch crisp nearest-neighbor scaling (filtering=false). Also supports Ctrl+Mouse Wheel over the window.",
+	["1.0x (原寸)"] = "1.0x (1:1)",
+	["背景スタイル"] = "Background Style",
+	["CCダーク背景（既定）/ 透過 / テーマ枠"] = "CC Dark (Default) / Transparent / Theme Frame",
+	["立ち絵背面の表示スタイルを選択します。"] = "Select the canvas backdrop style behind the character.",
+	["CC ダーク"] = "CC Dark",
+	["透過"] = "Transparent",
+	["テーマ枠"] = "Theme",
+	["Hue 着色エンジン"] = "Hue Coloring Engine",
+	["UOシェーダー (推奨) / シンプル着色 (互換フォールバック)"] = "UO Shader (Rec) / Simple Tint (Fallback)",
+	["【UOシェーダー (推奨)】UOSpriteUIShader により32階調パレットLUTでCC同等の色味を再現します。\n【シンプル着色 (互換)】万一シェーダー発色に環境差が出る場合の HueRGBAValue 乗算フォールバックです。"] = "[UO Shader (Rec)] Uses UOSpriteUIShader 32-level palette LUT for authentic CC hues.\n[Simple Tint (Fallback)] Uses HueRGBAValue tinting if shader behavior differs.",
+	["UO シェーダー"] = "UO Shader",
+	["シンプル着色"] = "Simple Tint",
+	["肌色"] = "Skin",
+	["背景"] = "BG",
+	["固定"] = "Lock",
+	["移動"] = "Move",
+	["人間"] = "Human",
+	["エルフ"] = "Elf",
+	["ガーゴ"] = "Garg",
+	["標準に戻す"] = "Reset",
+	["表示倍率を切替 (1.0x / 1.5x / 2.0x)"] = "Cycle Scale (1.0x / 1.5x / 2.0x)",
+	["Ctrl+マウスホイールでも倍率変更できます。"] = "Also supports Ctrl+Mouse Wheel.",
+	["肌色パレットを開閉"] = "Toggle Skin Tone Palette",
+	["素体の肌色をキャラ別に選択・微調整できます。"] = "Pick or fine-tune body skin hue (saved per character).",
+	["背景スタイルを切替"] = "Cycle Background Style",
+	["CCダーク / 透過 / テーマ枠 の3種を循環切替します。"] = "Cycle CC Dark / Transparent / Theme backdrop.",
+	["ウィンドウ位置ロック切替"] = "Toggle Window Position Lock",
+	["固定中は誤ドラッグを防止します。"] = "Prevents accidental dragging while locked.",
+	["CC 2D 立ち絵ビューアを閉じる"] = "Close CC 2D Paperdoll Viewer",
+	["ユーザー設定 > Labs からいつでも再表示できます。"] = "Reopen anytime from User Settings > Labs.",
+	["人間 (Human) の代表肌色を表示"] = "Show Human skin tone presets",
+	["エルフ (Elf) の代表肌色を表示"] = "Show Elf skin tone presets",
+	["ガーゴイル (Gargoyle) の代表肌色を表示"] = "Show Gargoyle skin tone presets",
+	["肌色 Hue 番号を -1 微調整"] = "Decrease Skin Hue ID by 1",
+	["肌色 Hue 番号を +1 微調整"] = "Increase Skin Hue ID by 1",
+	["種族の標準肌色に戻す"] = "Reset to default race skin hue",
+	["クリックでこの肌色へ変更します（キャラ別保存）。"] = "Click to apply this skin hue (saved per character).",
+	["CC (2D) アセットが未抽出です。\n\nローカル環境で抽出スクリプトを実行後、\n/reloadui を実行してください。\n\nscripts/extract_cc_paperdoll.py"] = "Local CC (2D) assets are not extracted yet.\n\nRun scripts/extract_cc_paperdoll.py locally,\nthen execute /reloadui.",
+	-- BUG-582: ClassicPaperdoll Phase 2 (CC Full Frame)
+	["ヘルプ (HELP)"] = "Help (HELP)",
+	["UO ヘルプメニューを開きます。"] = "Open UO Help menu.",
+	["設定 (OPTIONS)"] = "Options (OPTIONS)",
+	["Artemis ユーザー設定を開きます。"] = "Open Artemis User Settings.",
+	["ログアウト (LOG OUT)"] = "Log Out (LOG OUT)",
+	["スマートログアウトメニューを開きます。"] = "Open Smart Logout menu.",
+	["クエスト (QUESTS)"] = "Quests (QUESTS)",
+	["クエストログを開閉します。"] = "Toggle Quest Log.",
+	["スキル (SKILLS)"] = "Skills (SKILLS)",
+	["スキル管理ウィンドウを開閉します。"] = "Toggle Skills Manager.",
+	["ギルド (GUILD)"] = "Guild (GUILD)",
+	["ギルドウィンドウを開閉します。"] = "Toggle Guild window.",
+	["戦闘切替 (PEACE / WAR)"] = "Peace / War Mode",
+	["平和モード (青) と戦闘モード (赤) を切り替えます。"] = "Toggle between Peace (Blue) and War (Red) mode.",
+	["ステータス (STATUS)"] = "Status (STATUS)",
+	["キャラクターステータス・プロパティを開閉します。"] = "Toggle Character Status & Properties.",
+	["頭 (Head)"] = "Head",
+	["耳飾り (Earrings)"] = "Earrings",
+	["首 (Neck)"] = "Neck",
+	["指輪 (Ring)"] = "Ring",
+	["腕輪 (Bracelet)"] = "Bracelet",
+	["現在未装備です。"] = "Currently empty.",
+	["クリックで徳ウィンドウを開閉します。"] = "Click to toggle Virtues window.",
+	["プロフィール (Profile)"] = "Profile",
+	["クリックでキャラクタープロフィールを開閉します。"] = "Click to toggle Character Profile.",
+	["バックパック (Backpack)"] = "Backpack",
+	["ダブルクリックでメインバックパックを開閉します（アイテムドロップ対応）。"] = "Double-click to open Main Backpack (supports item drop).",
+	["CC 2D 立ち絵を閉じる"] = "Close CC 2D Paperdoll",
+	["右クリックで設定メニュー（倍率・肌色パレット・ロック等）を開けます。"] = "Right-click frame for Scale, Skin Palette & Lock menu.",
+	["1.0x (原寸 262×323)"] = "1.0x (Native 262x323)",
+	["1.5x (拡大)"] = "1.5x (Medium)",
+	["2.0x (大)"] = "2.0x (Large)",
+	["UO シェーダー (推奨)"] = "UO Shader (Rec)",
+	["シンプル着色 (互換)"] = "Simple Tint (Compat)",
+	["肌色パレットを開く"] = "Open Skin Tone Palette",
+	["肌色パレットを閉じる"] = "Close Skin Tone Palette",
+	["位置をロック (ドラッグ固定)"] = "Lock Position (Prevent Drag)",
+	["Classic Client (2D) の石アーチ完全フレームと装備グラフィックで自キャラ立ち絵を表示する独立ウィンドウを有効化します（右クリックで倍率・肌色パレット・ロック操作可／OFF時負荷0.00ms）。既存のSA版ペーパードールには影響しません。"] = "Enable the standalone Classic Client (2D) full stone-arch paperdoll viewer (Right-click for scale/skin/lock; 0.00ms idle when OFF). Leaves the standard SA Paperdoll untouched.",
+	["素体の肌色を3種族32色プリセット・Hue微調整で変更（キャラ別保存）"] = "Change body skin hue via 3-race 32-color presets & fine-tune (per character)",
+	["CC 立ち絵ウィンドウ下部の肌色パレットを開閉します（フレーム右クリックメニューからも操作できます）。"] = "Toggle the skin tone palette below the CC paperdoll window (also in right-click menu).",
+	["肌色パレット"] = "Skin Palette",
+	["パレットを閉じる"] = "Close Palette",
+	["表示倍率（CC原寸基準 262×323）"] = "Display Scale (CC Native 262x323)",
+	["1.0x（CC原寸・既定）/ 1.5x / 2.0x（Ctrl+ホイール＆右クリック対応）"] = "1.0x (CC native default) / 1.5x / 2.0x (Ctrl+Wheel & R-Click)",
+	["ドット絵のにじみを防ぐ filtering=false 固定で表示倍率を切り替えます。ウィンドウ上で Ctrl+マウスホイール または右クリックメニューからも変更できます。"] = "Switch crisp nearest-neighbor scaling (filtering=false). Also supports Ctrl+Mouse Wheel or right-click menu.",
+	["ローカルの Classic Client (2D) 完全石アーチフレームと装備画像で自キャラ立ち絵を再現する独立ビューアを設定します。"] = "Configure the standalone Classic Client (2D) full stone-arch paperdoll viewer.",
+	["CC (2D) フルフレームアセットが未抽出です。\n\nローカル環境で抽出スクリプトを実行後、\n/reloadui を実行してください。\n\nscripts/extract_cc_paperdoll.py"] = "Local CC (2D) full-frame assets are not extracted yet.\n\nRun scripts/extract_cc_paperdoll.py locally,\nthen execute /reloadui.",
+	-- BUG-583: ClassicPaperdoll Phase 2.1 (Foot Ability Books)
+	["種族アビリティ (Racial Abilities)"] = "Racial Abilities",
+	["クリックで特技ウィンドウの『種族特性』タブを開閉します。"] = "Click to toggle the Racial Abilities tab in Character Abilities.",
+	["戦闘アビリティ / SPM (Combat Abilities)"] = "Combat Abilities (SPM)",
+	["クリックで特技ウィンドウの『全SPM (武器アビリティ)』タブを開閉します。"] = "Click to toggle the Weapon Special Moves (SPM) tab in Character Abilities.",
+	-- BUG-584: ClassicPaperdoll Phase 3 (Auto-Race Skin Palette & Self/PC Tabs + Other PC Pickup)
+	["自分"] = "Self",
+	["PC選択"] = "Pick PC",
+	["選択中..."] = "Picking...",
+	["自分タブ (Self)"] = "Self Tab",
+	["自キャラクターの CC ペーパードールを表示します。"] = "Display your own character in the CC Paperdoll.",
+	["PC タブ (Other PC)"] = "PC Tab (Other Player)",
+	["ピックアップした他プレイヤーの CC ペーパードールを表示します。"] = "Display a picked player in the CC Paperdoll (0x07D1 frame).",
+	["他 PC をピックアップ (Pick PC)"] = "Pick Another Player",
+	["クリック後、画面上の他プレイヤーをクリックして CC ペーパードールで表示します（再クリックでキャンセル）。"] = "Click then target another player on screen to view their CC Paperdoll (click again to cancel).",
+	["他 PC を選択して表示 (PC選択)"] = "Pick Another Player (Pick PC)",
+	["「PC選択」ボタンで\n他プレイヤーをクリック"] = "Click [Pick PC]\nthen target a player",
+	["装備情報を取得中..."] = "Loading equipment...",
+	["プレイヤーを選択してください。"] = "Please select a player.",
+	["[CC 2D PD] プレイヤーを選択してください。"] = "[CC 2D PD] Please select a player.",
+	["肌色パレットを開閉（自キャラ種族自動対応）"] = "Toggle Skin Tone Palette (Auto-Race)",
+	["自キャラ種族の肌色プリセット・Hue微調整で変更（キャラ別保存）"] = "Change skin hue using your race presets & fine-tune (saved per character)",
+	["CC 立ち絵ウィンドウ下部の肌色パレットを開閉します（自キャラ種族の肌色のみを自動表示。フレーム右クリックメニューからも操作できます）。"] = "Toggle the skin tone palette below the CC paperdoll (auto-matches your character race; also in right-click menu).",
+	["Classic Client (2D) の石アーチ完全フレームと装備グラフィックで自分／他PCの立ち絵を表示する独立ウィンドウを有効化します（右クリックで倍率・肌色パレット・ロック操作可／OFF時負荷0.00ms）。既存のSA版ペーパードールには影響しません。"] = "Enable the standalone Classic Client (2D) full stone-arch paperdoll viewer for Self & Other PCs (Right-click for scale/skin/lock; 0.00ms idle when OFF). Leaves the standard SA Paperdoll untouched.",
+	["ローカルの Classic Client (2D) 完全石アーチフレームと装備画像で自分／他PCの立ち絵を再現する独立ビューアを設定します。"] = "Configure the standalone Classic Client (2D) full stone-arch paperdoll viewer for Self & Other PCs.",
+	-- BUG-585: ClassicPaperdoll Phase 3.1 (No Top TabBar, Settings Self/PC Sub-Tabs, Standalone Other PC Window w/ Right-Click Close)
+	["自キャラクター用 CC (2D) 立ち絵ウィンドウ（0x07D0 枠）の表示・肌色パレット・倍率・着色エンジンを設定します。"] = "Configure your own CC (2D) Paperdoll window (0x07D0 frame), skin palette, scale, and hue shader.",
+	["画面上の他プレイヤーをピックアップして独立した CC (2D) 立ち絵ウィンドウ（0x07D1 枠）で表示します。"] = "Pick another player on screen to display in a standalone CC (2D) Paperdoll window (0x07D1 frame).",
+	["他 PC をピックアップして CC PD 表示"] = "Pick Another PC for CC Paperdoll",
+	["ターゲットカーソル待機中：画面上の他プレイヤーをクリック（再クリックでキャンセル）"] = "Target cursor active: click another player on screen (click again to cancel)",
+	["他 PC の CC PD はウィンドウ右クリックで閉じます（肌色・髪型・髭はデフォルト固定）"] = "Right-click the Other PC window to close (skin/hair/beard fixed to default)",
+	["ターゲットカーソルを起動し、画面上の他プレイヤーをクリックすると独立した他 PC 用 CC (2D) 立ち絵ウィンドウ（0x07D1 枠）を開きます。自分の CC PD が OFF の状態でも利用でき、ウィンドウ上を右クリックすると即座に閉じます（肌色・髪型・髭はデフォルト固定）。"] = "Launch target cursor and click another player to open a standalone Other PC CC (2D) Paperdoll window (0x07D1 frame). Works even when Self CC PD is OFF; right-click anywhere on it to close immediately (skin/hair/beard fixed to default).",
+	["PC を選択"] = "Pick PC",
+	["表示中の他 PC ウィンドウを閉じる"] = "Close Active Other PC Window",
+	["現在表示中の他 PC ウィンドウはありません"] = "No Other PC window is currently open",
+	["現在開いている独立した他 PC 用 CC (2D) 立ち絵ウィンドウを閉じ、取得済みデータを解放します。他 PC ウィンドウ上の右クリック、または右下 [-] ボタンでも同様に閉じられます。"] = "Close the open Other PC CC (2D) Paperdoll window and release cached data. You can also right-click anywhere on the window or click the bottom-right [-] button.",
+	["未表示"] = "Not Open",
+	["他 PC の CC 2D 立ち絵を閉じる"] = "Close Other PC CC 2D Paperdoll",
+	["ウィンドウ上の右クリックでも即座に閉じられます。"] = "You can also right-click anywhere on the window to close immediately.",
+	["[CC 2D PD] 自キャラのため自分の CC PD を表示しました。"] = "[CC 2D PD] Targeted self; opened your own CC Paperdoll.",
+	["Classic Client (2D) の石アーチ完全フレームと装備グラフィックで自キャラ立ち絵を表示する独立ウィンドウ（0x07D0 枠）を有効化します（右クリックで倍率・肌色パレット・ロック操作可／OFF時負荷0.00ms）。既存のSA版ペーパードールには影響しません。"] = "Enable the standalone Classic Client (2D) full stone-arch paperdoll viewer for Self (0x07D0 frame; right-click for scale/skin/lock; 0.00ms idle when OFF). Leaves the standard SA Paperdoll untouched.",
+	["ドット絵のにじみを防ぐ filtering=false 固定で表示倍率を切り替えます。ウィンドウ上で Ctrl+マウスホイール または右クリックメニューからも変更できます（自分・他PC ウィンドウ双方に反映）。"] = "Switch pixel-sharp (filtering=false) scale factor. Also adjustable via Ctrl+Mouse Wheel or right-click menu (applies to both Self and Other PC windows).",
 }
 
 Loc.PatternRules = {
@@ -10082,6 +10289,8 @@ Loc.PatternRules = {
 	{ "^使用中:%s*スロット(%d+)%s*%[(.*)%]$", "Active: Slot %1 [%2]" },
 	{ "^3スロット中%s*(%d+)件登録済み（現在OFF）$", "%1/3 slots configured (OFF)" },
 	{ "^ラボ %((%d+)%)$", "Labs (%1)" },
+	{ "^ローカルCCアセット読込済（(%d+)パーツ / (%d+)枚アトラス）$", "Local CC assets loaded (%1 gumps / %2 atlases)" },
+	{ "^表示倍率 %(([^%s]+) / Ctrl%+ホイール%)$", "Display Scale (%1 / Ctrl+Wheel)" },
 	{ "^待機中（残 (%d+)s・解除）$", "Wait (%1s - Cancel)" },
 	{ "^%[注意%] 戦闘直後のため、あと (%d+) 秒間は即時ログアウトできません（今すぐ抜けると5分間ワールドに残留します）$", "[Notice] Combat cooldown: %1s left until safe logout (forcing now leaves character for 5 min)" },
 	{ "^① テンプレート (%d+)$", "1. Template %1" },
@@ -10591,6 +10800,8 @@ Loc.PatternRules = {
 	{ "^▲ ステータス上昇: (.+) (%d+) → (%d+) %(%+(%d+) / %+([%d%.]+)%%%)$", "^ Stat Increased: %1 %2 -> %3 (+%4 / +%5%%)" },
 	{ "^▲ ステータス上昇: (.+) (%d+) → (%d+) %(%+(%d+)%)$", "^ Stat Increased: %1 %2 -> %3 (+%4)" },
 	{ "^▼ ステータス下降: (.+) (%d+) → (%d+) %((%-?%d+)%)$", "v Stat Decreased: %1 %2 -> %3 (%4)" },
+	{ "^▲ ステータス上昇: (.+)$", "^ Stat Increased: %1" },
+	{ "^▼ ステータス下降: (.+)$", "v Stat Decreased: %1" },
 	-- ControlBar (BUG-397: 2-stage VA red chat alert)
 	{ "^%[VA危険%] 仮想メモリ使用量が (%d+) / 2048 MB %((%d+)%%%) を超過しました！32bit上限%(2GB%)直前のため強制終了の危険があります。直ちに安全な場所でクライアントを再起動してください！$", "[VA CRITICAL] Virtual memory exceeded %1 / 2048 MB (%2%%)! Crash imminent near the 32-bit 2GB limit. Move to safety and restart the client immediately!" },
 	{ "^%[VA警告%] 仮想メモリ使用量が (%d+) / 2048 MB %((%d+)%%%) に達しました。32bit上限%(2GB%)が近づいています。キリが良いタイミングでクライアント再起動をおすすめします。$", "[VA Warning] Virtual memory reached %1 / 2048 MB (%2%%), approaching the 32-bit 2GB limit. Please plan a client restart soon." },
@@ -10619,6 +10830,8 @@ Loc.PatternRules = {
 	{ "^提示金額に %+(.+) gp を加算します$", "Add +%1 gp to your offer" },
 	-- MobilesOnScreen
 	{ "^表示中: (%d+) / (%d+) 件$", "Showing: %1 / %2" },
+	-- ClassicPaperdoll (BUG-585)
+	{ "^表示中:%s*(.+)$", "Showing: %1" },
 	{ "^優先度: #(%d+) / (%d+)$", "Priority: #%1 / %2" },
 	{ "^⚠『(.+)』と同一フィルターのため表示が競合しています（フィルター変更または削除を推奨）$", "⚠ Conflicts with identical filter dock '%1' (edit or delete)" },
 	{ "^⚠ 下位ドック『(.+)』とフィルターが重複しています$", "⚠ Filter overlaps lower-priority dock '%1'" },
@@ -11533,6 +11746,11 @@ local function ApplyPatternWithRecurse(str, pat, repl, depth)
 	end)
 end
 
+local CIRCLED_NUMS = {
+	{ "① ", "1. " }, { "② ", "2. " }, { "③ ", "3. " }, { "④ ", "4. " }, { "⑤ ", "5. " },
+	{ "⑥ ", "6. " }, { "⑦ ", "7. " }, { "⑧ ", "8. " }, { "⑨ ", "9. " }, { "⑩ ", "10. " },
+}
+
 function Loc.TranslateSingle(line, depth)
 	if type(line) ~= "string" or line == "" then
 		return line
@@ -11585,6 +11803,14 @@ function Loc.TranslateSingle(line, depth)
 
 	local mapped = Loc.ExactMap[working]
 	if not mapped then
+		-- [BUG-572] O(1) pure-ASCII fast path: skip 1,300+ PatternRules & symbol scans on ASCII strings
+		if not string.find(working, "[\128-\255]") and string.sub(working, 1, 7) ~= "Repeat " then
+			local ascRes = leadPrefix .. working
+			if hasUnimplSuffix then
+				ascRes = ascRes .. " [Not Implemented]"
+			end
+			return ascRes
+		end
 		for i = 1, #Loc.PatternRules do
 			local pat, repl = Loc.PatternRules[i][1], Loc.PatternRules[i][2]
 			if string.find(working, pat) then
@@ -11596,12 +11822,8 @@ function Loc.TranslateSingle(line, depth)
 
 	-- 4B. If still unmatched and starts with circled number (①..⑩) or leading symbol (★/◆/■/✓/□/●/▶/←/⚠ etc.), translate body
 	if not mapped then
-		local circledNums = {
-			{ "① ", "1. " }, { "② ", "2. " }, { "③ ", "3. " }, { "④ ", "4. " }, { "⑤ ", "5. " },
-			{ "⑥ ", "6. " }, { "⑦ ", "7. " }, { "⑧ ", "8. " }, { "⑨ ", "9. " }, { "⑩ ", "10. " },
-		}
-		for ci = 1, #circledNums do
-			local cPref, cAscii = circledNums[ci][1], circledNums[ci][2]
+		for ci = 1, #CIRCLED_NUMS do
+			local cPref, cAscii = CIRCLED_NUMS[ci][1], CIRCLED_NUMS[ci][2]
 			local cLen = string.len(cPref)
 			if string.sub(working, 1, cLen) == cPref then
 				local cBody = string.sub(working, cLen + 1)
@@ -11722,16 +11944,27 @@ for i = 1, #Loc.LeadingSymbols do
 	Loc._LeadSymByPrefix[entry.sym] = entry
 end
 
--- Weak-key cache mapping wstring -> { sym = symInfo, body = cleanUtf8, indent = indentStr }
-Loc._WLeadSymCache = setmetatable({}, { __mode = "k" })
+-- [BUG-572] Bounded cache mapping wstring -> { sym = symInfo, body = cleanUtf8, indent = indentStr }
+-- (Lua 5.1 UOSA wstrings are value types so weak keys are never collected; cap at 512 entries)
+local W_LEAD_SYM_CACHE_MAX = 512
+Loc._WLeadSymCache      = {}
+Loc._WLeadSymCacheCount = 0
 
 function Loc.RecordWStringLeadSymbol(wstr, symInfo, cleanBody, indentStr)
 	if wstr and symInfo then
+		local isNew = (Loc._WLeadSymCache[wstr] == nil)
+		if isNew and (Loc._WLeadSymCacheCount or 0) >= W_LEAD_SYM_CACHE_MAX then
+			Loc._WLeadSymCache      = {}
+			Loc._WLeadSymCacheCount = 0
+		end
 		Loc._WLeadSymCache[wstr] = {
 			sym    = symInfo,
 			body   = cleanBody or "",
 			indent = indentStr or "",
 		}
+		if isNew then
+			Loc._WLeadSymCacheCount = (Loc._WLeadSymCacheCount or 0) + 1
+		end
 	end
 end
 
@@ -12023,6 +12256,9 @@ function Loc.Toggle()
 end
 
 function Loc.ApplyLanguageChange()
+	if Artemis.ClearWLocCache then
+		Artemis.ClearWLocCache()
+	end
 	-- 1. Re-translate all existing UIBuilder labels, buttons, and gauges in-place
 	if Artemis.UI and Artemis.UI.RefreshAllLocalizedText then
 		pcall(Artemis.UI.RefreshAllLocalizedText)
@@ -12163,5 +12399,8 @@ function Loc.ApplyLanguageChange()
 	end
 	if Artemis.AnimalLore and Artemis.AnimalLore.RefreshLanguageUI then
 		pcall(Artemis.AnimalLore.RefreshLanguageUI)
+	end
+	if Artemis.ClassicPaperdoll and Artemis.ClassicPaperdoll.RefreshLanguageUI then
+		pcall(Artemis.ClassicPaperdoll.RefreshLanguageUI)
 	end
 end

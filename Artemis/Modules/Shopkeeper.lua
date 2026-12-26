@@ -473,6 +473,10 @@ function Shopkeeper.Shutdown()
 	if ItemProperties and ItemProperties.ClearMouseOverItem then
 		ItemProperties.ClearMouseOverItem()
 	end
+	-- BUG-575 (ML-05): Purge UIBuilder buttons & label color cache for closed NPC vendor window
+	if Artemis and Artemis.UI and Artemis.UI.CleanupWindowRecords then
+		pcall(Artemis.UI.CleanupWindowRecords, win)
+	end
 end
 
 function Shopkeeper.CloseWindow()
@@ -616,6 +620,20 @@ function Shopkeeper.ApplyWindowChrome(win)
 	if DoesWindowNameExist(win .. "ScrollTrack") then
 		WindowSetTintColor(win .. "ScrollTrack", inBg.r, inBg.g, inBg.b)
 		WindowSetAlpha(win .. "ScrollTrack", 0.92)
+	end
+
+	-- BUG-575 (ML-05): Style all 8 row stepper buttons once on chrome setup using static XML handlers (zero per-scroll closures)
+	for slot = 1, VISIBLE_ROWS do
+		local rowName = win .. "Row" .. tostring(slot)
+		if DoesWindowNameExist(rowName) then
+			StyleFlatBtn(rowName .. "BtnZero", "default", "0", 26, 24, Shopkeeper.OnRowZero)
+			StyleFlatBtn(rowName .. "BtnM10", "default", "-10", 32, 24, Shopkeeper.OnRowMinus10)
+			StyleFlatBtn(rowName .. "BtnM1", "default", "-1", 26, 24, Shopkeeper.OnRowMinus1)
+			StyleFlatBtn(rowName .. "BtnQty", "default", "0", 56, 24, Shopkeeper.OnRowInputQty)
+			StyleFlatBtn(rowName .. "BtnP1", "default", "+1", 26, 24, Shopkeeper.OnRowPlus1)
+			StyleFlatBtn(rowName .. "BtnP10", "default", "+10", 32, 24, Shopkeeper.OnRowPlus10)
+			StyleFlatBtn(rowName .. "BtnMax", "default", "全", 34, 24, Shopkeeper.OnRowMax)
+		end
 	end
 end
 
@@ -1004,13 +1022,16 @@ function Shopkeeper.RenderItemRows(win, scrollOnly)
 				)
 				ForceLabelColor(rowName .. "CostStock", secCol.r, secCol.g, secCol.b)
 
-				StyleFlatBtn(rowName .. "BtnZero", "default", "0", 26, 24, function() Shopkeeper.AdjustCartItem(win, idx, 0, 0) end)
-				StyleFlatBtn(rowName .. "BtnM10", "default", "-10", 32, 24, function() Shopkeeper.AdjustCartItem(win, idx, -10) end)
-				StyleFlatBtn(rowName .. "BtnM1", "default", "-1", 26, 24, function() Shopkeeper.AdjustCartItem(win, idx, -1) end)
-				StyleFlatBtn(rowName .. "BtnQty", cartQ > 0 and "primary" or "default", tostring(cartQ), 56, 24, Shopkeeper.OnRowInputQty)
-				StyleFlatBtn(rowName .. "BtnP1", "default", "+1", 26, 24, function() Shopkeeper.AdjustCartItem(win, idx, 1) end)
-				StyleFlatBtn(rowName .. "BtnP10", "default", "+10", 32, 24, function() Shopkeeper.AdjustCartItem(win, idx, 10) end)
-				StyleFlatBtn(rowName .. "BtnMax", "default", "全", 34, 24, function() Shopkeeper.AdjustCartItem(win, idx, 0, it.totalQuantity) end)
+				-- BUG-575 (ML-05): Static stepper buttons are styled once in ApplyWindowChrome; only update BtnQty state/text here
+				local qtyBtn = rowName .. "BtnQty"
+				local qtyStyle = (cartQ > 0) and "primary" or "default"
+				st._qtyBtnStyle = st._qtyBtnStyle or {}
+				if st._qtyBtnStyle[slot] ~= qtyStyle then
+					st._qtyBtnStyle[slot] = qtyStyle
+					StyleFlatBtn(qtyBtn, qtyStyle, tostring(cartQ), 56, 24, Shopkeeper.OnRowInputQty)
+				elseif DoesWindowNameExist(qtyBtn .. "Label") then
+					LabelSetText(qtyBtn .. "Label", W(tostring(cartQ)))
+				end
 			else
 				WindowSetShowing(rowName, false)
 			end

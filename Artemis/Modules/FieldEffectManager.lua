@@ -1542,6 +1542,27 @@ function FE.ResolveTargetOffsetUI(targetId, tileHalfUI, isPreview)
 	if headPhysX then
 		local offX = math.floor(((headPhysX - centerPhysX) / math.max(0.4, uiScale)) + 0.5)
 		if math.abs(offX) <= 920 then
+			-- BUG-578 (ML-15): Bound targetOffX/Y caches by pruning off-screen mobile IDs
+			if st.targetOffX[tid] == nil then
+				st._targetOffCount = (st._targetOffCount or 0) + 1
+				if st._targetOffCount > 128 then
+					local kept = 0
+					for oid, _ in pairs(st.targetOffX) do
+						if oid ~= tid and (not IsMobile or not IsMobile(oid)) then
+							st.targetOffX[oid] = nil
+							if st.targetOffY then st.targetOffY[oid] = nil end
+						else
+							kept = kept + 1
+						end
+					end
+					if kept > 128 then
+						st.targetOffX = {}
+						st.targetOffY = {}
+						kept = 0
+					end
+					st._targetOffCount = kept + 1
+				end
+			end
 			st.targetOffX[tid]        = offX
 			st.lastValidTargetOffX    = offX
 			st.lastValidTargetOffY    = playerHeightOffY

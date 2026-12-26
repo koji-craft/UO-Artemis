@@ -5721,61 +5721,82 @@ function Artemis.MapManager.OnFastTick()
         end
     end
 
-    -- 3. Update ★ Navigation Banner & Player Coordinates Label
+    -- 3. Update ★ Navigation Banner & Player Coordinates Label (BUG-576 PB-14: dirty-gated when stationary)
     if DoesWindowNameExist("MapWindow") and WindowGetShowing("MapWindow") and pl and pl.x and pl.y then
         local curMapW = 256
         if DoesWindowNameExist("Map") then
             local mw = WindowGetDimensions("Map")
-            curMapW = tonumber(mw) or 256
+            curMapW = math.floor((tonumber(mw) or 256) + 0.5)
         end
-        local isCompact = (curMapW < 290)
-        if DoesWindowNameExist("MapWindowPlayerCoordsText") then
-            local sext = MapCommon.FormatSextantAscii(pl.x, pl.y, pl.facet or 0)
-            if isCompact then
-                LabelSetText("MapWindowPlayerCoordsText", W(string.format("%d, %d", pl.x, pl.y)))
-            else
-                LabelSetText("MapWindowPlayerCoordsText", W(string.format("現在地: %d, %d (Z:%d)\n%s", pl.x, pl.y, pl.z or 0, sext)))
-            end
+        local navT = MapWindow.NavTarget
+        local navKey = navT and (tostring(navT.facet or "") .. ":" .. tostring(navT.x or "") .. ":" .. tostring(navT.y or "") .. ":" .. tostring(navT.name or "")) or ""
+        local isEn = (Artemis and Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
+        local fastCache = MapWindow._LastFastHudCache
+        if not fastCache then
+            fastCache = {}
+            MapWindow._LastFastHudCache = fastCache
         end
+        if fastCache.x ~= pl.x or fastCache.y ~= pl.y or fastCache.z ~= (pl.z or 0)
+            or fastCache.facet ~= (pl.facet or 0) or fastCache.mapW ~= curMapW
+            or fastCache.navKey ~= navKey or fastCache.isEn ~= isEn
+        then
+            fastCache.x      = pl.x
+            fastCache.y      = pl.y
+            fastCache.z      = pl.z or 0
+            fastCache.facet  = pl.facet or 0
+            fastCache.mapW   = curMapW
+            fastCache.navKey = navKey
+            fastCache.isEn   = isEn
 
-        if DoesWindowNameExist("MapWindowNavText") then
-            if MapWindow.NavTarget then
-                local cleanNavName = tostring(MapWindow.NavTarget.name or ""):gsub("^★%s*", "")
-                local navStr
-                if (pl.facet or 0) ~= MapWindow.NavTarget.facet then
-                    local fInfo = MapWindow.FacetNames[MapWindow.NavTarget.facet] or MapWindow.FacetNames[0]
-                    local targetFacetLabel = (MapWindow.NavTarget.facet == 5 and (tonumber(MapWindow.NavTarget.y) or 0) > 0 and (tonumber(MapWindow.NavTarget.y) or 0) < 2480)
-                        and "イオドーン"
-                        or fInfo.short
-                    if isCompact then
-                        navStr = string.format("★%s [%s]", cleanNavName, targetFacetLabel)
-                    else
-                        navStr = string.format("★%s: 別ファセット [%s] (%d, %d)",
-                            cleanNavName, targetFacetLabel, MapWindow.NavTarget.x, MapWindow.NavTarget.y)
-                    end
+            local isCompact = (curMapW < 290)
+            if DoesWindowNameExist("MapWindowPlayerCoordsText") then
+                local sext = MapCommon.FormatSextantAscii(pl.x, pl.y, pl.facet or 0)
+                if isCompact then
+                    LabelSetText("MapWindowPlayerCoordsText", W(string.format("%d, %d", pl.x, pl.y)))
                 else
-                    local arrow, dirName, dist, isWrapped = MapWindow.ComputeDirectionAndDistance(pl.x, pl.y, MapWindow.NavTarget.x, MapWindow.NavTarget.y, pl.facet)
-                    if dist <= 5 then
-                        navStr = isCompact
-                            and string.format("★%s: 到着 (%d歩)", cleanNavName, dist)
-                            or string.format("★%s: ● 目的地周辺に到着! (%d歩)", cleanNavName, dist)
-                    elseif isWrapped then
-                        navStr = isCompact
-                            and string.format("★%s: %s%s[端越え] %d歩", cleanNavName, arrow, dirName, dist)
-                            or string.format("★%s: %s %s [端越え] 残り %d タイル", cleanNavName, arrow, dirName, dist)
+                    LabelSetText("MapWindowPlayerCoordsText", W(string.format("現在地: %d, %d (Z:%d)\n%s", pl.x, pl.y, pl.z or 0, sext)))
+                end
+            end
+
+            if DoesWindowNameExist("MapWindowNavText") then
+                if navT then
+                    local cleanNavName = tostring(navT.name or ""):gsub("^★%s*", "")
+                    local navStr
+                    if (pl.facet or 0) ~= navT.facet then
+                        local fInfo = MapWindow.FacetNames[navT.facet] or MapWindow.FacetNames[0]
+                        local targetFacetLabel = (navT.facet == 5 and (tonumber(navT.y) or 0) > 0 and (tonumber(navT.y) or 0) < 2480)
+                            and "イオドーン"
+                            or fInfo.short
+                        if isCompact then
+                            navStr = string.format("★%s [%s]", cleanNavName, targetFacetLabel)
+                        else
+                            navStr = string.format("★%s: 別ファセット [%s] (%d, %d)",
+                                cleanNavName, targetFacetLabel, navT.x, navT.y)
+                        end
                     else
-                        navStr = isCompact
-                            and string.format("★%s: %s%s %d歩", cleanNavName, arrow, dirName, dist)
-                            or string.format("★%s: %s %s 残り %d タイル", cleanNavName, arrow, dirName, dist)
+                        local arrow, dirName, dist, isWrapped = MapWindow.ComputeDirectionAndDistance(pl.x, pl.y, navT.x, navT.y, pl.facet)
+                        if dist <= 5 then
+                            navStr = isCompact
+                                and string.format("★%s: 到着 (%d歩)", cleanNavName, dist)
+                                or string.format("★%s: ● 目的地周辺に到着! (%d歩)", cleanNavName, dist)
+                        elseif isWrapped then
+                            navStr = isCompact
+                                and string.format("★%s: %s%s[端越え] %d歩", cleanNavName, arrow, dirName, dist)
+                                or string.format("★%s: %s %s [端越え] 残り %d タイル", cleanNavName, arrow, dirName, dist)
+                        else
+                            navStr = isCompact
+                                and string.format("★%s: %s%s %d歩", cleanNavName, arrow, dirName, dist)
+                                or string.format("★%s: %s %s 残り %d タイル", cleanNavName, arrow, dirName, dist)
+                        end
                     end
+                    if Artemis.UI and Artemis.UI.FitTextToWidth then
+                        local maxPx = math.max(140, curMapW - 10)
+                        navStr = Artemis.UI.FitTextToWidth(navStr, "UO_Default_Outline_Text", MapWindow.GetTextScale(), maxPx)
+                    end
+                    LabelSetText("MapWindowNavText", W(navStr))
+                else
+                    LabelSetText("MapWindowNavText", L"")
                 end
-                if Artemis.UI and Artemis.UI.FitTextToWidth then
-                    local maxPx = math.max(140, curMapW - 10)
-                    navStr = Artemis.UI.FitTextToWidth(navStr, "UO_Default_Outline_Text", MapWindow.GetTextScale(), maxPx)
-                end
-                LabelSetText("MapWindowNavText", W(navStr))
-            else
-                LabelSetText("MapWindowNavText", L"")
             end
         end
     end
@@ -5786,7 +5807,58 @@ function Artemis.MapManager.OnSlowTick()
         MapWindow.InstallSextantChatFormatter()
     end
     if DoesWindowNameExist("MapWindow") and WindowGetShowing("MapWindow") then
-        MapCommon.UpdateWaypoints(MapCommon.ActiveView)
+        -- BUG-576 (PB-14): Skip 500ms full landmark re-projection when stationary and map view/waypoints did not change
+        local pl = WindowData and WindowData.PlayerLocation
+        local px = (pl and tonumber(pl.x)) or 0
+        local py = (pl and tonumber(pl.y)) or 0
+        local pf = (pl and tonumber(pl.facet)) or 0
+        local rFacet = (UOGetRadarFacet and UOGetRadarFacet()) or 0
+        local rArea  = (UOGetRadarArea and UOGetRadarArea()) or 0
+        local rCx, rCy = 0, 0
+        if UOGetRadarCenter then
+            local okC, cx, cy = pcall(UOGetRadarCenter)
+            if okC then
+                rCx = tonumber(cx) or 0
+                rCy = tonumber(cy) or 0
+            end
+        end
+        local rZoom = (UOGetRadarZoom and tonumber(UOGetRadarZoom())) or 0
+        local mw, mh = 0, 0
+        if DoesWindowNameExist("Map") then
+            mw, mh = WindowGetDimensions("Map")
+            mw = math.floor((tonumber(mw) or 0) + 0.5)
+            mh = math.floor((tonumber(mh) or 0) + 0.5)
+        end
+        local wpCnt = (WindowData and WindowData.WaypointList and tonumber(WindowData.WaypointList.waypointCount)) or 0
+        local navT = MapWindow.NavTarget
+        local navKey = navT and (tostring(navT.facet or "") .. ":" .. tostring(navT.x or "") .. ":" .. tostring(navT.y or "")) or ""
+        local subOpen = (DoesWindowNameExist("ArtemisSubMapWindow") and WindowGetShowing("ArtemisSubMapWindow")) == true
+        local boatActive = (Artemis and Artemis.BoatAutopilot and Artemis.BoatAutopilot.Active == true)
+        local sc = MapWindow._LastSlowProjCache
+        if not sc then
+            sc = {}
+            MapWindow._LastSlowProjCache = sc
+        end
+        local changed = (MapCommon.WaypointsDirty == true)
+            or (MapCommon.ForcedUpdate == true)
+            or boatActive
+            or sc.px ~= px or sc.py ~= py or sc.pf ~= pf
+            or sc.rFacet ~= rFacet or sc.rArea ~= rArea
+            or sc.rCx ~= rCx or sc.rCy ~= rCy or sc.rZoom ~= rZoom
+            or sc.mw ~= mw or sc.mh ~= mh or sc.wpCnt ~= wpCnt
+            or sc.navKey ~= navKey or sc.subOpen ~= subOpen
+            or sc.centerOnPlayer ~= (MapWindow.CenterOnPlayer == true)
+            or sc.activeView ~= MapCommon.ActiveView
+        if changed then
+            sc.px = px; sc.py = py; sc.pf = pf
+            sc.rFacet = rFacet; sc.rArea = rArea
+            sc.rCx = rCx; sc.rCy = rCy; sc.rZoom = rZoom
+            sc.mw = mw; sc.mh = mh; sc.wpCnt = wpCnt
+            sc.navKey = navKey; sc.subOpen = subOpen
+            sc.centerOnPlayer = (MapWindow.CenterOnPlayer == true)
+            sc.activeView = MapCommon.ActiveView
+            MapCommon.UpdateWaypoints(MapCommon.ActiveView)
+        end
     end
 end
 
@@ -5959,6 +6031,9 @@ function CourseMapWindow.Shutdown()
     local winName = SystemData.ActiveWindow and SystemData.ActiveWindow.name
     local mapId = winName and WindowGetId(winName)
     if winName and Artemis and Artemis.UI then
+        if Artemis.UI.CleanupWindowRecords then
+            pcall(Artemis.UI.CleanupWindowRecords, winName)
+        end
         if Artemis.UI.Labels then
             Artemis.UI.Labels[winName .. "TitleLbl"] = nil
         end
@@ -5966,6 +6041,10 @@ function CourseMapWindow.Shutdown()
             Artemis.UI.Buttons[winName .. "BtnOpenWorldMap"] = nil
             Artemis.UI.Buttons[winName .. "BtnClose"]        = nil
         end
+    end
+    if winName and Interface then
+        if Interface.DestroyWindowOnClose then Interface.DestroyWindowOnClose[winName] = nil end
+        if Interface.OnCloseCallBack then Interface.OnCloseCallBack[winName] = nil end
     end
     if mapId then
         pcall(ReleaseCourseMap, mapId)

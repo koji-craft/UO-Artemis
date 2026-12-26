@@ -158,38 +158,37 @@ ContainersInfo.LegacyContentLabelLocation = {
 
 
 function ContainersInfo.GetGump(id,defaultGump)
-	local wasRegistered = (WindowData.ObjectInfo[id] ~= nil)
-	if not wasRegistered then
-		RegisterWindowData(WindowData.ObjectInfo.Type, id)
-	end
-	local function CleanupTempObjectInfo()
-		if not wasRegistered and WindowData.ObjectInfo[id] ~= nil and UnregisterWindowData then
-			pcall(UnregisterWindowData, WindowData.ObjectInfo.Type, id)
-		end
-	end
-
 	if (id == ContainerWindow.PlayerBackpack) then
 		if(SystemData.Settings.GameOptions.myLegacyBackpackType == SystemData.Settings.LegacyBackpackStyle.LEGACY_BACKPACK_SUEDE)then
-			CleanupTempObjectInfo()
 			return ContainerWindow.SUEDE_BACKPACK			
 		end
 
 		if(SystemData.Settings.GameOptions.myLegacyBackpackType == SystemData.Settings.LegacyBackpackStyle.LEGACY_BACKPACK_POLAR_BEAR)then
-			CleanupTempObjectInfo()
 			return ContainerWindow.POLAR_BEAR_BACKPACK			
 		end
 
 		if(SystemData.Settings.GameOptions.myLegacyBackpackType == SystemData.Settings.LegacyBackpackStyle.LEGACY_BACKPACK_GHOUL_SKIN)then
-			CleanupTempObjectInfo()
 			return ContainerWindow.GHOUL_SKIN_BACKPACK			
 		end
 	end
 
-	if WindowData.ContainerWindow[id] and WindowData.ContainerWindow[id].isCorpse then
-		CleanupTempObjectInfo()
+	if WindowData.ContainerWindow and WindowData.ContainerWindow[id] and WindowData.ContainerWindow[id].isCorpse then
 		return ContainersInfo.DefaultCorpse, "corpse" -- coffin gump
 	end
-	if WindowData.ObjectInfo[id] then
+
+	-- BUG-575 (ML-04): Register ObjectInfo only after fast-path returns, and unregister unconditionally
+	-- when we registered it even if C++ has not populated WindowData.ObjectInfo[id] yet.
+	local wasRegistered = (WindowData.ObjectInfo and WindowData.ObjectInfo[id] ~= nil)
+	if not wasRegistered and RegisterWindowData and WindowData.ObjectInfo then
+		RegisterWindowData(WindowData.ObjectInfo.Type, id)
+	end
+	local function CleanupTempObjectInfo()
+		if not wasRegistered and UnregisterWindowData and WindowData.ObjectInfo then
+			pcall(UnregisterWindowData, WindowData.ObjectInfo.Type, id)
+		end
+	end
+
+	if WindowData.ObjectInfo and WindowData.ObjectInfo[id] then
 		local objType = WindowData.ObjectInfo[id].objectType
 		for i = 1, #ContainersInfo.Data do
 			local val = ContainersInfo.Data[i]

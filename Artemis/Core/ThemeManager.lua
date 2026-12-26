@@ -689,6 +689,9 @@ function TM.AdaptColor(col, bgColorOpt)
 		return col
 	end
 	local ar, ag, ab = TM.AdaptRGB(col.r, col.g, col.b, bgColorOpt)
+	if ar == col.r and ag == col.g and ab == col.b then
+		return col
+	end
 	return { r = ar, g = ag, b = ab, a = col.a }
 end
 

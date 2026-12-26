@@ -464,7 +464,6 @@ function SH.Tick(dt, totalTime)
 		SH.AuxRefreshAccum = 0
 		RefreshAuxCandidates(pid)
 	end
-	local sAux, nAgree = SampleAux()
 
 	if not SH.Valid or not SH.LastH3d or SH.S <= 0 then
 		local savedZ = LoadSavedZoom()
@@ -495,6 +494,8 @@ function SH.Tick(dt, totalTime)
 			end
 			SH.StableTime = 0
 		elseif dh ~= 0 then
+			-- BUG-573: Only sample auxiliary mobile overhead windows when h3d actually changed
+			local sAux, nAgree = SampleAux()
 			SH.StableTime = 0
 			local isZoom
 			if nAgree >= SH.AUX_MIN_AGREE and sAux > 0 then
@@ -568,7 +569,24 @@ function SH.Tick(dt, totalTime)
 	end
 
 	if OverheadText and OverheadText.PositionSelfStack then
-		OverheadText.PositionSelfStack()
+		-- BUG-573: Skip redundant per-frame PositionSelfStack C++ calls when self anchor geometry is unchanged
+		SH._PosStackAccum = (SH._PosStackAccum or 0) + dt
+		local geomChanged = (SH._LastPosCX ~= SH.CenterX)
+			or (SH._LastPosCY ~= SH.CenterY)
+			or (SH._LastPosS ~= SH.S)
+			or (SH._LastPosKHat ~= SH.CurrentKHat)
+			or (SH._LastPosValid ~= SH.Valid)
+			or (OverheadText._SelfStackDirty == true)
+		if geomChanged or SH._PosStackAccum >= 0.15 then
+			SH._PosStackAccum = 0
+			SH._LastPosCX     = SH.CenterX
+			SH._LastPosCY     = SH.CenterY
+			SH._LastPosS      = SH.S
+			SH._LastPosKHat   = SH.CurrentKHat
+			SH._LastPosValid  = SH.Valid
+			OverheadText._SelfStackDirty = false
+			OverheadText.PositionSelfStack()
+		end
 	end
 
 	-- Optional one-shot diagnostic file dump (disabled in production unless AUTO_DIAG_ENABLED == true)

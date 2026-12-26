@@ -293,6 +293,39 @@ end
 --  suffixTokens   : array of canonical suffix tags in order (e.g. { "paragon", "summoned" })
 --  itemCountTag   : trailing container item count tag like " [12]" if present on corpse
 --  wasTruncated29 : boolean (true if raw string length suggests 29-char packet truncation)
+local MNR_ATTR_RULES = {
+	{ pat = "^(.-)%s*%(paragon%)$",    tag = "paragon" },
+	{ pat = "^(.-)%s*%(パラゴン%)$",   tag = "paragon" }, -- loc-skip:opl-match
+	{ pat = "^(.-)%s*%(summoned%)$",   tag = "summoned" },
+	{ pat = "^(.-)%s*%(召喚%)$",       tag = "summoned" }, -- loc-skip:opl-match
+	{ pat = "^(.-)%s*%[renowned%]$",   tag = "renowned" },
+	{ pat = "^(.-)%s*%(renowned%)$",   tag = "renowned" },
+	{ pat = "^(.-)%s+renowned$",       tag = "renowned" },
+	{ pat = "^(.-)%s*%(tame%)$",       tag = "tame" },
+	{ pat = "^(.-)%s*%(tamed%)$",      tag = "tame" },
+	{ pat = "^(.-)%s*%(テイム%)$",     tag = "tame" }, -- loc-skip:opl-match
+	{ pat = "^(.-)%s*%(ペット%)$",     tag = "tame" }, -- loc-skip:opl-match
+	{ pat = "^(.-)%s*%(bonded%)$",     tag = "bonded" },
+	{ pat = "^(.-)%s*%(親愛化%)$",     tag = "bonded" }, -- loc-skip:opl-match
+	{ pat = "^(.-)%s*%(guardian%)$",   tag = "guardian" },
+	{ pat = "^(.-)%s*%(ガーディアン%)$", tag = "guardian" }, -- loc-skip:opl-match
+	{ pat = "^(.-)%s*%(changeling%)$", tag = "changeling" },
+	{ pat = "^(.-)%s*%(irk%)$",        tag = "irk" },
+	{ pat = "^(.-)%s*%(guile%)$",      tag = "guile" },
+	{ pat = "^(.-)%s*%(spite%)$",      tag = "spite" },
+	{ pat = "^(.-)%s*%(travesty%)$",   tag = "travesty" },
+}
+
+local MNR_TRUNC_RULES = {
+	{ pat = "^(.-)%s*%(parago[n]?$",     tag = "paragon" },
+	{ pat = "^(.-)%s*%(para[g]?$",       tag = "paragon" },
+	{ pat = "^(.-)%s*%(summo[ned]*$",    tag = "summoned" },
+	{ pat = "^(.-)%s*%[renow[ned]*$",    tag = "renowned" },
+	{ pat = "^(.-)%s*%(renow[ned]*$",    tag = "renowned" },
+	{ pat = "^(.-)%s*%(tam[ed]*$",       tag = "tame" },
+	{ pat = "^(.-)%s*%(bond[ed]*$",      tag = "bonded" },
+}
+
 function MNR.DecomposeRawName(rawUtf8, forceCorpse)
 	if type(rawUtf8) ~= "string" or rawUtf8 == "" then
 		return "", false, "", {}, "", false
@@ -381,30 +414,8 @@ function MNR.DecomposeRawName(rawUtf8, forceCorpse)
 			lower = string.lower(s)
 		end
 
-		-- 3c. Attribute suffixes at the end of the string
-		local attrRules = {
-			{ pat = "^(.-)%s*%(paragon%)$",    tag = "paragon" },
-			{ pat = "^(.-)%s*%(パラゴン%)$",   tag = "paragon" },
-			{ pat = "^(.-)%s*%(summoned%)$",   tag = "summoned" },
-			{ pat = "^(.-)%s*%(召喚%)$",       tag = "summoned" },
-			{ pat = "^(.-)%s*%[renowned%]$",   tag = "renowned" },
-			{ pat = "^(.-)%s*%(renowned%)$",   tag = "renowned" },
-			{ pat = "^(.-)%s+renowned$",       tag = "renowned" },
-			{ pat = "^(.-)%s*%(tame%)$",       tag = "tame" },
-			{ pat = "^(.-)%s*%(tamed%)$",      tag = "tame" },
-			{ pat = "^(.-)%s*%(テイム%)$",     tag = "tame" },
-			{ pat = "^(.-)%s*%(ペット%)$",     tag = "tame" },
-			{ pat = "^(.-)%s*%(bonded%)$",     tag = "bonded" },
-			{ pat = "^(.-)%s*%(親愛化%)$",     tag = "bonded" },
-			{ pat = "^(.-)%s*%(guardian%)$",   tag = "guardian" },
-			{ pat = "^(.-)%s*%(ガーディアン%)$", tag = "guardian" },
-			{ pat = "^(.-)%s*%(changeling%)$", tag = "changeling" },
-			{ pat = "^(.-)%s*%(irk%)$",        tag = "irk" },
-			{ pat = "^(.-)%s*%(guile%)$",      tag = "guile" },
-			{ pat = "^(.-)%s*%(spite%)$",      tag = "spite" },
-			{ pat = "^(.-)%s*%(travesty%)$",   tag = "travesty" },
-		}
-		for _, rule in ipairs(attrRules) do
+		-- 3c. Attribute suffixes at the end of the string (BUG-577 PB-15: file-local rule tables, 0 allocs/loop)
+		for _, rule in ipairs(MNR_ATTR_RULES) do
 			local stripped = string.match(lower, rule.pat)
 			if stripped and stripped ~= "" then
 				s = Trim(string.sub(s, 1, #stripped))
@@ -417,16 +428,7 @@ function MNR.DecomposeRawName(rawUtf8, forceCorpse)
 
 		-- 3d. Truncated attribute suffix at end of 29-char packet string (e.g. "a skeletal dragon (parago")
 		if not changed and rawByteLen >= 25 then
-			local truncRules = {
-				{ pat = "^(.-)%s*%(parago[n]?$",     tag = "paragon" },
-				{ pat = "^(.-)%s*%(para[g]?$",       tag = "paragon" },
-				{ pat = "^(.-)%s*%(summo[ned]*$",    tag = "summoned" },
-				{ pat = "^(.-)%s*%[renow[ned]*$",    tag = "renowned" },
-				{ pat = "^(.-)%s*%(renow[ned]*$",    tag = "renowned" },
-				{ pat = "^(.-)%s*%(tam[ed]*$",       tag = "tame" },
-				{ pat = "^(.-)%s*%(bond[ed]*$",      tag = "bonded" },
-			}
-			for _, tr in ipairs(truncRules) do
+			for _, tr in ipairs(MNR_TRUNC_RULES) do
 				local stripped = string.match(lower, tr.pat)
 				if stripped and stripped ~= "" then
 					s = Trim(string.sub(s, 1, #stripped))
@@ -977,23 +979,29 @@ function MNR.Resolve(rawWName, objectId, scopeKey, isCorpse)
 		return rawWName
 	end
 
-	-- Always record the raw English key for right-click registration even if scope is OFF,
-	-- when objectId is provided and not yet recorded.
+	-- BUG-577 (ML-11): Exit immediately when disabled so LastRawKeyByObject never leaks while OFF
+	if not MNR.Enabled then
+		return rawWName
+	end
+
 	local id = tonumber(objectId) or 0
 	if id > 0 and not MNR.LastRawKeyByObject[id] then
 		local rawS = S(rawWName)
 		if rawS ~= "" and not MNR.IsPlayerCharacter(id, rawS, isCorpse) and not MNR.IsPetMobile(id, rawS, isCorpse) then
 			local nk = MNR.DecomposeRawName(rawS, isCorpse)
 			if nk ~= "" and not MNR.ReverseJaToEn[nk] then
+				if (MNR._RawKeyCount or 0) >= 256 then
+					MNR.LastRawKeyByObject  = {}
+					MNR.LastRawNameByObject = {}
+					MNR._RawKeyCount        = 0
+				end
 				MNR.LastRawKeyByObject[id]  = nk
 				MNR.LastRawNameByObject[id] = rawS
+				MNR._RawKeyCount            = (MNR._RawKeyCount or 0) + 1
 			end
 		end
 	end
 
-	if not MNR.Enabled then
-		return rawWName
-	end
 	local sk = scopeKey or "dock"
 	if MNR.Scopes[sk] == false then
 		return rawWName

@@ -317,6 +317,18 @@ local function IsPlayerSerial(objId)
 	return (pid > 0 and objId == pid)
 end
 
+local function CacheKnownItemType(objId, oType)
+	if not objId or objId <= 0 or not oType or oType <= 0 then return end
+	if not RB.KnownItemTypes[objId] then
+		if (RB._KnownItemTypesCount or 0) >= 512 then
+			RB.KnownItemTypes = {}
+			RB._KnownItemTypesCount = 0
+		end
+		RB._KnownItemTypesCount = (RB._KnownItemTypesCount or 0) + 1
+	end
+	RB.KnownItemTypes[objId] = oType
+end
+
 function RB.GetItemObjectType(objId)
 	objId = SafeToNumber(objId, 0)
 	if objId <= 0 or IsPlayerSerial(objId) then
@@ -328,38 +340,22 @@ function RB.GetItemObjectType(objId)
 	if WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[objId] then
 		local oType = SafeToNumber(WindowData.ObjectInfo[objId].objectType, 0)
 		if oType > 0 then
-			RB.KnownItemTypes[objId] = oType
+			CacheKnownItemType(objId, oType)
 			return oType
 		end
 	end
-	if WindowData and WindowData.ContainerWindow then
-		for _, cData in pairs(WindowData.ContainerWindow) do
-			if type(cData) == "table" and type(cData.ContainedItems) == "table" then
-				local numItems = SafeToNumber(cData.numItems, 0)
-				for i = 1, numItems do
-					local item = cData.ContainedItems[i]
-					if item and SafeToNumber(item.objectId, 0) == objId then
-						local oType = SafeToNumber(item.objectType, 0)
-						if oType > 0 then
-							RB.KnownItemTypes[objId] = oType
-							return oType
-						end
-					end
-				end
-			end
-		end
-	end
+	-- BUG-576 (ML-08): Check O(1) ObjectInfo / EnsureObjectInfo BEFORE scanning all open containers
 	local wasRegistered = (WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[objId] ~= nil)
 	if ContainerWindow and ContainerWindow.EnsureObjectInfo then
 		local ok, info = pcall(ContainerWindow.EnsureObjectInfo, objId, false)
 		local oType = (ok and info and SafeToNumber(info.objectType, 0)) or 0
-		if not wasRegistered and UnregisterWindowData and WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[objId] then
+		if not wasRegistered and UnregisterWindowData and WindowData and WindowData.ObjectInfo then
 			if not ContainerWindow.CanUnregisterObjectInfo or ContainerWindow.CanUnregisterObjectInfo(objId) then
 				pcall(UnregisterWindowData, WindowData.ObjectInfo.Type, objId)
 			end
 		end
 		if oType > 0 then
-			RB.KnownItemTypes[objId] = oType
+			CacheKnownItemType(objId, oType)
 			return oType
 		end
 	elseif WindowData and WindowData.ObjectInfo and RegisterWindowData then
@@ -372,8 +368,25 @@ function RB.GetItemObjectType(objId)
 			pcall(UnregisterWindowData, WindowData.ObjectInfo.Type, objId)
 		end
 		if oType > 0 then
-			RB.KnownItemTypes[objId] = oType
+			CacheKnownItemType(objId, oType)
 			return oType
+		end
+	end
+	if WindowData and WindowData.ContainerWindow then
+		for _, cData in pairs(WindowData.ContainerWindow) do
+			if type(cData) == "table" and type(cData.ContainedItems) == "table" then
+				local numItems = SafeToNumber(cData.numItems, 0)
+				for i = 1, numItems do
+					local item = cData.ContainedItems[i]
+					if item and SafeToNumber(item.objectId, 0) == objId then
+						local oType = SafeToNumber(item.objectType, 0)
+						if oType > 0 then
+							CacheKnownItemType(objId, oType)
+							return oType
+						end
+					end
+				end
+			end
 		end
 	end
 	return 0
@@ -393,33 +406,47 @@ function RB.ClassifyBookItem(objId)
 		return "other"
 	end
 
-	if WindowData and WindowData.ItemProperties and RegisterWindowData and not WindowData.ItemProperties[objId] then
+	local wasPropReg = (WindowData and WindowData.ItemProperties and WindowData.ItemProperties[objId] ~= nil)
+	if not wasPropReg and WindowData and WindowData.ItemProperties and RegisterWindowData then
 		pcall(RegisterWindowData, WindowData.ItemProperties.Type, objId)
+	end
+	local function cleanupProp()
+		if not wasPropReg and UnregisterWindowData and WindowData and WindowData.ItemProperties then
+			local isPinned = (ItemProperties and ItemProperties.IsPinnedObjectProps and ItemProperties.IsPinnedObjectProps(objId))
+			if WindowData.ItemProperties.CurrentHover ~= objId and not isPinned then
+				pcall(UnregisterWindowData, WindowData.ItemProperties.Type, objId)
+			end
+		end
 	end
 	local props = ItemProperties and ItemProperties.GetObjectPropertiesArray and ItemProperties.GetObjectPropertiesArray(objId, "RB_ClassifyBook")
 	if props and props.PropertiesList then
 		for i = 1, #props.PropertiesList do
 			local tid = props.PropertiesTids and SafeToNumber(props.PropertiesTids[i], 0) or 0
 			if tid == 1156443 or tid == 1070966 or tid == 1153540 then
-				RB.KnownItemTypes[objId] = 39958
+				CacheKnownItemType(objId, 39958)
+				cleanupProp()
 				return "atlas"
 			elseif tid == 1041267 or tid == 1028901 then
-				RB.KnownItemTypes[objId] = 8901
+				CacheKnownItemType(objId, 8901)
+				cleanupProp()
 				return "runebook"
 			end
 			local rawW = props.PropertiesList[i]
 			if rawW and rawW ~= L"" then
 				local s = string.lower(Artemis.S(rawW) or "")
 				if string.find(s, "runic atlas", 1, true) or string.find(s, "ルニックアトラス", 1, true) then
-					RB.KnownItemTypes[objId] = 39958
+					CacheKnownItemType(objId, 39958)
+					cleanupProp()
 					return "atlas"
 				elseif string.find(s, "runebook", 1, true) or string.find(s, "ルーンブック", 1, true) then
-					RB.KnownItemTypes[objId] = 8901
+					CacheKnownItemType(objId, 8901)
+					cleanupProp()
 					return "runebook"
 				end
 			end
 		end
 	end
+	cleanupProp()
 	return nil
 end
 
@@ -963,6 +990,47 @@ local function CreateParchmentIconButton(parent, name, opts)
 	return name
 end
 
+RB.HoveredRow = RB.HoveredRow or {}
+
+local function IsMouseInsideWidget(elemName, padPx)
+	if not elemName or not DoesWindowNameExist(elemName) then
+		return false
+	end
+	if not SystemData or not SystemData.MousePosition then
+		return false
+	end
+	local mx = tonumber(SystemData.MousePosition.x)
+	local my = tonumber(SystemData.MousePosition.y)
+	if not mx or not my then
+		return false
+	end
+	local sx, sy = WindowGetScreenPosition(elemName)
+	local bw, bh = WindowGetDimensions(elemName)
+	local sc = (WindowGetScale and tonumber(WindowGetScale(elemName))) or 1.0
+	if not sx or not sy or not bw or not bh or bw <= 0 or bh <= 0 or sc <= 0 then
+		return false
+	end
+	local pad = tonumber(padPx) or 0
+	return (mx >= (sx - pad) and mx <= (sx + bw * sc + pad) and my >= (sy - pad) and my <= (sy + bh * sc + pad))
+end
+
+local function ApplyRowTextColorIfChanged(rMeta, lblWin, col, alpha)
+	if not DoesWindowNameExist(lblWin) then return end
+	local r = (col and col.r) or 38
+	local g = (col and col.g) or 18
+	local b = (col and col.b) or 2
+	local a = tonumber(alpha) or 1.0
+	local last = rMeta._lastTxtCol
+	if not last or last.r ~= r or last.g ~= g or last.b ~= b then
+		UI.ApplyTextColor(lblWin, { r = r, g = g, b = b })
+		rMeta._lastTxtCol = { r = r, g = g, b = b }
+	end
+	if rMeta._lastTxtAlpha ~= a then
+		WindowSetFontAlpha(lblWin, a)
+		rMeta._lastTxtAlpha = a
+	end
+end
+
 local function ApplyRowVisualState(rowName, isHovered)
 	if not rowName or not DoesWindowNameExist(rowName) then
 		return
@@ -1003,10 +1071,7 @@ local function ApplyRowVisualState(rowName, isHovered)
 				UI.ApplyStyle(bgWin, TRANSPARENT_COLOR)
 			end
 		end
-		if DoesWindowNameExist(lblWin) then
-			UI.ApplyTextColor(lblWin, rMeta.disabledTextColor or { r = 128, g = 102, b = 72 })
-			WindowSetFontAlpha(lblWin, rMeta.disabledAlpha or 0.78)
-		end
+		ApplyRowTextColorIfChanged(rMeta, lblWin, rMeta.disabledTextColor or { r = 128, g = 102, b = 72 }, rMeta.disabledAlpha or 0.78)
 		if DoesWindowNameExist(gemWin) then
 			SetGemIcon(gemWin, rMeta.gemY or RB.GemY.default, "disabled")
 		end
@@ -1014,7 +1079,7 @@ local function ApplyRowVisualState(rowName, isHovered)
 	end
 
 	if rMeta.selected then
-		local selBorder = rMeta.selBorder or { r = 168, g = 106, b = 28, a = 0.86 }
+		local selBorder = (isHovered and rMeta.selHoverBorder) or rMeta.selBorder or { r = 168, g = 106, b = 28, a = 0.86 }
 		local selBg     = rMeta.selBg     or { r = 228, g = 182, b = 88, a = 0.44 }
 		local selTxt    = rMeta.selText   or rMeta.textColor or { r = 38, g = 18, b = 2 }
 		if DoesWindowNameExist(borderWin) then
@@ -1023,10 +1088,7 @@ local function ApplyRowVisualState(rowName, isHovered)
 		if DoesWindowNameExist(bgWin) then
 			UI.ApplyStyle(bgWin, selBg)
 		end
-		if DoesWindowNameExist(lblWin) then
-			UI.ApplyTextColor(lblWin, selTxt)
-			WindowSetFontAlpha(lblWin, 1.0)
-		end
+		ApplyRowTextColorIfChanged(rMeta, lblWin, selTxt, 1.0)
 		if DoesWindowNameExist(gemWin) then
 			SetGemIcon(gemWin, rMeta.gemY or RB.GemY.default, "lit")
 		end
@@ -1043,10 +1105,7 @@ local function ApplyRowVisualState(rowName, isHovered)
 		if DoesWindowNameExist(bgWin) then
 			UI.ApplyStyle(bgWin, hovBg)
 		end
-		if DoesWindowNameExist(lblWin) then
-			UI.ApplyTextColor(lblWin, hovTxt)
-			WindowSetFontAlpha(lblWin, 1.0)
-		end
+		ApplyRowTextColorIfChanged(rMeta, lblWin, hovTxt, 1.0)
 		if DoesWindowNameExist(gemWin) then
 			SetGemIcon(gemWin, rMeta.gemY or RB.GemY.default, "lit")
 		end
@@ -1070,13 +1129,55 @@ local function ApplyRowVisualState(rowName, isHovered)
 		end
 	end
 
-	if DoesWindowNameExist(lblWin) then
-		UI.ApplyTextColor(lblWin, rMeta.textColor or { r = 38, g = 18, b = 2 })
-		WindowSetFontAlpha(lblWin, 1.0)
-	end
+	ApplyRowTextColorIfChanged(rMeta, lblWin, rMeta.textColor or { r = 38, g = 18, b = 2 }, 1.0)
 	if DoesWindowNameExist(gemWin) then
 		SetGemIcon(gemWin, rMeta.gemY or RB.GemY.default, "normal")
 	end
+end
+
+local function SetHoveredRow(winName, nextRowName)
+	if not winName then return end
+	local prev = RB.HoveredRow[winName]
+	if prev == nextRowName then return end
+	RB.HoveredRow[winName] = nextRowName
+	if prev and DoesWindowNameExist(prev) then
+		ApplyRowVisualState(prev, false)
+	end
+	if nextRowName and DoesWindowNameExist(nextRowName) then
+		ApplyRowVisualState(nextRowName, true)
+	end
+end
+
+local function SyncBookRowHover(state)
+	if not state or not state.winName then return end
+	local winName = state.winName
+	if not DoesWindowNameExist(winName) or not WindowGetShowing(winName) then
+		if RB.HoveredRow[winName] then
+			SetHoveredRow(winName, nil)
+		end
+		return
+	end
+	if (WindowGetMoving and WindowGetMoving(winName))
+		or (DoesWindowNameExist("ContextMenu") and WindowGetShowing("ContextMenu"))
+	then
+		SetHoveredRow(winName, nil)
+		return
+	end
+	if not IsMouseInsideWidget(winName, 2) then
+		SetHoveredRow(winName, nil)
+		return
+	end
+
+	local hitRow = nil
+	for i = 1, 16 do
+		local rowName = winName .. "RuneRow" .. tostring(i)
+		local rMeta = RB.RowMeta[rowName]
+		if rMeta and rMeta.enabled and IsMouseInsideWidget(rowName, 0) then
+			hitRow = rowName
+			break
+		end
+	end
+	SetHoveredRow(winName, hitRow)
 end
 
 local function CreateParchmentRow(parentWin, rowName, cfg)
@@ -1089,6 +1190,8 @@ local function CreateParchmentRow(parentWin, rowName, cfg)
 	local align  = cfg.align or (hasGem and "left" or "center")
 
 	RB.RowMeta[rowName] = {
+		parentWin         = parentWin,
+		isRuneRow         = (cfg.isRuneRow == true),
 		enabled           = true,
 		selected          = false,
 		showBox           = (cfg.showBox == true),
@@ -1102,6 +1205,7 @@ local function CreateParchmentRow(parentWin, rowName, cfg)
 		hoverText         = cfg.hoverText,
 		selBg             = cfg.selBg or { r = 228, g = 182, b = 88, a = 0.44 },
 		selBorder         = cfg.selBorder or { r = 168, g = 106, b = 28, a = 0.86 },
+		selHoverBorder    = cfg.selHoverBorder,
 		selText           = cfg.selText,
 		disabledBg        = cfg.disabledBg,
 		disabledBorder    = cfg.disabledBorder,
@@ -1188,13 +1292,40 @@ local function CreateParchmentRow(parentWin, rowName, cfg)
 			end
 		end,
 		onHover     = function()
-			ApplyRowVisualState(rowName, true)
+			local rm = RB.RowMeta[rowName]
+			if rm and rm.isRuneRow then
+				if rm.enabled then
+					SetHoveredRow(parentWin, rowName)
+				end
+			else
+				ApplyRowVisualState(rowName, true)
+			end
 		end,
 		onHoverEnd  = function()
-			ApplyRowVisualState(rowName, false)
+			local rm = RB.RowMeta[rowName]
+			if rm and rm.isRuneRow then
+				-- Guard against spurious C++ OnMouseOverEnd while cursor is still inside this row
+				if DoesWindowNameExist(parentWin) and WindowGetShowing(parentWin)
+					and not (WindowGetMoving and WindowGetMoving(parentWin))
+					and IsMouseInsideWidget(rowName, 0)
+				then
+					return
+				end
+				if RB.HoveredRow[parentWin] == rowName then
+					SetHoveredRow(parentWin, nil)
+				end
+			else
+				ApplyRowVisualState(rowName, false)
+			end
 		end,
 	})
 
+	if DoesWindowNameExist(rowName .. "BGStripe") then
+		DestroyWindow(rowName .. "BGStripe")
+	end
+	if DoesWindowNameExist(rowName .. "Icon") then
+		DestroyWindow(rowName .. "Icon")
+	end
 	if DoesWindowNameExist(rowName .. "BG") then
 		DestroyWindow(rowName .. "BG")
 	end
@@ -1817,8 +1948,12 @@ function RB.EnsureBookWindow(state)
 			height            = rh,
 			fontScale         = 0.94,
 			showBox           = false,
+			isRuneRow         = true,
 			gemY              = RB.GemY.default,
 			textColor         = { r = 42,  g = 20,  b = 4 },
+			hoverBg           = { r = 82,  g = 152, b = 228, a = 0.32 },
+			hoverBorder       = { r = 42,  g = 108, b = 192, a = 0.88 },
+			selHoverBorder    = { r = 42,  g = 108, b = 192, a = 0.96 },
 			disabledTextColor = { r = 142, g = 118, b = 88 },
 			disabledAlpha     = 0.65,
 			onClick           = function()
@@ -2091,20 +2226,25 @@ function RB.RenderBookWindow(state)
 		UI.SetText(winName .. "TravelHdrLabel", "移動アクション [Wクリック: " .. defMeta.shortLabel .. "]", { r = 82, g = 48, b = 14 })
 	end
 
-	-- 3. Render 16 Rune Rows on Left & Right Pages
+	-- 3. Render 16 Rune Rows on Left & Right Pages (preserve active hover highlight across re-renders)
 	for i = 1, 16 do
 		local slot    = state.slots[i]
 		local rowName = winName .. "RuneRow" .. tostring(i)
 		local dispNum = baseIndexOffset + i
 		local rMeta   = RB.RowMeta[rowName]
+		local isHov   = (RB.HoveredRow[winName] == rowName)
 
 		if not slot or slot.isEmpty then
 			local emptyLabel = Artemis.W(string.format("%02d. Empty", dispNum))
 			LabelSetText(rowName .. "Txt", emptyLabel)
 			if rMeta then
-				rMeta.enabled   = false
-				rMeta.selected  = false
-				rMeta.gemY      = RB.GemY.default
+				rMeta.enabled      = false
+				rMeta.selected     = false
+				rMeta.gemY         = RB.GemY.default
+				rMeta._lastTxtCol  = nil
+			end
+			if isHov then
+				RB.HoveredRow[winName] = nil
 			end
 			if UI.Buttons and UI.Buttons[rowName] then
 				UI.Buttons[rowName].tooltip = nil
@@ -2118,15 +2258,16 @@ function RB.RenderBookWindow(state)
 
 			LabelSetText(rowName .. "Txt", fullW)
 			if rMeta then
-				rMeta.enabled   = true
-				rMeta.selected  = isSelected
-				rMeta.gemY      = facet.gemY or RB.GemY.purple
-				rMeta.textColor = facet.text or { r = 42, g = 20, b = 4 }
+				rMeta.enabled      = true
+				rMeta.selected     = isSelected
+				rMeta.gemY         = facet.gemY or RB.GemY.purple
+				rMeta.textColor    = facet.text or { r = 42, g = 20, b = 4 }
+				rMeta._lastTxtCol  = nil
 			end
 			if UI.Buttons and UI.Buttons[rowName] then
 				UI.Buttons[rowName].tooltip = rowTip
 			end
-			ApplyRowVisualState(rowName, false)
+			ApplyRowVisualState(rowName, isHov)
 		end
 	end
 
@@ -2629,6 +2770,14 @@ local function IsRunicAtlasWindow(topWin, gumpID, gumpData)
 		return false
 	end
 
+	-- BUG-576 (PB-09): Negative cache for unrelated large gumps (Crafting, BOD, VendorSearch, etc.)
+	local lblCount = (GenericGump and GenericGump.LabelsByWindow and GenericGump.LabelsByWindow[topWin] and #GenericGump.LabelsByWindow[topWin]) or 0
+	RB._NonAtlasCache = RB._NonAtlasCache or {}
+	local neg = RB._NonAtlasCache[topWin]
+	if neg and neg.btnCount == btnCount and neg.lblCount == lblCount and neg.gumpId == numGumpId then
+		return false
+	end
+
 	local matchScore = 0
 	if gumpData and gumpData.Labels then
 		for _, lData in pairs(gumpData.Labels) do
@@ -2641,6 +2790,7 @@ local function IsRunicAtlasWindow(topWin, gumpID, gumpData)
 		end
 	end
 
+	local hasAnyLabelText = false
 	if GenericGump and GenericGump.LabelsByWindow and GenericGump.LabelsByWindow[topWin] then
 		for _, tv in ipairs(GenericGump.LabelsByWindow[topWin]) do
 			local wn = (type(tv) == "table" and tv.windowName) or (type(tv) == "string" and tv) or nil
@@ -2648,6 +2798,7 @@ local function IsRunicAtlasWindow(topWin, gumpID, gumpData)
 				local lw = DoesWindowNameExist(wn .. "ChildLabel") and (wn .. "ChildLabel") or wn
 				local txtW = CleanWString(LabelGetText(lw) or L"")
 				if txtW ~= L"" then
+					hasAnyLabelText = true
 					local act = ClassifyAtlasActionLabel(txtW, nil)
 					if act == "RENAME_BOOK" or act == "DROP_RUNE" or act == "MOVE_UP" or act == "MOVE_DOWN" or act == "RENAME_RUNE" or act == "RECALL_SPELL" or act == "RECALL_CHARGE" or act == "SACRED_JOURNEY" then
 						matchScore = matchScore + 1
@@ -2657,7 +2808,20 @@ local function IsRunicAtlasWindow(topWin, gumpID, gumpData)
 		end
 	end
 
-	return (matchScore >= 3)
+	if matchScore >= 3 then
+		RB._NonAtlasCache[topWin] = nil
+		return true
+	end
+	if hasAnyLabelText or lblCount > 0 then
+		-- Lazy purge of closed windows from negative cache
+		for k, _ in pairs(RB._NonAtlasCache) do
+			if not DoesWindowNameExist(k) then
+				RB._NonAtlasCache[k] = nil
+			end
+		end
+		RB._NonAtlasCache[topWin] = { btnCount = btnCount, lblCount = lblCount, gumpId = numGumpId }
+	end
+	return false
 end
 RB.IsRunicAtlasWindow = IsRunicAtlasWindow
 
@@ -3832,6 +3996,7 @@ function RB.CloseBook(state)
 	end
 
 	if DoesWindowNameExist(state.winName) then
+		SetHoveredRow(state.winName, nil)
 		WindowSetShowing(state.winName, false)
 	end
 end
@@ -3992,6 +4157,10 @@ function RB.OnFastTick()
 			end
 		end
 	end
+
+	-- 3. [BUG-589] Keep active rune row hover highlight strictly synchronized with mouse coordinates (0.00ms when hidden/outside)
+	SyncBookRowHover(rbState)
+	SyncBookRowHover(aState)
 end
 
 function RB.Initialize()

@@ -3329,6 +3329,12 @@ function OverheadText.CleanupMobile(mobileId, destroyHostWindow)
 		DestroyWindow(qWin)
 	end
 	OverheadText.QuestMarkers[mobileId] = nil
+	if OverheadText._LastStatName then
+		OverheadText._LastStatName[mobileId] = nil
+	end
+	if OverheadText.ShapeshifterTag then
+		OverheadText.ShapeshifterTag[mobileId] = nil
+	end
 
 	if not wasWorldObj then
 		ReleaseMobileStatusSubscription(mobileId)
@@ -3406,6 +3412,8 @@ function OverheadText.SweepOffScreenMobiles()
 					OverheadText.GroupCache[mobId] = nil
 					if OverheadText.GroupFinal then OverheadText.GroupFinal[mobId] = nil end
 					if OverheadText.OtherPlayerPets then OverheadText.OtherPlayerPets[mobId] = nil end
+					if OverheadText._LastStatName then OverheadText._LastStatName[mobId] = nil end
+					if OverheadText.ShapeshifterTag then OverheadText.ShapeshifterTag[mobId] = nil end
 				end
 			end
 		end
@@ -3426,6 +3434,8 @@ end
 -- then marks OverheadText.IsShuttingDown = true so C++ OnShutdown callbacks are instant no-ops!
 function OverheadText.PrepareForShutdown()
 	OverheadText.IsShuttingDown = true
+	OverheadText._LastStatName = {}
+	OverheadText.ShapeshifterTag = {}
 	if OverheadText.SELF_ROOT_HOST and DoesWindowNameExist(OverheadText.SELF_ROOT_HOST) then
 		pcall(WindowClearAnchors, OverheadText.SELF_ROOT_HOST)
 	end
@@ -3574,9 +3584,10 @@ function OverheadText.HandleMobileStatusUpdate()
 		OverheadText.OtherPlayerPets[id] = nil
 		OverheadText.GroupFinal[id] = nil
 	end
-	-- [BUG-092] Do NOT invalidate GroupFinal on every HP packet; re-classify only if name changed or OPL unsettled
+	-- [BUG-092 / BUG-577] Do NOT invalidate GroupFinal on every HP packet; record _LastStatName only for tracked mobiles
 	local statNameChanged = false
-	if mStat and mStat.MobName and mStat.MobName ~= L"" then
+	if (OverheadText.ActiveIdList[id] or OverheadText.GroupCache[id] == "player")
+		and mStat and mStat.MobName and mStat.MobName ~= L"" then
 		OverheadText._LastStatName = OverheadText._LastStatName or {}
 		if OverheadText._LastStatName[id] ~= mStat.MobName then
 			OverheadText._LastStatName[id] = mStat.MobName
@@ -4032,6 +4043,12 @@ function OverheadText.Update(timePassed)
 						DestroyWindow(qWin)
 					end
 					OverheadText.QuestMarkers[mobileId] = nil
+	if OverheadText._LastStatName then
+		OverheadText._LastStatName[mobileId] = nil
+	end
+	if OverheadText.ShapeshifterTag then
+		OverheadText.ShapeshifterTag[mobileId] = nil
+	end
 					if OverheadText.ActiveIdList[mobileId] then
 						OverheadText.PendingQuestCheckIds[mobileId] = true
 					end
@@ -4406,15 +4423,15 @@ function OverheadText.UpdateOverheadAnchors(mobileId)
 		WindowAddAnchor(castWin, "bottom", anchorTarget, "bottom", hostAnchorX, castY)
 	end
 
-	if DoesWindowNameExist(chat1) then
+	if DoesWindowNameExist(chat1) and WindowGetShowing(chat1) then
 		WindowClearAnchors(chat1)
 		WindowAddAnchor(chat1, "bottom", anchorTarget, "bottom", hostAnchorX, chat1Y)
 	end
-	if DoesWindowNameExist(chat2) then
+	if DoesWindowNameExist(chat2) and WindowGetShowing(chat2) then
 		WindowClearAnchors(chat2)
 		WindowAddAnchor(chat2, "top", chat1, "bottom", 0, -1)
 	end
-	if DoesWindowNameExist(chat3) then
+	if DoesWindowNameExist(chat3) and WindowGetShowing(chat3) then
 		WindowClearAnchors(chat3)
 		WindowAddAnchor(chat3, "top", chat2, "bottom", 0, -1)
 	end

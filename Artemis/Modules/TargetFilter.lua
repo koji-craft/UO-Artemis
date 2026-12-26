@@ -253,6 +253,97 @@ end
 ----------------------------------------------------------------
 -- 3. Own Pet Detection & On-Screen Mobile Collector
 ----------------------------------------------------------------
+-- BUG-592: Lightweight O(1) summoned creature detector (NEVER calls RegisterWindowData).
+-- Distinguishes non-renameable summons (e.g. A Rising Colossus, Energy Vortex, Blade Spirit, Animated Weapon,
+-- Nature's Fury, Revenant — where Packet 0x11 sets canRename=0 => MobileStatus.MyPet==false) from released tame pets.
+function TF.IsSummonedCreature(mobileId)
+	mobileId = tonumber(mobileId) or 0
+	if mobileId <= 0 then
+		return false
+	end
+
+	-- 1. Check MobileName / MobileStatus name against AlwaysSummonNames and "(summoned)" / "(召喚)" suffix
+	local rawNameStr = ""
+	local mn = WindowData and WindowData.MobileName and WindowData.MobileName[mobileId]
+	if mn and mn.MobName and mn.MobName ~= L"" and mn.MobName ~= "" then
+		rawNameStr = S(mn.MobName)
+	end
+	if rawNameStr == "" then
+		local ms = WindowData and WindowData.MobileStatus and WindowData.MobileStatus[mobileId]
+		if ms and ms.MobName and ms.MobName ~= L"" and ms.MobName ~= "" then
+			rawNameStr = S(ms.MobName)
+		end
+	end
+	if rawNameStr ~= "" then
+		local lowerRaw = string.gsub(string.lower(rawNameStr), "^%s*(.-)%s*$", "%1")
+		if (TF.AlwaysSummonNames and TF.AlwaysSummonNames[lowerRaw])
+			or string.find(lowerRaw, "(summoned)", 1, true)
+			or string.find(lowerRaw, "（召喚）", 1, true)
+			or string.find(lowerRaw, "(召喚)", 1, true)
+		then
+			return true
+		end
+	end
+
+	-- 2. Check ALREADY-cached OPL TIDs / PropertyList (never calls RegisterWindowData)
+	local propData = (WindowData and WindowData.ItemProperties and WindowData.ItemProperties[mobileId])
+		or (ItemProperties and ItemProperties.CachedObjectProps and ItemProperties.CachedObjectProps[mobileId]
+			and (ItemProperties.CachedObjectProps[mobileId].data or ItemProperties.CachedObjectProps[mobileId]))
+	if propData then
+		local props = propData.PropertiesTids
+		if type(props) == "table" and #props > 0 then
+			local lifeTids = ItemPropertiesInfo and ItemPropertiesInfo.LifeSpanTid
+			for i = 1, #props do
+				local tid = tonumber(props[i])
+				if tid == 1049646 or tid == 1153089 or (lifeTids and lifeTids[tid]) then
+					return true
+				end
+			end
+		end
+		local pList = propData.PropertiesList
+		if type(pList) == "table" and #pList > 0 then
+			for i = 1, #pList do
+				local pWStr = pList[i]
+				if pWStr then
+					local pStr = string.lower(S(pWStr))
+					if string.find(pStr, "(summoned)", 1, true)
+						or string.find(pStr, "（召喚）", 1, true)
+						or string.find(pStr, "(召喚)", 1, true)
+					then
+						return true
+					end
+					if i == 1 then
+						local clean1 = string.gsub(pStr, "^%s*(.-)%s*$", "%1")
+						if TF.AlwaysSummonNames and TF.AlwaysSummonNames[clean1] then
+							return true
+						end
+					end
+				end
+			end
+		end
+	end
+
+	-- 3. Check existing MobileClassCache or CreaturesDB Summon classification (cache-backed, no RegisterWindowData)
+	local cached = TF.MobileClassCache and TF.MobileClassCache[mobileId]
+	if cached then
+		if cached.isSummon == true then
+			return true
+		end
+		if rawNameStr == "" or cached.rawNameStr == rawNameStr then
+			return false
+		end
+	end
+	if rawNameStr ~= "" and TF.GetMobileClassification then
+		local noto = (mn and tonumber(mn.Notoriety) or 0) + 1
+		local cls = TF.GetMobileClassification(mobileId, rawNameStr, noto)
+		if cls and cls.isSummon == true then
+			return true
+		end
+	end
+
+	return false
+end
+
 function TF.IsOwnPet(mobileId)
 	mobileId = tonumber(mobileId) or 0
 	if mobileId <= 0 then
@@ -273,7 +364,11 @@ function TF.IsOwnPet(mobileId)
 	if ms and ms.MyPet == true then
 		return true
 	end
-	if ms and ms.MyPet == false and ms.IsDead ~= true and (tonumber(ms.CurrentHealth) or 1) > 0 then
+	-- BUG-592: Non-renameable summons (A Rising Colossus, EV, BS, etc.) report Packet 0x11 canRename=0 => MyPet==false.
+	-- Do not short-circuit them out before IsObjectIdPet / WindowData.Pets.PetId checks; other players' summons still return false.
+	if ms and ms.MyPet == false and ms.IsDead ~= true and (tonumber(ms.CurrentHealth) or 1) > 0
+		and not TF.IsSummonedCreature(mobileId)
+	then
 		return false
 	end
 	if type(IsObjectIdPet) == "function" then
@@ -296,6 +391,17 @@ function TF.IsOwnPet(mobileId)
 end
 
 function TF.GetAllOnScreenMobiles()
+	-- BUG-577 (PB-15): 1-frame memoization keyed by Scheduler.FrameCounter (returns shallow copy so callers may sort safely)
+	local curFrame = (Artemis and Artemis.Scheduler and tonumber(Artemis.Scheduler.FrameCounter)) or 0
+	if curFrame > 0 and TF._FrameMobilesNum == curFrame and TF._FrameMobilesList then
+		local cached = TF._FrameMobilesList
+		local copy = {}
+		for i = 1, #cached do
+			copy[i] = cached[i]
+		end
+		return copy
+	end
+
 	local seen     = {}
 	local results  = {}
 	local playerId = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
@@ -442,6 +548,15 @@ function TF.GetAllOnScreenMobiles()
 		end
 	end
 
+	if curFrame > 0 then
+		TF._FrameMobilesNum = curFrame
+		local copy = {}
+		for i = 1, #results do
+			copy[i] = results[i]
+		end
+		TF._FrameMobilesList = copy
+	end
+
 	return results
 end
 
@@ -560,7 +675,7 @@ TF.WildAnimalNames = {
 
 TF.AlwaysSummonNames = {
 	["an energy vortex"] = true, ["energy vortex"] = true,
-	["a blade spirit"] = true, ["blade spirit"] = true,
+	["a blade spirit"] = true, ["blade spirit"] = true, ["a blade spirits"] = true, ["blade spirits"] = true,
 	["a rising colossus"] = true, ["rising colossus"] = true,
 	["an animated weapon"] = true, ["animated weapon"] = true,
 	["a nature's fury"] = true, ["nature's fury"] = true,

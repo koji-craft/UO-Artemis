@@ -738,6 +738,23 @@ end
 
 -- OnShutdown Handler
 function CharacterCreation.Shutdown()
+	-- BUG-578 (ML-17): Unregister Root event handler and destroy Root-attached ColorPicker windows
+	if WindowUnregisterEventHandler and SystemData and SystemData.Events and SystemData.Events.CHARACTER_CREATION_PAPERDOLL_UPDATED then
+		pcall(WindowUnregisterEventHandler, "Root", SystemData.Events.CHARACTER_CREATION_PAPERDOLL_UPDATED)
+	end
+	local ccPickers = {
+		"SkinColorPicker", "HairColorPicker", "FacialHairColorPicker",
+		"ElfSkinColorPicker", "ElfHairColorPicker",
+		"GargoyleSkinColorPicker", "GargoyleHairColorPicker", "GargoyleFacialHairColorPicker",
+	}
+	if DoesWindowNameExist and DestroyWindow then
+		for i = 1, #ccPickers do
+			local wn = ccPickers[i]
+			if DoesWindowNameExist(wn) then
+				pcall(DestroyWindow, wn)
+			end
+		end
+	end
 	UnregisterWindowData(WindowData.CharacterCreation.Type,0)
 	UnregisterWindowData(WindowData.SkillList.Type,0)
 	WindowSetShowing ( "CharacterCreation", false)

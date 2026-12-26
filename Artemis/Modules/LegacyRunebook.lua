@@ -322,6 +322,10 @@ function LegacyRunebook.Shutdown()
 	end
 	
 	LegacyRunebook.ResetData(windowName)
+	if Interface then
+		if Interface.OnCloseCallBack then Interface.OnCloseCallBack[windowName] = nil end
+		if Interface.DestroyWindowOnClose then Interface.DestroyWindowOnClose[windowName] = nil end
+	end
 	if Artemis and Artemis.RunebookManager and Artemis.RunebookManager.OnLegacyRunebookClosed then
 		pcall(Artemis.RunebookManager.OnLegacyRunebookClosed, windowName)
 	end

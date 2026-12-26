@@ -304,6 +304,26 @@ function DamageWindow.Init()
 		color    = DamageWindow.PETGETDAMAGE_COLOR
 		displayW = W("-" .. tostring(amount))
 	else
+		-- BUG-578 (ML-15): Bound DamageArray to prevent unbounded session accumulation
+		if DamageWindow.DamageArray[mobileId] == nil then
+			DamageWindow._DamageArrayCount = (DamageWindow._DamageArrayCount or 0) + 1
+			if DamageWindow._DamageArrayCount > 128 then
+				local curTgt = (WindowData and WindowData.CurrentTarget and WindowData.CurrentTarget.TargetId) or 0
+				local kept = 0
+				for mid, _ in pairs(DamageWindow.DamageArray) do
+					if mid ~= curTgt and mid ~= mobileId and (not IsMobile or not IsMobile(mid)) then
+						DamageWindow.DamageArray[mid] = nil
+					else
+						kept = kept + 1
+					end
+				end
+				if kept > 128 then
+					DamageWindow.DamageArray = {}
+					kept = 0
+				end
+				DamageWindow._DamageArrayCount = kept + 1
+			end
+		end
 		DamageWindow.DamageArray[mobileId] = (DamageWindow.DamageArray[mobileId] or 0) + amount
 		DamageWindow.LastDamaged           = mobileId
 		if amount >= DamageWindow.HeavyHitMin then

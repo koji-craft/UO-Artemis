@@ -31,9 +31,11 @@ ArtemisRDA = RDA -- 1-dot global alias for UOSA event callbacks
 RDA.VIGNETTE_HOST     = "ArtemisRareDropVignetteHost"
 RDA.VIGNETTE_TICK     = "RareDropVignetteTick"
 RDA.TTL_TICK          = "RareDropHighlightTtlTick"
+RDA.SWEEP_TICK        = "RareDropPeriodicSweepTick"
 RDA.VIGNETTE_DURATION = 10.0
 RDA.SLOT_TTL_SEC      = 30.0
 RDA.UI_ROWS           = 8
+RDA.SEEN_GEN_LIMIT    = 2048
 
 -- Persistent settings
 RDA.Enabled          = true
@@ -45,8 +47,13 @@ RDA.UserEntries      = {} -- { { enabled = true, keyword = "..." }, ... }
 -- Runtime guards & state (session-scoped)
 RDA.Initialized           = false
 RDA.SeenAlertedIds        = {} -- [oid] = true (alert at most once per session)
-RDA.WorldLootSeenIds      = {} -- [oid] = true (seen in world chest/corpse -> never tint/re-alert in backpack)
-RDA.IgnoredSourceIds      = {} -- [oid] = true (bank/secure/vendor/trade -> never alert)
+RDA.WorldLootSeenIds      = {} -- [oid] = true (current generation, <= 2048)
+RDA._WorldLootSeenPrev    = {} -- [oid] = true (previous generation)
+RDA._WorldLootSeenCount   = 0
+RDA.IgnoredSourceIds      = {} -- [oid] = true (current generation, <= 2048)
+RDA._IgnoredSourcePrev    = {} -- [oid] = true (previous generation)
+RDA._IgnoredSourceCount   = 0
+RDA._SweepSecAccum        = 0
 RDA.SelfMovedIds          = {} -- [oid] = expireAt
 RDA.NewDroppedBags        = {} -- [bagId] = true (unopened newly dropped bags in backpack)
 RDA.SuppressBackpackUntil = 0
@@ -209,17 +216,83 @@ function RDA.SavePendingBags()
 	local DS = Artemis and Artemis.DataStore
 	if not (DS and DS.SaveString) then return end
 	local ids = {}
+	-- BUG-575 (ML-07): Prune ALL non-owned IDs without stopping at 16 so stale entries never linger
 	for bid, flag in pairs(RDA.NewDroppedBags) do
 		if flag and type(bid) == "number" and bid > 0 then
 			if (not DoesPlayerHaveItem) or DoesPlayerHaveItem(bid) == true then
-				ids[#ids + 1] = tostring(bid)
-				if #ids >= 16 then break end
+				if #ids < 16 then
+					ids[#ids + 1] = tostring(bid)
+				end
 			else
 				RDA.NewDroppedBags[bid] = nil
 			end
+		else
+			RDA.NewDroppedBags[bid] = nil
 		end
 	end
 	pcall(DS.SaveString, "ArtemisRareDrop_PendingBags", table.concat(ids, ","))
+end
+
+-- BUG-575 (ML-07): 2-generation bounded set helpers (cap 2048 per generation)
+local function MarkWorldLootSeen(oid)
+	if not oid or oid <= 0 then return end
+	if not RDA.WorldLootSeenIds[oid] then
+		if (RDA._WorldLootSeenCount or 0) >= (RDA.SEEN_GEN_LIMIT or 2048) then
+			RDA._WorldLootSeenPrev  = RDA.WorldLootSeenIds
+			RDA.WorldLootSeenIds    = {}
+			RDA._WorldLootSeenCount = 0
+		end
+		RDA.WorldLootSeenIds[oid] = true
+		RDA._WorldLootSeenCount   = (RDA._WorldLootSeenCount or 0) + 1
+	end
+end
+
+local function HasWorldLootSeen(oid)
+	if not oid or oid <= 0 then return false end
+	return (RDA.WorldLootSeenIds[oid] == true) or (RDA._WorldLootSeenPrev[oid] == true)
+end
+
+local function MarkIgnoredSource(oid)
+	if not oid or oid <= 0 then return end
+	if not RDA.IgnoredSourceIds[oid] then
+		if (RDA._IgnoredSourceCount or 0) >= (RDA.SEEN_GEN_LIMIT or 2048) then
+			RDA._IgnoredSourcePrev  = RDA.IgnoredSourceIds
+			RDA.IgnoredSourceIds    = {}
+			RDA._IgnoredSourceCount = 0
+		end
+		RDA.IgnoredSourceIds[oid] = true
+		RDA._IgnoredSourceCount   = (RDA._IgnoredSourceCount or 0) + 1
+	end
+end
+
+local function HasIgnoredSource(oid)
+	if not oid or oid <= 0 then return false end
+	return (RDA.IgnoredSourceIds[oid] == true) or (RDA._IgnoredSourcePrev[oid] == true)
+end
+
+function RDA.SweepExpiredState()
+	local now = NowTime()
+	if next(RDA.SelfMovedIds) ~= nil then
+		for oid, exp in pairs(RDA.SelfMovedIds) do
+			if (not exp) or now > exp then
+				RDA.SelfMovedIds[oid] = nil
+			end
+		end
+	end
+	if next(RDA.PendingEval) ~= nil then
+		for oid, p in pairs(RDA.PendingEval) do
+			if (not p) or (now - (p.addedAt or 0)) > 15.0 then
+				RDA.PendingEval[oid] = nil
+			end
+		end
+	end
+end
+
+function RDA.OnPeriodicSweepTick()
+	RDA._SweepSecAccum = (RDA._SweepSecAccum or 0) + 1
+	if RDA._SweepSecAccum < 30 then return end
+	RDA._SweepSecAccum = 0
+	RDA.SweepExpiredState()
 end
 
 function RDA.GetMasterEntries()
@@ -516,7 +589,7 @@ end
 function RDA.MarkIgnoredSource(oid)
 	oid = tonumber(oid) or 0
 	if oid > 0 then
-		RDA.IgnoredSourceIds[oid] = true
+		MarkIgnoredSource(oid)
 		RDA.NewDroppedBags[oid] = nil
 		RDA.PendingEval[oid] = nil
 	end
@@ -525,7 +598,7 @@ end
 function RDA.MarkIgnoredContainerItems(containerId, contents, numItems)
 	containerId = tonumber(containerId) or 0
 	if containerId > 0 then
-		RDA.IgnoredSourceIds[containerId] = true
+		MarkIgnoredSource(containerId)
 		RDA.NewDroppedBags[containerId] = nil
 	end
 	if type(contents) == "table" then
@@ -534,7 +607,7 @@ function RDA.MarkIgnoredContainerItems(containerId, contents, numItems)
 			local ent = contents[i]
 			local oid = ent and tonumber(ent.objectId) or 0
 			if oid > 0 then
-				RDA.IgnoredSourceIds[oid] = true
+				MarkIgnoredSource(oid)
 				RDA.PendingEval[oid] = nil
 			end
 		end
@@ -575,7 +648,7 @@ end
 function RDA.IsNewDroppedBag(containerId)
 	containerId = tonumber(containerId) or 0
 	if containerId <= 0 then return false end
-	if RDA.IgnoredSourceIds[containerId] then
+	if HasIgnoredSource(containerId) then
 		RDA.NewDroppedBags[containerId] = nil
 		return false
 	end
@@ -666,12 +739,12 @@ function RDA.EvaluateContainerItem(containerId, oid, sourceTag, livePropData)
 	oid = tonumber(oid) or 0
 	if containerId <= 0 or oid <= 0 then return false end
 
-	if RDA.SeenAlertedIds[oid] or RDA.IgnoredSourceIds[oid] then
+	if RDA.SeenAlertedIds[oid] or HasIgnoredSource(oid) then
 		RDA.PendingEval[oid] = nil
 		return false
 	end
 	if sourceTag == "backpack" then
-		if RDA.WorldLootSeenIds[oid] or RDA.IsSelfMoved(oid) or NowTime() < (RDA.SuppressBackpackUntil or 0) then
+		if HasWorldLootSeen(oid) or RDA.IsSelfMoved(oid) or NowTime() < (RDA.SuppressBackpackUntil or 0) then
 			RDA.PendingEval[oid] = nil
 			return false
 		end
@@ -714,7 +787,7 @@ function RDA.OnBackpackNewItems(bpId, newIds)
 		for i = 1, #newIds do
 			local oid = tonumber(newIds[i]) or 0
 			if oid > 0 then
-				RDA.IgnoredSourceIds[oid] = true
+				MarkIgnoredSource(oid)
 			end
 		end
 		return
@@ -724,12 +797,12 @@ function RDA.OnBackpackNewItems(bpId, newIds)
 	for i = 1, #newIds do
 		local oid = tonumber(newIds[i]) or 0
 		if oid > 0 then
-			if RDA.WorldLootSeenIds[oid] or RDA.IgnoredSourceIds[oid] or RDA.IsSelfMoved(oid) or RDA.SeenAlertedIds[oid] then
+			if HasWorldLootSeen(oid) or HasIgnoredSource(oid) or RDA.IsSelfMoved(oid) or RDA.SeenAlertedIds[oid] then
 				-- Case 3 looted into backpack, bank/secure/vendor/trade item, or self-dragged item -> NEVER alert or tint!
 			else
-				-- Record as potential newly dropped reward bag (Case 1) so opening it triggers scan
-				RDA.NewDroppedBags[oid] = true
+				-- BUG-575 (ML-07): Only record actual containers in NewDroppedBags (never normal loot items)
 				if IsLikelyContainer(oid) then
+					RDA.NewDroppedBags[oid] = true
 					savedBagDirty = true
 				end
 				-- Evaluate as direct drop (Case 2)
@@ -770,7 +843,7 @@ function RDA.OnWorldLootContainerItems(containerId, contents, numItems)
 		local oid = ent and tonumber(ent.objectId) or 0
 		if oid > 0 then
 			-- Record unconditionally so moving/looting to backpack never re-alerts or tints in backpack
-			RDA.WorldLootSeenIds[oid] = true
+			MarkWorldLootSeen(oid)
 			if RDA.Enabled then
 				RDA.EvaluateContainerItem(containerId, oid, "world")
 			end
@@ -1676,15 +1749,21 @@ function RDA.Initialize()
 	if RDA.Initialized then return end
 	RDA.Initialized = true
 	RDA.LoadSettings()
+	if Artemis and Artemis.Scheduler and Artemis.Scheduler.Register then
+		RDA._SweepSecAccum = 0
+		Artemis.Scheduler.Register(RDA.SWEEP_TICK, "1s", RDA.OnPeriodicSweepTick)
+	end
 end
 
 function RDA.Shutdown()
 	RDA.StopVignetteImmediate()
 	if Artemis and Artemis.Scheduler then
 		Artemis.Scheduler.Unregister(RDA.TTL_TICK)
+		Artemis.Scheduler.Unregister(RDA.SWEEP_TICK)
 	end
 	RDA.TtlTickActive = false
 	RDA.ActiveSlotHighlights = {}
 	RDA.PendingEval = {}
+	RDA.SelfMovedIds = {}
 	RDA.Initialized = false
 end

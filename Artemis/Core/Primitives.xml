@@ -292,6 +292,7 @@
 				<EventHandler event="OnRButtonUp" function="Artemis.UI.OnButtonRButtonUp" />
 				<EventHandler event="OnMouseOver" function="Artemis.UI.OnButtonMouseOver" />
 				<EventHandler event="OnMouseOverEnd" function="Artemis.UI.OnButtonMouseOverEnd" />
+				<EventHandler event="OnMouseWheel" function="Artemis.UI.OnWindowMouseWheel" />
 			</EventHandlers>
 			<Windows>
 				<FullResizeImage name="$parentBorder" inherits="ArtemisParchmentRectTemplate" layer="background">
@@ -343,6 +344,7 @@
 			<EventHandlers>
 				<EventHandler event="OnShown" function="Artemis.UI.OnWindowShown" />
 				<EventHandler event="OnHidden" function="Artemis.UI.OnWindowHidden" />
+				<EventHandler event="OnShutdown" function="Artemis.UI.OnWindowShutdown" />
 				<EventHandler event="OnLButtonDown" function="Artemis.UI.OnWindowLButtonDown" />
 				<EventHandler event="OnLButtonUp" function="Artemis.UI.OnWindowLButtonUp" />
 				<EventHandler event="OnLButtonDblClk" function="Artemis.UI.OnWindowLButtonDblClk" />
@@ -499,6 +501,7 @@
 				<EventHandler event="OnRButtonUp" function="Artemis.UI.OnButtonRButtonUp" />
 				<EventHandler event="OnMouseOver" function="Artemis.UI.OnButtonMouseOver" />
 				<EventHandler event="OnMouseOverEnd" function="Artemis.UI.OnButtonMouseOverEnd" />
+				<EventHandler event="OnMouseWheel" function="Artemis.UI.OnWindowMouseWheel" />
 			</EventHandlers>
 			<Windows>
 				<FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" layer="background">
@@ -570,6 +573,7 @@
 				<EventHandler event="OnRButtonUp" function="Artemis.UI.OnButtonRButtonUp" />
 				<EventHandler event="OnMouseOver" function="Artemis.UI.OnButtonMouseOver" />
 				<EventHandler event="OnMouseOverEnd" function="Artemis.UI.OnButtonMouseOverEnd" />
+				<EventHandler event="OnMouseWheel" function="Artemis.UI.OnWindowMouseWheel" />
 			</EventHandlers>
 			<Windows>
 				<FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" layer="background">
@@ -614,6 +618,7 @@
 				<EventHandler event="OnRButtonUp" function="Artemis.UI.OnButtonRButtonUp" />
 				<EventHandler event="OnMouseOver" function="Artemis.UI.OnButtonMouseOver" />
 				<EventHandler event="OnMouseOverEnd" function="Artemis.UI.OnButtonMouseOverEnd" />
+				<EventHandler event="OnMouseWheel" function="Artemis.UI.OnWindowMouseWheel" />
 			</EventHandlers>
 			<Windows>
 				<FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" layer="background">
@@ -675,6 +680,7 @@
 				<EventHandler event="OnRButtonUp" function="Artemis.UI.OnButtonRButtonUp" />
 				<EventHandler event="OnMouseOver" function="Artemis.UI.OnButtonMouseOver" />
 				<EventHandler event="OnMouseOverEnd" function="Artemis.UI.OnButtonMouseOverEnd" />
+				<EventHandler event="OnMouseWheel" function="Artemis.UI.OnWindowMouseWheel" />
 			</EventHandlers>
 			<Windows>
 				<FullResizeImage name="$parentBorder" inherits="ArtemisSolidRectTemplate" layer="background">

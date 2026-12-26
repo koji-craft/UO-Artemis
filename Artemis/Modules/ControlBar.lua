@@ -1762,9 +1762,16 @@ function Bar.UpdateMetrics()
 		end
 		if Artemis.ClampToScreen then
 			Bar.ClampAllWindowsToScreen()
+			Bar._ClampFallbackAccum = 0
 		end
 	elseif Artemis.ClampToScreen then
-		Bar.ClampAllWindowsToScreen()
+		-- BUG-573: Replace 500ms unconditional full-window scan with 10s low-frequency safety fallback
+		-- (resolution changes, drag-end, and setting toggle still clamp immediately)
+		Bar._ClampFallbackAccum = (Bar._ClampFallbackAccum or 0) + 0.5
+		if Bar._ClampFallbackAccum >= 10.0 then
+			Bar._ClampFallbackAccum = 0
+			Bar.ClampAllWindowsToScreen()
+		end
 	end
 
 	-- [BUG-051] Pulse unread inbox badge even when Tacho is disabled
@@ -3040,6 +3047,13 @@ function Bar.SyncSnappableWindows()
 	if not SnapUtils then return end
 	SnapUtils.SnappableWindows = SnapUtils.SnappableWindows or {}
 
+	-- BUG-573 (ML-13): Purge closed/destroyed window keys (e.g. ContainerWindow_<corpseId>) before syncing
+	for wName, _ in pairs(SnapUtils.SnappableWindows) do
+		if not DoesWindowNameExist(wName) then
+			SnapUtils.SnappableWindows[wName] = nil
+		end
+	end
+
 	local playerId = (WindowData and WindowData.PlayerStatus and WindowData.PlayerStatus.PlayerId) or 0
 	if playerId ~= 0 then
 		local pdWin = "PaperdollWindow" .. tostring(playerId)
@@ -3121,6 +3135,10 @@ function Bar.InstallGlobalUILockHook()
 						return
 					end
 				end
+				if SnapUtils then
+					SnapUtils.MovingWindows = SnapUtils.MovingWindows or {}
+					if winName then SnapUtils.MovingWindows[winName] = true end
+				end
 				if Interface and Interface.EnableSnapping and SnapUtils and not SnapUtils._InStartSnap then
 					if winName and winName ~= "ArtemisConsoleWindow" and winName ~= "SnapWindow" then
 						Bar.SyncSnappableWindows()
@@ -3130,6 +3148,9 @@ function Bar.InstallGlobalUILockHook()
 					end
 				end
 			else
+				if SnapUtils and SnapUtils.MovingWindows and winName then
+					SnapUtils.MovingWindows[winName] = nil
+				end
 				local res = Artemis._RawWindowSetMoving(winName, false)
 				if SnapUtils and SnapUtils.CurWindow == winName then
 					SnapUtils.EndWindowSnap(winName)

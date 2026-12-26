@@ -1163,7 +1163,10 @@ function PaperdollWindow.Initialize()
     end
 
     RegisterWindowData(WindowData.Paperdoll.Type, id)
-    RegisterWindowData(WindowData.PlayerStatus.Type, 0)
+    if not PaperdollWindow._PlayerStatusRegistered then
+        RegisterWindowData(WindowData.PlayerStatus.Type, 0)
+        PaperdollWindow._PlayerStatusRegistered = true
+    end
     RegisterWindowData(WindowData.MobileStatus.Type, id)
 
     WindowRegisterEventHandler(windowName, WindowData.Paperdoll.Event, "PaperdollWindow.HandleUpdatePaperdollEvent")
@@ -1289,6 +1292,7 @@ function PaperdollWindow.Shutdown()
         pcall(Artemis.OneOnReferee.OnPaperdollShutdown, id, windowName)
     end
 
+    local playerSlots = (id ~= playerId) and PaperdollWindow.RegisteredSlotObjects[playerId] or nil
     if PaperdollWindow.RegisteredSlotObjects[id] then
         local toRelease = PaperdollWindow.RegisteredSlotObjects[id]
         PaperdollWindow.RegisteredSlotObjects[id] = nil
@@ -1296,15 +1300,34 @@ function PaperdollWindow.Shutdown()
             if itemId and itemId ~= 0 and (not ContainerWindow or not ContainerWindow.CanUnregisterObjectInfo or ContainerWindow.CanUnregisterObjectInfo(itemId, nil)) then
                 pcall(UnregisterWindowData, WindowData.ObjectInfo.Type, itemId)
             end
+            -- BUG-575 (ML-09): Purge non-player LastValidSlotMeta entries so inspected mobiles' gear does not leak
+            if id ~= playerId and itemId and itemId ~= 0 and PaperdollWindow.LastValidSlotMeta then
+                local ownedByPlayer = false
+                if playerSlots then
+                    for _, pItemId in pairs(playerSlots) do
+                        if pItemId == itemId then
+                            ownedByPlayer = true
+                            break
+                        end
+                    end
+                end
+                if not ownedByPlayer then
+                    PaperdollWindow.LastValidSlotMeta[itemId] = nil
+                end
+            end
         end
     end
 
     if id ~= playerId then
-        if WindowData and WindowData.Paperdoll and WindowData.Paperdoll[id] then
+        if WindowData and WindowData.Paperdoll and UnregisterWindowData then
             pcall(UnregisterWindowData, WindowData.Paperdoll.Type, id)
         end
-        if WindowData and WindowData.MobileStatus and WindowData.MobileStatus[id] then
-            pcall(UnregisterWindowData, WindowData.MobileStatus.Type, id)
+        -- BUG-575 (ML-09): Hand off MobileStatus to DataStore GC instead of direct UnregisterWindowData
+        if Artemis and Artemis.DataStore and Artemis.DataStore.HandOffMobileStatusToGC then
+            pcall(Artemis.DataStore.HandOffMobileStatusToGC, id, true)
+        end
+        if PaperdollWindow.SavedTitles then
+            PaperdollWindow.SavedTitles[id] = nil
         end
     end
 
@@ -1321,6 +1344,9 @@ function PaperdollWindow.Shutdown()
         pcall(ClosePaperdoll, id)
     end
     PaperdollWindow.OpenPaperdolls[id] = nil
+    if Artemis and Artemis.UI and Artemis.UI.CleanupWindowRecords then
+        pcall(Artemis.UI.CleanupWindowRecords, windowName)
+    end
 end
 
 function PaperdollWindow.HandleUpdatePaperdollEvent()

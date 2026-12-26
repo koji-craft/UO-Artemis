@@ -153,7 +153,8 @@ function WindowUtils.GetTopmostDialog(wndName)
 		--Debug.Print("WindowUtils.GetTopmostDialog: Active dialog is nil or empty!") 
         return 
     end
-	parent = wndName
+	local parent = wndName
+	local wnd = wndName
 	repeat
 		wnd = parent
 		parent = WindowGetParent(wnd)
@@ -373,11 +374,13 @@ function WindowUtils.SaveWindowPosition(window, closing, alias)
 	end
 	if alias == "LEGACY_Runebook_GUMP" or alias == "RUNEBOOK_GUMP" then
 		WindowUtils.openWindows[alias] = nil
+		WindowUtils.trackSize[alias] = nil
 		return
 	end
 	if not DoesWindowNameExist(window) then
 		if closing == true or closing == nil then
 			WindowUtils.openWindows[alias] = nil
+			WindowUtils.trackSize[alias] = nil
 		end
 		return
 	end
@@ -604,6 +607,7 @@ end
 function WindowUtils.AddCommasToNumber (str)
   local str2 = tostring(tonumber(str))
   local formatted = str2
+  local k
   while true do  
     formatted, k = string.gsub(formatted, "^(-?%d+)(%d%d%d)", '%1,%2')
     if (k==0) then
@@ -876,9 +880,13 @@ function SnapUtils.GetAnchorDistance( anchorsList1, anchor1, anchorsList2, ancho
     return math.sqrt( xDistance*xDistance + yDistance*yDistance )
 end
 
-function SnapUtils.ComputeAnchorScreenPositions( windowName )
+-- BUG-573: Reusable scratch anchor coordinate buffers (0 table allocs per drag frame)
+SnapUtils._AnchorBufA = SnapUtils._AnchorBufA or {}
+SnapUtils._AnchorBufB = SnapUtils._AnchorBufB or {}
+SnapUtils.MovingWindows = SnapUtils.MovingWindows or {}
 
-    local uiScale = InterfaceCore.scale
+function SnapUtils.ComputeAnchorScreenPositions( windowName, outBuf )
+
     local screenX, screenY = WindowGetScreenPosition( windowName ) 
     
     local width, height = WindowGetDimensions( windowName ) 
@@ -887,15 +895,20 @@ function SnapUtils.ComputeAnchorScreenPositions( windowName )
     width   = width*scale
     height  = height*scale
     
-    -- Compute the XY coordates for each anchor point
-        
-    local positions = {}    
+    -- Compute the XY coordinates for each anchor point (reuse outBuf when provided)
+    local positions = outBuf or {}
     for index, anchorPoint in ipairs( SnapUtils.ANCHOR_POINTS )
-    do    
-        positions[index] = { 
-                             x=screenX + width*anchorPoint.widthMultipler,
-                             y=screenY + height*anchorPoint.heightMultiplier
-                           }
+    do
+        local pt = positions[index]
+        if pt then
+            pt.x = screenX + width*anchorPoint.widthMultipler
+            pt.y = screenY + height*anchorPoint.heightMultiplier
+        else
+            positions[index] = {
+                x = screenX + width*anchorPoint.widthMultipler,
+                y = screenY + height*anchorPoint.heightMultiplier
+            }
+        end
     end   
     
     return positions
@@ -965,12 +978,16 @@ function SnapUtils.AttachToMovingWindow( windowName )
         Artemis.ControlBar.SyncSnappableWindows()
     end
     SnapUtils.SnappableWindows[windowName] = true
+    SnapUtils.MovingWindows = SnapUtils.MovingWindows or {}
+    SnapUtils.MovingWindows[windowName] = true
     SnapUtils.EnsureSnapPreviewWindow(windowName)
     SnapUtils.CurWindow = windowName
 end
 
 function SnapUtils.StartWindowSnap( windowName )
 	if ( not Interface.EnableSnapping) then
+		SnapUtils.MovingWindows = SnapUtils.MovingWindows or {}
+		if windowName then SnapUtils.MovingWindows[windowName] = true end
 		WindowSetMoving(windowName,true)
 		return 
 	end
@@ -982,6 +999,12 @@ end
 
 function SnapUtils.EndWindowSnap( windowName )
     local targetWin = SnapUtils.CurWindow or windowName
+    if targetWin and SnapUtils.MovingWindows then
+        SnapUtils.MovingWindows[targetWin] = nil
+    end
+    if windowName and SnapUtils.MovingWindows then
+        SnapUtils.MovingWindows[windowName] = nil
+    end
     local didSnap = false
     if( SnapUtils.SnapWindow and targetWin and DoesWindowNameExist(targetWin) and DoesWindowNameExist("SnapWindow") and WindowGetShowing("SnapWindow") ) then
         local snapX, snapY = SnapUtils.LastSnapX, SnapUtils.LastSnapY
@@ -1044,13 +1067,36 @@ function SnapUtils.EndWindowSnap( windowName )
 end
 
 function SnapUtils.SnapUpdate( timePassed )
-    -- BUG-018: Throttle full UI window sync to 0.5s intervals (instead of every single frame)
-    SnapUtils._SyncAccum = (SnapUtils._SyncAccum or 0.5) + (tonumber(timePassed) or 0.016)
-    if SnapUtils._SyncAccum >= 0.50 then
-        SnapUtils._SyncAccum = 0
-        if Artemis and Artemis.ControlBar and Artemis.ControlBar.SyncSnappableWindows then
-            Artemis.ControlBar.SyncSnappableWindows()
+    -- BUG-573: Event-driven idle fast-exit (0.00ms / 0 C++ calls when no window is actively moving)
+    local movingTbl = SnapUtils.MovingWindows
+    local hasMoving = (SnapUtils.CurWindow ~= nil) or (movingTbl ~= nil and next(movingTbl) ~= nil)
+    local hasGroupMove = (Hotbar and Hotbar.GroupMoveState ~= nil)
+
+    if not hasMoving and not hasGroupMove then
+        -- When Global UI Lock is ON, keep a lightweight 4Hz guard for native C++ movable="true" windows
+        if Artemis and Artemis.UILock then
+            SnapUtils._LockPollAccum = (SnapUtils._LockPollAccum or 0) + (tonumber(timePassed) or 0.016)
+            if SnapUtils._LockPollAccum < 0.25 then
+                return
+            end
+            SnapUtils._LockPollAccum = 0
+            for wName, _ in pairs(SnapUtils.SnappableWindows) do
+                if not DoesWindowNameExist(wName) then
+                    SnapUtils.SnappableWindows[wName] = nil
+                elseif wName ~= "ArtemisViewportPanel" and wName ~= "ArtemisConsoleWindow" and WindowGetMoving(wName) then
+                    if Artemis._RawWindowSetMoving then
+                        Artemis._RawWindowSetMoving(wName, false)
+                    else
+                        WindowSetMoving(wName, false)
+                    end
+                    if Artemis.ControlBar and Artemis.ControlBar.RestoreAllWindowPositions then
+                        Artemis.ControlBar.RestoreAllWindowPositions()
+                    end
+                    return
+                end
+            end
         end
+        return
     end
 
     -- Block C++ native movable="true" windows when Global UI Lock is ON
@@ -1058,31 +1104,41 @@ function SnapUtils.SnapUpdate( timePassed )
         if Hotbar and Hotbar.GroupMoveState and Hotbar.EndGroupMove then
             Hotbar.EndGroupMove(true)
         end
-        for wName, _ in pairs(SnapUtils.SnappableWindows) do
-            if wName ~= "ArtemisViewportPanel" and wName ~= "ArtemisConsoleWindow" and DoesWindowNameExist(wName) and WindowGetMoving(wName) then
-                if Artemis._RawWindowSetMoving then
-                    Artemis._RawWindowSetMoving(wName, false)
-                else
-                    WindowSetMoving(wName, false)
+        if movingTbl then
+            for wName, _ in pairs(movingTbl) do
+                if not DoesWindowNameExist(wName) or not WindowGetMoving(wName) then
+                    movingTbl[wName] = nil
+                elseif wName ~= "ArtemisViewportPanel" and wName ~= "ArtemisConsoleWindow" then
+                    movingTbl[wName] = nil
+                    if Artemis._RawWindowSetMoving then
+                        Artemis._RawWindowSetMoving(wName, false)
+                    else
+                        WindowSetMoving(wName, false)
+                    end
+                    if Artemis.ControlBar and Artemis.ControlBar.RestoreAllWindowPositions then
+                        Artemis.ControlBar.RestoreAllWindowPositions()
+                    end
+                    return
                 end
-                if Artemis.ControlBar and Artemis.ControlBar.RestoreAllWindowPositions then
-                    Artemis.ControlBar.RestoreAllWindowPositions()
-                end
-                return
             end
         end
     end
 
-    -- Always switch to whichever window is actively moving right now
-    if Interface and Interface.EnableSnapping then
-        if SnapUtils.CurWindow and (not DoesWindowNameExist(SnapUtils.CurWindow) or not WindowGetMoving(SnapUtils.CurWindow)) then
-            SnapUtils.EndWindowSnap( SnapUtils.CurWindow )
-            SnapUtils.CurWindow = nil
-        end
-        for wName, _ in pairs(SnapUtils.SnappableWindows) do
-            if wName ~= "SnapWindow" and wName ~= SnapUtils.CurWindow and DoesWindowNameExist(wName) and WindowGetMoving(wName) then
+    -- Track active moving windows from MovingWindows set (event-driven via WindowSetMoving wrapper)
+    if movingTbl then
+        for wName, _ in pairs(movingTbl) do
+            if not DoesWindowNameExist(wName) or not WindowGetMoving(wName) then
+                movingTbl[wName] = nil
+                if SnapUtils.CurWindow == wName then
+                    SnapUtils.EndWindowSnap(wName)
+                    SnapUtils.CurWindow = nil
+                elseif Artemis and Artemis.ClampToScreen and Artemis.ControlBar and Artemis.ControlBar.ClampWindowToScreen and DoesWindowNameExist(wName) then
+                    if not (Hotbar and Hotbar.GroupMoveState and Hotbar.GroupMoveState.leader == wName) then
+                        pcall(Artemis.ControlBar.ClampWindowToScreen, wName)
+                    end
+                end
+            elseif Interface and Interface.EnableSnapping and wName ~= "SnapWindow" and wName ~= SnapUtils.CurWindow then
                 SnapUtils.AttachToMovingWindow(wName)
-                break
             end
         end
     end
@@ -1157,7 +1213,7 @@ function SnapUtils.FindSnap()
     local bestY     = nil
     local bestWin   = nil
 
-    local anchorPositions = SnapUtils.ComputeAnchorScreenPositions(curWin)
+    local anchorPositions = SnapUtils.ComputeAnchorScreenPositions(curWin, SnapUtils._AnchorBufA)
 
     for windowName, _ in pairs(SnapUtils.SnappableWindows) do
         if not DoesWindowNameExist(windowName) then
@@ -1166,7 +1222,7 @@ function SnapUtils.FindSnap()
             and not (SnapUtils.GroupIgnoredWindows and SnapUtils.GroupIgnoredWindows[windowName])
             and WindowGetShowing(windowName) then
             -- 1. Corner & Center Point Snap (SNAP_PAIRS)
-            local comparePositions = SnapUtils.ComputeAnchorScreenPositions(windowName)
+            local comparePositions = SnapUtils.ComputeAnchorScreenPositions(windowName, SnapUtils._AnchorBufB)
             for _, snapPair in ipairs(SnapUtils.SNAP_PAIRS) do
                 local dist = SnapUtils.GetAnchorDistance(anchorPositions, snapPair[1], comparePositions, snapPair[2])
                 if dist <= maxPointDist and dist < bestScore then
@@ -1975,8 +2031,8 @@ function WindowUtils.Dec2Hex(nValue)
 	if type(nValue) == "string" then
 		nValue = String.ToNumber(nValue);
 	end
-	nHexVal = string.format("%X", nValue);  -- %X returns uppercase hex, %x gives lowercase letters
-	sHexVal = nHexVal.."";
+	local nHexVal = string.format("%X", nValue);  -- %X returns uppercase hex, %x gives lowercase letters
+	local sHexVal = nHexVal.."";
 	return sHexVal;
 end
 
@@ -2176,7 +2232,8 @@ function IsPlayer( mobileId )
 	end
 	local name = WStringToString(mobEntry.MobName)
 	local noto = (tonumber(mobEntry.Notoriety) or 0) + 1
-	local props = ItemProperties.GetObjectPropertiesTid( mobileId, 2, nil, "Isplayer check" )
+	local props = ItemProperties.GetObjectPropertiesTid( mobileId, 2, "IsPlayer check" )
+	local questTid = (type(props) == "table") and props[1] or props
 	if(name == nil or name == "") then
 		return false
 	end
@@ -2186,7 +2243,7 @@ function IsPlayer( mobileId )
 	elseif IsVendor( mobileId ) then
 		TargetWindow.KnownPlayers[mobileId] = false
 		return false
-	elseif ItemPropertiesInfo.QuestGiverTid[props] then
+	elseif questTid and ItemPropertiesInfo.QuestGiverTid[questTid] then
 		TargetWindow.KnownPlayers[mobileId] = false
 		return false
 	elseif string.find(name, "The Noble") or string.find(name, "The Miner") or string.find(name, "The Wandering Healer") or string.find(name, "Myrmidex") or string.find(name, "Zipactriotl") or string.find(name, "The Britannian")
@@ -2272,9 +2329,10 @@ end
 
 function IsQuestGiver( mobileId )
 	local props = ItemProperties.GetObjectPropertiesTid( mobileId, 2, "Isquestgiver check" )
+	local questTid = (type(props) == "table") and props[1] or props
 	if MobilesOnScreen.IsPet(mobileId) then
 		return false
-	elseif ItemPropertiesInfo.QuestGiverTid[props] then
+	elseif questTid and ItemPropertiesInfo.QuestGiverTid[questTid] then
 		return true
 	end
 	return false

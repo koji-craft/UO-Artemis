@@ -19,7 +19,68 @@ UI.Buttons  = UI.Buttons  or {}
 UI.Gauges   = UI.Gauges   or {}
 UI.Edits    = UI.Edits    or {}
 UI.Sliders  = UI.Sliders  or {}
+UI._WindowChildren = UI._WindowChildren or {}
+UI._ExcludedLightInkCache      = UI._ExcludedLightInkCache or {}
+UI._ExcludedLightInkCacheCount = UI._ExcludedLightInkCacheCount or 0
+local EXCLUDED_LIGHT_INK_CACHE_MAX = 1024
 UI._SuppressSliderCallback = false
+
+function UI.EnsureWindowChildrenBucket(rootWin)
+	if not rootWin or rootWin == "" or rootWin == "Root" then
+		return nil
+	end
+	local bucket = UI._WindowChildren[rootWin]
+	if not bucket then
+		bucket = {
+			cards    = {},
+			dividers = {},
+			labels   = {},
+			buttons  = {},
+			gauges   = {},
+			edits    = {},
+			sliders  = {},
+		}
+		UI._WindowChildren[rootWin] = bucket
+	end
+	return bucket
+end
+
+function UI.RegisterWindowChild(rootWin, kind, elemName)
+	if not rootWin or rootWin == "" or rootWin == "Root" or not kind or not elemName then
+		return
+	end
+	local bucket = UI.EnsureWindowChildrenBucket(rootWin)
+	if bucket and bucket[kind] then
+		bucket[kind][elemName] = true
+	end
+end
+
+local function AttachChildAutoIndex(tbl, kind)
+	if type(tbl) ~= "table" then return end
+	if getmetatable(tbl) then return end
+	setmetatable(tbl, {
+		__newindex = function(t, k, v)
+			rawset(t, k, v)
+			if type(k) == "string" and type(v) == "table" then
+				local rw = v.rootWindow or v.parentWindow
+				if rw and rw ~= "" and rw ~= "Root" then
+					if not UI.Windows[rw] and UI.ResolveRootWindow then
+						rw = UI.ResolveRootWindow(rw) or rw
+					end
+					UI.RegisterWindowChild(rw, kind, k)
+				end
+			end
+		end,
+	})
+end
+
+AttachChildAutoIndex(UI.Cards,    "cards")
+AttachChildAutoIndex(UI.Dividers, "dividers")
+AttachChildAutoIndex(UI.Labels,   "labels")
+AttachChildAutoIndex(UI.Buttons,  "buttons")
+AttachChildAutoIndex(UI.Gauges,   "gauges")
+AttachChildAutoIndex(UI.Edits,    "edits")
+AttachChildAutoIndex(UI.Sliders,  "sliders")
 
 -- Match the compact Backpack font scale (0.78 for text/titles/gauges, 0.85 for button labels)
 UI.DEFAULT_LABEL_SCALE  = 0.78
@@ -40,24 +101,31 @@ function UI.ApplyStyle(winName, colorTable)
 	if colorTable.a ~= nil then
 		WindowSetAlpha(winName, tonumber(colorTable.a) or 1.0)
 	end
-	local stripeWin = winName .. "Stripe"
-	if DoesWindowNameExist(stripeWin) then
-		if UI.IsExcludedFromLightInk(winName) then
-			WindowSetShowing(stripeWin, false)
-		elseif Artemis.Theme and Artemis.Theme.ApplyStripe then
-			Artemis.Theme.ApplyStripe(winName, 1.0, colorTable.a)
+	-- [BUG-572] Only *BG surfaces carry a $parentBGStripe child node
+	if string.sub(winName, -2) == "BG" then
+		local stripeWin = winName .. "Stripe"
+		if DoesWindowNameExist(stripeWin) then
+			if UI.IsExcludedFromLightInk(winName) then
+				WindowSetShowing(stripeWin, false)
+			elseif Artemis.Theme and Artemis.Theme.ApplyStripe then
+				Artemis.Theme.ApplyStripe(winName, 1.0, colorTable.a)
+			end
 		end
 	end
 end
 
 function UI.IsExcludedFromLightInk(winOrElemName)
-	if type(winOrElemName) ~= "string" then
+	if type(winOrElemName) ~= "string" or winOrElemName == "" then
 		return false
 	end
+	local cached = UI._ExcludedLightInkCache[winOrElemName]
+	if cached ~= nil then
+		return cached
+	end
+	local res = false
 	if string.find(winOrElemName, "ArtemisObjHandleKeyword", 1, true) == 1 then
-		return false
-	end
-	if string.find(winOrElemName, "ArtemisRunebookWindow", 1, true) == 1
+		res = false
+	elseif string.find(winOrElemName, "ArtemisRunebookWindow", 1, true) == 1
 		or string.find(winOrElemName, "ArtemisRunicAtlasWindow", 1, true) == 1
 		or string.find(winOrElemName, "ArtemisJewelryBoxWindow", 1, true) == 1
 		or string.find(winOrElemName, "ArtemisControlBar", 1, true) == 1
@@ -87,9 +155,15 @@ function UI.IsExcludedFromLightInk(winOrElemName)
 		or string.find(winOrElemName, "PartyHealthBar_", 1, true) == 1
 		or string.find(winOrElemName, "ArtemisTacticalFocusHUD", 1, true) == 1
 		or (string.find(winOrElemName, "CourseMapWindow", 1, true) == 1 and string.find(winOrElemName, "TitleLbl", 1, true) ~= nil) then
-		return true
+		res = true
 	end
-	return false
+	if UI._ExcludedLightInkCacheCount >= EXCLUDED_LIGHT_INK_CACHE_MAX then
+		UI._ExcludedLightInkCache = {}
+		UI._ExcludedLightInkCacheCount = 0
+	end
+	UI._ExcludedLightInkCache[winOrElemName] = res
+	UI._ExcludedLightInkCacheCount = UI._ExcludedLightInkCacheCount + 1
+	return res
 end
 
 function UI.IsLightTheme()
@@ -190,12 +264,71 @@ UI._LabelColorKey = UI._LabelColorKey or {}
 -- because newly instantiated C++ <Label> nodes start with XML default white and would otherwise skip
 -- LabelSetTextColor when the cached RGB matches the previous instance.
 function UI.InvalidateLabelColorCache(prefix)
-	if not prefix or prefix == "" or not UI._LabelColorKey then return end
-	UI._LabelColorKey[prefix] = nil
+	if not prefix or prefix == "" then return end
 	local pLen = #prefix
-	for k in pairs(UI._LabelColorKey) do
-		if type(k) == "string" and #k >= pLen and string.sub(k, 1, pLen) == prefix then
-			UI._LabelColorKey[k] = nil
+	if UI._LabelColorKey then
+		UI._LabelColorKey[prefix] = nil
+		for k in pairs(UI._LabelColorKey) do
+			if type(k) == "string" and #k >= pLen and string.sub(k, 1, pLen) == prefix then
+				UI._LabelColorKey[k] = nil
+			end
+		end
+	end
+	local bucket = UI._WindowChildren and UI._WindowChildren[prefix]
+	if bucket then
+		for lblName in pairs(bucket.labels) do
+			local lm = UI.Labels[lblName]
+			if lm then
+				lm._lastSetStr  = nil
+				lm._lastSetWStr = nil
+			end
+			if UI._LabelColorKey then
+				UI._LabelColorKey[lblName] = nil
+			end
+		end
+		for btnName in pairs(bucket.buttons) do
+			if UI._LabelColorKey then
+				UI._LabelColorKey[btnName .. "Label"] = nil
+				UI._LabelColorKey[btnName .. "Arrow"] = nil
+			end
+		end
+		for gName in pairs(bucket.gauges) do
+			local gm = UI.Gauges[gName]
+			if gm then
+				gm._lastFillW      = nil
+				gm._lastFillH      = nil
+				gm._lastFillColKey = nil
+				gm._lastRightStr   = nil
+				gm._lastRightWStr  = nil
+				gm._lastLeftStr    = nil
+				gm._lastLeftWStr   = nil
+			end
+			if UI._LabelColorKey then
+				UI._LabelColorKey[gName .. "LeftText"]  = nil
+				UI._LabelColorKey[gName .. "RightText"] = nil
+			end
+		end
+	else
+		if UI.Labels then
+			for lblName, lm in pairs(UI.Labels) do
+				if type(lblName) == "string" and #lblName >= pLen and string.sub(lblName, 1, pLen) == prefix and lm then
+					lm._lastSetStr  = nil
+					lm._lastSetWStr = nil
+				end
+			end
+		end
+		if UI.Gauges then
+			for gName, gm in pairs(UI.Gauges) do
+				if type(gName) == "string" and #gName >= pLen and string.sub(gName, 1, pLen) == prefix and gm then
+					gm._lastFillW      = nil
+					gm._lastFillH      = nil
+					gm._lastFillColKey = nil
+					gm._lastRightStr   = nil
+					gm._lastRightWStr  = nil
+					gm._lastLeftStr    = nil
+					gm._lastLeftWStr   = nil
+				end
+			end
 		end
 	end
 end
@@ -238,6 +371,21 @@ end
 
 function UI.RefreshWindowButtonColors(winName, forceNudge)
 	if not winName or not UI.Buttons then return end
+	local bucket = UI._WindowChildren and UI._WindowChildren[winName]
+	if bucket then
+		for btnName in pairs(bucket.buttons) do
+			local bMeta = UI.Buttons[btnName]
+			if bMeta and DoesWindowNameExist(btnName) then
+				if bMeta.noStripe and DoesWindowNameExist(btnName .. "BGStripe") then
+					WindowSetShowing(btnName .. "BGStripe", false)
+				end
+				if not bMeta.strikethrough and not bMeta.isIconButton and not bMeta.isCloseIconBtn then
+					UI.ApplyButtonTextColor(btnName, bMeta, forceNudge ~= false, nil, forceNudge ~= false)
+				end
+			end
+		end
+		return
+	end
 	for btnName, bMeta in pairs(UI.Buttons) do
 		if bMeta and (bMeta.rootWindow == winName or bMeta.parentWindow == winName) and DoesWindowNameExist(btnName) then
 			if bMeta.noStripe and DoesWindowNameExist(btnName .. "BGStripe") then
@@ -537,7 +685,9 @@ function UI.FitTextToWidth(textUtf8, fontSpec, fontScale, maxWidthPx, suffix)
 		end
 		LabelSetText(lblName, Artemis.W(fitted))
 		if meta then
-			meta.rawText = fitted
+			meta.rawText      = fitted
+			meta._lastSetStr  = nil
+			meta._lastSetWStr = nil
 		end
 		return fitted
 	end
@@ -786,8 +936,10 @@ function UI.CreateWindow(nameOrOpts, maybeOpts)
 		onMouseOverEnd  = opts.onMouseOverEnd,
 		onMouseWheel    = opts.onMouseWheel,
 		onCtrlWheel     = opts.onCtrlWheel,
+		onShutdown      = opts.onShutdown,
 		isScaleLocked   = opts.isScaleLocked,
 	}
+	UI.EnsureWindowChildrenBucket(name)
 
 	if initScale and initScale > 0 then
 		UI.SetWindowScale(name, initScale, true)
@@ -858,6 +1010,67 @@ function UI.SetWindowScale(winName, newScale, force)
 		WindowSetScale(winName, nudge)
 	end
 	WindowSetScale(winName, s)
+
+	local bucket = UI._WindowChildren and UI._WindowChildren[winName]
+	if bucket then
+		for cardName in pairs(bucket.cards) do
+			if UI.Cards[cardName] and DoesWindowNameExist(cardName) then
+				WindowSetScale(cardName, s)
+			end
+		end
+		for divName in pairs(bucket.dividers) do
+			if UI.Dividers[divName] and DoesWindowNameExist(divName) then
+				WindowSetScale(divName, s)
+			end
+		end
+		for slName in pairs(bucket.sliders) do
+			if UI.Sliders[slName] and DoesWindowNameExist(slName) then
+				WindowSetScale(slName, s)
+			end
+		end
+		for inputName in pairs(bucket.edits) do
+			local meta = UI.Edits[inputName]
+			if meta and meta.boxName and DoesWindowNameExist(meta.boxName) then
+				WindowSetScale(meta.boxName, s)
+				if meta.fontScale and DoesWindowNameExist(inputName) then
+					WindowSetScale(inputName, s * (tonumber(meta.fontScale) or 1.0))
+				end
+			end
+		end
+		for lblName in pairs(bucket.labels) do
+			local meta = UI.Labels[lblName]
+			if meta and DoesWindowNameExist(lblName) then
+				local sc = tonumber(meta.fontScale) or UI.DEFAULT_LABEL_SCALE
+				WindowSetScale(lblName, sc * s)
+			end
+		end
+		for btnName in pairs(bucket.buttons) do
+			local meta = UI.Buttons[btnName]
+			if meta and DoesWindowNameExist(btnName) then
+				WindowSetScale(btnName, s)
+				if not meta.isIconButton and DoesWindowNameExist(btnName .. "Label") then
+					UI.PositionButtonLabel(btnName, meta)
+					if not meta.strikethrough then
+						UI.ApplyButtonTextColor(btnName, meta, false, nil, false)
+					end
+				end
+			end
+		end
+		for gName in pairs(bucket.gauges) do
+			local meta = UI.Gauges[gName]
+			if meta and DoesWindowNameExist(gName) then
+				WindowSetScale(gName, s)
+				local gsc = tonumber(meta.fontScale) or UI.DEFAULT_GAUGE_SCALE
+				if DoesWindowNameExist(gName .. "LeftText") then
+					WindowSetScale(gName .. "LeftText", gsc * s)
+				end
+				if DoesWindowNameExist(gName .. "RightText") then
+					WindowSetScale(gName .. "RightText", gsc * s)
+				end
+			end
+		end
+		return
+	end
 
 	local function matchesRoot(meta)
 		if not meta then return false end
@@ -991,6 +1204,262 @@ function UI.OnWindowHidden()
 		Artemis.SafeCall("WindowHidden:" .. winName, meta.onHidden, winName)
 	end
 	meta._inOnHidden = false
+end
+
+-- [BUG-572] Complete cleanup of UIBuilder metadata, closures, color keys & window registries on window destruction
+function UI.CleanupWindowRecords(winPrefix)
+	if type(winPrefix) ~= "string" or winPrefix == "" or winPrefix == "Root" then
+		return
+	end
+	if UI.BlurWindowEditBoxes then
+		UI.BlurWindowEditBoxes(winPrefix)
+	end
+
+	local pLen = string.len(winPrefix)
+	local removedCards = {}
+
+	local function matchesTarget(elemKey, meta)
+		if type(elemKey) == "string" and string.len(elemKey) >= pLen and string.sub(elemKey, 1, pLen) == winPrefix then
+			return true
+		end
+		if type(meta) == "table" then
+			if meta.rootWindow == winPrefix or meta.parentWindow == winPrefix or meta.parent == winPrefix then
+				return true
+			end
+			if meta.parentWindow and removedCards[meta.parentWindow] then
+				return true
+			end
+			if meta.boxName and string.len(meta.boxName) >= pLen and string.sub(meta.boxName, 1, pLen) == winPrefix then
+				return true
+			end
+		end
+		return false
+	end
+
+	local bucket = UI._WindowChildren and UI._WindowChildren[winPrefix]
+	if bucket then
+		for cardName in pairs(bucket.cards) do
+			removedCards[cardName] = true
+			UI.Cards[cardName] = nil
+		end
+		for divName in pairs(bucket.dividers) do
+			UI.Dividers[divName] = nil
+		end
+		for slName in pairs(bucket.sliders) do
+			UI.Sliders[slName] = nil
+		end
+		for inputName in pairs(bucket.edits) do
+			UI.Edits[inputName] = nil
+		end
+		for lblName in pairs(bucket.labels) do
+			UI.Labels[lblName] = nil
+			if UI._LabelColorKey then
+				UI._LabelColorKey[lblName] = nil
+			end
+		end
+		for btnName in pairs(bucket.buttons) do
+			UI.Buttons[btnName] = nil
+			if UI._LabelColorKey then
+				UI._LabelColorKey[btnName .. "Label"] = nil
+				UI._LabelColorKey[btnName .. "Arrow"] = nil
+			end
+			if UI._PendingButtonClick and UI._PendingButtonClick.name == btnName then
+				UI._PendingButtonClick = nil
+			end
+			if UI._LastButtonDblClk and UI._LastButtonDblClk.name == btnName then
+				UI._LastButtonDblClk = nil
+			end
+		end
+		for gName in pairs(bucket.gauges) do
+			UI.Gauges[gName] = nil
+			if UI._LabelColorKey then
+				UI._LabelColorKey[gName .. "LeftText"]  = nil
+				UI._LabelColorKey[gName .. "RightText"] = nil
+			end
+		end
+		UI._WindowChildren[winPrefix] = nil
+	end
+
+	-- Sweep any prefix-matched or sub-card-matched records (including non-ArtemisWindowTemplate or sub-panel calls)
+	if UI.Cards then
+		for cardName, meta in pairs(UI.Cards) do
+			if matchesTarget(cardName, meta) then
+				removedCards[cardName] = true
+				if meta and meta.rootWindow and UI._WindowChildren[meta.rootWindow] then
+					UI._WindowChildren[meta.rootWindow].cards[cardName] = nil
+				end
+				UI.Cards[cardName] = nil
+			end
+		end
+	end
+	if UI.Dividers then
+		for divName, meta in pairs(UI.Dividers) do
+			if matchesTarget(divName, meta) then
+				if meta and meta.rootWindow and UI._WindowChildren[meta.rootWindow] then
+					UI._WindowChildren[meta.rootWindow].dividers[divName] = nil
+				end
+				UI.Dividers[divName] = nil
+			end
+		end
+	end
+	if UI.Sliders then
+		for slName, meta in pairs(UI.Sliders) do
+			if matchesTarget(slName, meta) then
+				if meta and meta.rootWindow and UI._WindowChildren[meta.rootWindow] then
+					UI._WindowChildren[meta.rootWindow].sliders[slName] = nil
+				end
+				UI.Sliders[slName] = nil
+			end
+		end
+	end
+	if UI.Edits then
+		for inputName, meta in pairs(UI.Edits) do
+			if matchesTarget(inputName, meta) then
+				if meta and meta.rootWindow and UI._WindowChildren[meta.rootWindow] then
+					UI._WindowChildren[meta.rootWindow].edits[inputName] = nil
+				end
+				UI.Edits[inputName] = nil
+			end
+		end
+	end
+	if UI.Labels then
+		for lblName, meta in pairs(UI.Labels) do
+			if matchesTarget(lblName, meta) then
+				if meta and meta.rootWindow and UI._WindowChildren[meta.rootWindow] then
+					UI._WindowChildren[meta.rootWindow].labels[lblName] = nil
+				end
+				UI.Labels[lblName] = nil
+				if UI._LabelColorKey then
+					UI._LabelColorKey[lblName] = nil
+				end
+			end
+		end
+	end
+	if UI.Buttons then
+		for btnName, meta in pairs(UI.Buttons) do
+			if matchesTarget(btnName, meta) then
+				if meta and meta.rootWindow and UI._WindowChildren[meta.rootWindow] then
+					UI._WindowChildren[meta.rootWindow].buttons[btnName] = nil
+				end
+				UI.Buttons[btnName] = nil
+				if UI._LabelColorKey then
+					UI._LabelColorKey[btnName .. "Label"] = nil
+					UI._LabelColorKey[btnName .. "Arrow"] = nil
+				end
+				if UI._PendingButtonClick and UI._PendingButtonClick.name == btnName then
+					UI._PendingButtonClick = nil
+				end
+				if UI._LastButtonDblClk and UI._LastButtonDblClk.name == btnName then
+					UI._LastButtonDblClk = nil
+				end
+			end
+		end
+	end
+	if UI.Gauges then
+		for gName, meta in pairs(UI.Gauges) do
+			if matchesTarget(gName, meta) then
+				if meta and meta.rootWindow and UI._WindowChildren[meta.rootWindow] then
+					UI._WindowChildren[meta.rootWindow].gauges[gName] = nil
+				end
+				UI.Gauges[gName] = nil
+				if UI._LabelColorKey then
+					UI._LabelColorKey[gName .. "LeftText"]  = nil
+					UI._LabelColorKey[gName .. "RightText"] = nil
+				end
+			end
+		end
+	end
+	if UI.Windows then
+		UI.Windows[winPrefix] = nil
+		for wName in pairs(UI.Windows) do
+			if type(wName) == "string" and string.len(wName) >= pLen and string.sub(wName, 1, pLen) == winPrefix then
+				UI.Windows[wName] = nil
+				if UI._WindowChildren then
+					UI._WindowChildren[wName] = nil
+				end
+			end
+		end
+	end
+	if UI._LabelColorKey then
+		UI._LabelColorKey[winPrefix] = nil
+		for k in pairs(UI._LabelColorKey) do
+			if type(k) == "string" and string.len(k) >= pLen and string.sub(k, 1, pLen) == winPrefix then
+				UI._LabelColorKey[k] = nil
+			end
+		end
+	end
+	if UI._ExcludedLightInkCache then
+		for k in pairs(UI._ExcludedLightInkCache) do
+			if type(k) == "string" and string.len(k) >= pLen and string.sub(k, 1, pLen) == winPrefix then
+				UI._ExcludedLightInkCache[k] = nil
+				UI._ExcludedLightInkCacheCount = math.max(0, (UI._ExcludedLightInkCacheCount or 1) - 1)
+			end
+		end
+	end
+	if UI._LastEditBoxClick and UI._LastEditBoxClick.root == winPrefix then
+		UI._LastEditBoxClick = nil
+	end
+	if UI._LastCardDblClk and removedCards[UI._LastCardDblClk.name] then
+		UI._LastCardDblClk = nil
+	end
+
+	if SnapUtils then
+		if SnapUtils.SnappableWindows then
+			SnapUtils.SnappableWindows[winPrefix] = nil
+		end
+		if SnapUtils.CurWindow == winPrefix then
+			SnapUtils.CurWindow = nil
+		end
+	end
+	if WindowUtils then
+		if WindowUtils.openWindows then
+			WindowUtils.openWindows[winPrefix] = nil
+		end
+		if WindowUtils.trackSize then
+			WindowUtils.trackSize[winPrefix] = nil
+		end
+	end
+	if Interface then
+		if Interface.DestroyWindowOnClose then
+			Interface.DestroyWindowOnClose[winPrefix] = nil
+		end
+		if Interface.OnCloseCallBack then
+			Interface.OnCloseCallBack[winPrefix] = nil
+		end
+	end
+end
+
+function UI.OnWindowShutdown()
+	if Interface and Interface.IsShuttingDown then
+		return
+	end
+	local winName = SystemData and SystemData.ActiveWindow and SystemData.ActiveWindow.name
+	if not winName or winName == "" then
+		return
+	end
+	local meta = UI.Windows and UI.Windows[winName]
+	if meta and type(meta.onShutdown) == "function" then
+		local fn = meta.onShutdown
+		meta.onShutdown = nil
+		Artemis.SafeCall("WindowShutdown:" .. winName, fn, winName)
+	end
+	UI.CleanupWindowRecords(winName)
+end
+
+function UI.DestroyWindow(winName)
+	if type(winName) ~= "string" or winName == "" then
+		return
+	end
+	local meta = UI.Windows and UI.Windows[winName]
+	if meta and type(meta.onShutdown) == "function" then
+		local fn = meta.onShutdown
+		meta.onShutdown = nil
+		Artemis.SafeCall("WindowShutdown:" .. winName, fn, winName)
+	end
+	UI.CleanupWindowRecords(winName)
+	if DestroyWindow and (not DoesWindowNameExist or DoesWindowNameExist(winName)) then
+		DestroyWindow(winName)
+	end
 end
 
 function UI.OnWindowLButtonDown(flags, x, y)
@@ -1338,6 +1807,7 @@ function UI.CreateCard(parent, name, opts)
 		onHover             = opts.onHover,
 		onHoverEnd          = opts.onHoverEnd,
 	}
+	UI.RegisterWindowChild(rootWin, "cards", fullName)
 	if WindowSetHandleInput then
 		WindowSetHandleInput(fullName, needsInput)
 	end
@@ -1609,6 +2079,9 @@ function UI.CreateLabel(parent, name, opts)
 	UI.Labels[name].fontScale     = sc
 	UI.Labels[name].font          = opts.font
 	UI.Labels[name].baseColor     = initCol
+	UI.Labels[name]._lastSetStr   = nil
+	UI.Labels[name]._lastSetWStr  = nil
+	UI.RegisterWindowChild(rootWin, "labels", name)
 	UI.ApplyTextColor(name, initCol, wasCreated)
 
 	UI.Anchor(
@@ -1622,7 +2095,11 @@ function UI.CreateLabel(parent, name, opts)
 
 	if opts.text ~= nil then
 		if type(opts.text) == "string" then
-			UI.Labels[name].rawText = opts.text
+			UI.Labels[name].rawText      = opts.text
+			UI.Labels[name]._lastSetStr  = opts.text
+			UI.Labels[name]._lastSetLang = (Artemis.Locale and Artemis.Locale.GetLang and Artemis.Locale.GetLang()) or "ja"
+		elseif type(opts.text) == "wstring" then
+			UI.Labels[name]._lastSetWStr = opts.text
 		end
 		local symW = UI.ApplyLabelLeadSymbol(name, UI.Labels[name], opts.text)
 		LabelSetText(name, symW or Artemis.W(opts.text))
@@ -1810,6 +2287,7 @@ function UI.CreateDivider(parent, name, opts)
 		isRectSurface  = isRectSurface,
 		hasCustomColor = (opts.color ~= nil),
 	}
+	UI.RegisterWindowChild(rootWin, "dividers", name)
 	UI.Anchor(
 		name,
 		opts.point or "topleft",
@@ -1849,14 +2327,26 @@ function UI.SetText(labelName, text, colorTable)
 	if not labelName or not DoesWindowNameExist(labelName) then
 		return
 	end
-	UI.Labels[labelName] = UI.Labels[labelName] or { name = labelName }
-	if type(text) == "string" then
-		UI.Labels[labelName].rawText = text
+	local lMeta = UI.Labels[labelName]
+	if not lMeta then
+		lMeta = { name = labelName }
+		local rw = UI.ResolveRootWindow and UI.ResolveRootWindow(labelName) or nil
+		if rw then
+			lMeta.rootWindow = rw
+		end
+		UI.Labels[labelName] = lMeta
+		if rw then
+			UI.RegisterWindowChild(rw, "labels", labelName)
+		end
+	end
+	local isStr = (type(text) == "string")
+	if isStr then
+		lMeta.rawText = text
 	end
 	-- [BUG-057] Apply color BEFORE LabelSetText so [ebx+0x60] glyph vertices build directly with the target color
 	local colorChanged = false
 	if colorTable then
-		UI.Labels[labelName].baseColor = colorTable
+		lMeta.baseColor = colorTable
 		local c  = UI.ResolveTextColor(labelName, colorTable)
 		local rr = math.max(0, math.min(255, math.floor((tonumber(c.r) or 240) + 0.5)))
 		local gg = math.max(0, math.min(255, math.floor((tonumber(c.g) or 245) + 0.5)))
@@ -1870,12 +2360,37 @@ function UI.SetText(labelName, text, colorTable)
 			LabelSetTextColor(labelName, rr, gg, bb)
 		end
 	end
-	local symW = UI.ApplyLabelLeadSymbol(labelName, UI.Labels[labelName], text)
+	-- [BUG-572] Skip redundant C++ LabelSetText when both string/wstring and color key are unchanged
+	local curLang = (Artemis.Locale and Artemis.Locale.GetLang and Artemis.Locale.GetLang()) or "ja"
+	if not colorChanged then
+		if isStr or text == nil then
+			local cmpStr = text or ""
+			if lMeta._lastSetStr == cmpStr and lMeta._lastSetLang == curLang then
+				return
+			end
+		elseif type(text) == "wstring" then
+			if lMeta._lastSetWStr ~= nil and lMeta._lastSetWStr == text then
+				return
+			end
+		end
+	end
+	local symW = UI.ApplyLabelLeadSymbol(labelName, lMeta, text)
 	local newW = symW or Artemis.W(text or "")
 	if colorChanged and newW ~= L"" and LabelGetText and LabelGetText(labelName) == newW then
 		LabelSetText(labelName, L"")
 	end
 	LabelSetText(labelName, newW)
+	if isStr or text == nil then
+		lMeta._lastSetStr  = text or ""
+		lMeta._lastSetLang = curLang
+		lMeta._lastSetWStr = nil
+	elseif type(text) == "wstring" then
+		lMeta._lastSetWStr = text
+		lMeta._lastSetStr  = nil
+	else
+		lMeta._lastSetStr  = nil
+		lMeta._lastSetWStr = nil
+	end
 end
 
 UI.SetLabelText = UI.SetText
@@ -2156,6 +2671,7 @@ function UI.CreateButton(parent, name, opts)
 		onHover         = opts.onHover,
 		onHoverEnd      = opts.onHoverEnd,
 	}
+	UI.RegisterWindowChild(rootWin, "buttons", name)
 
 	local meta = UI.Buttons[name]
 	UI.PositionButtonLabel(name, meta)
@@ -2246,7 +2762,9 @@ function UI.CreateIconTextButton(parent, name, opts)
 	opts = opts or {}
 	-- BUG-239: Ensure parent chain has handleInput=true BEFORE CreateWindowFromTemplate
 	UI.EnableParentInputChain(parent)
-	if not DoesWindowNameExist(name) then
+	local wasCreated = not DoesWindowNameExist(name)
+	if wasCreated then
+		UI._LabelColorKey[name .. "Label"] = nil
 		CreateWindowFromTemplate(name, "ArtemisIconTextPillButtonTemplate", parent)
 	end
 	if WindowSetHandleInput then
@@ -2361,6 +2879,7 @@ function UI.CreateIconTextButton(parent, name, opts)
 		onHover           = opts.onHover,
 		onHoverEnd        = opts.onHoverEnd,
 	}
+	UI.RegisterWindowChild(rootWin, "buttons", name)
 
 	UI.PositionButtonLabel(name, UI.Buttons[name])
 	if DoesWindowNameExist(lblElem) and txtCol then
@@ -2375,6 +2894,7 @@ function UI.CreateIconButton(parent, name, opts)
 	-- BUG-239: Ensure parent chain has handleInput=true BEFORE CreateWindowFromTemplate
 	UI.EnableParentInputChain(parent)
 	if not DoesWindowNameExist(name) then
+		UI._LabelColorKey[name .. "Label"] = nil
 		CreateWindowFromTemplate(name, "ArtemisHeaderIconButtonTemplate", parent)
 	end
 	if WindowSetHandleInput then
@@ -2456,6 +2976,7 @@ function UI.CreateIconButton(parent, name, opts)
 		onHover        = opts.onHover,
 		onHoverEnd     = opts.onHoverEnd,
 	}
+	UI.RegisterWindowChild(rootWin, "buttons", name)
 
 	UI.EnableParentInputChain(parent)
 	return name
@@ -2969,6 +3490,7 @@ function UI.CreateGauge(parent, name, opts)
 		rawLeftText     = (type(opts.leftText) == "string") and opts.leftText or nil,
 		rawRightText    = (type(opts.rightText) == "string") and opts.rightText or nil,
 	}
+	UI.RegisterWindowChild(rootWin, "gauges", name)
 	return name
 end
 
@@ -2989,21 +3511,47 @@ function UI.UpdateGauge(name, curVal, maxVal, rightText, fillColor)
 	local fillH = math.max(1, meta.height - 2)
 	local fillW = math.floor(maxFillW * ratio + 0.5)
 
-	if fillW <= 0 then
-		WindowSetShowing(name .. "Fill", false)
-	else
-		WindowSetShowing(name .. "Fill", true)
-		WindowSetDimensions(name .. "Fill", fillW, fillH)
+	if meta._lastFillW ~= fillW or meta._lastFillH ~= fillH then
+		meta._lastFillW = fillW
+		meta._lastFillH = fillH
+		if fillW <= 0 then
+			WindowSetShowing(name .. "Fill", false)
+		else
+			WindowSetShowing(name .. "Fill", true)
+			WindowSetDimensions(name .. "Fill", fillW, fillH)
+		end
 	end
 
 	if fillColor then
-		UI.ApplyStyle(name .. "Fill", fillColor)
+		local fr = math.floor((tonumber(fillColor.r) or 255) + 0.5)
+		local fg = math.floor((tonumber(fillColor.g) or 255) + 0.5)
+		local fb = math.floor((tonumber(fillColor.b) or 255) + 0.5)
+		local fa = (fillColor.a ~= nil) and math.floor((tonumber(fillColor.a) or 1.0) * 1000 + 0.5) or -1
+		local fKey = ((fr * 256 + fg) * 256 + fb) * 2048 + (fa + 1)
+		if meta._lastFillColKey ~= fKey then
+			meta._lastFillColKey = fKey
+			meta.fillColor = fillColor
+			UI.ApplyStyle(name .. "Fill", fillColor)
+		end
 	end
 	if rightText ~= nil then
 		if type(rightText) == "string" then
 			meta.rawRightText = rightText
+			local curLang = (Artemis.Locale and Artemis.Locale.GetLang and Artemis.Locale.GetLang()) or "ja"
+			if meta._lastRightStr ~= rightText or meta._lastRightLang ~= curLang then
+				meta._lastRightStr  = rightText
+				meta._lastRightLang = curLang
+				meta._lastRightWStr = nil
+				LabelSetText(name .. "RightText", Artemis.W(rightText))
+			end
+		else
+			local wRight = Artemis.W(rightText)
+			if meta._lastRightWStr ~= wRight then
+				meta._lastRightWStr = wRight
+				meta._lastRightStr  = nil
+				LabelSetText(name .. "RightText", wRight)
+			end
 		end
-		LabelSetText(name .. "RightText", Artemis.W(rightText))
 	end
 end
 
@@ -3015,8 +3563,21 @@ function UI.SetGauge(name, ratio, leftText, rightText, fillColor)
 	if leftText ~= nil and DoesWindowNameExist(name .. "LeftText") then
 		if type(leftText) == "string" then
 			meta.rawLeftText = leftText
+			local curLang = (Artemis.Locale and Artemis.Locale.GetLang and Artemis.Locale.GetLang()) or "ja"
+			if meta._lastLeftStr ~= leftText or meta._lastLeftLang ~= curLang then
+				meta._lastLeftStr  = leftText
+				meta._lastLeftLang = curLang
+				meta._lastLeftWStr = nil
+				LabelSetText(name .. "LeftText", Artemis.W(leftText))
+			end
+		else
+			local wLeft = Artemis.W(leftText)
+			if meta._lastLeftWStr ~= wLeft then
+				meta._lastLeftWStr = wLeft
+				meta._lastLeftStr  = nil
+				LabelSetText(name .. "LeftText", wLeft)
+			end
 		end
-		LabelSetText(name .. "LeftText", Artemis.W(leftText))
 	end
 	UI.UpdateGauge(name, tonumber(ratio) or 0, 1.0, rightText, fillColor)
 end
@@ -3056,6 +3617,8 @@ function UI.ResizeGauge(name, newW, newH)
 	local maxFillW = math.max(1, w - 2)
 	local fillH = math.max(1, h - 2)
 	local fillW = math.floor(maxFillW * ratio + 0.5)
+	meta._lastFillW = fillW
+	meta._lastFillH = fillH
 	if DoesWindowNameExist(name .. "Fill") then
 		if fillW <= 0 then
 			WindowSetShowing(name .. "Fill", false)
@@ -3067,18 +3630,29 @@ function UI.ResizeGauge(name, newW, newH)
 end
 
 function UI.RefreshAllLocalizedText()
+	local curLang = (Artemis.Locale and Artemis.Locale.GetLang and Artemis.Locale.GetLang()) or "ja"
 	if UI.Labels then
 		for lblName, meta in pairs(UI.Labels) do
-			if meta and type(meta.rawText) == "string" and DoesWindowNameExist(lblName) then
-				local txt = meta.rawText
-				local symW = UI.ApplyLabelLeadSymbol(lblName, meta, txt)
-				if symW then
-					LabelSetText(lblName, symW)
-				else
-					if meta.fitWidth and tonumber(meta.fitWidth) and tonumber(meta.fitWidth) > 20 then
-						txt = UI.FitTextToWidth(txt, meta.font or "UO_DefaultText", meta.fontScale or UI.DEFAULT_LABEL_SCALE, meta.fitWidth, "..")
+			if meta then
+				meta._lastSetStr  = nil
+				meta._lastSetWStr = nil
+				if type(meta.rawText) == "string" and DoesWindowNameExist(lblName) then
+					local txt = meta.rawText
+					local symW = UI.ApplyLabelLeadSymbol(lblName, meta, txt)
+					if symW then
+						LabelSetText(lblName, symW)
+						meta._lastSetStr  = meta.rawText
+						meta._lastSetLang = curLang
+					else
+						if meta.fitWidth and tonumber(meta.fitWidth) and tonumber(meta.fitWidth) > 20 then
+							txt = UI.FitTextToWidth(txt, meta.font or "UO_DefaultText", meta.fontScale or UI.DEFAULT_LABEL_SCALE, meta.fitWidth, "..")
+						end
+						LabelSetText(lblName, Artemis.W(txt))
+						if not meta.fitWidth then
+							meta._lastSetStr  = meta.rawText
+							meta._lastSetLang = curLang
+						end
 					end
-					LabelSetText(lblName, Artemis.W(txt))
 				end
 			end
 		end
@@ -3099,11 +3673,19 @@ function UI.RefreshAllLocalizedText()
 	if UI.Gauges then
 		for gName, meta in pairs(UI.Gauges) do
 			if meta and DoesWindowNameExist(gName) then
+				meta._lastLeftStr   = nil
+				meta._lastLeftWStr  = nil
+				meta._lastRightStr  = nil
+				meta._lastRightWStr = nil
 				if type(meta.rawLeftText) == "string" and DoesWindowNameExist(gName .. "LeftText") then
 					LabelSetText(gName .. "LeftText", Artemis.W(meta.rawLeftText))
+					meta._lastLeftStr  = meta.rawLeftText
+					meta._lastLeftLang = curLang
 				end
 				if type(meta.rawRightText) == "string" and DoesWindowNameExist(gName .. "RightText") then
 					LabelSetText(gName .. "RightText", Artemis.W(meta.rawRightText))
+					meta._lastRightStr  = meta.rawRightText
+					meta._lastRightLang = curLang
 				end
 			end
 		end
@@ -3186,6 +3768,7 @@ function UI.CreateEditBox(parent, name, opts)
 		onEnter         = opts.onEnter,
 		onEscape        = opts.onEscape,
 	}
+	UI.RegisterWindowChild(rootWin, "edits", name .. "Input")
 	UI.EnableParentInputChain(parent)
 	return name
 end
@@ -3281,26 +3864,33 @@ function UI.ApplyThemeToAll()
 	end
 
 	for lblName, meta in pairs(UI.Labels) do
-		if meta and DoesWindowNameExist(lblName) and not UI.IsExcludedFromLightInk(lblName) then
-			if meta.font then
-				UI.ApplyWidgetFont(lblName, meta.font, lblName)
-			end
-			UI.ApplyTextColor(lblName, meta.baseColor or { r = 241, g = 245, b = 249 }, true)
-			if meta._autoLeadSym and DoesWindowNameExist(lblName .. "SymIcon") and Artemis and Artemis.Locale and Artemis.Locale.ResolveSymbolTint then
-				local isLight = (theme.IsLightTheme == true)
-				local tc = Artemis.Locale.ResolveSymbolTint(meta._autoLeadSym, isLight, theme)
-				WindowSetTintColor(lblName .. "SymIcon", tc.r or 230, tc.g or 240, tc.b or 255)
+		if meta then
+			meta._lastSetStr  = nil
+			meta._lastSetWStr = nil
+			if DoesWindowNameExist(lblName) and not UI.IsExcludedFromLightInk(lblName) then
+				if meta.font then
+					UI.ApplyWidgetFont(lblName, meta.font, lblName)
+				end
+				UI.ApplyTextColor(lblName, meta.baseColor or { r = 241, g = 245, b = 249 }, true)
+				if meta._autoLeadSym and DoesWindowNameExist(lblName .. "SymIcon") and Artemis and Artemis.Locale and Artemis.Locale.ResolveSymbolTint then
+					local isLight = (theme.IsLightTheme == true)
+					local tc = Artemis.Locale.ResolveSymbolTint(meta._autoLeadSym, isLight, theme)
+					WindowSetTintColor(lblName .. "SymIcon", tc.r or 230, tc.g or 240, tc.b or 255)
+				end
 			end
 		end
 	end
 
 	for gName, meta in pairs(UI.Gauges) do
-		if meta and not UI.IsExcludedFromLightInk(gName) and DoesWindowNameExist(gName) then
-			if not meta.hasCustomBg then
-				UI.ApplyStyle(gName .. "BG", theme.GaugeBG or { r = 10, g = 14, b = 20, a = 0.92 })
-			end
-			if not meta.hasCustomBorder then
-				UI.ApplyStyle(gName .. "Border", theme.GaugeBorder or { r = 38, g = 48, b = 66, a = 0.95 })
+		if meta then
+			meta._lastFillColKey = nil
+			if not UI.IsExcludedFromLightInk(gName) and DoesWindowNameExist(gName) then
+				if not meta.hasCustomBg then
+					UI.ApplyStyle(gName .. "BG", theme.GaugeBG or { r = 10, g = 14, b = 20, a = 0.92 })
+				end
+				if not meta.hasCustomBorder then
+					UI.ApplyStyle(gName .. "Border", theme.GaugeBorder or { r = 38, g = 48, b = 66, a = 0.95 })
+				end
 			end
 		end
 	end
@@ -3372,6 +3962,15 @@ end
 
 function UI.BlurWindowEditBoxes(winName)
 	if type(winName) ~= "string" or winName == "" or type(UI.Edits) ~= "table" or not WindowAssignFocus then return end
+	local bucket = UI._WindowChildren and UI._WindowChildren[winName]
+	if bucket then
+		for inputName in pairs(bucket.edits) do
+			if UI.Edits[inputName] and DoesWindowNameExist(inputName) then
+				pcall(WindowAssignFocus, inputName, false)
+			end
+		end
+		return
+	end
 	local winLen = string.len(winName)
 	for inputName, meta in pairs(UI.Edits) do
 		if type(inputName) == "string" and DoesWindowNameExist(inputName) then
@@ -3410,8 +4009,10 @@ function UI.IsMouseInsideAnyEditBox(onlyRootWin)
 	local my = tonumber(SystemData.MousePosition.y)
 	if not mx or not my then return false, nil end
 
-	for inputName, meta in pairs(UI.Edits) do
-		if type(inputName) == "string" and DoesWindowNameExist(inputName) then
+	local editKeys = (onlyRootWin and UI._WindowChildren and UI._WindowChildren[onlyRootWin] and UI._WindowChildren[onlyRootWin].edits) or UI.Edits
+	for inputName, _ in pairs(editKeys) do
+		local meta = UI.Edits[inputName]
+		if meta and type(inputName) == "string" and DoesWindowNameExist(inputName) then
 			local boxName = (meta and meta.boxName) or inputName
 			if DoesWindowNameExist(boxName) then
 				local rootWin = (meta and meta.rootWindow) or (UI.ResolveRootWindow and UI.ResolveRootWindow(boxName))
@@ -3560,6 +4161,7 @@ function UI.CreateSlider(parent, name, opts)
 		tooltip = opts.tooltip,
 		onSlide = opts.onSlide,
 	}
+	UI.RegisterWindowChild(rootWin, "sliders", name)
 
 	UI.SetSliderValue(name, initVal)
 	UI.EnableParentInputChain(parent)

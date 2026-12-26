@@ -296,14 +296,46 @@ function MC.LoadChatCursorSigs()
 	return sigs
 end
 
+MC._CursorDirty       = false
+MC._LastCursorFlushAt = 0
+MC._PendingCursorSig  = ""
+MC.CURSOR_FLUSH_INTERVAL_SEC = 60
+
+function MC.FlushChatCursorSigsToDisk(force)
+	if not force and not MC._CursorDirty then
+		return false
+	end
+	local sigs = MC._CursorSigs
+	if type(sigs) ~= "table" or #sigs == 0 then
+		MC._CursorDirty = false
+		return false
+	end
+	local lines = { "AMC|CURHDR|1" }
+	for i = 1, #sigs do
+		lines[#lines + 1] = "AMC|CUR|" .. EncodeHex(sigs[i])
+	end
+	local ok = WriteLinesToPaths(lines, MC.CURSOR_PRIMARY, MC.CURSOR_FALLBACK, "ArtemisMsgCurSaveP", "ArtemisMsgCurSaveF")
+	MC._CursorDirty = false
+	MC._LastCursorFlushAt = (Artemis and Artemis.Scheduler and tonumber(Artemis.Scheduler.TotalTime))
+		or (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+	if MC._PendingCursorSig and MC._PendingCursorSig ~= "" then
+		MC._LastSavedCursorSig = MC._PendingCursorSig
+	end
+	return ok
+end
+
 function MC.SaveChatCursorSig(tailSig, force)
 	if type(tailSig) ~= "string" or tailSig == "" then
 		return false
 	end
-	if not force and tailSig == MC._LastSavedCursorSig then
+	if not force and tailSig == MC._PendingCursorSig and not MC._CursorDirty then
 		return false
 	end
-	local sigs = MC.LoadChatCursorSigs()
+	-- BUG-573: Keep ring buffer in RAM (loaded once by RestoreChatWatermark) instead of re-reading disk every 500ms
+	local sigs = MC._CursorSigs
+	if type(sigs) ~= "table" then
+		sigs = MC.LoadChatCursorSigs()
+	end
 	for i = #sigs, 1, -1 do
 		if sigs[i] == tailSig then
 			table.remove(sigs, i)
@@ -313,14 +345,19 @@ function MC.SaveChatCursorSig(tailSig, force)
 	while #sigs > MC.CURSOR_MAX_SIGS do
 		table.remove(sigs, 1)
 	end
-	MC._CursorSigs = sigs
-	MC._LastSavedCursorSig = tailSig
+	MC._CursorSigs       = sigs
+	MC._PendingCursorSig = tailSig
+	MC._CursorDirty      = true
 
-	local lines = { "AMC|CURHDR|1" }
-	for i = 1, #sigs do
-		lines[#lines + 1] = "AMC|CUR|" .. EncodeHex(sigs[i])
+	if force then
+		return MC.FlushChatCursorSigsToDisk(true)
 	end
-	return WriteLinesToPaths(lines, MC.CURSOR_PRIMARY, MC.CURSOR_FALLBACK, "ArtemisMsgCurSaveP", "ArtemisMsgCurSaveF")
+	local nowT = (Artemis and Artemis.Scheduler and tonumber(Artemis.Scheduler.TotalTime))
+		or (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+	if (nowT - (MC._LastCursorFlushAt or 0)) >= (MC.CURSOR_FLUSH_INTERVAL_SEC or 60) then
+		return MC.FlushChatCursorSigsToDisk(false)
+	end
+	return true
 end
 
 function MC.FindWatermarkIndex(numEntries, getEntryFn, cursorSigs)
@@ -1049,6 +1086,9 @@ function MC.PushMessage(category, subKind, textUtf8, timeStr, isTest, dedupeByBo
 	MC.SelectedEntryId = id
 
 	MC.SaveEntriesToDisk()
+	if not isTest and MC._CursorDirty then
+		pcall(MC.FlushChatCursorSigsToDisk, true)
+	end
 	MC.NotifyControlBar()
 	if isWindowOpen then
 		MC.ScrollOffset = 0
@@ -1186,20 +1226,23 @@ function MC.ScanChatLogIncremental()
 		end
 	end
 
+	local capturedAny = false
 	for idx = startIdx, numEntries - 1 do
 		local okE, tsW, filterId, textW = pcall(TextLogGetEntry, "Chat", idx)
 		if okE and filterId ~= nil and textW ~= nil and textW ~= L"" then
 			local msgUtf8 = NormalizeUtf8(textW)
 			local cat, subKind = MC.ClassifyChatEntry(filterId, msgUtf8)
 			if cat then
-				MC.PushMessage(cat, subKind, msgUtf8, FormatClockNow(tsW), false)
+				if MC.PushMessage(cat, subKind, msgUtf8, FormatClockNow(tsW), false) then
+					capturedAny = true
+				end
 			end
 		end
 	end
 
 	MC._LastChatCount = numEntries
 	MC._LastTailSig   = tailSig
-	pcall(MC.SaveChatCursorSig, tailSig, false)
+	pcall(MC.SaveChatCursorSig, tailSig, capturedAny)
 end
 
 -- BUG-121 / BUG-122: Event-driven & content-signature-cached GenericGump capture for OSI Player Message Gumps & GM Replies
@@ -1575,22 +1618,38 @@ function MC.ScanOpenGumps()
 			end
 		end
 	end
-	-- Reclaim stale signature & dedup tracking entries for closed GenericGump* windows
+	-- Reclaim stale signature & dedup tracking entries for closed GenericGump* & gump_<id> entries (ML-17)
 	local deadKeys = {}
+	local function isStaleGumpKey(procKey)
+		if type(procKey) ~= "string" then return false end
+		if string.sub(procKey, 1, 11) == "GenericGump" then
+			return not DoesWindowNameExist(procKey)
+		end
+		if string.sub(procKey, 1, 5) == "gump_" then
+			local rawId = string.sub(procKey, 6)
+			local numId = tonumber(rawId)
+			local gMap = GumpData and GumpData.Gumps
+			if type(gMap) ~= "table" then return true end
+			if (numId and gMap[numId] ~= nil) or gMap[rawId] ~= nil then
+				return false
+			end
+			return true
+		end
+		return false
+	end
 	for procKey, _ in pairs(MC._ProcessedGumpSig) do
-		if type(procKey) == "string" and string.sub(procKey, 1, 11) == "GenericGump" and not DoesWindowNameExist(procKey) then
+		if isStaleGumpKey(procKey) then
 			deadKeys[procKey] = true
 		end
 	end
 	for procKey, _ in pairs(MC._WinToGumpSigs) do
-		if type(procKey) == "string" and string.sub(procKey, 1, 11) == "GenericGump" and not DoesWindowNameExist(procKey) then
+		if isStaleGumpKey(procKey) then
 			deadKeys[procKey] = true
 		end
 	end
 	for i = 1, #MC.Entries do
 		local e = MC.Entries[i]
-		if e and (e.subKind == "PENDING_GUMP" or e.isPendingGump) and type(e.pendingWin) == "string"
-			and string.sub(e.pendingWin, 1, 11) == "GenericGump" and not DoesWindowNameExist(e.pendingWin) then
+		if e and (e.subKind == "PENDING_GUMP" or e.isPendingGump) and isStaleGumpKey(e.pendingWin) then
 			deadKeys[e.pendingWin] = true
 		end
 	end
@@ -2276,7 +2335,9 @@ function MC.Shutdown()
 		tailSig = MC.CaptureCurrentChatTailSig()
 	end
 	if tailSig and tailSig ~= "" then
-		pcall(MC.SaveChatCursorSig, tailSig, false)
+		pcall(MC.SaveChatCursorSig, tailSig, true)
+	elseif MC._CursorDirty then
+		pcall(MC.FlushChatCursorSigsToDisk, true)
 	end
 	pcall(MC.SaveEntriesToDisk)
 end

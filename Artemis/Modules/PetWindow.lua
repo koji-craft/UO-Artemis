@@ -1478,6 +1478,46 @@ local function GetLiveMobileNotoIdx(pid)
 	return 0
 end
 
+-- BUG-592: Delegate summon detection to TargetFilter.IsSummonedCreature with minimal local fallback
+local function IsSummonMobile(pid)
+	pid = tonumber(pid) or 0
+	if pid <= 0 then return false end
+	if Artemis and Artemis.TargetFilter and Artemis.TargetFilter.IsSummonedCreature then
+		return Artemis.TargetFilter.IsSummonedCreature(pid) == true
+	end
+	local function toStr(ws)
+		if type(ws) == "string" then return ws end
+		if ws == nil then return "" end
+		if Artemis and Artemis.S then return Artemis.S(ws) end
+		if WStringToString and type(ws) == "wstring" then return WStringToString(ws) end
+		return tostring(ws)
+	end
+	local mn = WindowData and WindowData.MobileName and WindowData.MobileName[pid]
+	local raw = (mn and mn.MobName and mn.MobName ~= L"" and mn.MobName ~= "") and toStr(mn.MobName) or ""
+	if raw == "" then
+		local ms = WindowData and WindowData.MobileStatus and WindowData.MobileStatus[pid]
+		if ms and ms.MobName and ms.MobName ~= L"" and ms.MobName ~= "" then
+			raw = toStr(ms.MobName)
+		end
+	end
+	if raw ~= "" then
+		local low = string.gsub(string.lower(raw), "^%s*(.-)%s*$", "%1")
+		if string.find(low, "(summoned)", 1, true)
+			or string.find(low, "（召喚）", 1, true)
+			or string.find(low, "(召喚)", 1, true)
+			or string.find(low, "rising colossus", 1, true)
+			or string.find(low, "energy vortex", 1, true)
+			or string.find(low, "blade spirit", 1, true)
+			or string.find(low, "animated weapon", 1, true)
+			or string.find(low, "nature's fury", 1, true)
+			or string.find(low, "revenant", 1, true)
+		then
+			return true
+		end
+	end
+	return false
+end
+
 function PetWindow.ProbeOnScreenForNewPets(allowClearRelease)
 	local playerId = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
 	local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
@@ -1557,8 +1597,14 @@ function PetWindow.MarkReleasedPetsOnFollowerDrop(curFollowers)
 			local liveNearby = (IsMobile and IsMobile(pid) == true and not IsMobileStatusDead(pid))
 			local ms = WindowData and WindowData.MobileStatus and WindowData.MobileStatus[pid]
 			if curFollowers <= 0 then
-				-- Zero followers: every tracked pet is gone (released or stabled)
+				-- Zero followers: every tracked pet is gone (released, dispelled, or stabled)
 				PetWindow.MarkPetReleased(pid, liveNearby and 15.0 or 4.0)
+			elseif IsSummonMobile(pid) then
+				-- BUG-592: Non-renameable summons have MyPet==false, red notoriety, and no (tame)/(bonded) OPL.
+				-- Only release them when actually removed from WindowData.Pets.PetId (dispelled/expired/dismissed).
+				if not rawSet[pid] then
+					PetWindow.MarkPetReleased(pid, liveNearby and 15.0 or 4.0)
+				end
 			elseif liveNearby then
 				-- Layer 2: Explicit MyPet==false or removed from WindowData.Pets.PetId
 				local isReleased = (ms and ms.MyPet == false) or (not rawSet[pid])
@@ -1733,6 +1779,10 @@ function PetWindow.CollectOwnPetIds()
 	end
 
 	local function isLiveNonPetByStatus(pid)
+		-- BUG-592: Non-renameable summons report Packet 0x11 canRename=0 => MyPet==false; never treat them as released tame pets.
+		if IsSummonMobile(pid) then
+			return false
+		end
 		if IsMobile and IsMobile(pid) == true and not IsMobileStatusDead(pid) then
 			local ms = WindowData and WindowData.MobileStatus and WindowData.MobileStatus[pid]
 			if ms and ms.MyPet == false then
@@ -1757,7 +1807,7 @@ function PetWindow.CollectOwnPetIds()
 			end
 			newReverse[pid] = true
 			table.insert(newSorted, pid)
-			if recordKnown then
+			if recordKnown and not IsSummonMobile(pid) then
 				PetWindow.RecordKnownPet(pid)
 			end
 		end
@@ -1805,7 +1855,7 @@ function PetWindow.CollectOwnPetIds()
 		if ms and ms.MyPet == true then
 			isOwn = true
 			isConfirmedMyPet = true
-		elseif ms and ms.MyPet == false and not IsMobileStatusDead(mobId) then
+		elseif ms and ms.MyPet == false and not IsMobileStatusDead(mobId) and not IsSummonMobile(mobId) then
 			isOwn = false
 		elseif IsObjectIdPet and IsObjectIdPet(mobId) == true then
 			isOwn = true
@@ -2123,12 +2173,13 @@ function PetWindow.FastTick()
 		local needRefresh = (PetWindow._needSync == true) or inTameBurst or inReleaseBurst
 
 		-- Immediate live release check: if any active SortedPet is alive & nearby with MyPet == false, evict right now!
+		-- BUG-592: Exclude non-renameable summons (e.g. A Rising Colossus) whose Packet 0x11 always reports MyPet==false.
 		if not needRefresh and #PetWindow.SortedPet > 0 then
 			for i = 1, #PetWindow.SortedPet do
 				local petId = PetWindow.SortedPet[i]
 				if petId and IsMobile and IsMobile(petId) == true and not IsMobileStatusDead(petId) then
 					local ms = WindowData and WindowData.MobileStatus and WindowData.MobileStatus[petId]
-					if ms and ms.MyPet == false then
+					if ms and ms.MyPet == false and not IsSummonMobile(petId) then
 						PetWindow.MarkPetReleased(petId, 15.0)
 						needRefresh = true
 						break
@@ -2290,4 +2341,151 @@ function PetWindow.Shutdown()
 	if DoesWindowNameExist(PetWindow.LISTENER_WIN) then
 		DestroyWindow(PetWindow.LISTENER_WIN)
 	end
+end
+
+----------------------------------------------------------------
+-- BUG-592: Regression Self-Test (Own Summon vs Other Summon vs Released Tame Pet vs Dispel/Expire)
+----------------------------------------------------------------
+function PetWindow.RunBug592SelfTest()
+	local results = { passed = 0, failed = 0, checks = {} }
+	local function assertCheck(cond, name)
+		if cond then
+			results.passed = results.passed + 1
+			table.insert(results.checks, { name = name, ok = true })
+		else
+			results.failed = results.failed + 1
+			table.insert(results.checks, { name = name, ok = false })
+		end
+	end
+
+	local origWindowData       = WindowData
+	local origIsMobile         = IsMobile
+	local origIsObjectIdPet    = IsObjectIdPet
+	local origSortedPet        = PetWindow.SortedPet
+	local origReversePet       = PetWindow.ReversePet
+	local origIsActivePet      = PetWindow.IsActivePet
+	local origKnownPets        = PetWindow.KnownPets
+	local origKnownPetLookup   = PetWindow.KnownPetLookup
+	local origReleasedBL       = PetWindow.ReleasedBlacklist
+	local origLastRawPetsSet   = PetWindow._LastRawPetsSet
+	local origPendingRel       = PetWindow._PendingReleaseTarget
+	local origSaveKnownPets    = PetWindow.SaveKnownPets
+	local origTfClassCache     = Artemis and Artemis.TargetFilter and Artemis.TargetFilter.MobileClassCache
+
+	local okRun, runErr = pcall(function()
+		local MY_ID         = 100592
+		local OWN_SUMMON_ID = 9005921
+		local OTH_SUMMON_ID = 9005922
+		local REL_TAME_ID   = 9005923
+
+		local WFn = (Artemis and Artemis.W) or function(s) return s end
+		WindowData = {
+			PlayerStatus = {
+				PlayerId = MY_ID,
+				Followers = 5,
+				MaxFollowers = 5,
+			},
+			Pets = {
+				PetId = { [1] = OWN_SUMMON_ID },
+			},
+			MobileName = {
+				[OWN_SUMMON_ID] = { MobName = WFn("A Rising Colossus"), Notoriety = 6 },
+				[OTH_SUMMON_ID] = { MobName = WFn("A Rising Colossus"), Notoriety = 6 },
+				[REL_TAME_ID]   = { MobName = WFn("a cu sidhe"),        Notoriety = 3 },
+			},
+			MobileStatus = {
+				[OWN_SUMMON_ID] = { CurrentHealth = 100, MaxHealth = 100, MyPet = false, IsDead = false, Notoriety = 6 },
+				[OTH_SUMMON_ID] = { CurrentHealth = 100, MaxHealth = 100, MyPet = false, IsDead = false, Notoriety = 6 },
+				[REL_TAME_ID]   = { CurrentHealth = 100, MaxHealth = 100, MyPet = false, IsDead = false, Notoriety = 3 },
+			},
+		}
+		IsMobile = function(id)
+			return id == OWN_SUMMON_ID or id == OTH_SUMMON_ID or id == REL_TAME_ID
+		end
+		IsObjectIdPet = function(id)
+			return id == OWN_SUMMON_ID
+		end
+		PetWindow.SortedPet             = {}
+		PetWindow.ReversePet            = {}
+		PetWindow.IsActivePet           = {}
+		PetWindow.KnownPets             = {}
+		PetWindow.KnownPetLookup        = {}
+		PetWindow.ReleasedBlacklist     = {}
+		PetWindow._LastRawPetsSet       = {}
+		PetWindow._PendingReleaseTarget = nil
+		PetWindow.SaveKnownPets         = function() end
+		if Artemis and Artemis.TargetFilter then
+			Artemis.TargetFilter.MobileClassCache = {}
+		end
+
+		local TFRef = Artemis and Artemis.TargetFilter
+
+		-- Case 1: Own summon (in Pets.PetId, IsObjectIdPet=true, MyPet=false, Red) -> collected as own pet, not blacklisted, not in KnownPets
+		local sorted1, rev1 = PetWindow.CollectOwnPetIds()
+		local tfOwn1 = TFRef and TFRef.IsOwnPet and TFRef.IsOwnPet(OWN_SUMMON_ID) or false
+		assertCheck(
+			rev1[OWN_SUMMON_ID] == true
+			and #sorted1 == 1
+			and tfOwn1 == true
+			and not PetWindow.IsReleasedBlacklisted(OWN_SUMMON_ID)
+			and not PetWindow.KnownPetLookup[OWN_SUMMON_ID],
+			"CASE1_OWN_SUMMON_OWN_PET_AND_NO_KNOWN_POLLUTION"
+		)
+
+		-- Case 2: Other player's summon (not in Pets.PetId, IsObjectIdPet=false, MyPet=false) -> NOT own pet
+		local tfOwn2 = TFRef and TFRef.IsOwnPet and TFRef.IsOwnPet(OTH_SUMMON_ID) or false
+		assertCheck(tfOwn2 == false and rev1[OTH_SUMMON_ID] ~= true, "CASE2_OTHER_PLAYER_SUMMON_NOT_OWN_PET")
+
+		-- Case 3: Released regular tame pet (non-summon, MyPet=false) -> blacklisted & excluded (BUG-088 regression guard)
+		WindowData.Pets.PetId[2] = REL_TAME_ID
+		local _, rev3 = PetWindow.CollectOwnPetIds()
+		local tfOwn3 = TFRef and TFRef.IsOwnPet and TFRef.IsOwnPet(REL_TAME_ID) or false
+		assertCheck(
+			rev3[REL_TAME_ID] ~= true
+			and PetWindow.IsReleasedBlacklisted(REL_TAME_ID) == true
+			and tfOwn3 == false
+			and rev3[OWN_SUMMON_ID] == true,
+			"CASE3_RELEASED_TAME_PET_BLACKLISTED_SUMMON_KEPT"
+		)
+
+		-- Case 4a: Another pet released (Followers drops 5->3) while summon stays in Pets.PetId -> summon NOT released
+		WindowData.Pets.PetId = { [1] = OWN_SUMMON_ID }
+		WindowData.PlayerStatus.Followers = 3
+		PetWindow.SortedPet = { OWN_SUMMON_ID }
+		PetWindow.ReversePet = { [OWN_SUMMON_ID] = true }
+		PetWindow.MarkReleasedPetsOnFollowerDrop(3)
+		assertCheck(not PetWindow.IsReleasedBlacklisted(OWN_SUMMON_ID), "CASE4A_SUMMON_KEPT_WHILE_IN_PETS_ON_OTHER_DROP")
+
+		-- Case 4b: Summon expires / dispelled (removed from Pets.PetId, Followers drops) -> summon released cleanly
+		WindowData.Pets.PetId = {}
+		WindowData.PlayerStatus.Followers = 2
+		PetWindow.MarkReleasedPetsOnFollowerDrop(2)
+		local _, rev4b = PetWindow.CollectOwnPetIds()
+		assertCheck(
+			PetWindow.IsReleasedBlacklisted(OWN_SUMMON_ID) == true and rev4b[OWN_SUMMON_ID] ~= true,
+			"CASE4B_DISPELLED_SUMMON_EVICTED"
+		)
+	end)
+
+	WindowData                      = origWindowData
+	IsMobile                        = origIsMobile
+	IsObjectIdPet                   = origIsObjectIdPet
+	PetWindow.SortedPet             = origSortedPet
+	PetWindow.ReversePet            = origReversePet
+	PetWindow.IsActivePet           = origIsActivePet
+	PetWindow.KnownPets             = origKnownPets
+	PetWindow.KnownPetLookup        = origKnownPetLookup
+	PetWindow.ReleasedBlacklist     = origReleasedBL
+	PetWindow._LastRawPetsSet       = origLastRawPetsSet
+	PetWindow._PendingReleaseTarget = origPendingRel
+	PetWindow.SaveKnownPets         = origSaveKnownPets
+	if Artemis and Artemis.TargetFilter then
+		Artemis.TargetFilter.MobileClassCache = origTfClassCache
+	end
+
+	if not okRun then
+		results.failed = results.failed + 1
+		table.insert(results.checks, { name = "RUNTIME_ERROR: " .. tostring(runErr), ok = false })
+	end
+	return results
 end

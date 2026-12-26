@@ -723,6 +723,8 @@ end
 
 function CVC.HideCompassImmediate()
 	CVC.CompassAlpha = 0.0
+	CVC._CompassHostCache = nil
+	CVC._CompassSlotCache = nil
 	if DoesWindowNameExist(CVC.COMPASS_HOST) then
 		WindowSetShowing(CVC.COMPASS_HOST, false)
 	end
@@ -945,7 +947,8 @@ function CVC.GetCompassCenterAndDiameter()
 	local baseR = Clamp(tonumber(CVC.Settings.compassRadius) or 135, 90, 200)
 	local zoomScale = 1.0
 	local cx, cy = nil, nil
-	local SH = Artemis and Artemis.SelfHeadTracker
+	-- BUG-576 (PB-10): Fix reference to Artemis.SelfHead (with SelfHeadTracker fallback)
+	local SH = Artemis and (Artemis.SelfHead or Artemis.SelfHeadTracker)
 	if SH and SH.IsValid and SH.IsValid() then
 		if SH.GetAnchorUI then
 			local okA, ax, ay = pcall(SH.GetAnchorUI, "center", 0, 0)
@@ -1054,25 +1057,59 @@ function CVC.OnCompassTick(timePassed)
 	-- BUG-505: Extra margin so 4-5 digit left/right distance labels never clip against host edges
 	local hostSize = quadSize + 140
 	local halfHost = math.floor(hostSize * 0.5 + 0.5)
+	local hostX    = math.floor(cx - halfHost + 0.5)
+	local hostY    = math.floor(cy - halfHost + 0.5)
 
-	WindowSetDimensions(host, hostSize, hostSize)
-	WindowClearAnchors(host)
-	WindowAddAnchor(host, "topleft", "Root", "topleft", math.floor(cx - halfHost + 0.5), math.floor(cy - halfHost + 0.5))
-	WindowSetShowing(host, true)
+	CVC._CompassHostCache = CVC._CompassHostCache or {}
+	local hc = CVC._CompassHostCache
+	if hc.size ~= hostSize then
+		hc.size = hostSize
+		WindowSetDimensions(host, hostSize, hostSize)
+	end
+	if hc.x ~= hostX or hc.y ~= hostY then
+		hc.x = hostX
+		hc.y = hostY
+		WindowClearAnchors(host)
+		WindowAddAnchor(host, "topleft", "Root", "topleft", hostX, hostY)
+	end
+	if not hc.shown then
+		hc.shown = true
+		WindowSetShowing(host, true)
+	end
 
 	local ring = CVC.COMPASS_RING_IMG
-	WindowSetDimensions(ring, quadSize, quadSize)
-	WindowSetAlpha(ring, CVC.CompassAlpha)
-	WindowSetShowing(ring, true)
+	if hc.quadSize ~= quadSize then
+		hc.quadSize = quadSize
+		WindowSetDimensions(ring, quadSize, quadSize)
+	end
+	local ringAlphaQ = math.floor(CVC.CompassAlpha * 250 + 0.5)
+	if hc.ringAlphaQ ~= ringAlphaQ then
+		hc.ringAlphaQ = ringAlphaQ
+		WindowSetAlpha(ring, CVC.CompassAlpha)
+	end
+	if not hc.ringShown then
+		hc.ringShown = true
+		WindowSetShowing(ring, true)
+	end
 
 	local showDist = (CVC.Settings.compassShowDist ~= false)
-	local usedAngles = {}
+	CVC._CompassUsedAngles = CVC._CompassUsedAngles or {}
+	local usedAngles = CVC._CompassUsedAngles
+	for k = #usedAngles, 1, -1 do
+		usedAngles[k] = nil
+	end
 	local arcAlphaCap = Clamp(ringBaseAlpha * 2.4 + 0.25, 0.42, 0.96)
+	CVC._CompassSlotCache = CVC._CompassSlotCache or {}
 
 	for i = 1, CVC.COMPASS_MAX_SLOTS do
 		local arc = host .. "Arc" .. tostring(i)
 		local lbl = host .. "Dist" .. tostring(i)
 		local tgt = targets[i]
+		local sc  = CVC._CompassSlotCache[i]
+		if not sc then
+			sc = {}
+			CVC._CompassSlotCache[i] = sc
+		end
 		if tgt then
 			local col = CVC.COMPASS_COLORS[tgt.kind] or CVC.COMPASS_COLORS.treasure
 			-- Smooth shortest-path angular interpolation
@@ -1084,13 +1121,31 @@ function CVC.OnCompassTick(timePassed)
 			end
 			CVC.CompassSlotAngles[i] = curDeg
 
-			WindowSetDimensions(arc, quadSize, quadSize)
-			if DynamicImageSetRotation then
-				pcall(DynamicImageSetRotation, arc, curDeg)
+			if sc.quadSize ~= quadSize then
+				sc.quadSize = quadSize
+				WindowSetDimensions(arc, quadSize, quadSize)
 			end
-			WindowSetTintColor(arc, col.r, col.g, col.b)
-			WindowSetAlpha(arc, Clamp(arcAlphaCap * (tgt.fade or 1.0), 0.12, 0.96))
-			WindowSetShowing(arc, true)
+			local degQ = math.floor(curDeg * 10 + 0.5)
+			if sc.degQ ~= degQ then
+				sc.degQ = degQ
+				if DynamicImageSetRotation then
+					pcall(DynamicImageSetRotation, arc, curDeg)
+				end
+			end
+			if sc.kind ~= tgt.kind then
+				sc.kind = tgt.kind
+				WindowSetTintColor(arc, col.r, col.g, col.b)
+			end
+			local arcAlpha = Clamp(arcAlphaCap * (tgt.fade or 1.0), 0.12, 0.96)
+			local arcAlphaQ = math.floor(arcAlpha * 250 + 0.5)
+			if sc.arcAlphaQ ~= arcAlphaQ then
+				sc.arcAlphaQ = arcAlphaQ
+				WindowSetAlpha(arc, arcAlpha)
+			end
+			if not sc.arcShown then
+				sc.arcShown = true
+				WindowSetShowing(arc, true)
+			end
 
 			if showDist and DoesWindowNameExist(lbl) then
 				-- Avoid overlapping labels when 2 targets share a very close bearing
@@ -1104,30 +1159,60 @@ function CVC.OnCompassTick(timePassed)
 				usedAngles[#usedAngles + 1] = dispDeg
 
 				-- BUG-505: Bearing & digit-count aware elliptical clearance so left/right labels never overlap arc/arrow
-				local distNumStr = tostring(tgt.dist or 0)
-				local distStr    = tgt.wrapped and (distNumStr .. "m⇔") or (distNumStr .. "m")
-				local visChars   = #distNumStr + (tgt.wrapped and 3 or 1)
+				local distVal    = tgt.dist or 0
+				local wrappedFlg = (tgt.wrapped == true)
+				if sc.distVal ~= distVal or sc.wrapped ~= wrappedFlg then
+					sc.distVal = distVal
+					sc.wrapped = wrappedFlg
+					local distNumStr = tostring(distVal)
+					sc.distStr = wrappedFlg and (distNumStr .. "m⇔") or (distNumStr .. "m")
+					sc.visChars = #distNumStr + (wrappedFlg and 3 or 1)
+					LabelSetText(lbl, W(sc.distStr))
+				end
 				local dispRad    = math.rad(dispDeg - 90.0)
 				local ux         = math.cos(dispRad)
 				local uy         = math.sin(dispRad)
-				local estHalfW   = math.min(36, math.max(14, visChars * 4.8 + 2))
+				local estHalfW   = math.min(36, math.max(14, (sc.visChars or 2) * 4.8 + 2))
 				local estHalfH   = 9
 				local effR     = (radiusPx + 18) + math.abs(ux) * estHalfW + math.abs(uy) * estHalfH
 				local lx       = math.floor(ux * effR + 0.5)
 				local ly       = math.floor(uy * effR + 0.5)
-				WindowClearAnchors(lbl)
-				WindowAddAnchor(lbl, "center", host, "center", lx, ly)
-				LabelSetText(lbl, W(distStr))
-				LabelSetTextColor(lbl, col.r, col.g, col.b)
-				WindowSetAlpha(lbl, Clamp(arcAlphaCap * (tgt.fade or 1.0), 0.25, 0.95))
-				WindowSetShowing(lbl, true)
+				if sc.lx ~= lx or sc.ly ~= ly then
+					sc.lx = lx
+					sc.ly = ly
+					WindowClearAnchors(lbl)
+					WindowAddAnchor(lbl, "center", host, "center", lx, ly)
+				end
+				if sc.lblKind ~= tgt.kind then
+					sc.lblKind = tgt.kind
+					LabelSetTextColor(lbl, col.r, col.g, col.b)
+				end
+				local lblAlpha = Clamp(arcAlphaCap * (tgt.fade or 1.0), 0.25, 0.95)
+				local lblAlphaQ = math.floor(lblAlpha * 250 + 0.5)
+				if sc.lblAlphaQ ~= lblAlphaQ then
+					sc.lblAlphaQ = lblAlphaQ
+					WindowSetAlpha(lbl, lblAlpha)
+				end
+				if not sc.lblShown then
+					sc.lblShown = true
+					WindowSetShowing(lbl, true)
+				end
 			elseif DoesWindowNameExist(lbl) then
-				WindowSetShowing(lbl, false)
+				if sc.lblShown ~= false then
+					sc.lblShown = false
+					WindowSetShowing(lbl, false)
+				end
 			end
 		else
 			CVC.CompassSlotAngles[i] = nil
-			if DoesWindowNameExist(arc) then WindowSetShowing(arc, false) end
-			if DoesWindowNameExist(lbl) then WindowSetShowing(lbl, false) end
+			if sc.arcShown ~= false then
+				sc.arcShown = false
+				if DoesWindowNameExist(arc) then WindowSetShowing(arc, false) end
+			end
+			if sc.lblShown ~= false then
+				sc.lblShown = false
+				if DoesWindowNameExist(lbl) then WindowSetShowing(lbl, false) end
+			end
 		end
 	end
 end

@@ -883,6 +883,7 @@ function HUD.ApplyLayout()
 
 	-- Force refresh of text, notoriety tint, portrait, and spell slots
 	HUD.LastTextCache = {}
+	HUD._LastBarState = nil
 	HUD.LastNotoIdx = -1
 	HUD.LastVisualState = -1
 	HUD.SlotRenderCache = {}
@@ -1646,11 +1647,12 @@ end
 
 function HUD.Update()
 	local win = HUD.WindowName
-	if not DoesWindowNameExist(win) or not Artemis.DataStore then
+	if not DoesWindowNameExist(win) or not WindowData or not WindowData.PlayerStatus then
 		return
 	end
-	local st  = Artemis.DataStore.GetPlayerStatus()
-	local pid = tonumber(st.playerId) or 0
+	-- BUG-577 (PB-12): Read WindowData.PlayerStatus directly instead of allocating an 18-key table at 20Hz
+	local ps  = WindowData.PlayerStatus
+	local pid = tonumber(ps.PlayerId) or 0
 	if pid > 0 then
 		HUD.EnsurePlayerRegistered(pid)
 		HUD.UpdatePortrait(pid, false)
@@ -1681,30 +1683,39 @@ function HUD.Update()
 		StyleBarBoxStatic(win, "HPBox", hpPal)
 	end
 
-	-- 3. Update Bar Fills & Compact / Standard Numeric Text
-	local curHP   = tonumber(st.curHealth)  or 0
-	local maxHP   = tonumber(st.maxHealth)  or 0
-	local curMana = tonumber(st.curMana)    or 0
-	local maxMana = tonumber(st.maxMana)    or 0
-	local curStam = tonumber(st.curStamina) or 0
-	local maxStam = tonumber(st.maxStamina) or 0
+	-- 3. Update Bar Fills & Compact / Standard Numeric Text (dirty-gated per bar, 0 string allocs when unchanged)
+	local curHP   = tonumber(ps.CurrentHealth)  or 0
+	local maxHP   = tonumber(ps.MaxHealth)      or 0
+	local curMana = tonumber(ps.CurrentMana)    or 0
+	local maxMana = tonumber(ps.MaxMana)        or 0
+	local curStam = tonumber(ps.CurrentStamina) or 0
+	local maxStam = tonumber(ps.MaxStamina)     or 0
 
 	local isTactical = (HUD.CurrentStyleMode == HUD.STYLE_MODES.TACTICAL)
-	UpdateBarFillBox(win, "HPBox",   "HP",   curHP,   maxHP)
-	UpdateBarFillBox(win, "ManaBox", "Mana", curMana, maxMana)
-	UpdateBarFillBox(win, "StamBox", "Stam", curStam, maxStam)
-
-	if isTactical then
-		-- Plan 3: Tactical Sharp — bold spaced HP + large current MP / ST numerals
-		SetBarValueText(win, "HP",   string.format("%d / %d", curHP, maxHP))
-		SetBarValueText(win, "Mana", tostring(curMana))
-		SetBarValueText(win, "Stam", tostring(curStam))
-	else
-		-- Plan 2: Neo Classic — crisp centered vertical column matching Default UI readability
-		SetBarValueText(win, "HP",   string.format("%d/%d", curHP, maxHP))
-		SetBarValueText(win, "Mana", string.format("%d/%d", curMana, maxMana))
-		SetBarValueText(win, "Stam", string.format("%d/%d", curStam, maxStam))
+	local bs = HUD._LastBarState
+	if not bs then
+		bs = {}
+		HUD._LastBarState = bs
 	end
+	if bs.isTactical ~= isTactical or bs.curHP ~= curHP or bs.maxHP ~= maxHP then
+		bs.curHP = curHP
+		bs.maxHP = maxHP
+		UpdateBarFillBox(win, "HPBox", "HP", curHP, maxHP)
+		SetBarValueText(win, "HP", isTactical and string.format("%d / %d", curHP, maxHP) or string.format("%d/%d", curHP, maxHP))
+	end
+	if bs.isTactical ~= isTactical or bs.curMana ~= curMana or bs.maxMana ~= maxMana then
+		bs.curMana = curMana
+		bs.maxMana = maxMana
+		UpdateBarFillBox(win, "ManaBox", "Mana", curMana, maxMana)
+		SetBarValueText(win, "Mana", isTactical and tostring(curMana) or string.format("%d/%d", curMana, maxMana))
+	end
+	if bs.isTactical ~= isTactical or bs.curStam ~= curStam or bs.maxStam ~= maxStam then
+		bs.curStam = curStam
+		bs.maxStam = maxStam
+		UpdateBarFillBox(win, "StamBox", "Stam", curStam, maxStam)
+		SetBarValueText(win, "Stam", isTactical and tostring(curStam) or string.format("%d/%d", curStam, maxStam))
+	end
+	bs.isTactical = isTactical
 end
 
 ----------------------------------------------------------------

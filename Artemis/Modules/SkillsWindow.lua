@@ -48,18 +48,27 @@ local initTimestamp      = nil
 local charSettingsSynced = false
 local INIT_SYNC_GRACE_SEC = 5.0
 
--- [BUG-395] Event-driven STR/DEX/INT change chat notification (0.00ms/frame, isolated listener window)
-local STAT_LISTENER_WIN   = "ArtemisStatChangeListener"
-local STAT_INIT_GRACE_SEC = 3.0
-local STAT_WATCH_LIST     = {
+-- [BUG-395 / BUG-587] Event-driven STR/DEX/INT change chat notification (1-line aggregation + adaptive debounce, 0.00ms/frame idle)
+local STAT_LISTENER_WIN        = "ArtemisStatChangeListener"
+local STAT_INIT_GRACE_SEC      = 6.0   -- Login initial sync grace window (absorbs delayed equipment bonuses)
+local STAT_BATCH_NORMAL_SEC    = 0.10  -- Normal combat/buff/debuff immediate aggregation (100ms)
+local STAT_BATCH_TELEPORT_SEC  = 2.0   -- Recall / gate / server-cross burst absorption window
+local STAT_TELEPORT_WINDOW_SEC = 2.5   -- Treat stat packets within 2.5s of teleport as server-cross burst
+local STAT_TELEPORT_DIST_TILES = 24    -- Manhattan tile jump threshold for teleport detection
+local STAT_WATCH_LIST          = {
 	{ field = "Strength",     code = "STR" },
 	{ field = "Dexterity",    code = "DEX" },
 	{ field = "Intelligence", code = "INT" },
 }
-local oldStatValues     = {}
-local hasStatValues     = false
-local statLastPlayerId  = nil
-local statInitTimestamp = nil
+local oldStatValues          = {}
+local hasStatValues          = false
+local statLastPlayerId       = nil
+local statInitTimestamp      = nil
+local pendingStatBatch       = {}
+local statBatchGen           = 0
+local statBatchTimerId       = nil
+local lastStatLoc            = { facet = nil, x = nil, y = nil }
+local lastTeleportDetectedAt = -999
 
 local function W(text)
 	if Artemis and Artemis.W then
@@ -143,35 +152,144 @@ local function IsStatLogEnglish()
 	return (Artemis and Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
 end
 
-local function NotifyChatStatChange(statCode, prevVal, curVal)
-	if SkillsWindow.EnableChatStatNotifications == false then return end
-	if not prevVal or not curVal or prevVal == curVal then return end
-	local delta = curVal - prevVal
-	local isIncrease = (delta > 0)
-	local en = IsStatLogEnglish()
-	local msg
-	if isIncrease and delta >= 2 and prevVal > 0 then
-		local pct = (delta / prevVal) * 100.0
-		msg = en
-			and string.format("▲ Stat Increased: %s %d -> %d (+%d / +%.1f%%)", statCode, prevVal, curVal, delta, pct)
-			or  string.format("▲ ステータス上昇: %s %d → %d (+%d / +%.1f%%)", statCode, prevVal, curVal, delta, pct)
-	elseif isIncrease then
-		msg = en
-			and string.format("▲ Stat Increased: %s %d -> %d (+%d)", statCode, prevVal, curVal, delta)
-			or  string.format("▲ ステータス上昇: %s %d → %d (+%d)", statCode, prevVal, curVal, delta)
-	else
-		msg = en
-			and string.format("▼ Stat Decreased: %s %d -> %d (%d)", statCode, prevVal, curVal, delta)
-			or  string.format("▼ ステータス下降: %s %d → %d (%d)", statCode, prevVal, curVal, delta)
+local function ClearPendingStatBatch()
+	statBatchGen = statBatchGen + 1
+	pendingStatBatch = {}
+	if statBatchTimerId ~= nil then
+		if Artemis and Artemis.Scheduler and Artemis.Scheduler.CancelAfter then
+			pcall(Artemis.Scheduler.CancelAfter, statBatchTimerId)
+		end
+		statBatchTimerId = nil
 	end
+end
+
+local function EmitChatStatLine(msg, isIncrease)
+	if not msg or msg == "" then return end
 	local msgW = W(msg)
 	if ChatWindow and ChatWindow.AddStatChangeMessage then
-		ChatWindow.AddStatChangeMessage(msgW, isIncrease)
+		ChatWindow.AddStatChangeMessage(msgW, isIncrease == true)
 	elseif ChatWindow and ChatWindow.AddSkillChangeMessage then
-		ChatWindow.AddSkillChangeMessage(msgW, isIncrease)
+		ChatWindow.AddSkillChangeMessage(msgW, isIncrease == true)
 	elseif PrintWStringToChatWindow and SystemData and SystemData.ChatLogFilters then
 		PrintWStringToChatWindow(msgW, SystemData.ChatLogFilters.SYSTEM)
 	end
+end
+
+local function FlushPendingStatBatch()
+	local batch = pendingStatBatch
+	pendingStatBatch = {}
+	statBatchTimerId = nil
+	if SkillsWindow.EnableChatStatNotifications == false then return end
+	if not next(batch) then return end
+
+	local en = IsStatLogEnglish()
+	local incParts = {}
+	local decParts = {}
+	for i = 1, #STAT_WATCH_LIST do
+		local entry = STAT_WATCH_LIST[i]
+		local rec = batch[entry.field]
+		if rec and rec.startVal and rec.curVal and rec.curVal ~= rec.startVal then
+			local s = rec.startVal
+			local c = rec.curVal
+			local delta = c - s
+			if delta > 0 then
+				if delta >= 2 and s > 0 then
+					local pct = (delta / s) * 100.0
+					incParts[#incParts + 1] = en
+						and string.format("%s %d->%d (+%d / +%.1f%%)", entry.code, s, c, delta, pct)
+						or  string.format("%s %d→%d (+%d / +%.1f%%)", entry.code, s, c, delta, pct)
+				else
+					incParts[#incParts + 1] = en
+						and string.format("%s %d->%d (+%d)", entry.code, s, c, delta)
+						or  string.format("%s %d→%d (+%d)", entry.code, s, c, delta)
+				end
+			elseif delta < 0 then
+				if delta <= -2 and s > 0 then
+					local pct = (delta / s) * 100.0
+					decParts[#decParts + 1] = en
+						and string.format("%s %d->%d (%d / %.1f%%)", entry.code, s, c, delta, pct)
+						or  string.format("%s %d→%d (%d / %.1f%%)", entry.code, s, c, delta, pct)
+				else
+					decParts[#decParts + 1] = en
+						and string.format("%s %d->%d (%d)", entry.code, s, c, delta)
+						or  string.format("%s %d→%d (%d)", entry.code, s, c, delta)
+				end
+			end
+		end
+	end
+
+	if #incParts > 0 then
+		local prefix = en and "^ Stat Increased: " or "▲ ステータス上昇: "
+		EmitChatStatLine(prefix .. table.concat(incParts, " / "), true)
+	end
+	if #decParts > 0 then
+		local prefix = en and "v Stat Decreased: " or "▼ ステータス下降: "
+		EmitChatStatLine(prefix .. table.concat(decParts, " / "), false)
+	end
+end
+
+local function ScheduleStatBatchFlush(delaySec)
+	if statBatchTimerId ~= nil then
+		if Artemis and Artemis.Scheduler and Artemis.Scheduler.CancelAfter then
+			pcall(Artemis.Scheduler.CancelAfter, statBatchTimerId)
+		end
+		statBatchTimerId = nil
+	end
+	statBatchGen = statBatchGen + 1
+	local myGen = statBatchGen
+	if Artemis and Artemis.Scheduler and Artemis.Scheduler.After then
+		statBatchTimerId = Artemis.Scheduler.After(delaySec, function()
+			if myGen ~= statBatchGen or not initialized then return end
+			FlushPendingStatBatch()
+		end)
+	else
+		FlushPendingStatBatch()
+	end
+end
+
+local function SampleCurrentStatLocation()
+	local loc = WindowData and WindowData.PlayerLocation
+	if not loc then return end
+	local f = tonumber(loc.facet)
+	local x = tonumber(loc.xCoord)
+	local y = tonumber(loc.yCoord)
+	if f ~= nil and x ~= nil and y ~= nil and (x ~= 0 or y ~= 0) then
+		lastStatLoc.facet = f
+		lastStatLoc.x     = x
+		lastStatLoc.y     = y
+	end
+end
+
+local function CheckStatTeleport(nowT)
+	local detected = false
+	local ohTp = OverheadText and tonumber(OverheadText.LastTeleportAt)
+	if ohTp and ohTp > 0 and (nowT - ohTp) <= STAT_TELEPORT_WINDOW_SEC and ohTp > lastTeleportDetectedAt then
+		lastTeleportDetectedAt = ohTp
+		detected = true
+	end
+
+	local loc = WindowData and WindowData.PlayerLocation
+	if loc then
+		local f = tonumber(loc.facet)
+		local x = tonumber(loc.xCoord)
+		local y = tonumber(loc.yCoord)
+		if f ~= nil and x ~= nil and y ~= nil and (x ~= 0 or y ~= 0) then
+			if lastStatLoc.facet ~= nil and lastStatLoc.x ~= nil and lastStatLoc.y ~= nil then
+				local facetChanged = (f ~= lastStatLoc.facet)
+				local dist = math.abs(x - lastStatLoc.x) + math.abs(y - lastStatLoc.y)
+				if facetChanged or dist >= STAT_TELEPORT_DIST_TILES then
+					lastTeleportDetectedAt = nowT
+					detected = true
+				end
+			end
+			lastStatLoc.facet = f
+			lastStatLoc.x     = x
+			lastStatLoc.y     = y
+		end
+	end
+
+	local inTeleport = (lastTeleportDetectedAt > -100) and ((nowT - lastTeleportDetectedAt) <= STAT_TELEPORT_WINDOW_SEC)
+	return inTeleport, detected
 end
 
 local function SampleCurrentStatBaselines()
@@ -191,6 +309,7 @@ local function SampleCurrentStatBaselines()
 	if recordedAny then
 		statLastPlayerId = pid
 		hasStatValues = true
+		SampleCurrentStatLocation()
 	end
 	return recordedAny
 end
@@ -208,21 +327,41 @@ local function EnsureStatChangeListener()
 		WindowSetHandleInput(STAT_LISTENER_WIN, false)
 		pcall(WindowUnregisterEventHandler, STAT_LISTENER_WIN, WindowData.PlayerStatus.Event)
 		pcall(WindowRegisterEventHandler, STAT_LISTENER_WIN, WindowData.PlayerStatus.Event, "SkillsWindow.UpdatePlayerStats")
+		if WindowData.PlayerLocation and WindowData.PlayerLocation.Event then
+			pcall(WindowUnregisterEventHandler, STAT_LISTENER_WIN, WindowData.PlayerLocation.Event)
+			pcall(WindowRegisterEventHandler, STAT_LISTENER_WIN, WindowData.PlayerLocation.Event, "SkillsWindow.OnPlayerLocationChangedForStats")
+		end
 	end
 end
 
 local function ResetStatTracker(destroyWin)
-	oldStatValues     = {}
-	hasStatValues     = false
-	statLastPlayerId  = nil
-	statInitTimestamp = nil
+	ClearPendingStatBatch()
+	oldStatValues          = {}
+	hasStatValues          = false
+	statLastPlayerId       = nil
+	statInitTimestamp      = nil
+	lastStatLoc            = { facet = nil, x = nil, y = nil }
+	lastTeleportDetectedAt = -999
 	if DoesWindowNameExist(STAT_LISTENER_WIN) then
 		if WindowData and WindowData.PlayerStatus and WindowData.PlayerStatus.Event then
 			pcall(WindowUnregisterEventHandler, STAT_LISTENER_WIN, WindowData.PlayerStatus.Event)
 		end
+		if WindowData and WindowData.PlayerLocation and WindowData.PlayerLocation.Event then
+			pcall(WindowUnregisterEventHandler, STAT_LISTENER_WIN, WindowData.PlayerLocation.Event)
+		end
 		if destroyWin then
 			pcall(DestroyWindow, STAT_LISTENER_WIN)
 		end
+	end
+end
+
+function SkillsWindow.OnPlayerLocationChangedForStats()
+	if not initialized then return end
+	local nowT = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+	local _, newlyDetected = CheckStatTeleport(nowT)
+	-- If a stat packet arrived right before the teleport location event, promote its timer to 2.0s absorption window
+	if newlyDetected and next(pendingStatBatch) ~= nil then
+		ScheduleStatBatchFlush(STAT_BATCH_TELEPORT_SEC)
 	end
 end
 
@@ -236,10 +375,13 @@ function SkillsWindow.UpdatePlayerStats()
 	local nowT = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
 	-- Layer 3: Detect character switch and re-baseline cleanly
 	if statLastPlayerId ~= nil and statLastPlayerId ~= pid then
-		oldStatValues     = {}
-		hasStatValues     = false
-		statLastPlayerId  = pid
-		statInitTimestamp = nowT
+		ClearPendingStatBatch()
+		oldStatValues          = {}
+		hasStatValues          = false
+		statLastPlayerId       = pid
+		statInitTimestamp      = nowT
+		lastStatLoc            = { facet = nil, x = nil, y = nil }
+		lastTeleportDetectedAt = -999
 		SampleCurrentStatBaselines()
 		return
 	end
@@ -250,8 +392,11 @@ function SkillsWindow.UpdatePlayerStats()
 		return
 	end
 
+	local inTeleport = CheckStatTeleport(nowT)
+
 	-- Layer 4: Grace window after Initialize / first OnCharacterSettingsUpdated absorbs delayed equipment bonuses
 	local inGrace = (statInitTimestamp ~= nil) and ((nowT - statInitTimestamp) <= STAT_INIT_GRACE_SEC)
+	local anyChanged = false
 	for i = 1, #STAT_WATCH_LIST do
 		local entry = STAT_WATCH_LIST[i]
 		local field = entry.field
@@ -262,9 +407,22 @@ function SkillsWindow.UpdatePlayerStats()
 				oldStatValues[field] = curVal
 			elseif curVal ~= prevVal then
 				oldStatValues[field] = curVal
-				NotifyChatStatChange(entry.code, prevVal, curVal)
+				if SkillsWindow.EnableChatStatNotifications ~= false then
+					local rec = pendingStatBatch[field]
+					if not rec then
+						pendingStatBatch[field] = { startVal = prevVal, curVal = curVal }
+					else
+						rec.curVal = curVal
+					end
+					anyChanged = true
+				end
 			end
 		end
+	end
+
+	if anyChanged then
+		local delay = inTeleport and STAT_BATCH_TELEPORT_SEC or STAT_BATCH_NORMAL_SEC
+		ScheduleStatBatchFlush(delay)
 	end
 end
 
@@ -422,11 +580,14 @@ function SkillsWindow.Initialize()
 	SkillsWindow.SessionGains = {}
 	oldSkillValues     = {}
 	hasSkillValues     = false
-	initTimestamp      = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
-	oldStatValues      = {}
-	hasStatValues      = false
-	statLastPlayerId   = nil
-	statInitTimestamp  = initTimestamp
+	initTimestamp          = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+	ClearPendingStatBatch()
+	oldStatValues          = {}
+	hasStatValues          = false
+	statLastPlayerId       = nil
+	statInitTimestamp      = initTimestamp
+	lastStatLoc            = { facet = nil, x = nil, y = nil }
+	lastTeleportDetectedAt = -999
 
 	AcquireSkillData()
 	SkillsWindow.SaveCurrentSkillValues()
@@ -501,9 +662,12 @@ function SkillsWindow.OnCharacterSettingsUpdated()
 			charSettingsSynced               = true
 			SkillsWindow._CharSettingsSynced = true
 			initTimestamp = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
-			statInitTimestamp = initTimestamp
-			oldStatValues = {}
-			hasStatValues = false
+			ClearPendingStatBatch()
+			statInitTimestamp      = initTimestamp
+			oldStatValues          = {}
+			hasStatValues          = false
+			lastStatLoc            = { facet = nil, x = nil, y = nil }
+			lastTeleportDetectedAt = -999
 			SampleCurrentStatBaselines()
 			EnsureStatChangeListener()
 			SkillsWindow.ResetSessionGains(true, true)

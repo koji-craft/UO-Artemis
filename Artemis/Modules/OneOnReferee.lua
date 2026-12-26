@@ -568,9 +568,11 @@ local function IsItemStillUsedElsewhere(itemId)
 	return false
 end
 
-function OOR.RegisterMobileDataSafe(mobId)
+function OOR.RegisterMobileDataSafe(mobId, needPaperdoll)
 	mobId = tonumber(mobId) or 0
 	if mobId <= 0 or not WindowData then return end
+	local wantPd = (needPaperdoll ~= false)
+	OOR.RegisteredPaperdolls = OOR.RegisteredPaperdolls or {}
 	if not OOR.RegisteredMobiles[mobId] then
 		if WindowData.MobileName then
 			pcall(RegisterWindowData, WindowData.MobileName.Type, mobId)
@@ -578,8 +580,9 @@ function OOR.RegisterMobileDataSafe(mobId)
 		if WindowData.MobileStatus then
 			pcall(RegisterWindowData, WindowData.MobileStatus.Type, mobId)
 		end
-		if WindowData.Paperdoll then
+		if wantPd and WindowData.Paperdoll then
 			pcall(RegisterWindowData, WindowData.Paperdoll.Type, mobId)
+			OOR.RegisteredPaperdolls[mobId] = true
 		end
 		OOR.RegisteredMobiles[mobId] = true
 	else
@@ -589,8 +592,9 @@ function OOR.RegisterMobileDataSafe(mobId)
 		if WindowData.MobileStatus and not WindowData.MobileStatus[mobId] then
 			pcall(RegisterWindowData, WindowData.MobileStatus.Type, mobId)
 		end
-		if WindowData.Paperdoll and not WindowData.Paperdoll[mobId] then
+		if wantPd and WindowData.Paperdoll and (not WindowData.Paperdoll[mobId] or not OOR.RegisteredPaperdolls[mobId]) then
 			pcall(RegisterWindowData, WindowData.Paperdoll.Type, mobId)
+			OOR.RegisteredPaperdolls[mobId] = true
 		end
 	end
 end
@@ -642,16 +646,38 @@ function OOR.SweepUnusedRegistrations()
 	for itemId, _ in pairs(OOR.RegisteredItemProp) do
 		OOR.ReleaseUnusedItemData(itemId)
 	end
+	local DS = Artemis and Artemis.DataStore
 	for mobId, _ in pairs(OOR.RegisteredMobiles) do
 		if not IsMobileStillUsedElsewhere(mobId) then
 			OOR.RegisteredMobiles[mobId] = nil
+			local hadPd = OOR.RegisteredPaperdolls and OOR.RegisteredPaperdolls[mobId]
+			if OOR.RegisteredPaperdolls then
+				OOR.RegisteredPaperdolls[mobId] = nil
+			end
 			if WindowData then
-				if WindowData.Paperdoll and WindowData.Paperdoll[mobId] then
+				if hadPd and WindowData.Paperdoll and UnregisterWindowData then
 					pcall(UnregisterWindowData, WindowData.Paperdoll.Type, mobId)
 				end
-				if WindowData.MobileStatus and WindowData.MobileStatus[mobId] then
+				-- BUG-578 (ML-10): Hand off BOTH MobileStatus & MobileName to DataStore GC so live on-screen mobs never lose StatusComponent
+				if DS and DS.HandOffMobileStatusToGC then
+					pcall(DS.HandOffMobileStatusToGC, mobId, true)
+				elseif WindowData.MobileStatus and WindowData.MobileStatus[mobId] and (not DS or not DS.IsMobileProtected or not DS.IsMobileProtected(mobId)) then
 					pcall(UnregisterWindowData, WindowData.MobileStatus.Type, mobId)
 				end
+				if DS and DS.HandOffMobileNameToGC then
+					pcall(DS.HandOffMobileNameToGC, mobId, true)
+				elseif WindowData.MobileName and WindowData.MobileName[mobId] and (not DS or not DS.IsMobileProtected or not DS.IsMobileProtected(mobId)) then
+					pcall(UnregisterWindowData, WindowData.MobileName.Type, mobId)
+				end
+			end
+		end
+	end
+	-- Prune expired CombatActivity timestamps (> 30s)
+	if OOR.CombatActivity then
+		local now = NowTime()
+		for mid, ts in pairs(OOR.CombatActivity) do
+			if (now - (tonumber(ts) or 0)) > 30.0 then
+				OOR.CombatActivity[mid] = nil
 			end
 		end
 	end
@@ -1407,6 +1433,7 @@ function OOR.ResetAll()
 		OOR.CancelManualSelect(true)
 	end
 	OOR.PendingPDOpens    = {}
+	OOR.CombatActivity    = {}
 
 	OOR.Fighters[1] = CreateEmptyFighter(1)
 	OOR.Fighters[2] = CreateEmptyFighter(2)
@@ -2118,7 +2145,10 @@ function OOR.OnOverheadText(sourceId, trimmedText, spellEntry, castDur)
 
 	local now = NowTime()
 	local sid = tonumber(spellEntry.id) or 0
-	if OFFENSIVE_SPELLS[sid] then
+	-- BUG-578 (ML-10): Only record CombatActivity while OneOnReferee window/auto-camera/match is active
+	local oorActive = (OOR.Settings and (OOR.Settings.WindowOpen == true or OOR.Settings.AutoCamera == true))
+		or (OOR.Match and OOR.Match.state ~= nil and OOR.Match.state ~= OOR.STATE_STANDBY)
+	if oorActive and OFFENSIVE_SPELLS[sid] then
 		OOR.CombatActivity[sourceId] = now
 	end
 
@@ -2759,7 +2789,7 @@ function OOR.OpenFighterSelectMenu(side)
 		count = count + 1
 		local code = baseCode + count
 		OOR.PickMenuMap[code] = mobId
-		OOR.RegisterMobileDataSafe(mobId)
+		OOR.RegisterMobileDataSafe(mobId, false)
 		local nm = OOR.ResolveMobileName(mobId)
 		local curMark = (OOR.Fighters[side].mobId == mobId)
 		local label = prefixStr and (prefixStr .. nm) or nm
@@ -4511,6 +4541,8 @@ end
 
 function OOR.Shutdown()
 	OOR.StopAllFXAndRestorePD()
+	OOR.CombatActivity = {}
+	OOR.SweepUnusedRegistrations()
 	for _, w in ipairs({ OOR.WIN_NAME, OOR.EQUIP_WIN_P1, OOR.EQUIP_WIN_P2, OOR.SET_WIN_NAME }) do
 		if DoesWindowNameExist(w) and Artemis.UI and Artemis.UI.SaveWindowPos then
 			pcall(Artemis.UI.SaveWindowPos, w)

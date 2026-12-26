@@ -129,6 +129,10 @@ function GumpsParsing.CheckGumpType(timePassed)
 	if Artemis and Artemis.VeteranReward and Artemis.VeteranReward.OnGumpTick then
 		pcall(Artemis.VeteranReward.OnGumpTick)
 	end
+	if GenericGump then
+		GenericGump.IsDirty = (GenericGump.HasPendingLabels == true)
+			or (GenericGump.PendingRefreshedGumps ~= nil and next(GenericGump.PendingRefreshedGumps) ~= nil)
+	end
 end
 
 -- assign the parent window name and adds the text labels to the structure
@@ -451,8 +455,15 @@ function GumpsParsing.DestroyGump(gumpID)
 	end
 	GumpsParsing.ParsedGumps[gumpID] = nil
 	GumpsParsing.ToShow[gumpID] = nil
+	GumpData.Gumps[gumpID] = nil
 	if windowName then
 		GenericGump.GumpsList[windowName] = nil
+		if Interface and Interface.DestroyWindowOnClose then
+			Interface.DestroyWindowOnClose[windowName] = nil
+		end
+		if Interface and Interface.OnCloseCallBack then
+			Interface.OnCloseCallBack[windowName] = nil
+		end
 	end
 end
 

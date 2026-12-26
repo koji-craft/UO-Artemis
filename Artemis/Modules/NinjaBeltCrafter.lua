@@ -485,11 +485,29 @@ local function IsContainerOpen(contId)
 		or (ContainerWindow and ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[id] ~= nil)
 	if hasWin and RegisterWindowData and WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow.Type then
 		pcall(RegisterWindowData, WindowData.ContainerWindow.Type, id)
+		NBC._RegisteredContainers = NBC._RegisteredContainers or {}
+		NBC._RegisteredContainers[id] = true
 		if WindowData.ContainerWindow[id] ~= nil then
 			return true
 		end
 	end
 	return hasWin
+end
+
+function NBC.ReleaseRegisteredContainers()
+	if not NBC._RegisteredContainers or not UnregisterWindowData or not WindowData or not WindowData.ContainerWindow then
+		return
+	end
+	local bpId = GetBackpackId()
+	for cid, _ in pairs(NBC._RegisteredContainers) do
+		NBC._RegisteredContainers[cid] = nil
+		local keepOpen = (cid == bpId)
+			or (ContainerWindow and ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[cid] ~= nil)
+			or (DoesWindowNameExist and DoesWindowNameExist("ContainerWindow_" .. tostring(cid)) == true)
+		if not keepOpen then
+			pcall(UnregisterWindowData, WindowData.ContainerWindow.Type, cid)
+		end
+	end
 end
 
 local function IsContainerLoaded(contId)
@@ -837,6 +855,14 @@ local function InspectItemOpl(objId, forceRefresh)
 		end
 	end
 
+	-- BUG-578 (ML-16): Bound _OplCache to 256 entries
+	if NBC._OplCache[id] == nil then
+		NBC._OplCacheCount = (NBC._OplCacheCount or 0) + 1
+		if NBC._OplCacheCount > 256 then
+			NBC._OplCache = {}
+			NBC._OplCacheCount = 1
+		end
+	end
 	NBC._OplCache[id] = out
 	return out
 end
@@ -2586,6 +2612,7 @@ function NBC.Stop(reasonMsg, isDone)
 	R.state  = isDone and "DONE" or "IDLE"
 	R.waitUntil = 0
 	NBC.ReleaseRunnerMacro()
+	NBC.ReleaseRegisteredContainers()
 	if WindowData and WindowData.Cursor and WindowData.Cursor.target == true and HandleSingleLeftClkTarget then
 		pcall(HandleSingleLeftClkTarget, 0)
 	end
@@ -3189,7 +3216,11 @@ function NBC.OnTick(dt)
 		if srcId > 0 and (not IsContainerOpen(srcId) or not IsContainerLoaded(srcId)) then
 			if R.stepSubPhase == 0 or R.stepSubPhase == 4 then
 				if RegisterWindowData and WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow.Type then
-					pcall(RegisterWindowData, WindowData.ContainerWindow.Type, srcId)
+					if WindowData.ContainerWindow[srcId] == nil then
+						pcall(RegisterWindowData, WindowData.ContainerWindow.Type, srcId)
+						NBC._RegisteredContainers = NBC._RegisteredContainers or {}
+						NBC._RegisteredContainers[srcId] = true
+					end
 				end
 				if not IsContainerLoaded(srcId) then
 					AddLog("info", string.format(T("[箱] 素材コンテナ開封試行 #%d (%d回目)", "[Box] Opening source container #%d (try %d)"), srcId, (R.stepSubPhase == 0) and 1 or 2), false)
@@ -5878,4 +5909,10 @@ function NBC.Initialize()
 	if Artemis and Artemis.Theme and Artemis.Theme.RegisterListener then
 		Artemis.Theme.RegisterListener("NinjaBeltCrafter", NBC.ApplyTheme)
 	end
+end
+
+function NBC.Shutdown()
+	NBC.ReleaseRegisteredContainers()
+	NBC._OplCache = {}
+	NBC._OplCacheCount = 0
 end

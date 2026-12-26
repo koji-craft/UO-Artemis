@@ -354,11 +354,13 @@ function Ag.GetPlayerBackpackId()
 end
 
 function Ag.EnsurePlayerPaperdollData(pid)
-	pid = tonumber(pid) or ((WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0)
+	local playerId = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
+	pid = tonumber(pid) or playerId
 	if pid <= 0 or not WindowData or not WindowData.Paperdoll then
 		return nil
 	end
-	if not WindowData.Paperdoll[pid] and RegisterWindowData and WindowData.Paperdoll.Type then
+	-- BUG-575 (ML-09): Strictly guard persistent Paperdoll registration to the local player only
+	if pid == playerId and not WindowData.Paperdoll[pid] and RegisterWindowData and WindowData.Paperdoll.Type then
 		pcall(RegisterWindowData, WindowData.Paperdoll.Type, pid)
 	end
 	return WindowData.Paperdoll[pid]

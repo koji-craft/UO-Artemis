@@ -121,6 +121,26 @@ HotbarSystem.TalismanTimers              = {}
 HotbarSystem.SlotFilters                 = {}
 HotbarSystem.BindingsBackup              = {}
 HotbarSystem._CooldownVisualState        = {}
+HotbarSystem._SlotCoordCache             = HotbarSystem._SlotCoordCache or {}
+HotbarSystem._SpecialState               = HotbarSystem._SpecialState or {}
+HotbarSystem._SpellSlotState             = HotbarSystem._SpellSlotState or {}
+HotbarSystem._LastStatVal                = HotbarSystem._LastStatVal or {}
+
+local function GetSlotCoords(element)
+	if not element then return nil, nil end
+	local cached = HotbarSystem._SlotCoordCache[element]
+	if cached then
+		return cached[1], cached[2]
+	end
+	local fnd = string.find(element, "Button", 1, true)
+	if not fnd then return nil, nil end
+	local hbId = tonumber(string.sub(element, 7, fnd - 1))
+	local idx  = tonumber(string.sub(element, fnd + 6))
+	if hbId then
+		HotbarSystem._SlotCoordCache[element] = { hbId, idx }
+	end
+	return hbId, idx
+end
 
 -- Cooldown Timers
 HotbarSystem.ReflectionCooldown     = 0
@@ -1292,11 +1312,41 @@ function HotbarSystem.DestroyHotbar(hotbarId)
 	end
 
 	local barName = "Hotbar" .. tostring(hotbarId)
+	-- BUG-574 (ML-14 / ML-05): Prevent Hotbar.Shutdown() from resurrecting _ArtemisPosX/Y & LastKnownPos during DestroyWindow
+	if Hotbar then
+		Hotbar._DestroyingBar = Hotbar._DestroyingBar or {}
+		Hotbar._DestroyingBar[barName] = true
+		if Hotbar._ShrunkenById then
+			Hotbar._ShrunkenById[hotbarId] = nil
+		end
+	end
 	for i = 1, 12 do
 		local element = barName .. "Button" .. i
+		pcall(HotbarSystem.ClearActionIcon, element, hotbarId, i, 0, true)
+		if HotbarSystem.ClearSlotItemMeta then
+			pcall(HotbarSystem.ClearSlotItemMeta, element)
+		end
+		if HotbarSystem._SlotOccupiedState then HotbarSystem._SlotOccupiedState[element] = nil end
+		if HotbarSystem.SlotFilters then HotbarSystem.SlotFilters[element] = nil end
+		if HotbarSystem._CooldownVisualState then HotbarSystem._CooldownVisualState[element] = nil end
+		if HotbarSystem._LastStatVal then HotbarSystem._LastStatVal[element] = nil end
+		if HotbarSystem._SpecialState then HotbarSystem._SpecialState[element] = nil end
+		if HotbarSystem._SpellSlotState then HotbarSystem._SpellSlotState[element] = nil end
+		if HotbarSystem._SlotCoordCache then HotbarSystem._SlotCoordCache[element] = nil end
+		if HotbarSystem.DirtyObjectSlots then HotbarSystem.DirtyObjectSlots[element] = nil end
+		if Artemis and Artemis.AutoTarget and Artemis.AutoTarget.InvalidateRangeSyncCache then
+			Artemis.AutoTarget.InvalidateRangeSyncCache(hotbarId, i)
+		end
 		HotbarSystem.UnbindKey(hotbarId, i, SystemData.BindType.BINDTYPE_HOTBAR)
 		if Interface and Interface.DeleteSetting then
 			Interface.DeleteSetting(element .. "Custom")
+		end
+	end
+	if Artemis and Artemis.UI then
+		if Artemis.UI.CleanupWindowRecords then
+			pcall(Artemis.UI.CleanupWindowRecords, barName)
+		elseif Artemis.UI.InvalidateLabelColorCache then
+			pcall(Artemis.UI.InvalidateLabelColorCache, barName)
 		end
 	end
 	if Interface and Interface.DeleteSetting then
@@ -1318,6 +1368,9 @@ function HotbarSystem.DestroyHotbar(hotbarId)
 	end
 	if DoesWindowNameExist(barName) then
 		DestroyWindow(barName)
+	end
+	if Hotbar and Hotbar._DestroyingBar then
+		Hotbar._DestroyingBar[barName] = nil
 	end
 	pcall(HotbarUnregister, hotbarId)
 	-- BUG-190: Purge Lua-side SystemData.Hotbar[hotbarId] and HotbarIds array so deleted bars can never respawn as ghosts
@@ -2560,6 +2613,12 @@ function HotbarSystem.RegisterAction(element, hotbarId, itemIndex, subIndex)
 	subIndex = subIndex or 0
 
 	HotbarSystem.ResetSlotBaseVisuals(element, true)
+	if HotbarSystem._LastStatVal then HotbarSystem._LastStatVal[element] = nil end
+	if HotbarSystem._SpecialState then HotbarSystem._SpecialState[element] = nil end
+	if HotbarSystem._SpellSlotState then HotbarSystem._SpellSlotState[element] = nil end
+	if Artemis and Artemis.AutoTarget and Artemis.AutoTarget.InvalidateRangeSyncCache and hotbarId and itemIndex then
+		Artemis.AutoTarget.InvalidateRangeSyncCache(hotbarId, itemIndex)
+	end
 
 	local actType = UserActionGetType(hotbarId, itemIndex, subIndex)
 	local actId   = UserActionGetId(hotbarId, itemIndex, subIndex)
@@ -2744,6 +2803,9 @@ function HotbarSystem.UpdateActionButton(element, actType, actId, iconId, disabl
 	if not element or not DoesWindowNameExist(element) then return end
 
 	HotbarSystem.ResetSlotBaseVisuals(element, true)
+	if HotbarSystem._LastStatVal then HotbarSystem._LastStatVal[element] = nil end
+	if HotbarSystem._SpecialState then HotbarSystem._SpecialState[element] = nil end
+	if HotbarSystem._SpellSlotState then HotbarSystem._SpellSlotState[element] = nil end
 	HotbarSystem.SetSlotFilter(element, "out_of_stock", false)
 
 	local elementIcon   = element .. "SquareIcon"
@@ -3460,6 +3522,12 @@ function HotbarSystem.ClearActionIcon(element, hotbarId, itemIndex, subIndex, bU
 		WindowSetShowing(element .. "Hotkey", true)
 	end
 	HotbarSystem._CooldownVisualState[element] = nil
+	if HotbarSystem._LastStatVal then HotbarSystem._LastStatVal[element] = nil end
+	if HotbarSystem._SpecialState then HotbarSystem._SpecialState[element] = nil end
+	if HotbarSystem._SpellSlotState then HotbarSystem._SpellSlotState[element] = nil end
+	if Artemis and Artemis.AutoTarget and Artemis.AutoTarget.InvalidateRangeSyncCache and hotbarId and itemIndex then
+		Artemis.AutoTarget.InvalidateRangeSyncCache(hotbarId, itemIndex)
+	end
 	HotbarSystem.MacroSkillSlots[element] = nil
 	HotbarSystem.MacroSpellSlots[element] = nil
 
@@ -4046,7 +4114,7 @@ function HotbarSystem.SetPlayerStatReadout(element, wText, r, g, b)
 	end
 end
 
-function HotbarSystem.UpdatePlayerStatLabel(element, id)
+function HotbarSystem.UpdatePlayerStatLabel(element, id, force)
 	if not element or not DoesWindowNameExist(element) then return end
 	local numId = tonumber(id)
 	if not numId then return end
@@ -4057,46 +4125,68 @@ function HotbarSystem.UpdatePlayerStatLabel(element, id)
 	if not csvEntry or not WindowData.PlayerStatus then return end
 
 	local ps = WindowData.PlayerStatus
-	local statsName = WStringToString(csvEntry.name)
+	local statsName = csvEntry._cachedNameStr
+	if not statsName then
+		statsName = WStringToString(csvEntry.name)
+		csvEntry._cachedNameStr = statsName
+	end
+
+	-- BUG-574: Per-slot numeric dirty check (0 string allocs / 0 C++ LabelSetText when unchanged)
+	local cache = HotbarSystem._LastStatVal[element]
+	local v1, v2, isWarn = 0, 0, false
+	if statsName == "StatCap" then
+		v1 = (tonumber(ps.Strength) or 0) + (tonumber(ps.Dexterity) or 0) + (tonumber(ps.Intelligence) or 0)
+	elseif csvEntry.hasDivider == true then
+		v2 = tonumber(ps["Max" .. statsName]) or 0
+		if statsName == "Health" or statsName == "Stamina" or statsName == "Mana" then
+			v1 = tonumber(ps["Current" .. statsName]) or 0
+			if v1 <= HotbarSystem.WARNINGLEVEL or (v2 > 0 and statsName == "Health" and v1 <= math.floor(v2 * 0.25)) then
+				isWarn = true
+			end
+		else
+			v1 = tonumber(ps[statsName]) or 0
+			if statsName == "Weight" and v2 > 0 and v1 >= (v2 - HotbarSystem.WARNINGLEVEL) then
+				isWarn = true
+			end
+		end
+	elseif statsName == "Damage" then
+		v1 = tonumber(ps.MinDamage or ps.Damage) or 0
+		v2 = tonumber(ps.MaxDamage) or 0
+	else
+		v1 = tonumber(ps[statsName]) or 0
+	end
+
+	if not force and cache and cache.id == numId and cache.v1 == v1 and cache.v2 == v2 and cache.isWarn == isWarn then
+		return
+	end
+	if not cache then
+		cache = {}
+		HotbarSystem._LastStatVal[element] = cache
+	end
+	cache.id = numId; cache.v1 = v1; cache.v2 = v2; cache.isWarn = isWarn
 
 	-- Reset previous stat text before setting single-line bold readout over dark contrast band
 	HotbarSystem.HidePlayerStatBadge(element)
 
-	local isWarn = false
 	if statsName == "StatCap" then
-		local sum = (tonumber(ps.Strength) or 0) + (tonumber(ps.Dexterity) or 0) + (tonumber(ps.Intelligence) or 0)
 		HotbarSystem.SetCustomStatIcon(element, numId, csvEntry.iconId, false)
-		HotbarSystem.SetPlayerStatReadout(element, StringToWString(tostring(sum)), 248, 252, 255, 62, 92, 132)
+		HotbarSystem.SetPlayerStatReadout(element, StringToWString(tostring(v1)), 248, 252, 255, 62, 92, 132)
 		return
 	end
 
 	if csvEntry.hasDivider == true then
-		local curValue = tonumber(ps[statsName]) or 0
-		local maxValue = tonumber(ps["Max" .. statsName]) or 0
-		if statsName == "Health" or statsName == "Stamina" or statsName == "Mana" then
-			curValue = tonumber(ps["Current" .. statsName]) or 0
-			if curValue <= HotbarSystem.WARNINGLEVEL or (maxValue > 0 and statsName == "Health" and curValue <= math.floor(maxValue * 0.25)) then
-				isWarn = true
-			end
-		elseif statsName == "Weight" then
-			if maxValue > 0 and curValue >= (maxValue - HotbarSystem.WARNINGLEVEL) then
-				isWarn = true
-			end
-		end
 		HotbarSystem.SetCustomStatIcon(element, numId, isWarn and csvEntry.warningIconId or csvEntry.iconId, isWarn)
 		if isWarn then
-			HotbarSystem.SetPlayerStatReadout(element, StringToWString(tostring(curValue)), 255, 96, 96, 215, 58, 58)
+			HotbarSystem.SetPlayerStatReadout(element, StringToWString(tostring(v1)), 255, 96, 96, 215, 58, 58)
 		else
-			HotbarSystem.SetPlayerStatReadout(element, StringToWString(tostring(curValue)), 248, 252, 255, 62, 92, 132)
+			HotbarSystem.SetPlayerStatReadout(element, StringToWString(tostring(v1)), 248, 252, 255, 62, 92, 132)
 		end
 	else
 		HotbarSystem.SetCustomStatIcon(element, numId, csvEntry.iconId, false)
-		local rawVal = tonumber(ps[statsName]) or 0
+		local rawVal = v1
 		local isPct = (numId == 21 or numId == 22 or numId == 23 or numId == 24 or numId == 28 or numId == 29 or numId == 30 or numId == 31 or numId == 34)
 		if statsName == "Damage" then
-			local minD = tonumber(ps.MinDamage or ps.Damage) or 0
-			local maxD = tonumber(ps.MaxDamage) or 0
-			HotbarSystem.SetPlayerStatReadout(element, StringToWString(tostring(minD) .. "-" .. tostring(maxD)), 255, 224, 115, 148, 118, 52)
+			HotbarSystem.SetPlayerStatReadout(element, StringToWString(tostring(v1) .. "-" .. tostring(v2)), 255, 224, 115, 148, 118, 52)
 		elseif statsName == "TithingPoints" or statsName == "Gold" then
 			HotbarSystem.SetPlayerStatReadout(element, HotbarSystem.FormatCompactStatNumber(rawVal), 255, 228, 110, 148, 118, 52)
 		elseif statsName == "Luck" then
@@ -4116,7 +4206,7 @@ end
 function HotbarSystem.UpdatePlayerStat()
 	HotbarSystem._LastPlayerStatsSig = nil
 	for element, id in pairs(HotbarSystem.PlayerStatsElements) do
-		HotbarSystem.UpdatePlayerStatLabel(element, id)
+		HotbarSystem.UpdatePlayerStatLabel(element, id, true)
 	end
 end
 
@@ -6007,21 +6097,38 @@ function HotbarSystem.Update(timePassed)
 		end
 	end
 
-	-- 1. Special Actions (WarMode, AlwaysRun, Bandages)
+	-- 1. Special Actions (WarMode, AlwaysRun, Bandages) — BUG-574: Pre-parsed coords + dirty skip
+	local inWarNow = (WindowData and WindowData.PlayerStatus and WindowData.PlayerStatus.InWarMode == true)
+	local alwaysRunNow = (SystemData and SystemData.Settings and SystemData.Settings.GameOptions and SystemData.Settings.GameOptions.alwaysRun == true)
+	local bandDelay = tonumber(HotbarSystem.BandageDelayTime) or 0
 	for id, tbl in pairs(HotbarSystem.SpecialActions) do
 		if type(tbl) == "table" then
 			for element, curElement in pairs(tbl) do
-				local fnd = element and string.find(element, "Button")
-				if fnd then
-					local hotbarId = tonumber(string.sub(element, 7, fnd - 1))
-					if not Hotbar.IsShrunken(hotbarId) and DoesWindowNameExist(element) then
-						if id == 3 and WindowData and WindowData.PlayerStatus then
-							HotbarSystem.SetSlotAlert(curElement, WindowData.PlayerStatus.InWarMode == true, 255, 55, 55, 0.38)
-						elseif id == 83 and SystemData and SystemData.Settings and SystemData.Settings.GameOptions then
-							HotbarSystem.SetSlotAlert(curElement, SystemData.Settings.GameOptions.alwaysRun == true, 56, 189, 248, 0.30)
-						elseif id == 86 or id == 87 or id == 5760 or id == 5761 then
-							HotbarSystem.UpdateCooldownSlot(curElement, HotbarSystem.BandageDelayTime, 7)
+				local hotbarId = GetSlotCoords(element)
+				if hotbarId and not Hotbar.IsShrunken(hotbarId) and DoesWindowNameExist(element) then
+					local st = HotbarSystem._SpecialState[curElement]
+					if not st then
+						st = {}
+						HotbarSystem._SpecialState[curElement] = st
+					end
+					if id == 3 then
+						if st.war ~= inWarNow then
+							st.war = inWarNow
+							HotbarSystem.SetSlotAlert(curElement, inWarNow, 255, 55, 55, 0.38)
 						end
+					elseif id == 83 then
+						if st.run ~= alwaysRunNow then
+							st.run = alwaysRunNow
+							HotbarSystem.SetSlotAlert(curElement, alwaysRunNow, 56, 189, 248, 0.30)
+						end
+					elseif id == 86 or id == 87 or id == 5760 or id == 5761 then
+						if bandDelay > 0 or st.hadCd then
+							st.hadCd = (bandDelay > 0)
+							HotbarSystem.UpdateCooldownSlot(curElement, bandDelay, 7)
+						end
+					end
+					if not st.disabledCleared then
+						st.disabledCleared = true
 						ButtonSetDisabledFlag(curElement, false)
 					end
 				end
@@ -6032,51 +6139,65 @@ function HotbarSystem.Update(timePassed)
 	-- 2. Object Slots (Backpack counter, Potions, Apples, Grapes, Talismans, Charged Consumables)
 	local pendingRebinds = nil
 	local pendingObjTypeRebinds = nil
+	local bandCd = tonumber(HotbarSystem.BandageDelayTime) or 0
+	local healPotCd = tonumber(HotbarSystem.HealPotDelayTime) or 0
+	local appleCd = tonumber(HotbarSystem.AppleDelayTime) or 0
+	local grapeCd = tonumber(HotbarSystem.GrapeDelayTime) or 0
 	for id, tbl in pairs(HotbarSystem.ObjectSlots) do
 		if type(tbl) == "table" then
 			for curElement, itemLoc in pairs(tbl) do
-				local fnd = curElement and string.find(curElement, "Button")
-				if fnd then
-					local hotbarId = tonumber(string.sub(curElement, 7, fnd - 1))
-					if not Hotbar.IsShrunken(hotbarId) and DoesWindowNameExist(curElement) then
-						local item = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[id]
+				local hotbarId = (itemLoc and itemLoc.hotbarId) or GetSlotCoords(curElement)
+				if hotbarId and not Hotbar.IsShrunken(hotbarId) and DoesWindowNameExist(curElement) then
+					local item = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[id]
+					local resolvedObjType, resolvedHue = 0, 0
 
-						if id == 5011 or (itemLoc and itemLoc.iconId == 860011) then
-							local bpId = HotbarSystem.GetPlayerBackpackId()
-							local cnt = HotbarSystem.GetContainerItemCount(bpId)
+					if id == 5011 or (itemLoc and itemLoc.iconId == 860011) then
+						if bpChangedThisTick or not itemLoc._initBpCnt then
+							itemLoc._initBpCnt = true
 							if DoesWindowNameExist(curElement .. "Quantity") then
-								LabelSetText(curElement .. "Quantity", cnt ~= nil and Knumber(cnt) or L"")
+								LabelSetText(curElement .. "Quantity", bpCntGlobal ~= nil and Knumber(bpCntGlobal) or L"")
 							end
-						elseif itemLoc and itemLoc.type == SystemData.UserAction.TYPE_USE_ITEM then
-							local now = nowClock
-							local hasItem = (DoesPlayerHaveItem and DoesPlayerHaveItem(id)) == true
-							if not hasItem and itemLoc.dropGraceUntil and now < itemLoc.dropGraceUntil then
-								hasItem = true
-							end
-							local metaType, metaHue, slotMeta = HotbarSystem.GetSlotItemMeta(curElement)
-							local curHue = (item and tonumber(item.hueId) and tonumber(item.hueId) > 0 and tonumber(item.hueId)) or itemLoc.lastHueId or metaHue or 0
-							local oType  = (item and tonumber(item.objectType) and tonumber(item.objectType) > 0 and tonumber(item.objectType)) or itemLoc.lastObjType or metaType or itemLoc.iconId or 0
+						end
+					elseif itemLoc and itemLoc.type == SystemData.UserAction.TYPE_USE_ITEM then
+						local now = nowClock
+						local hasItem = (DoesPlayerHaveItem and DoesPlayerHaveItem(id)) == true
+						local inGrace = false
+						if not hasItem and itemLoc.dropGraceUntil and now < itemLoc.dropGraceUntil then
+							hasItem = true
+							inGrace = true
+							itemLoc._hadDropGrace = true
+						end
+						local graceEnded = (not inGrace and itemLoc._hadDropGrace == true)
+						if graceEnded then itemLoc._hadDropGrace = nil end
 
-							-- Check for auto-failover (when current objectId was consumed) or lower-charge switch (for charged consumables)
-							if oType > 0 and oType ~= 8901 and itemLoc.hotbarId and itemLoc.itemIndex then
-								if not hasItem then
-									if not itemLoc.nextFailoverCheckAt or now >= itemLoc.nextFailoverCheckAt then
-										itemLoc.nextFailoverCheckAt = now + 0.30
-										local bestOid, bestObj, bestInfo = HotbarSystem.FindBestMatchingObjectInBackpack(curElement, 0, oType, curHue, 0, nil)
-										if bestOid and bestOid > 0 and bestOid ~= id and bestInfo and not bestInfo.isContainer and not bestInfo.isEquipment and bestInfo.transcendencePoints == nil then
-											pendingRebinds = pendingRebinds or {}
-											table.insert(pendingRebinds, {
-												element   = curElement,
-												hotbarId  = itemLoc.hotbarId,
-												itemIndex = itemLoc.itemIndex,
-												subIndex  = itemLoc.subIndex or 0,
-												newObjId  = bestOid,
-												objType   = oType,
-												hueId     = (bestObj and tonumber(bestObj.hueId)) or curHue,
-											})
-										end
+						local metaType, metaHue, slotMeta = HotbarSystem.GetSlotItemMeta(curElement)
+						local curHue = (item and tonumber(item.hueId) and tonumber(item.hueId) > 0 and tonumber(item.hueId)) or itemLoc.lastHueId or metaHue or 0
+						local oType  = (item and tonumber(item.objectType) and tonumber(item.objectType) > 0 and tonumber(item.objectType)) or itemLoc.lastObjType or metaType or itemLoc.iconId or 0
+						resolvedObjType, resolvedHue = oType, curHue
+
+						-- BUG-574: Event-driven missing-item failover (only on first miss, bpChangedThisTick, dirty slot, or drop-grace end; 0 idle full-scans!)
+						if oType > 0 and oType ~= 8901 and itemLoc.hotbarId and itemLoc.itemIndex then
+							if not hasItem then
+								local needFailover = (not itemLoc._missingChecked) or bpChangedThisTick or (HotbarSystem.DirtyObjectSlots[curElement] == true) or graceEnded
+								if needFailover then
+									itemLoc._missingChecked = true
+									local bestOid, bestObj, bestInfo = HotbarSystem.FindBestMatchingObjectInBackpack(curElement, 0, oType, curHue, 0, nil)
+									if bestOid and bestOid > 0 and bestOid ~= id and bestInfo and not bestInfo.isContainer and not bestInfo.isEquipment and bestInfo.transcendencePoints == nil then
+										pendingRebinds = pendingRebinds or {}
+										table.insert(pendingRebinds, {
+											element   = curElement,
+											hotbarId  = itemLoc.hotbarId,
+											itemIndex = itemLoc.itemIndex,
+											subIndex  = itemLoc.subIndex or 0,
+											newObjId  = bestOid,
+											objType   = oType,
+											hueId     = (bestObj and tonumber(bestObj.hueId)) or curHue,
+										})
 									end
-								elseif slotMeta and slotMeta.isConsumableCharged and (bpChangedThisTick or HotbarSystem.DirtyObjectSlots[curElement]) then
+								end
+							else
+								itemLoc._missingChecked = false
+								if slotMeta and slotMeta.isConsumableCharged and (bpChangedThisTick or HotbarSystem.DirtyObjectSlots[curElement]) then
 									local bestOid, bestObj, bestInfo = HotbarSystem.FindBestMatchingObjectInBackpack(curElement, 0, oType, curHue, id, item)
 									if bestOid and bestOid > 0 and bestOid ~= id and HotbarSystem.IsNonEquipmentChargedItem(bestInfo, oType) then
 										local isBelt = IsNinjaBeltType(oType) or (bestInfo and bestInfo.isNinjaBelt)
@@ -6116,216 +6237,246 @@ function HotbarSystem.Update(timePassed)
 									end
 								end
 							end
+						end
 
-							local curQty = (hasItem and item and tonumber(item.quantity)) or (hasItem and 1) or nil
-							local vType  = (EquipmentData and EquipmentData.ResolveVisualTileArtId and EquipmentData.ResolveVisualTileArtId(oType, curQty)) or oType
-							local stuckOutOfStock = hasItem and HotbarSystem.SlotFilters[curElement] and HotbarSystem.SlotFilters[curElement]["out_of_stock"] ~= nil
-							local stateChanged = (itemLoc.lastHasItem ~= hasItem or (hasItem and curHue > 0 and itemLoc.lastHueId ~= curHue) or itemLoc.lastVisualType ~= vType or stuckOutOfStock or itemLoc.lastRawQty ~= curQty)
-							if stateChanged then
-								itemLoc.lastHasItem = hasItem
-								itemLoc.lastRawQty  = curQty
-								if oType > 0 then itemLoc.lastObjType = oType end
-								if curHue > 0 then itemLoc.lastHueId = curHue end
-								itemLoc.lastVisualType = vType
-								local elemIcon = curElement .. "SquareIcon"
-								if hasItem then
-									HotbarSystem.SetSlotFilter(curElement, "out_of_stock", false)
-									if oType > 0 and DoesWindowNameExist(elemIcon) then
-										HotbarSystem.RenderTileArtOnSlot(elemIcon, oType, curHue, item and item.hue, curQty)
-										WindowSetTintColor(elemIcon, 255, 255, 255)
-										WindowSetAlpha(elemIcon, 1.0)
-									end
+						local curQty = (hasItem and item and tonumber(item.quantity)) or (hasItem and 1) or nil
+						local vType  = (EquipmentData and EquipmentData.ResolveVisualTileArtId and EquipmentData.ResolveVisualTileArtId(oType, curQty)) or oType
+						local stuckOutOfStock = hasItem and HotbarSystem.SlotFilters[curElement] and HotbarSystem.SlotFilters[curElement]["out_of_stock"] ~= nil
+						local stateChanged = (itemLoc.lastHasItem ~= hasItem or (hasItem and curHue > 0 and itemLoc.lastHueId ~= curHue) or itemLoc.lastVisualType ~= vType or stuckOutOfStock or itemLoc.lastRawQty ~= curQty)
+						if stateChanged then
+							itemLoc.lastHasItem = hasItem
+							itemLoc.lastRawQty  = curQty
+							if oType > 0 then itemLoc.lastObjType = oType end
+							if curHue > 0 then itemLoc.lastHueId = curHue end
+							itemLoc.lastVisualType = vType
+							local elemIcon = curElement .. "SquareIcon"
+							if hasItem then
+								HotbarSystem.SetSlotFilter(curElement, "out_of_stock", false)
+								if oType > 0 and DoesWindowNameExist(elemIcon) then
+									HotbarSystem.RenderTileArtOnSlot(elemIcon, oType, curHue, item and item.hue, curQty)
+									WindowSetTintColor(elemIcon, 255, 255, 255)
+									WindowSetAlpha(elemIcon, 1.0)
+								end
+							else
+								if oType > 0 and DoesWindowNameExist(elemIcon) then
+									HotbarSystem.RenderTileArtOnSlot(elemIcon, oType, curHue, item and item.hue, nil)
+								end
+								if DoesWindowNameExist(elemIcon) then
+									WindowSetTintColor(elemIcon, 115, 115, 115)
+								end
+								HotbarSystem.SetSlotFilter(curElement, "out_of_stock", true)
+							end
+						end
+						-- BUG-387: Event-driven dirty update (zero 0.50s idle polling!)
+						local isDirtySlot = (HotbarSystem.DirtyObjectSlots[curElement] == true)
+						if DoesWindowNameExist(curElement .. "Quantity") and (stateChanged or bpChangedThisTick or isDirtySlot or not itemLoc._initQtyDone) then
+							itemLoc._initQtyDone = true
+							HotbarSystem.DirtyObjectSlots[curElement] = nil
+							local qtyText, isEquip, effNum, isCharge = L"", false, nil, false
+							if hasItem then
+								qtyText, isEquip, effNum, isCharge = HotbarSystem.ResolveSlotQuantityLabel(
+									curElement, SystemData.UserAction.TYPE_USE_ITEM, id, item and item.quantity, oType, curHue, id, item
+								)
+							end
+							if itemLoc.lastQtyText ~= qtyText or itemLoc.lastIsCharge ~= (isCharge == true) then
+								itemLoc.lastQtyText = qtyText
+								itemLoc.lastIsCharge = (isCharge == true)
+								ApplySlotQuantityVisual(curElement, qtyText, isCharge, effNum)
+							end
+							if hasItem then
+								local alertVal = (effNum ~= nil) and effNum or (curQty or 0)
+								if not isEquip and alertVal > 0 and alertVal < 20 and Interface and Interface.LoadBoolean and Interface.LoadBoolean(curElement .. "EnableAlert", false) then
+									local alpha = math.min(0.48, math.max(0.18, (1.0 - (alertVal / 20)) * 0.48))
+									HotbarSystem.SetSlotAlert(curElement, true, 255, 55, 55, alpha)
 								else
-									if oType > 0 and DoesWindowNameExist(elemIcon) then
-										HotbarSystem.RenderTileArtOnSlot(elemIcon, oType, curHue, item and item.hue, nil)
-									end
-									if DoesWindowNameExist(elemIcon) then
-										WindowSetTintColor(elemIcon, 115, 115, 115)
-									end
-									HotbarSystem.SetSlotFilter(curElement, "out_of_stock", true)
+									HotbarSystem.SetSlotAlert(curElement, false)
 								end
 							end
-							-- BUG-387: Event-driven dirty update (zero 0.50s idle polling!)
-							local isDirtySlot = (HotbarSystem.DirtyObjectSlots[curElement] == true)
-							if DoesWindowNameExist(curElement .. "Quantity") and (stateChanged or bpChangedThisTick or isDirtySlot or not itemLoc._initQtyDone) then
-								itemLoc._initQtyDone = true
-								HotbarSystem.DirtyObjectSlots[curElement] = nil
-								local qtyText, isEquip, effNum, isCharge = L"", false, nil, false
-								if hasItem then
-									qtyText, isEquip, effNum, isCharge = HotbarSystem.ResolveSlotQuantityLabel(
-										curElement, SystemData.UserAction.TYPE_USE_ITEM, id, item and item.quantity, oType, curHue, id, item
-									)
-								end
-								if itemLoc.lastQtyText ~= qtyText or itemLoc.lastIsCharge ~= (isCharge == true) then
-									itemLoc.lastQtyText = qtyText
-									itemLoc.lastIsCharge = (isCharge == true)
-									ApplySlotQuantityVisual(curElement, qtyText, isCharge, effNum)
-								end
-								if hasItem then
-									local alertVal = (effNum ~= nil) and effNum or (curQty or 0)
-									if not isEquip and alertVal > 0 and alertVal < 20 and Interface and Interface.LoadBoolean and Interface.LoadBoolean(curElement .. "EnableAlert", false) then
-										local alpha = math.min(0.48, math.max(0.18, (1.0 - (alertVal / 20)) * 0.48))
-										HotbarSystem.SetSlotAlert(curElement, true, 255, 55, 55, alpha)
-									else
-										HotbarSystem.SetSlotAlert(curElement, false)
-									end
-								end
-							end
-						elseif itemLoc and itemLoc.type == SystemData.UserAction.TYPE_USE_OBJECTTYPE then
-							local now = nowClock
-							if id > 0 and id < 2147483648 and WindowData and WindowData.ObjectTypeQuantity and not WindowData.ObjectTypeQuantity[id] and RegisterWindowData then
-								pcall(RegisterWindowData, WindowData.ObjectTypeQuantity.Type, id)
-								HotbarSystem.RegisteredGenericObjectType[curElement] = id
-							end
-							local qItem = (id > 0 and id < 2147483648 and WindowData and WindowData.ObjectTypeQuantity) and WindowData.ObjectTypeQuantity[id] or nil
-							local q = (qItem and tonumber(qItem.quantity)) or 0
-							local actObjType, actHue = 0, 0
+						end
+					elseif itemLoc and itemLoc.type == SystemData.UserAction.TYPE_USE_OBJECTTYPE then
+						local now = nowClock
+						if id > 0 and id < 2147483648 and WindowData and WindowData.ObjectTypeQuantity and not WindowData.ObjectTypeQuantity[id] and RegisterWindowData then
+							pcall(RegisterWindowData, WindowData.ObjectTypeQuantity.Type, id)
+							HotbarSystem.RegisteredGenericObjectType[curElement] = id
+						end
+						local qItem = (id > 0 and id < 2147483648 and WindowData and WindowData.ObjectTypeQuantity) and WindowData.ObjectTypeQuantity[id] or nil
+						local q = (qItem and tonumber(qItem.quantity)) or 0
+						-- Cache static actObjType/actHue per slot (reused in cooldown block below — eliminates duplicate C++ query!)
+						local actObjType = itemLoc._cachedActObjType
+						local actHue     = itemLoc._cachedActHue
+						if actObjType == nil then
+							actObjType, actHue = 0, 0
 							if UserActionUseObjectTypeGetObjectTypeHue then
-								actObjType, actHue = UserActionUseObjectTypeGetObjectTypeHue(id)
-								actObjType = tonumber(actObjType) or 0
-								actHue     = tonumber(actHue) or 0
+								local rawT, rawH = UserActionUseObjectTypeGetObjectTypeHue(id)
+								actObjType = tonumber(rawT) or 0
+								actHue     = tonumber(rawH) or 0
 							end
-							local cppNextId = (UserActionGetNextObjectId and UserActionGetNextObjectId(id)) or 0
-							local realId = cppNextId
-							if (not realId or realId <= 0) and HotbarSystem.GetSlotPreferredObjectId then
-								local prefId = HotbarSystem.GetSlotPreferredObjectId(curElement)
-								if prefId and prefId > 0 and DoesPlayerHaveItem and DoesPlayerHaveItem(prefId) then
-									realId = prefId
-								end
+							itemLoc._cachedActObjType = actObjType
+							itemLoc._cachedActHue     = actHue
+						end
+						local cppNextId = (UserActionGetNextObjectId and UserActionGetNextObjectId(id)) or 0
+						local realId = cppNextId
+						if (not realId or realId <= 0) and HotbarSystem.GetSlotPreferredObjectId then
+							local prefId = HotbarSystem.GetSlotPreferredObjectId(curElement)
+							if prefId and prefId > 0 and DoesPlayerHaveItem and DoesPlayerHaveItem(prefId) then
+								realId = prefId
 							end
-							local realObj = (realId and realId > 0 and WindowData and WindowData.ObjectInfo) and WindowData.ObjectInfo[realId] or nil
-							if q <= 0 and realId and realId > 0 and DoesPlayerHaveItem and DoesPlayerHaveItem(realId) then
-								q = (realObj and tonumber(realObj.quantity)) or 1
-							end
-							if q <= 0 and HotbarSystem.FindBestMatchingObjectInBackpack and (bpChangedThisTick or not itemLoc.nextFallbackScanAt or now >= itemLoc.nextFallbackScanAt) then
-								itemLoc.nextFallbackScanAt = now + 0.50
-								local scanType = (qItem and tonumber(qItem.objectType) and tonumber(qItem.objectType) > 0 and tonumber(qItem.objectType))
-									or (actObjType > 0 and actObjType)
-									or itemLoc.lastObjType
-									or itemLoc.iconId
-									or 0
-								local scanHue = (qItem and tonumber(qItem.hueId) and tonumber(qItem.hueId) > 0 and tonumber(qItem.hueId))
-									or (actHue > 0 and actHue)
-									or itemLoc.lastHueId
-									or 0
-								local bestOid, bestObj, _, totalQty = HotbarSystem.FindBestMatchingObjectInBackpack(curElement, id, scanType, scanHue, realId, realObj)
-								if bestOid and bestOid > 0 then
-									realId  = bestOid
-									realObj = bestObj or (WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[bestOid]) or realObj
-									q       = math.max(1, tonumber(totalQty) or (realObj and tonumber(realObj.quantity)) or 1)
-									if HotbarSystem.SetSlotPreferredObjectId then
-										HotbarSystem.SetSlotPreferredObjectId(curElement, bestOid)
-									end
-								end
-							end
-							-- BUG-415: Queue C++ TYPE_USE_OBJECTTYPE rebind outside ObjectSlots iteration when C++ exact-hue lookup failed
-							if (not cppNextId or cppNextId <= 0) and realId and realId > 0 and realObj then
-								local bType = tonumber(realObj.objectType) or 0
-								local bHue  = (realObj.hueId ~= nil) and tonumber(realObj.hueId) or 0
-								if bType > 0 and (bType ~= actObjType or bHue ~= actHue)
-									and (IsCursedCurioType(bType) or IsNinjaBeltType(bType) or IsFukiyaType(bType) or bType >= 32768)
-								then
-									pendingObjTypeRebinds = pendingObjTypeRebinds or {}
-									table.insert(pendingObjTypeRebinds, {
-										element   = curElement,
-										hotbarId  = itemLoc.hotbarId,
-										itemIndex = itemLoc.itemIndex,
-										subIndex  = itemLoc.subIndex or 0,
-										objType   = bType,
-										hueId     = bHue,
-										bestOid   = realId,
-									})
-								end
-							end
-							local hasItem = (q >= 1)
-							if not hasItem and itemLoc.dropGraceUntil and now < itemLoc.dropGraceUntil then
-								hasItem = true
-								q = 1
-							end
-							local curHue = (realObj and tonumber(realObj.hueId) and tonumber(realObj.hueId) > 0 and tonumber(realObj.hueId))
-								or (qItem and tonumber(qItem.hueId) and tonumber(qItem.hueId) > 0 and tonumber(qItem.hueId))
+						end
+						local realObj = (realId and realId > 0 and WindowData and WindowData.ObjectInfo) and WindowData.ObjectInfo[realId] or nil
+						if q <= 0 and realId and realId > 0 and DoesPlayerHaveItem and DoesPlayerHaveItem(realId) then
+							q = (realObj and tonumber(realObj.quantity)) or 1
+						end
+						local inGrace = (q <= 0 and itemLoc.dropGraceUntil ~= nil and now < itemLoc.dropGraceUntil)
+						if inGrace then itemLoc._hadDropGrace = true end
+						local graceEnded = (not inGrace and itemLoc._hadDropGrace == true)
+						if graceEnded then itemLoc._hadDropGrace = nil end
+
+						-- BUG-574: Event-driven missing-item scan (0 idle 0.50s full-backpack scans!)
+						if q <= 0 and HotbarSystem.FindBestMatchingObjectInBackpack
+							and (not itemLoc._missingChecked or bpChangedThisTick or (HotbarSystem.DirtyObjectSlots[curElement] == true) or graceEnded)
+						then
+							itemLoc._missingChecked = true
+							local scanType = (qItem and tonumber(qItem.objectType) and tonumber(qItem.objectType) > 0 and tonumber(qItem.objectType))
+								or (actObjType > 0 and actObjType)
+								or itemLoc.lastObjType
+								or itemLoc.iconId
+								or 0
+							local scanHue = (qItem and tonumber(qItem.hueId) and tonumber(qItem.hueId) > 0 and tonumber(qItem.hueId))
 								or (actHue > 0 and actHue)
 								or itemLoc.lastHueId
 								or 0
-							local oType = (realObj and tonumber(realObj.objectType) and tonumber(realObj.objectType) > 0 and tonumber(realObj.objectType))
-								or (qItem and tonumber(qItem.objectType) and tonumber(qItem.objectType) > 0 and tonumber(qItem.objectType))
-								or (actObjType > 0 and actObjType)
-								or itemLoc.iconId
-								or 0
-							local curQty = hasItem and q or nil
-							local vType  = (EquipmentData and EquipmentData.ResolveVisualTileArtId and EquipmentData.ResolveVisualTileArtId(oType, curQty)) or oType
-							local stuckOutOfStock = hasItem and HotbarSystem.SlotFilters[curElement] and HotbarSystem.SlotFilters[curElement]["out_of_stock"] ~= nil
-							local stateChanged = (itemLoc.lastHasItem ~= hasItem or (hasItem and curHue > 0 and itemLoc.lastHueId ~= curHue) or itemLoc.lastVisualType ~= vType or stuckOutOfStock or itemLoc.lastRawQty ~= curQty)
-							if stateChanged then
-								itemLoc.lastHasItem = hasItem
-								itemLoc.lastRawQty  = curQty
-								if oType > 0 then itemLoc.lastObjType = oType end
-								if curHue > 0 then itemLoc.lastHueId = curHue end
-								itemLoc.lastVisualType = vType
-								local elemIcon = curElement .. "SquareIcon"
-								if hasItem then
-									HotbarSystem.SetSlotFilter(curElement, "out_of_stock", false)
-									if oType > 0 and DoesWindowNameExist(elemIcon) then
-										HotbarSystem.RenderTileArtOnSlot(elemIcon, oType, curHue, realObj and realObj.hue, curQty)
-										WindowSetTintColor(elemIcon, 255, 255, 255)
-										WindowSetAlpha(elemIcon, 1.0)
-									end
-								elseif oType > 0 and DoesWindowNameExist(elemIcon) then
-									HotbarSystem.RenderTileArtOnSlot(elemIcon, oType, curHue, realObj and realObj.hue, nil)
-									WindowSetTintColor(elemIcon, 115, 115, 115)
-									HotbarSystem.SetSlotFilter(curElement, "out_of_stock", true)
+							local bestOid, bestObj, _, totalQty = HotbarSystem.FindBestMatchingObjectInBackpack(curElement, id, scanType, scanHue, realId, realObj)
+							if bestOid and bestOid > 0 then
+								realId  = bestOid
+								realObj = bestObj or (WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[bestOid]) or realObj
+								q       = math.max(1, tonumber(totalQty) or (realObj and tonumber(realObj.quantity)) or 1)
+								if HotbarSystem.SetSlotPreferredObjectId then
+									HotbarSystem.SetSlotPreferredObjectId(curElement, bestOid)
 								end
 							end
-							-- BUG-387: Event-driven dirty update (zero 0.50s idle polling!)
-							local isDirtySlot = (HotbarSystem.DirtyObjectSlots[curElement] == true)
-							if DoesWindowNameExist(curElement .. "Quantity") and (stateChanged or bpChangedThisTick or isDirtySlot or not itemLoc._initQtyDone) then
-								itemLoc._initQtyDone = true
-								HotbarSystem.DirtyObjectSlots[curElement] = nil
-								local qtyText, isEquip, effNum, isCharge = L"", false, nil, false
-								if hasItem then
-									qtyText, isEquip, effNum, isCharge = HotbarSystem.ResolveSlotQuantityLabel(
-										curElement, SystemData.UserAction.TYPE_USE_OBJECTTYPE, id, q, oType, curHue, realId, realObj
-									)
+						elseif q > 0 then
+							itemLoc._missingChecked = false
+						end
+						-- BUG-415: Queue C++ TYPE_USE_OBJECTTYPE rebind outside ObjectSlots iteration when C++ exact-hue lookup failed
+						if (not cppNextId or cppNextId <= 0) and realId and realId > 0 and realObj then
+							local bType = tonumber(realObj.objectType) or 0
+							local bHue  = (realObj.hueId ~= nil) and tonumber(realObj.hueId) or 0
+							if bType > 0 and (bType ~= actObjType or bHue ~= actHue)
+								and (IsCursedCurioType(bType) or IsNinjaBeltType(bType) or IsFukiyaType(bType) or bType >= 32768)
+							then
+								pendingObjTypeRebinds = pendingObjTypeRebinds or {}
+								table.insert(pendingObjTypeRebinds, {
+									element   = curElement,
+									hotbarId  = itemLoc.hotbarId,
+									itemIndex = itemLoc.itemIndex,
+									subIndex  = itemLoc.subIndex or 0,
+									objType   = bType,
+									hueId     = bHue,
+									bestOid   = realId,
+								})
+							end
+						end
+						local hasItem = (q >= 1)
+						if not hasItem and inGrace then
+							hasItem = true
+							q = 1
+						end
+						local curHue = (realObj and tonumber(realObj.hueId) and tonumber(realObj.hueId) > 0 and tonumber(realObj.hueId))
+							or (qItem and tonumber(qItem.hueId) and tonumber(qItem.hueId) > 0 and tonumber(qItem.hueId))
+							or (actHue > 0 and actHue)
+							or itemLoc.lastHueId
+							or 0
+						local oType = (realObj and tonumber(realObj.objectType) and tonumber(realObj.objectType) > 0 and tonumber(realObj.objectType))
+							or (qItem and tonumber(qItem.objectType) and tonumber(qItem.objectType) > 0 and tonumber(qItem.objectType))
+							or (actObjType > 0 and actObjType)
+							or itemLoc.iconId
+							or 0
+						resolvedObjType, resolvedHue = oType, curHue
+
+						local curQty = hasItem and q or nil
+						local vType  = (EquipmentData and EquipmentData.ResolveVisualTileArtId and EquipmentData.ResolveVisualTileArtId(oType, curQty)) or oType
+						local stuckOutOfStock = hasItem and HotbarSystem.SlotFilters[curElement] and HotbarSystem.SlotFilters[curElement]["out_of_stock"] ~= nil
+						local stateChanged = (itemLoc.lastHasItem ~= hasItem or (hasItem and curHue > 0 and itemLoc.lastHueId ~= curHue) or itemLoc.lastVisualType ~= vType or stuckOutOfStock or itemLoc.lastRawQty ~= curQty)
+						if stateChanged then
+							itemLoc.lastHasItem = hasItem
+							itemLoc.lastRawQty  = curQty
+							if oType > 0 then itemLoc.lastObjType = oType end
+							if curHue > 0 then itemLoc.lastHueId = curHue end
+							itemLoc.lastVisualType = vType
+							local elemIcon = curElement .. "SquareIcon"
+							if hasItem then
+								HotbarSystem.SetSlotFilter(curElement, "out_of_stock", false)
+								if oType > 0 and DoesWindowNameExist(elemIcon) then
+									HotbarSystem.RenderTileArtOnSlot(elemIcon, oType, curHue, realObj and realObj.hue, curQty)
+									WindowSetTintColor(elemIcon, 255, 255, 255)
+									WindowSetAlpha(elemIcon, 1.0)
 								end
-								if itemLoc.lastQtyText ~= qtyText or itemLoc.lastIsCharge ~= (isCharge == true) then
-									itemLoc.lastQtyText = qtyText
-									itemLoc.lastIsCharge = (isCharge == true)
-									ApplySlotQuantityVisual(curElement, qtyText, isCharge, effNum)
-								end
-								if hasItem then
-									local alertVal = (effNum ~= nil) and effNum or q
-									if not isEquip and alertVal > 0 and alertVal < 20 and Interface and Interface.LoadBoolean and Interface.LoadBoolean(curElement .. "EnableAlert", false) then
-										local alpha = math.min(0.48, math.max(0.18, (1.0 - (alertVal / 20)) * 0.48))
-										HotbarSystem.SetSlotAlert(curElement, true, 255, 55, 55, alpha)
-									else
-										HotbarSystem.SetSlotAlert(curElement, false)
-									end
+							elseif oType > 0 and DoesWindowNameExist(elemIcon) then
+								HotbarSystem.RenderTileArtOnSlot(elemIcon, oType, curHue, realObj and realObj.hue, nil)
+								WindowSetTintColor(elemIcon, 115, 115, 115)
+								HotbarSystem.SetSlotFilter(curElement, "out_of_stock", true)
+							end
+						end
+						-- BUG-387: Event-driven dirty update (zero 0.50s idle polling!)
+						local isDirtySlot = (HotbarSystem.DirtyObjectSlots[curElement] == true)
+						if DoesWindowNameExist(curElement .. "Quantity") and (stateChanged or bpChangedThisTick or isDirtySlot or not itemLoc._initQtyDone) then
+							itemLoc._initQtyDone = true
+							HotbarSystem.DirtyObjectSlots[curElement] = nil
+							local qtyText, isEquip, effNum, isCharge = L"", false, nil, false
+							if hasItem then
+								qtyText, isEquip, effNum, isCharge = HotbarSystem.ResolveSlotQuantityLabel(
+									curElement, SystemData.UserAction.TYPE_USE_OBJECTTYPE, id, q, oType, curHue, realId, realObj
+								)
+							end
+							if itemLoc.lastQtyText ~= qtyText or itemLoc.lastIsCharge ~= (isCharge == true) then
+								itemLoc.lastQtyText = qtyText
+								itemLoc.lastIsCharge = (isCharge == true)
+								ApplySlotQuantityVisual(curElement, qtyText, isCharge, effNum)
+							end
+							if hasItem then
+								local alertVal = (effNum ~= nil) and effNum or q
+								if not isEquip and alertVal > 0 and alertVal < 20 and Interface and Interface.LoadBoolean and Interface.LoadBoolean(curElement .. "EnableAlert", false) then
+									local alpha = math.min(0.48, math.max(0.18, (1.0 - (alertVal / 20)) * 0.48))
+									HotbarSystem.SetSlotAlert(curElement, true, 255, 55, 55, alpha)
+								else
+									HotbarSystem.SetSlotAlert(curElement, false)
 								end
 							end
 						end
+					end
 
-						local objectType, hue = 0, 0
-						if UserActionUseObjectTypeGetObjectTypeHue then
-							objectType, hue = UserActionUseObjectTypeGetObjectTypeHue(id)
-						end
-						if item then
-							objectType = tonumber(item.objectType) or objectType or 0
-							hue = tonumber(item.hueId) or hue or 0
-						end
+					-- BUG-574: Reuse resolvedObjType/resolvedHue (eliminates duplicate UserActionUseObjectTypeGetObjectTypeHue C++ call)
+					local objectType, hue = resolvedObjType, resolvedHue
+					if objectType == 0 and item then
+						objectType = tonumber(item.objectType) or 0
+						hue = tonumber(item.hueId) or hue
+					end
 
-						if objectType == 3617 or objectType == 3817 then
-							HotbarSystem.UpdateCooldownSlot(curElement, HotbarSystem.BandageDelayTime, 7)
-						elseif objectType == 3852 then
-							HotbarSystem.UpdateCooldownSlot(curElement, HotbarSystem.HealPotDelayTime, 10)
-						elseif objectType == 12248 and hue == 1160 then
-							HotbarSystem.UpdateCooldownSlot(curElement, HotbarSystem.AppleDelayTime, 30)
-						elseif objectType == 12247 and hue == 1154 then
-							HotbarSystem.UpdateCooldownSlot(curElement, HotbarSystem.GrapeDelayTime, 120)
-						elseif objectType == 3849 and (hue == 13 or hue == 1160 or hue == 1161 or hue == 1260) then
-							local snRem, snMax = HotbarSystem.GetCooldown("Supernova")
+					local hadCdVis = (HotbarSystem._CooldownVisualState[curElement] ~= nil)
+					if objectType == 3617 or objectType == 3817 then
+						if bandCd > 0 or hadCdVis then
+							HotbarSystem.UpdateCooldownSlot(curElement, bandCd, 7)
+						end
+					elseif objectType == 3852 then
+						if healPotCd > 0 or hadCdVis then
+							HotbarSystem.UpdateCooldownSlot(curElement, healPotCd, 10)
+						end
+					elseif objectType == 12248 and hue == 1160 then
+						if appleCd > 0 or hadCdVis then
+							HotbarSystem.UpdateCooldownSlot(curElement, appleCd, 30)
+						end
+					elseif objectType == 12247 and hue == 1154 then
+						if grapeCd > 0 or hadCdVis then
+							HotbarSystem.UpdateCooldownSlot(curElement, grapeCd, 120)
+						end
+					elseif objectType == 3849 and (hue == 13 or hue == 1160 or hue == 1161 or hue == 1260) then
+						local snRem, snMax = HotbarSystem.GetCooldown("Supernova")
+						if snRem > 0 or hadCdVis then
 							HotbarSystem.UpdateCooldownSlot(curElement, snRem, snMax > 0 and snMax or 120)
-						elseif objectType == 3846 and (hue == 1161 or hue == 1160 or hue == 1260) then
-							local cfRem, cfMax = HotbarSystem.GetCooldown("Conflagration")
+						end
+					elseif objectType == 3846 and (hue == 1161 or hue == 1160 or hue == 1260) then
+						local cfRem, cfMax = HotbarSystem.GetCooldown("Conflagration")
+						if cfRem > 0 or hadCdVis then
 							HotbarSystem.UpdateCooldownSlot(curElement, cfRem, cfMax > 0 and cfMax or 30)
 						end
 					end
@@ -6386,10 +6537,9 @@ function HotbarSystem.Update(timePassed)
 			local eligible = (HotbarSystem.SKILL_COOLDOWN_INFO and HotbarSystem.SKILL_COOLDOWN_INFO[id] ~= nil)
 			local slotRem = (eligible and skillRem > 0 and (isGlobalSkillCd or activeSkillId == id)) and skillRem or 0
 			for element, _ in pairs(tbl) do
-				local fnd = element and string.find(element, "Button")
-				if fnd then
-					local hotbarId = tonumber(string.sub(element, 7, fnd - 1))
-					if not Hotbar.IsShrunken(hotbarId) and DoesWindowNameExist(element) then
+				if slotRem > 0 or HotbarSystem._CooldownVisualState[element] ~= nil then
+					local hotbarId = GetSlotCoords(element)
+					if hotbarId and not Hotbar.IsShrunken(hotbarId) and DoesWindowNameExist(element) then
 						HotbarSystem.UpdateCooldownSlot(element, slotRem, skillMax)
 					end
 				end
@@ -6400,11 +6550,10 @@ function HotbarSystem.Update(timePassed)
 	if HotbarSystem.MacroSkillSlots then
 		for element, mSkillId in pairs(HotbarSystem.MacroSkillSlots) do
 			if mSkillId then
-				local fnd = element and string.find(element, "Button")
-				if fnd then
-					local hotbarId = tonumber(string.sub(element, 7, fnd - 1))
-					if not Hotbar.IsShrunken(hotbarId) and DoesWindowNameExist(element) then
-						local slotRem = (skillRem > 0 and (isGlobalSkillCd or activeSkillId == mSkillId)) and skillRem or 0
+				local slotRem = (skillRem > 0 and (isGlobalSkillCd or activeSkillId == mSkillId)) and skillRem or 0
+				if slotRem > 0 or HotbarSystem._CooldownVisualState[element] ~= nil then
+					local hotbarId = GetSlotCoords(element)
+					if hotbarId and not Hotbar.IsShrunken(hotbarId) and DoesWindowNameExist(element) then
 						HotbarSystem.UpdateCooldownSlot(element, slotRem, skillMax)
 					end
 				end
@@ -6412,71 +6561,66 @@ function HotbarSystem.Update(timePassed)
 		end
 	end
 
-	-- 4. Spell Slots (Cooldowns + Range / Mana / Casting Filters)
+	-- 4. Spell Slots (Cooldowns + Range / Mana / Casting Filters) — BUG-574: Pre-parsed coords + per-tick AutoTarget cache + dirty filters
+	local atMod = Artemis and Artemis.AutoTarget
+	if atMod and atMod.BeginRangeSyncTick then
+		atMod.BeginRangeSyncTick()
+	end
+	local isCastingNow = (Interface and Interface.CurrentSpell and Interface.CurrentSpell.casting) == true
+	local evaCd  = tonumber(HotbarSystem.EvasionCooldown) or 0
+	local attCd  = tonumber(HotbarSystem.AttunementCooldown) or 0
+	local ethCd  = tonumber(HotbarSystem.EtherealVoyageCooldown) or 0
+	local reflCd = tonumber(HotbarSystem.ReflectionCooldown) or 0
+
 	for id, tbl in pairs(HotbarSystem.Spells) do
 		if type(tbl) == "table" then
 			for element, _ in pairs(tbl) do
-				local fnd = element and string.find(element, "Button")
-				if fnd then
-					local hotbarId  = tonumber(string.sub(element, 7, fnd - 1))
-					local itemIndex = tonumber(string.sub(element, fnd + 6))
-					if not Hotbar.IsShrunken(hotbarId) and DoesWindowNameExist(element) then
-						if id == 403 then
-							HotbarSystem.UpdateCooldownSlot(element, HotbarSystem.EvasionCooldown, 16)
-						elseif id == 604 then
-							HotbarSystem.UpdateCooldownSlot(element, HotbarSystem.AttunementCooldown, 120)
-						elseif id == 613 then
-							HotbarSystem.UpdateCooldownSlot(element, HotbarSystem.EtherealVoyageCooldown, 300)
-						elseif id == 36 then
-							HotbarSystem.UpdateCooldownSlot(element, HotbarSystem.ReflectionCooldown, 30)
-						end
+				local hotbarId, itemIndex = GetSlotCoords(element)
+				if hotbarId and not Hotbar.IsShrunken(hotbarId) and DoesWindowNameExist(element) then
+					local hadCdVis = (HotbarSystem._CooldownVisualState[element] ~= nil)
+					if id == 403 then
+						if evaCd > 0 or hadCdVis then HotbarSystem.UpdateCooldownSlot(element, evaCd, 16) end
+					elseif id == 604 then
+						if attCd > 0 or hadCdVis then HotbarSystem.UpdateCooldownSlot(element, attCd, 120) end
+					elseif id == 613 then
+						if ethCd > 0 or hadCdVis then HotbarSystem.UpdateCooldownSlot(element, ethCd, 300) end
+					elseif id == 36 then
+						if reflCd > 0 or hadCdVis then HotbarSystem.UpdateCooldownSlot(element, reflCd, 30) end
+					end
 
-						-- [BUG-173] Never lock or red-overlay TARGETTYPE_CURRENT spells when out of range.
-						-- Instead, dynamically fall back C++ raw TargetType to CURSOR while out of range (when AutoTarget is OFF)
-						-- so both mouse clicks and keyboard hotkeys can pre-cast with cursor and restore TARGETTYPE_CURRENT in range.
-						if Artemis and Artemis.AutoTarget and Artemis.AutoTarget.SyncOutOfRangeFallback then
-							Artemis.AutoTarget.SyncOutOfRangeFallback(hotbarId, itemIndex, id)
-						end
+					-- [BUG-173] Never lock or red-overlay TARGETTYPE_CURRENT spells when out of range.
+					if atMod and atMod.SyncOutOfRangeFallback then
+						atMod.SyncOutOfRangeFallback(hotbarId, itemIndex, id)
+					end
+
+					local st = HotbarSystem._SpellSlotState[element]
+					if not st then
+						st = {}
+						HotbarSystem._SpellSlotState[element] = st
+					end
+					if not st.initDone or (HotbarSystem.SlotFilters[element] and HotbarSystem.SlotFilters[element]["out_of_range"] ~= nil) then
 						HotbarSystem.SetSlotFilter(element, "out_of_range", false)
-						HotbarSystem.SetSlotFilter(element, "casting", (Interface and Interface.CurrentSpell and Interface.CurrentSpell.casting) == true)
+					end
+					if not st.initDone or st.casting ~= isCastingNow then
+						st.casting = isCastingNow
+						HotbarSystem.SetSlotFilter(element, "casting", isCastingNow)
+					end
+					if not st.initDone then
+						st.initDone = true
 						ButtonSetDisabledFlag(element, false)
 					end
 				end
 			end
 		end
 	end
+	if atMod and atMod.EndRangeSyncTick then
+		atMod.EndRangeSyncTick()
+	end
 
-	-- 5. Player Stat Slots (Live Sync on Login & Equipment Changes)
+	-- 5. Player Stat Slots (BUG-574: Zero-allocation per-slot numeric dirty check instead of 22-arg string.format)
 	if HotbarSystem.PlayerStatsElements and next(HotbarSystem.PlayerStatsElements) ~= nil and WindowData and WindowData.PlayerStatus then
-		local ps = WindowData.PlayerStatus
-		local sig = string.format(
-			"%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d",
-			tonumber(ps.CurrentHealth) or 0,
-			tonumber(ps.CurrentStamina) or 0,
-			tonumber(ps.CurrentMana) or 0,
-			tonumber(ps.Strength) or 0,
-			tonumber(ps.Dexterity) or 0,
-			tonumber(ps.Intelligence) or 0,
-			tonumber(ps.Weight) or 0,
-			tonumber(ps.MaxWeight) or 0,
-			tonumber(ps.Gold) or 0,
-			tonumber(ps.Followers) or 0,
-			tonumber(ps.Luck) or 0,
-			tonumber(ps.PhysicalResist) or 0,
-			tonumber(ps.FireResist) or 0,
-			tonumber(ps.ColdResist) or 0,
-			tonumber(ps.PoisonResist) or 0,
-			tonumber(ps.EnergyResist) or 0,
-			tonumber(ps.MinDamage or ps.Damage) or 0,
-			tonumber(ps.MaxDamage) or 0,
-			tonumber(ps.HitChanceIncrease) or 0,
-			tonumber(ps.DefenseChanceIncrease) or 0,
-			tonumber(ps.DamageChanceIncrease) or 0,
-			tonumber(ps.TithingPoints) or 0
-		)
-		if HotbarSystem._LastPlayerStatsSig ~= sig then
-			HotbarSystem._LastPlayerStatsSig = sig
-			HotbarSystem.UpdatePlayerStat()
+		for element, statId in pairs(HotbarSystem.PlayerStatsElements) do
+			HotbarSystem.UpdatePlayerStatLabel(element, statId, false)
 		end
 	end
 end

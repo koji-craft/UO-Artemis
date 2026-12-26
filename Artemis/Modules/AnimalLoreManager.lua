@@ -2668,6 +2668,16 @@ function AL.ScanTrainingJournal()
 	local startIdx = math.max(AL._LastChatLogCount, total - 16)
 	AL._LastChatLogCount = total
 
+	-- BUG-578 (PB-15): Skip UTF-8 decoding when player has 0 pets and no active Animal Lore / training session
+	local hasPets = (PetWindow and type(PetWindow.SortedPet) == "table" and #PetWindow.SortedPet > 0)
+		or (WindowData and WindowData.Pets and type(WindowData.Pets.PetId) == "table" and #WindowData.Pets.PetId > 0)
+	local hasActiveSession = (AL.CurrentLore ~= nil)
+		or ((tonumber(AL.LastTrainingPetId) or 0) > 0)
+		or (AL.TrainSession and AL.TrainSession.pending ~= nil)
+	if not hasPets and not hasActiveSession then
+		return
+	end
+
 	local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
 	for idx = startIdx, total - 1 do
 		local okE, _, _, msgW = pcall(TextLogGetEntry, "Chat", idx)

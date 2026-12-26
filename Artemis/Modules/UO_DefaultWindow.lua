@@ -58,17 +58,24 @@ function UO_DefaultWindow.CloseDialog()
 	--If the On Close Callback is not nil that means the window has a call back function they want to run before
 	--the window closes
 	if( Interface.OnCloseCallBack and Interface.OnCloseCallBack[activeDialog] ~= nil) then
-		Interface.OnCloseCallBack[activeDialog]()
+		local cb = Interface.OnCloseCallBack[activeDialog]
+		Interface.OnCloseCallBack[activeDialog] = nil
+		cb()
 	end
 	
 	if DoesWindowNameExist( activeDialog ) then
 		if( Interface.DestroyWindowOnClose and Interface.DestroyWindowOnClose[activeDialog] ~= nil ) then
+			Interface.DestroyWindowOnClose[activeDialog] = nil
 			DestroyWindow(activeDialog)
 		else
 			WindowSetShowing(activeDialog, false)
 		end
 		if DoesWindowNameExist( activeDialog.."Chrome_UO_WindowCloseButton" ) then 
 			ButtonSetPressedFlag(activeDialog.."Chrome_UO_WindowCloseButton", false)
+		end
+	else
+		if Interface.DestroyWindowOnClose then
+			Interface.DestroyWindowOnClose[activeDialog] = nil
 		end
 	end
 end

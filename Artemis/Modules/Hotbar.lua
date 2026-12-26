@@ -310,9 +310,12 @@ function Hotbar.GetSavedWindowPositionEntry(windowName)
 end
 
 Hotbar._MigratedLegacyPosThisBoot = Hotbar._MigratedLegacyPosThisBoot or {}
+Hotbar._ShrunkenById = Hotbar._ShrunkenById or {}
+Hotbar._DestroyingBar = Hotbar._DestroyingBar or {}
 
 function Hotbar.SaveHotbarPosition(windowName, closing, explicitX, explicitY, fromInitMigration)
 	if not windowName or type(windowName) ~= "string" then return end
+	if Hotbar._DestroyingBar and Hotbar._DestroyingBar[windowName] then return end
 	if not fromInitMigration and Hotbar._MigratedLegacyPosThisBoot then
 		Hotbar._MigratedLegacyPosThisBoot[windowName] = false
 	end
@@ -610,6 +613,7 @@ function Hotbar.ReloadHotbar(hotbarId)
 	end
 
 	local closed = (Interface and Interface.LoadBoolean and Interface.LoadBoolean(hotbar .. "Closed", false)) == true
+	Hotbar._ShrunkenById[hotbarId] = closed
 	if not closed then
 		WindowSetDimensions(hotbar, normW, normH)
 	end
@@ -778,6 +782,9 @@ function Hotbar.Shutdown()
 	if Interface and Interface.IsShuttingDown then return end
 	local this = SystemData.ActiveWindow.name
 	local hotbarId = WindowGetId(this)
+	if hotbarId and Hotbar._ShrunkenById then
+		Hotbar._ShrunkenById[hotbarId] = nil
+	end
 	if SnapUtils and SnapUtils.SnappableWindows then
 		SnapUtils.SnappableWindows[this] = nil
 	end
@@ -787,7 +794,9 @@ function Hotbar.Shutdown()
 	if ItemProperties and ItemProperties.GetCurrentWindow and ItemProperties.GetCurrentWindow() == "Hotbar" .. hotbarId then
 		ItemProperties.ClearMouseOverItem()
 	end
-	Hotbar.SaveHotbarPosition(this, true)
+	if not (Hotbar._DestroyingBar and Hotbar._DestroyingBar[this]) then
+		Hotbar.SaveHotbarPosition(this, true)
+	end
 end
 
 function Hotbar.SetLocked(hotbarId, locked)
@@ -854,23 +863,39 @@ function Hotbar.HideBar(windowName)
 	end
 end
 
-function Hotbar.IsShrunken(hotbarId, curWindow)
-	if not hotbarId then
+function Hotbar.RefreshShrunkenCache(hotbarId, curWindow)
+	if not hotbarId and curWindow then
 		hotbarId = WindowGetId(curWindow)
 	end
+	if not hotbarId then return false end
 	if not curWindow then
-		curWindow = "Hotbar" .. hotbarId
+		curWindow = "Hotbar" .. tostring(hotbarId)
 	end
-	local locked = (SystemData and SystemData.Hotbar and SystemData.Hotbar[hotbarId] and SystemData.Hotbar[hotbarId].Locked) == true
-	local lockWithHandle = (Interface and Interface.LoadBoolean and Interface.LoadBoolean(curWindow .. "LockWithHandle", false)) == true
-	if not locked or lockWithHandle then
-		local width, height = WindowGetDimensions(curWindow)
-		if (width == Hotbar.HANDLE_OFFSET and height == Hotbar.BUTTON_SIZE)
-			or (width == Hotbar.BUTTON_SIZE and height == Hotbar.HANDLE_OFFSET) then
-			return true
+	local isShrunk = false
+	if DoesWindowNameExist(curWindow) then
+		local locked = (SystemData and SystemData.Hotbar and SystemData.Hotbar[hotbarId] and SystemData.Hotbar[hotbarId].Locked) == true
+		local lockWithHandle = (Interface and Interface.LoadBoolean and Interface.LoadBoolean(curWindow .. "LockWithHandle", false)) == true
+		if not locked or lockWithHandle then
+			local width, height = WindowGetDimensions(curWindow)
+			if (width == Hotbar.HANDLE_OFFSET and height == Hotbar.BUTTON_SIZE)
+				or (width == Hotbar.BUTTON_SIZE and height == Hotbar.HANDLE_OFFSET) then
+				isShrunk = true
+			end
 		end
 	end
-	return false
+	Hotbar._ShrunkenById[hotbarId] = isShrunk
+	return isShrunk
+end
+
+-- BUG-574: O(1) cached IsShrunken lookup (0 C++ calls / 0 string concats per 50ms slot tick)
+function Hotbar.IsShrunken(hotbarId, curWindow)
+	if hotbarId ~= nil then
+		local cached = Hotbar._ShrunkenById[hotbarId]
+		if cached ~= nil then
+			return cached
+		end
+	end
+	return Hotbar.RefreshShrunkenCache(hotbarId, curWindow)
 end
 
 function Hotbar.ShrinkBDown()
@@ -928,6 +953,7 @@ function Hotbar.Shrink(hotbar, Bypass)
 		WindowSetShowing(hotbar .. "ResizeButton", false)
 		Interface.SaveBoolean(hotbar .. "Closed", true)
 	end
+	if hotbarId then Hotbar._ShrunkenById[hotbarId] = true end
 	Hotbar.UpdateHandleTextures(hotbarId, width, height)
 end
 
@@ -955,6 +981,7 @@ function Hotbar.Enlarge(hotbar)
 		end
 	end
 	Interface.SaveBoolean(hotbar .. "Closed", false)
+	if hotbarId then Hotbar._ShrunkenById[hotbarId] = false end
 	Hotbar.OnResizeEnd(hotbar)
 	Hotbar.UpdateHandleTextures(hotbarId, width, height)
 end
@@ -1031,6 +1058,7 @@ function Hotbar.OnResizeEnd(curWindow)
 	if not hotbarId or not SystemData.Hotbar[hotbarId] then return end
 
 	local closed = (Interface and Interface.LoadBoolean and Interface.LoadBoolean(curWindow .. "Closed", false)) == true
+	Hotbar._ShrunkenById[hotbarId] = closed
 	if closed then
 		return
 	end

@@ -565,14 +565,26 @@ function Login.Initialize()
     -- calls SaveCharacterSettings (0x00494270) BEFORE SaveUserSettings (0x004936d0).
     -- Calling UserSettingsChanged() while in LoginState (isConnected == false) overwrites character.xml
     -- with the empty post-logout / initial memory state!
-    if UserSettingsChanged and not Login.org_UserSettingsChanged then
-        Login.org_UserSettingsChanged = UserSettingsChanged
-        UserSettingsChanged = function(...)
-            if (SystemData and SystemData.PlayState and SystemData.PlayState.isConnected)
-                or (InterfaceCore and InterfaceCore.IsInGame) then
-                return Login.org_UserSettingsChanged(...)
+    -- [BUG-572] Preserve the C++ original once in _G._ArtemisOrigUserSettingsChanged so relogin (which reloads
+    -- Login.lua and resets Login = {}) never captures the wrapper and never self-recurses.
+    if type(UserSettingsChanged) == "function" then
+        if not _G._ArtemisOrigUserSettingsChanged or UserSettingsChanged ~= _G._ArtemisGuardedUserSettingsChanged then
+            _G._ArtemisOrigUserSettingsChanged = UserSettingsChanged
+        end
+        Login.org_UserSettingsChanged = _G._ArtemisOrigUserSettingsChanged
+        if not _G._ArtemisUserSettingsGuarded or UserSettingsChanged ~= _G._ArtemisGuardedUserSettingsChanged then
+            _G._ArtemisGuardedUserSettingsChanged = _G._ArtemisGuardedUserSettingsChanged or function(...)
+                if (SystemData and SystemData.PlayState and SystemData.PlayState.isConnected)
+                    or (InterfaceCore and InterfaceCore.IsInGame) then
+                    local origFn = _G._ArtemisOrigUserSettingsChanged
+                    if type(origFn) == "function" then
+                        return origFn(...)
+                    end
+                end
+                return false
             end
-            return false
+            _G._ArtemisUserSettingsGuarded = true
+            UserSettingsChanged = _G._ArtemisGuardedUserSettingsChanged
         end
     end
 
@@ -590,7 +602,7 @@ function Login.Initialize()
     
     local  verMajor, verMinor, verSub, verBuild = GetBuildVersion()
     if DoesWindowNameExist("LoginBuildArtemisVersion") then
-        LabelSetText("LoginBuildArtemisVersion", L"Artemis v1.0.0 (Build 2026.12.25.2055)")
+        LabelSetText("LoginBuildArtemisVersion", L"Artemis v1.0.0 (Build 2026.12.26.2157)")
         LabelSetTextColor("LoginBuildArtemisVersion", 96, 196, 255)
     end
     LabelSetText("LoginBuildVersion", L"UOSA Client Build: " .. verMajor .. L"." .. verMinor .. L"." .. verSub .. L"." .. verBuild)

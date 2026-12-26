@@ -364,8 +364,40 @@ function TargetWindow.GetWinScale()
 end
 
 TargetWindow.FullOPLNameCache  = TargetWindow.FullOPLNameCache  or {}
+TargetWindow._FullOPLCacheCnt  = TargetWindow._FullOPLCacheCnt  or 0
 TargetWindow.OwnedItemPropsRef = TargetWindow.OwnedItemPropsRef or {}
 TargetWindow.PendingOPLNameId  = 0
+
+-- BUG-577 (ML-15): Bounded cache sweeper for KnownPlayers / KnownTamable / FullOPLNameCache
+function TargetWindow.PruneTargetCaches()
+	local isOnScreen = Artemis and Artemis.DataStore and Artemis.DataStore.IsMobileOnScreen
+	local curTgt = tonumber(TargetWindow.TargetId) or 0
+	local function pruneMap(tbl, limit)
+		if type(tbl) ~= "table" then return 0 end
+		local cnt = 0
+		for _ in pairs(tbl) do cnt = cnt + 1 end
+		if cnt <= limit then return cnt end
+		for mid, _ in pairs(tbl) do
+			if mid ~= curTgt and (not isOnScreen or not isOnScreen(mid)) then
+				tbl[mid] = nil
+				cnt = cnt - 1
+			end
+		end
+		if cnt > limit then
+			for mid, _ in pairs(tbl) do
+				if mid ~= curTgt then
+					tbl[mid] = nil
+					cnt = cnt - 1
+					if cnt <= math.floor(limit * 0.5) then break end
+				end
+			end
+		end
+		return cnt
+	end
+	pruneMap(TargetWindow.KnownPlayers, 256)
+	pruneMap(TargetWindow.KnownTamable, 256)
+	TargetWindow._FullOPLCacheCnt = pruneMap(TargetWindow.FullOPLNameCache, 256)
+end
 
 local TRUNCATED_29_SUFFIX_FIXES = {
 	{ tail = " drago",    add = "n" },
@@ -423,6 +455,12 @@ function TargetWindow.ResolveFullMobileName(id, mobNameW)
 					if pos then
 						local completed = string.sub(sOpl, pos)
 						local fullW = W(completed)
+						if not TargetWindow.FullOPLNameCache[id] then
+							if (TargetWindow._FullOPLCacheCnt or 0) >= 256 then
+								TargetWindow.PruneTargetCaches()
+							end
+							TargetWindow._FullOPLCacheCnt = (TargetWindow._FullOPLCacheCnt or 0) + 1
+						end
 						TargetWindow.FullOPLNameCache[id] = fullW
 						if TargetWindow.PendingOPLNameId == id then
 							TargetWindow.PendingOPLNameId = 0
@@ -946,7 +984,113 @@ function TargetWindow.ToggleLock()
 	TargetWindow.ApplyLockState()
 end
 
+-- BUG-581: Session/character-switch stale target prevention helpers
+function TargetWindow.ResetSessionCaches()
+	TargetWindow.PreviousTargets    = {}
+	TargetWindow.KnownPlayers       = {}
+	TargetWindow.KnownTamable       = {}
+	TargetWindow.FullOPLNameCache   = {}
+	TargetWindow._FullOPLCacheCnt   = 0
+	TargetWindow.PendingOPLNameId   = 0
+	TargetWindow.LastPolledTargetId = 0
+end
+
+function TargetWindow.IsTargetEntityValid(tid, tType)
+	tid = tonumber(tid) or 0
+	if tid == 0 then return false end
+	tType = tonumber(tType) or 0
+	if tType == TargetWindow.MOBILE_TYPE then
+		if type(IsMobile) == "function" then
+			local ok, res = pcall(IsMobile, tid)
+			if ok and res ~= true then return false end
+		end
+	elseif tType == TargetWindow.OBJECT_TYPE or tType == TargetWindow.CORPSE_TYPE then
+		if type(IsValidObject) == "function" then
+			local ok, res = pcall(IsValidObject, tid)
+			if ok and res ~= true then return false end
+		end
+	end
+	return true
+end
+
+function TargetWindow.ForceClearStaleTarget(clearCaches)
+	if clearCaches then
+		TargetWindow.ResetSessionCaches()
+	end
+	if SmartTarget and SmartTarget.ClearTarget then
+		pcall(SmartTarget.ClearTarget)
+	else
+		if HandleSingleLeftClkTarget then
+			pcall(HandleSingleLeftClkTarget, 0)
+		end
+		if WindowData and WindowData.CurrentTarget then
+			WindowData.CurrentTarget.TargetId     = 0
+			WindowData.CurrentTarget.TargetType   = 0
+			WindowData.CurrentTarget.HasTarget    = false
+			WindowData.CurrentTarget.HasPaperdoll = false
+		end
+		if TargetWindow.ClearPreviousTarget then
+			pcall(TargetWindow.ClearPreviousTarget)
+		end
+	end
+	TargetWindow.LastPolledTargetId = 0
+	if TargetWindow.WindowName and DoesWindowNameExist(TargetWindow.WindowName) then
+		WindowSetShowing(TargetWindow.WindowName, false)
+	end
+end
+
+function TargetWindow.Shutdown()
+	-- Record last active character ID before teardown so next login can detect character switch
+	local pid = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
+	if pid > 0 then
+		_G._ArtemisLastSessionPlayerId = pid
+	end
+
+	-- Keep target intact across intentional same-character /reloadui
+	if _G._ArtemisTargetKeepOnReload == true then
+		return
+	end
+
+	-- R-01-82 safety: NEVER call C++ UnregisterWindowData / HandleSingleLeftClkTarget during Interface.Shutdown()
+	if WindowData and WindowData.CurrentTarget then
+		WindowData.CurrentTarget.TargetId     = 0
+		WindowData.CurrentTarget.TargetType   = 0
+		WindowData.CurrentTarget.HasTarget    = false
+		WindowData.CurrentTarget.HasPaperdoll = false
+	end
+
+	TargetWindow.TargetId              = 0
+	TargetWindow.TargetType            = 0
+	TargetWindow.HasTarget             = false
+	TargetWindow.CurrentCreature       = nil
+	TargetWindow.RegisteredPaperdollId = nil
+	TargetWindow.LastDist              = -999
+	TargetWindow.LastUsingPaperdollTex = false
+	TargetWindow.PortraitRetryTicks    = 0
+	TargetWindow.LastNameW             = nil
+	TargetWindow.LastNameCol           = nil
+	TargetWindow.LastFillW             = -1
+	TargetWindow.LastHPValStr          = nil
+	TargetWindow.LastFrameColSig       = nil
+	TargetWindow._SyncHpCur            = nil
+	TargetWindow._SyncHpMax            = nil
+	TargetWindow._SyncHpDead           = nil
+	TargetWindow._SyncHpVis            = nil
+	TargetWindow._SyncHpNoto           = nil
+	TargetWindow.ResetSessionCaches()
+
+	if TargetWindow.WindowName and DoesWindowNameExist(TargetWindow.WindowName) then
+		WindowSetShowing(TargetWindow.WindowName, false)
+	end
+end
+
 function TargetWindow.Initialize()
+	-- BUG-581: Consume one-shot /reloadui keep flag at startup
+	local keepOnReload = (_G._ArtemisTargetKeepOnReload == true)
+	_G._ArtemisTargetKeepOnReload = nil
+	TargetWindow._BootKeepOnReload   = keepOnReload
+	TargetWindow._SessionCharChecked = false
+
 	local UI = Artemis.UI
 	local win = TargetWindow.WindowName
 
@@ -1124,8 +1268,27 @@ function TargetWindow.Initialize()
 	TargetWindow.ApplyFrameColors(TargetWindow.NotorietyFrameColors[1])
 	WindowSetShowing(win, false)
 
-	if WindowData and WindowData.CurrentTarget and (tonumber(WindowData.CurrentTarget.TargetId) or 0) ~= 0 then
-		TargetWindow.UpdateTarget()
+	-- BUG-581: Prevent stale target carry-over across logout / character switch / disconnect
+	local curPlayerId = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
+	local lastPid     = tonumber(_G._ArtemisLastSessionPlayerId) or 0
+	local charSwitched = (curPlayerId > 0 and lastPid > 0 and curPlayerId ~= lastPid)
+	if curPlayerId > 0 then
+		_G._ArtemisLastSessionPlayerId = curPlayerId
+		TargetWindow._SessionCharChecked = true
+	end
+
+	if not keepOnReload or charSwitched then
+		TargetWindow.ResetSessionCaches()
+	end
+
+	local rawTid  = (WindowData and WindowData.CurrentTarget and tonumber(WindowData.CurrentTarget.TargetId)) or 0
+	local rawType = (WindowData and WindowData.CurrentTarget and tonumber(WindowData.CurrentTarget.TargetType)) or 0
+	if rawTid ~= 0 then
+		if (not keepOnReload) or charSwitched or (not TargetWindow.IsTargetEntityValid(rawTid, rawType)) then
+			TargetWindow.ForceClearStaleTarget(not keepOnReload or charSwitched)
+		else
+			TargetWindow.UpdateTarget()
+		end
 	end
 end
 
@@ -3849,6 +4012,9 @@ function BuffDebuff.HandleBuffRemoved(buffId)
 	BuffDebuff.MaxTimers[buffId] = nil
 	BuffDebuff.ActiveBuffs[buffId] = nil
 	BuffDebuff.Fade[buffId] = nil
+	if BuffDebuff._TimerLabelCache then BuffDebuff._TimerLabelCache[buffId] = nil end
+	if BuffDebuff._TimerUrgentCache then BuffDebuff._TimerUrgentCache[buffId] = nil end
+	if BuffDebuff._TimerScaleCache then BuffDebuff._TimerScaleCache[buffId] = nil end
 
 	if DoesWindowNameExist(iconName) then
 		if WindowUtils and WindowUtils.SaveWindowPosition then
@@ -3864,36 +4030,53 @@ function BuffDebuff.HandleBuffRemoved(buffId)
 end
 
 function BuffDebuff.UpdateTimer(timePassed)
+	BuffDebuff._TimerLabelCache  = BuffDebuff._TimerLabelCache  or {}
+	BuffDebuff._TimerUrgentCache = BuffDebuff._TimerUrgentCache or {}
+	BuffDebuff._TimerScaleCache  = BuffDebuff._TimerScaleCache  or {}
+	local lblCache   = BuffDebuff._TimerLabelCache
+	local urgCache   = BuffDebuff._TimerUrgentCache
+	local scaleCache = BuffDebuff._TimerScaleCache
+
 	local endNumber = #AdvancedBuff.TableOrderGood
 	local goodScale = (DoesWindowNameExist(AdvancedBuff.WindowNameGood) and WindowGetScale(AdvancedBuff.WindowNameGood)) or 1.0
 	for i = 1, endNumber do
 		local buffId = AdvancedBuff.TableOrderGood[i]
 		local iconName = "BuffDebuffIcon" .. tostring(buffId)
 		if DoesWindowNameExist(iconName) then
-			local timer = L""
+			local timerStr = ""
 			local rem = tonumber(BuffDebuff.Timers[buffId]) or 0
 			if rem > 0 then
 				local min = math.floor(rem / 60)
 				if min >= 60 then
 					local prefix = ((min / 60) - math.floor(min / 60) > 0) and ">" or ""
 					local h = math.floor(min / 60)
-					timer = StringToWString(prefix .. tostring(h) .. "h")
+					timerStr = prefix .. tostring(h) .. "h"
 				elseif min > 0 then
 					local prefix = (rem - (min * 60) > 0) and ">" or ""
-					timer = StringToWString(prefix .. tostring(min) .. "m")
+					timerStr = prefix .. tostring(min) .. "m"
 				else
-					timer = StringToWString(tostring(rem) .. "s")
+					timerStr = tostring(rem) .. "s"
 				end
 			end
 			local lblWin = iconName .. "TimerLabel"
-			LabelSetText(lblWin, timer)
-			if rem > 0 and rem <= 10 then
-				LabelSetTextColor(lblWin, 255, 115, 95)
-			else
-				LabelSetTextColor(lblWin, 255, 250, 195)
+			if lblCache[buffId] ~= timerStr then
+				lblCache[buffId] = timerStr
+				LabelSetText(lblWin, (timerStr ~= "") and StringToWString(timerStr) or L"")
+			end
+			local isUrgent = (rem > 0 and rem <= 10)
+			if urgCache[buffId] ~= isUrgent then
+				urgCache[buffId] = isUrgent
+				if isUrgent then
+					LabelSetTextColor(lblWin, 255, 115, 95)
+				else
+					LabelSetTextColor(lblWin, 255, 250, 195)
+				end
 			end
 			BuffDebuff.UpdateRadialWedge(iconName, buffId, rem, true)
-			WindowSetScale(iconName, goodScale)
+			if scaleCache[buffId] ~= goodScale then
+				scaleCache[buffId] = goodScale
+				WindowSetScale(iconName, goodScale)
+			end
 		end
 	end
 
@@ -3903,39 +4086,55 @@ function BuffDebuff.UpdateTimer(timePassed)
 		local buffId = AdvancedBuff.TableOrderEvil[i]
 		local iconName = "BuffDebuffIcon" .. tostring(buffId)
 		if DoesWindowNameExist(iconName) then
-			local timer = L""
+			local timerStr = ""
+			local customTimerW = nil
 			local rem = tonumber(BuffDebuff.Timers[buffId]) or 0
 			if rem > 0 then
 				local min = math.floor(rem / 60)
 				if min >= 60 then
 					local prefix = ((min / 60) - math.floor(min / 60) > 0) and ">" or ""
 					local h = math.floor(min / 60)
-					timer = StringToWString(prefix .. tostring(h) .. "h")
+					timerStr = prefix .. tostring(h) .. "h"
 				elseif min > 0 then
-					timer = StringToWString(tostring(min) .. "m")
+					timerStr = tostring(min) .. "m"
 				else
-					timer = StringToWString(tostring(rem) .. "s")
+					timerStr = tostring(rem) .. "s"
 				end
 			end
 			if buffId == 1070 or buffId == 1071 or buffId == 1072 or buffId == 1073 then
 				local bData = BuffDebuff.BuffData[buffId]
 				if bData and bData.ToolTipWStringVector and bData.ToolTipWStringVector[1] then
-					timer = bData.ToolTipWStringVector[1]
-					local colonPos = wstring.find(timer, L":", -7)
+					customTimerW = bData.ToolTipWStringVector[1]
+					local colonPos = wstring.find(customTimerW, L":", -7)
 					if colonPos then
-						timer = wstring.sub(timer, colonPos + 2)
+						customTimerW = wstring.sub(customTimerW, colonPos + 2)
 					end
 				end
 			end
 			local lblWin = iconName .. "TimerLabel"
-			LabelSetText(lblWin, timer)
-			if rem > 0 and rem <= 10 then
-				LabelSetTextColor(lblWin, 255, 115, 95)
-			else
-				LabelSetTextColor(lblWin, 255, 240, 210)
+			if customTimerW ~= nil then
+				if lblCache[buffId] ~= customTimerW then
+					lblCache[buffId] = customTimerW
+					LabelSetText(lblWin, customTimerW)
+				end
+			elseif lblCache[buffId] ~= timerStr then
+				lblCache[buffId] = timerStr
+				LabelSetText(lblWin, (timerStr ~= "") and StringToWString(timerStr) or L"")
+			end
+			local isUrgent = (rem > 0 and rem <= 10)
+			if urgCache[buffId] ~= isUrgent then
+				urgCache[buffId] = isUrgent
+				if isUrgent then
+					LabelSetTextColor(lblWin, 255, 115, 95)
+				else
+					LabelSetTextColor(lblWin, 255, 240, 210)
+				end
 			end
 			BuffDebuff.UpdateRadialWedge(iconName, buffId, rem, false)
-			WindowSetScale(iconName, evilScale)
+			if scaleCache[buffId] ~= evilScale then
+				scaleCache[buffId] = evilScale
+				WindowSetScale(iconName, evilScale)
+			end
 		end
 	end
 end
@@ -3976,11 +4175,13 @@ function BuffDebuff.Tick1s()
 		BuffDebuff.HandleBuffRemoved(expiredBuffs[i])
 	end
 	BuffDebuff.UpdateTimer(1.0)
-	if #BuffDebuff.TableOrder > 0 then
-		BuffDebuff.SaveTickCounter = ((BuffDebuff.SaveTickCounter or 0) + 1)
-		if BuffDebuff.SaveTickCounter >= 3 then
-			BuffDebuff.SaveTickCounter = 0
-			BuffDebuff.SaveStateToSettings()
+	-- BUG-577 (PB-13): Removed 3-second full SaveStateToSettings() churn (HandleBuffAdded/Removed, PreSaveSanitize, Shutdown save on demand).
+	-- Periodically prune TargetWindow caches every 30s to keep memory bounded.
+	BuffDebuff._CachePruneSec = (BuffDebuff._CachePruneSec or 0) + 1
+	if BuffDebuff._CachePruneSec >= 30 then
+		BuffDebuff._CachePruneSec = 0
+		if TargetWindow and TargetWindow.PruneTargetCaches then
+			TargetWindow.PruneTargetCaches()
 		end
 	end
 end
@@ -4212,6 +4413,19 @@ function CombatHUD.RegisterSettings()
 end
 
 function CombatHUD.FastTick()
+	-- BUG-581: Deferred character-switch check once PlayerStatus.PlayerId becomes valid after login
+	if TargetWindow and TargetWindow._SessionCharChecked ~= true then
+		local curPid = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
+		if curPid > 0 then
+			local lastPid = tonumber(_G._ArtemisLastSessionPlayerId) or 0
+			_G._ArtemisLastSessionPlayerId = curPid
+			TargetWindow._SessionCharChecked = true
+			if lastPid > 0 and curPid ~= lastPid then
+				TargetWindow.ForceClearStaleTarget(true)
+			end
+		end
+	end
+
 	if TargetWindow and CombatHUD.GetSetting("ShowTargetHUD") and not (SmartTarget and SmartTarget.IsClearingTarget) then
 		local ct = WindowData and WindowData.CurrentTarget
 		local rawId = (ct and (ct.HasTarget == true or ct.HasTarget == 1) and tonumber(ct.TargetId)) or 0
@@ -4293,6 +4507,9 @@ function CombatHUD.Initialize()
 end
 
 function CombatHUD.Shutdown()
+	if TargetWindow and TargetWindow.Shutdown then
+		pcall(TargetWindow.Shutdown)
+	end
 	if BuffDebuff and BuffDebuff.Shutdown then
 		pcall(BuffDebuff.Shutdown)
 	end

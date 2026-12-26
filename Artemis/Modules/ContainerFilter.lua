@@ -1148,6 +1148,13 @@ function CF.ToggleContainerOverride(containerId)
 	CF.BumpRevisionAndRefresh()
 end
 
+-- BUG-575 (ML-06): Purge per-container filter override when transient/corpse containers close
+function CF.ClearContainerOverride(containerId)
+	if containerId and CF.ContainerOverrides then
+		CF.ContainerOverrides[containerId] = nil
+	end
+end
+
 function CF.ToggleDimUnmatched()
 	CF.DimUnmatched = not CF.DimUnmatched
 	CF.BumpRevisionAndRefresh()

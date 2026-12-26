@@ -1083,6 +1083,10 @@ function MobileHealthBar.UnregisterHealthBar(windowName, mobileId)
 			Artemis.UI.Gauges[windowName .. "HPGauge"] = nil
 			Artemis.UI.Gauges[windowName .. "TrainGauge"] = nil
 		end
+		-- BUG-577 (ML-05): Sweep any remaining label color cache / UI records belonging to this healthbar
+		if Artemis.UI.CleanupWindowRecords then
+			pcall(Artemis.UI.CleanupWindowRecords, windowName)
+		end
 	end
 	if MobileHealthBar._extractedOnMouseDown == mobileId then
 		MobileHealthBar._extractedOnMouseDown = nil

@@ -2395,6 +2395,38 @@ function THN.ConvertRuneSextantToXY(coordStr, facet, runeName, bookName)
 	return x, y, t2aX, t2aY
 end
 
+local BOOK_TITLE_IGNORE_TIDS = {
+	[1038021] = true, -- blessed
+	[1072788] = true, -- weight
+	[1072789] = true, -- weight
+	[1061119] = true, -- charges
+	[1061120] = true, -- max charges
+	[1060636] = true, -- exceptional
+	[1050043] = true, -- crafted by
+	[1153540] = true, -- rune count / max
+	[1076228] = true, -- insured
+}
+
+-- BUG-576 (ML-01/ML-02): Safe immediate release helpers for temporary ObjectInfo & ItemProperties registrations
+local function SafeReleaseTempObjInfo(itemId, wasObjReg)
+	if not wasObjReg and itemId and itemId > 0 and UnregisterWindowData and WindowData and WindowData.ObjectInfo then
+		if not ContainerWindow or not ContainerWindow.CanUnregisterObjectInfo or ContainerWindow.CanUnregisterObjectInfo(itemId) then
+			pcall(UnregisterWindowData, WindowData.ObjectInfo.Type, itemId)
+		end
+	end
+end
+
+local function SafeReleaseTempItemProps(itemId, wasPropReg)
+	if not wasPropReg and itemId and itemId > 0 and UnregisterWindowData and WindowData and WindowData.ItemProperties then
+		local isHover  = (WindowData.ItemProperties.CurrentHover == itemId)
+		local isPinned = (THN.IsPinnedOplMap and THN.IsPinnedOplMap(itemId))
+			or (ItemProperties and ItemProperties.IsPinnedObjectProps and ItemProperties.IsPinnedObjectProps(itemId))
+		if not isHover and not isPinned then
+			pcall(UnregisterWindowData, WindowData.ItemProperties.Type, itemId)
+		end
+	end
+end
+
 function THN.GetBookItemTitle(bookId, fallbackTitle)
 	local defaultLbl = tostring(fallbackTitle or "ルーンブック")
 	bookId = tonumber(bookId) or 0
@@ -2403,26 +2435,18 @@ function THN.GetBookItemTitle(bookId, fallbackTitle)
 	end
 	THN.BookNamesById = THN.BookNamesById or {}
 
+	local wasObjReg  = (WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[bookId] ~= nil)
+	local wasPropReg = (WindowData and WindowData.ItemProperties and WindowData.ItemProperties[bookId] ~= nil)
 	if WindowData and RegisterWindowData then
-		if WindowData.ObjectInfo and not WindowData.ObjectInfo[bookId] then
+		if WindowData.ObjectInfo and not wasObjReg then
 			pcall(RegisterWindowData, WindowData.ObjectInfo.Type, bookId)
 		end
-		if WindowData.ItemProperties and not WindowData.ItemProperties[bookId] then
+		if WindowData.ItemProperties and not wasPropReg then
 			pcall(RegisterWindowData, WindowData.ItemProperties.Type, bookId)
 		end
 	end
 
-	local ignoreTids = {
-		[1038021] = true, -- blessed
-		[1072788] = true, -- weight
-		[1072789] = true, -- weight
-		[1061119] = true, -- charges
-		[1061120] = true, -- max charges
-		[1060636] = true, -- exceptional
-		[1050043] = true, -- crafted by
-		[1153540] = true, -- rune count / max
-		[1076228] = true, -- insured
-	}
+	local ignoreTids = BOOK_TITLE_IGNORE_TIDS
 
 	local props = ItemProperties and ItemProperties.GetObjectPropertiesArray and ItemProperties.GetObjectPropertiesArray(bookId, "THN_GetBookItemTitle")
 	local pList = props and props.PropertiesList
@@ -2433,6 +2457,7 @@ function THN.GetBookItemTitle(bookId, fallbackTitle)
 		end
 	end
 
+	local resolved = nil
 	if type(pList) == "table" then
 		for i = 1, #pList do
 			local tid   = (props and props.PropertiesTids and tonumber(props.PropertiesTids[i])) or 0
@@ -2470,13 +2495,16 @@ function THN.GetBookItemTitle(bookId, fallbackTitle)
 					and not s:find("^%d+%s*/%s*%d+$")
 				then
 					THN.BookNamesById[bookId] = s
-					return s
+					resolved = s
+					break
 				end
 			end
 		end
 	end
 
-	return THN.BookNamesById[bookId] or defaultLbl
+	SafeReleaseTempObjInfo(bookId, wasObjReg)
+	SafeReleaseTempItemProps(bookId, wasPropReg)
+	return resolved or THN.BookNamesById[bookId] or defaultLbl
 end
 
 function THN.ClassifyBookOrAtlasObject(itemId)
@@ -2492,16 +2520,14 @@ function THN.ClassifyBookOrAtlasObject(itemId)
 		end
 	end
 
-	if WindowData and RegisterWindowData then
-		if WindowData.ObjectInfo and not WindowData.ObjectInfo[itemId] then
-			pcall(RegisterWindowData, WindowData.ObjectInfo.Type, itemId)
-		end
-		if WindowData.ItemProperties and not WindowData.ItemProperties[itemId] then
-			pcall(RegisterWindowData, WindowData.ItemProperties.Type, itemId)
-		end
+	-- BUG-576 (ML-01/ML-02): Check ObjectInfo FIRST; never register ItemProperties for non-book items!
+	local wasObjReg = (WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[itemId] ~= nil)
+	if not wasObjReg and WindowData and WindowData.ObjectInfo and RegisterWindowData then
+		pcall(RegisterWindowData, WindowData.ObjectInfo.Type, itemId)
 	end
 	local oInfo = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[itemId]
 	local oType = oInfo and tonumber(oInfo.objectType) or 0
+	SafeReleaseTempObjInfo(itemId, wasObjReg)
 	if oType == 39958 or oType == 39959 then
 		return true, false
 	elseif oType == 8901 then
@@ -2531,24 +2557,34 @@ function THN.ClassifyBookOrAtlasObject(itemId)
 		end
 	end
 
+	local wasPropReg = (WindowData and WindowData.ItemProperties and WindowData.ItemProperties[itemId] ~= nil)
+	if not wasPropReg and WindowData and WindowData.ItemProperties and RegisterWindowData then
+		pcall(RegisterWindowData, WindowData.ItemProperties.Type, itemId)
+	end
+	local isAtlasRes, isBookRes = false, false
 	local props = ItemProperties and ItemProperties.GetObjectPropertiesArray and ItemProperties.GetObjectPropertiesArray(itemId, "THN_ClassifyBook")
 	if props and props.PropertiesList then
 		for i = 1, #props.PropertiesList do
 			local tid = props.PropertiesTids and tonumber(props.PropertiesTids[i]) or 0
 			if tid == 1156443 or tid == 1070966 or tid == 1153540 then
-				return true, false
+				isAtlasRes = true
+				break
 			elseif tid == 1041267 or tid == 1028901 then
-				return false, true
+				isBookRes = true
+				break
 			end
 			local s = THN.WToUTF8(props.PropertiesList[i]):lower()
 			if s:find("runic atlas", 1, true) or s:find("ルニックアトラス", 1, true) then
-				return true, false
+				isAtlasRes = true
+				break
 			elseif s:find("runebook", 1, true) or s:find("ルーンブック", 1, true) then
-				return false, true
+				isBookRes = true
+				break
 			end
 		end
 	end
-	return false, false
+	SafeReleaseTempItemProps(itemId, wasPropReg)
+	return isAtlasRes, isBookRes
 end
 
 local function IsInvalidAtlasRuneName(s)
@@ -4788,7 +4824,13 @@ function THN.ClassifyMapItemFromProps(objectId, objectType)
 	objectType = tonumber(objectType) or 0
 	if objectId <= 0 then return nil end
 
-	-- 1. Ensure ObjectInfo is registered & check graphic type + item name
+	-- 1. Ensure ObjectInfo is registered & check graphic type + item name (BUG-576: release temp registrations on all exits)
+	local wasObjReg  = (WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[objectId] ~= nil)
+	local wasPropReg = (WindowData and WindowData.ItemProperties and WindowData.ItemProperties[objectId] ~= nil)
+	local function cleanupTemp()
+		SafeReleaseTempObjInfo(objectId, wasObjReg)
+		SafeReleaseTempItemProps(objectId, wasPropReg)
+	end
 	local objInfo = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[objectId]
 	if not objInfo and RegisterWindowData and WindowData and WindowData.ObjectInfo then
 		pcall(RegisterWindowData, WindowData.ObjectInfo.Type, objectId)
@@ -4824,6 +4866,7 @@ function THN.ClassifyMapItemFromProps(objectId, objectType)
 				kind = "sos"
 			end
 			if IsExcludedNonMapTitle(objName) then
+				cleanupTemp()
 				return nil
 			end
 			if IsTatteredText(objName) then
@@ -4956,6 +4999,7 @@ function THN.ClassifyMapItemFromProps(objectId, objectType)
 		if firstLine ~= "" then
 			title = firstLine
 			if IsExcludedNonMapTitle(firstLine) then
+				cleanupTemp()
 				return nil
 			end
 			local kw1 = MatchMapKeywords(firstLine)
@@ -4980,6 +5024,7 @@ function THN.ClassifyMapItemFromProps(objectId, objectType)
 					or low:find("charges:", 1, true)
 					or low:find("decryption cypher", 1, true)
 				then
+					cleanupTemp()
 					return nil
 				end
 
@@ -5031,9 +5076,11 @@ function THN.ClassifyMapItemFromProps(objectId, objectType)
 	end
 	-- BUG-006: Once full OPL is loaded, require a positive map signal so blank maps/local maps/liquor bottles (2463/5355-5358) are rejected
 	if hasFullProps and not hasTMapMark and not hasNestText and kind ~= "sos" then
+		cleanupTemp()
 		return nil
 	end
 	if not kind then
+		cleanupTemp()
 		return nil
 	end
 
@@ -5063,6 +5110,7 @@ function THN.ClassifyMapItemFromProps(objectId, objectType)
 		isEodon = true
 	end
 
+	cleanupTemp()
 	return {
 		id                = objectId,
 		objectType        = objectType,
@@ -7672,56 +7720,87 @@ function THN.UpdateCameraProbeAndMarkers(dt)
 					local fxW = math.max(188, tileSize)
 					local fxH = math.max(120, tileSize + 84)
 					local innerSize = math.max(18, math.floor((tileSize * 0.62) * 0.5 + 0.5) * 2)
-					local scrX = centerX + (dx - dy) * halfTile - (fxW * 0.5)
-					local scrY = centerY + (dx + dy) * halfTile - (fxH * 0.5)
-					WindowSetDimensions(fxWin, fxW, fxH)
-					WindowClearAnchors(fxWin)
-					WindowAddAnchor(fxWin, "topleft", "Root", "topleft", math.floor(scrX + 0.5), math.floor(scrY + 0.5))
+					local scrX = math.floor(centerX + (dx - dy) * halfTile - (fxW * 0.5) + 0.5)
+					local scrY = math.floor(centerY + (dx + dy) * halfTile - (fxH * 0.5) + 0.5)
+					THN._BeaconCache = THN._BeaconCache or {}
+					local bc = THN._BeaconCache
+					if bc.fxW ~= fxW or bc.fxH ~= fxH then
+						bc.fxW = fxW; bc.fxH = fxH
+						WindowSetDimensions(fxWin, fxW, fxH)
+					end
+					if bc.scrX ~= scrX or bc.scrY ~= scrY then
+						bc.scrX = scrX; bc.scrY = scrY
+						WindowClearAnchors(fxWin)
+						WindowAddAnchor(fxWin, "topleft", "Root", "topleft", scrX, scrY)
+					end
 					local pulse = 0.72 + 0.28 * math.sin((THN.GlowAccum or 0) * 5.0)
-					WindowSetAlpha(fxWin, pulse)
-					local outWin = fxWin .. "TileOutline"
-					if DoesWindowNameExist(outWin) then
-						WindowSetDimensions(outWin, tileSize, tileSize)
-						DynamicImageSetTexture(outWin, "ui_iso_tile_marker", 0, 0)
-						DynamicImageSetTextureDimensions(outWin, 64, 64)
-						DynamicImageSetTextureScale(outWin, 1.0)
-						WindowSetTintColor(outWin, 70, 255, 130)
+					local pulseQ = math.floor(pulse * 250 + 0.5)
+					if bc.pulseQ ~= pulseQ then
+						bc.pulseQ = pulseQ
+						WindowSetAlpha(fxWin, pulse)
 					end
-					local inWin = fxWin .. "TileInner"
-					if DoesWindowNameExist(inWin) then
-						WindowSetDimensions(inWin, innerSize, innerSize)
-						DynamicImageSetTexture(inWin, "ui_iso_tile_marker", 0, 0)
-						DynamicImageSetTextureDimensions(inWin, 64, 64)
-						DynamicImageSetTextureScale(inWin, 1.0)
-						WindowSetTintColor(inWin, 255, 235, 80)
+					if bc.tileSize ~= tileSize or not bc.texInit then
+						bc.tileSize = tileSize
+						bc.texInit  = true
+						local outWin = fxWin .. "TileOutline"
+						if DoesWindowNameExist(outWin) then
+							WindowSetDimensions(outWin, tileSize, tileSize)
+							DynamicImageSetTexture(outWin, "ui_iso_tile_marker", 0, 0)
+							DynamicImageSetTextureDimensions(outWin, 64, 64)
+							DynamicImageSetTextureScale(outWin, 1.0)
+							WindowSetTintColor(outWin, 70, 255, 130)
+						end
+						local inWin = fxWin .. "TileInner"
+						if DoesWindowNameExist(inWin) then
+							WindowSetDimensions(inWin, innerSize, innerSize)
+							DynamicImageSetTexture(inWin, "ui_iso_tile_marker", 0, 0)
+							DynamicImageSetTextureDimensions(inWin, 64, 64)
+							DynamicImageSetTextureScale(inWin, 1.0)
+							WindowSetTintColor(inWin, 255, 235, 80)
+						end
+						if DoesWindowNameExist(fxWin .. "BadgeBg") then
+							local badgeY = math.max(2, math.floor((fxH - tileSize) * 0.5) - 40)
+							WindowClearAnchors(fxWin .. "BadgeBg")
+							WindowAddAnchor(fxWin .. "BadgeBg", "top", fxWin, "top", 0, badgeY)
+							WindowSetTintColor(fxWin .. "BadgeBg", 14, 24, 20)
+							WindowSetAlpha(fxWin .. "BadgeBg", 0.86)
+						end
 					end
-					if DoesWindowNameExist(fxWin .. "BadgeBg") then
-						local badgeY = math.max(2, math.floor((fxH - tileSize) * 0.5) - 40)
-						WindowClearAnchors(fxWin .. "BadgeBg")
-						WindowAddAnchor(fxWin .. "BadgeBg", "top", fxWin, "top", 0, badgeY)
-						WindowSetTintColor(fxWin .. "BadgeBg", 14, 24, 20)
-						WindowSetAlpha(fxWin .. "BadgeBg", 0.86)
+					local isEnHud = (Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
+					if bc.dist ~= dist or bc.isEnHud ~= isEnHud then
+						bc.dist    = dist
+						bc.isEnHud = isEnHud
+						if DoesWindowNameExist(fxWin .. "Label") then
+							WindowSetScale(fxWin .. "Label", THN.FONT_SCALE.body)
+							local headTxt = (dist == 0)
+								and (isEnHud and "★DIG HERE! (0 steps)" or "★ここを掘る！(0歩)")
+								or (isEnHud and string.format("★Target: %d steps", dist) or string.format("★宝地点 あと%d歩", dist))
+							LabelSetText(fxWin .. "Label", W(headTxt))
+						end
 					end
-					if DoesWindowNameExist(fxWin .. "Label") then
-						WindowSetScale(fxWin .. "Label", THN.FONT_SCALE.body)
-						local isEnHud = (Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
-						local headTxt = (dist == 0)
-							and (isEnHud and "★DIG HERE! (0 steps)" or "★ここを掘る！(0歩)")
-							or (isEnHud and string.format("★Target: %d steps", dist) or string.format("★宝地点 あと%d歩", dist))
-						LabelSetText(fxWin .. "Label", W(headTxt))
+					if bc.selX ~= sel.x or bc.selY ~= sel.y or bc.selFacet ~= sel.facet then
+						bc.selX     = sel.x
+						bc.selY     = sel.y
+						bc.selFacet = sel.facet
+						if DoesWindowNameExist(fxWin .. "CoordLabel") then
+							WindowSetScale(fxWin .. "CoordLabel", THN.FONT_SCALE.dense)
+							LabelSetText(fxWin .. "CoordLabel", W(THN.FormatSextantShort(sel.x, sel.y, sel.facet)))
+						end
 					end
-					if DoesWindowNameExist(fxWin .. "CoordLabel") then
-						WindowSetScale(fxWin .. "CoordLabel", THN.FONT_SCALE.dense)
-						LabelSetText(fxWin .. "CoordLabel", W(THN.FormatSextantShort(sel.x, sel.y, sel.facet)))
+					if not bc.shown then
+						bc.shown = true
+						WindowSetShowing(fxWin, true)
 					end
-					WindowSetShowing(fxWin, true)
 				else
+					if THN._BeaconCache then THN._BeaconCache.shown = false end
 					WindowSetShowing(fxWin, false)
 				end
 			else
+				if THN._BeaconCache then THN._BeaconCache.shown = false end
 				WindowSetShowing(fxWin, false)
 			end
 		else
+			if THN._BeaconCache then THN._BeaconCache.shown = false end
 			WindowSetShowing(fxWin, false)
 		end
 	end
@@ -8291,20 +8370,25 @@ function THN.InstallHooks()
 	THN.HooksInstalled = true
 
 	-- 1. Hook OverheadText.ShowOverheadText so Dragon's Nest coords & overhead dig discovery messages are always captured
+	-- BUG-576 (ML-01): Preserve true originals on _G so /reloadui never chains stale closures
 	if OverheadText and type(OverheadText.ShowOverheadText) == "function" and not THN._OrigShowOverheadText then
-		THN._OrigShowOverheadText = OverheadText.ShowOverheadText
+		local origShow = _G._ArtemisTHNOrig_ShowOverheadText or OverheadText.ShowOverheadText
+		_G._ArtemisTHNOrig_ShowOverheadText = origShow
+		THN._OrigShowOverheadText = origShow
 		OverheadText.ShowOverheadText = function(...)
 			if SystemData and SystemData.Text then
 				pcall(THN.HandleRecordedCoordText, SystemData.Text, SystemData.TextSourceID)
 				pcall(THN.HandleDigDiscoveryText, SystemData.Text, SystemData.TextSourceID, SystemData.TextID, SystemData.TextChannelID)
 			end
-			return THN._OrigShowOverheadText(...)
+			return origShow(...)
 		end
 	end
 
 	-- 1b. Hook UserActionUseItem so double-clicking a Runebook or Runic Atlas records its item serial & custom title
 	if type(UserActionUseItem) == "function" and not THN._OrigUserActionUseItem then
-		THN._OrigUserActionUseItem = UserActionUseItem
+		local origUse = _G._ArtemisTHNOrig_UserActionUseItem or UserActionUseItem
+		_G._ArtemisTHNOrig_UserActionUseItem = origUse
+		THN._OrigUserActionUseItem = origUse
 		UserActionUseItem = function(itemId, ...)
 			local nid = tonumber(itemId) or 0
 			if nid > 0 and THN.MapById and THN.MapById[nid] then
@@ -8320,14 +8404,16 @@ function THN.InstallHooks()
 				end
 			end
 			pcall(THN.TrackItemUseForBooks, itemId)
-			return THN._OrigUserActionUseItem(itemId, ...)
+			return origUse(itemId, ...)
 		end
 	end
 
 	-- 2. Hook MapWindow Ctrl+LeftClick & Right-Click ContextMenu for assigning coordinates to unset Treasure Maps
 	if MapWindow then
 		if type(MapWindow.MapOnLButtonDown) == "function" and not THN._OrigMapOnLButtonDown then
-			THN._OrigMapOnLButtonDown = MapWindow.MapOnLButtonDown
+			local origLDown = _G._ArtemisTHNOrig_MapOnLButtonDown or MapWindow.MapOnLButtonDown
+			_G._ArtemisTHNOrig_MapOnLButtonDown = origLDown
+			THN._OrigMapOnLButtonDown = origLDown
 			MapWindow.MapOnLButtonDown = function(flags, x, y, ...)
 				local numFlags = tonumber(flags) or 0
 				local isCtrl = (SystemData and SystemData.ButtonFlags and SystemData.ButtonFlags.CONTROL and numFlags == SystemData.ButtonFlags.CONTROL)
@@ -8344,12 +8430,14 @@ function THN.InstallHooks()
 						end
 					end
 				end
-				return THN._OrigMapOnLButtonDown(flags, x, y, ...)
+				return origLDown(flags, x, y, ...)
 			end
 		end
 
 		if type(MapWindow.MapOnRButtonUp) == "function" and not THN._OrigMapOnRButtonUp then
-			THN._OrigMapOnRButtonUp = MapWindow.MapOnRButtonUp
+			local origRUp = _G._ArtemisTHNOrig_MapOnRButtonUp or MapWindow.MapOnRButtonUp
+			_G._ArtemisTHNOrig_MapOnRButtonUp = origRUp
+			THN._OrigMapOnRButtonUp = origRUp
 			MapWindow.MapOnRButtonUp = function(flags, x, y, ...)
 				if x and y and UOGetRadarPosToWorld and ContextMenu and type(ContextMenu.ActivateLuaContextMenu) == "function" then
 					local scale = (DoesWindowNameExist("MapWindow") and WindowGetScale("MapWindow")) or 1.0
@@ -8381,13 +8469,13 @@ function THN.InstallHooks()
 							end
 							return origActivate(cb, ...)
 						end
-						local okCall, res = pcall(THN._OrigMapOnRButtonUp, flags, x, y, ...)
+						local okCall, res = pcall(origRUp, flags, x, y, ...)
 						ContextMenu.ActivateLuaContextMenu = origActivate
 						if okCall then return res end
 						return
 					end
 				end
-				return THN._OrigMapOnRButtonUp(flags, x, y, ...)
+				return origRUp(flags, x, y, ...)
 			end
 		end
 	end
@@ -11616,72 +11704,83 @@ function THN.Update(dt)
 		end
 	end
 
-	-- 4B. BUG-036, BUG-050 & BUG-236: Skip OPL pin monitor while OFF unless dig watch / pinned cleanup is active
+	-- 4B. BUG-036, BUG-050, BUG-236 & BUG-576: Throttle OPL pin / DoesPlayerHaveItem pass to 0.25s with reused buffers
 	local needOplPinPass = (THN.Settings.Enabled == true)
 		or (THN.PendingDigMapId and THN.PendingDigMapId > 0 and (THN.PendingDigExpire or 0) > 0)
 		or (THN.StandaloneDigWatch ~= nil)
 		or (THN.PinnedOplMapIds ~= nil and next(THN.PinnedOplMapIds) ~= nil)
 	if needOplPinPass then
-		local px, py, _, pFacet = THN.GetPlayerPos()
-		local pIsEodon = (pFacet == 5 and py > 0 and py < 2480)
-		local wantPinned = {}
-		local nearIds = {}
-		if THN.Settings.Enabled then
-			for _, e in ipairs(THN.MapEntries or {}) do
-				if e and not e.completed and e.x and e.y and e.facet == pFacet
-					and (pFacet ~= 5 or THN.IsEodonEntry(e) == pIsEodon)
-					and (not DoesPlayerHaveItem or DoesPlayerHaveItem(e.id) == true)
-				then
-					local d = math.max(math.abs(e.x - px), math.abs(e.y - py))
-					if d <= 20 then
-						wantPinned[e.id] = true
-						nearIds[#nearIds + 1] = e.id
-					elseif d <= 24 and THN.PinnedOplMapIds and THN.PinnedOplMapIds[e.id] then
-						-- Hysteresis (20 -> 24 tiles) to avoid churn while kiting guardians
-						wantPinned[e.id] = true
+		THN._OplPinAccum = (THN._OplPinAccum or 0.25) + dt
+		if THN._OplPinAccum >= 0.25 then
+			local pinDt = THN._OplPinAccum
+			THN._OplPinAccum = 0
+			local px, py, _, pFacet = THN.GetPlayerPos()
+			local pIsEodon = (pFacet == 5 and py > 0 and py < 2480)
+			THN._WantPinnedBuf = THN._WantPinnedBuf or {}
+			THN._NearIdsBuf    = THN._NearIdsBuf    or {}
+			local wantPinned = THN._WantPinnedBuf
+			local nearIds    = THN._NearIdsBuf
+			for k in pairs(wantPinned) do wantPinned[k] = nil end
+			for i = #nearIds, 1, -1 do nearIds[i] = nil end
+			if THN.Settings.Enabled then
+				for _, e in ipairs(THN.MapEntries or {}) do
+					if e and not e.completed and e.x and e.y and e.facet == pFacet
+						and (pFacet ~= 5 or THN.IsEodonEntry(e) == pIsEodon)
+						and (not DoesPlayerHaveItem or DoesPlayerHaveItem(e.id) == true)
+					then
+						local d = math.max(math.abs(e.x - px), math.abs(e.y - py))
+						if d <= 20 then
+							wantPinned[e.id] = true
+							nearIds[#nearIds + 1] = e.id
+						elseif d <= 24 and THN.PinnedOplMapIds and THN.PinnedOplMapIds[e.id] then
+							-- Hysteresis (20 -> 24 tiles) to avoid churn while kiting guardians
+							wantPinned[e.id] = true
+						end
 					end
 				end
 			end
-		end
-		if THN.PendingDigMapId and THN.PendingDigMapId > 0 and (THN.PendingDigExpire or 0) > 0 then
-			local pe = THN.MapById and THN.MapById[THN.PendingDigMapId]
-			if not pe or not pe.completed then
-				wantPinned[THN.PendingDigMapId] = true
+			if THN.PendingDigMapId and THN.PendingDigMapId > 0 and (THN.PendingDigExpire or 0) > 0 then
+				local pe = THN.MapById and THN.MapById[THN.PendingDigMapId]
+				if not pe or not pe.completed then
+					wantPinned[THN.PendingDigMapId] = true
+				end
 			end
-		end
-		if THN.StandaloneDigWatch and THN.StandaloneDigWatch.mapId and THN.StandaloneDigWatch.mapId > 0 then
-			wantPinned[THN.StandaloneDigWatch.mapId] = true
-		end
-		THN.SyncPinnedOplMaps(wantPinned)
+			if THN.StandaloneDigWatch and THN.StandaloneDigWatch.mapId and THN.StandaloneDigWatch.mapId > 0 then
+				wantPinned[THN.StandaloneDigWatch.mapId] = true
+			end
+			THN.SyncPinnedOplMaps(wantPinned)
 
-		if #nearIds > 0 then
-			THN._NearMapId = nearIds[1]
-			THN._NearOplAccum = (THN._NearOplAccum or 0) + dt
-			if THN._NearOplAccum >= 2.5 then
-				THN._NearOplAccum = 0
-				for i = 1, #nearIds do
-					local nid = nearIds[i]
-					local liveIp = WindowData and WindowData.ItemProperties and WindowData.ItemProperties[nid]
-					if liveIp then
-						THN.OnLiveObjectPropsObserved(nid, liveIp)
-					end
-					local ne = THN.MapById and THN.MapById[nid]
-					if ne and not ne.completed then
-						THN.ScheduleCompletedOplProbe(nid, { 0.05 })
+			if #nearIds > 0 then
+				THN._NearMapId = nearIds[1]
+				THN._NearOplAccum = (THN._NearOplAccum or 0) + pinDt
+				if THN._NearOplAccum >= 2.5 then
+					THN._NearOplAccum = 0
+					for i = 1, #nearIds do
+						local nid = nearIds[i]
+						local liveIp = WindowData and WindowData.ItemProperties and WindowData.ItemProperties[nid]
+						if liveIp then
+							THN.OnLiveObjectPropsObserved(nid, liveIp)
+						end
+						local ne = THN.MapById and THN.MapById[nid]
+						if ne and not ne.completed then
+							THN.ScheduleCompletedOplProbe(nid, { 0.05 })
+						end
 					end
 				end
-			end
-		else
-			if THN._NearMapId then
-				local leftId = THN._NearMapId
-				THN._NearMapId = nil
-				THN._NearOplAccum = 0
-				local le = THN.MapById and THN.MapById[leftId]
-				if le and not le.completed then
-					THN.ScheduleCompletedOplProbe(leftId, { 0.15, 1.5 })
+			else
+				if THN._NearMapId then
+					local leftId = THN._NearMapId
+					THN._NearMapId = nil
+					THN._NearOplAccum = 0
+					local le = THN.MapById and THN.MapById[leftId]
+					if le and not le.completed then
+						THN.ScheduleCompletedOplProbe(leftId, { 0.15, 1.5 })
+					end
 				end
 			end
 		end
+	else
+		THN._OplPinAccum = 0.25
 	end
 
 	-- 5. Update isometric ground markers, beacon & neon runway direction guide (BUG-236: skip when OFF & no markers)
@@ -11716,6 +11815,24 @@ function THN.Shutdown()
 		pcall(DetachWindowFromWorldObject, THN.ProbeAttachedId, THN.PROBE_WIN)
 		THN.ProbeAttachedId = nil
 	end
+	-- BUG-576 (ML-01): Restore all 4 global hooks on shutdown so /reloadui never pins stale THN closures
+	if THN._OrigShowOverheadText and OverheadText then
+		OverheadText.ShowOverheadText = THN._OrigShowOverheadText
+		THN._OrigShowOverheadText = nil
+	end
+	if THN._OrigUserActionUseItem then
+		UserActionUseItem = THN._OrigUserActionUseItem
+		THN._OrigUserActionUseItem = nil
+	end
+	if THN._OrigMapOnLButtonDown and MapWindow then
+		MapWindow.MapOnLButtonDown = THN._OrigMapOnLButtonDown
+		THN._OrigMapOnLButtonDown = nil
+	end
+	if THN._OrigMapOnRButtonUp and MapWindow then
+		MapWindow.MapOnRButtonUp = THN._OrigMapOnRButtonUp
+		THN._OrigMapOnRButtonUp = nil
+	end
+	THN.HooksInstalled = false
 	THN.ClearGroundMarkers(true)
 	THN.SaveAllSettings()
 	THN.SavePersistentData()

@@ -2614,7 +2614,7 @@ function MS.ReadNativeStep(macroIndex, subIndex)
 			itemHue  = tonumber(inf.hueId) or 0
 		end
 		local canUnreg = (not ContainerWindow or not ContainerWindow.CanUnregisterObjectInfo or ContainerWindow.CanUnregisterObjectInfo(actId))
-		local usedByHb = (HotbarSystem and HotbarSystem.RegisteredObjects and next(HotbarSystem.RegisteredObjects) ~= nil)
+		local usedByHb = (HotbarSystem and HotbarSystem.ObjectSlots and HotbarSystem.ObjectSlots[actId] ~= nil)
 		if not wasReg and canUnreg and not usedByHb and UnregisterWindowData then
 			pcall(UnregisterWindowData, WindowData.ObjectInfo.Type, actId)
 		end

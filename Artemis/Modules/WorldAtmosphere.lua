@@ -497,31 +497,150 @@ local function SetLayerTextures(partTex, toneTex)
 	end
 end
 
-local function LayoutTiledPool(prefix, ox, oy, vw, vh, r, g, b, alpha, visible)
+-- BUG-573: Pre-cached layer window names & dirty-state caches (zero per-frame table/string allocs)
+WA._PoolWins = nil
+WA._PoolState = {
+	Far  = { visible = nil, wx = -99999, wy = -99999, vw = -1, vh = -1, r = -1, g = -1, b = -1, qa = -1 },
+	Near = { visible = nil, wx = -99999, wy = -99999, vw = -1, vh = -1, r = -1, g = -1, b = -1, qa = -1 },
+}
+WA._SunState  = { visible = nil, r = -1, g = -1, b = -1, qa = -1, qrot = -99999 }
+WA._ToneState = { visible = nil, r = -1, g = -1, b = -1, qa = -1 }
+
+local function EnsureCachedLayerNames()
+	if WA._PoolWins then return WA._PoolWins end
 	local host = WA.HOST_WIN
+	WA._PoolWins = {
+		Far  = { host .. "Far1",  host .. "Far2",  host .. "Far3",  host .. "Far4" },
+		Near = { host .. "Near1", host .. "Near2", host .. "Near3", host .. "Near4" },
+		Sun  = host .. "Sunbeam",
+		Tone = host .. "Tone",
+	}
+	return WA._PoolWins
+end
+
+local function ResetLayerDirtyCache()
+	for _, key in ipairs({ "Far", "Near" }) do
+		local st = WA._PoolState[key]
+		st.visible = nil; st.wx = -99999; st.wy = -99999; st.vw = -1; st.vh = -1
+		st.r = -1; st.g = -1; st.b = -1; st.qa = -1
+	end
+	WA._SunState.visible  = nil; WA._SunState.r  = -1; WA._SunState.g  = -1; WA._SunState.b  = -1; WA._SunState.qa  = -1; WA._SunState.qrot = -99999
+	WA._ToneState.visible = nil; WA._ToneState.r = -1; WA._ToneState.g = -1; WA._ToneState.b = -1; WA._ToneState.qa = -1
+end
+
+local function LayoutTiledPool(prefix, ox, oy, vw, vh, r, g, b, alpha, visible)
+	local wins = EnsureCachedLayerNames()[prefix]
+	local st   = WA._PoolState[prefix]
+	local host = WA.HOST_WIN
+	local wantShow = (visible == true) and (alpha > 0.005)
+
+	if not wantShow then
+		if st.visible == false then return end
+		for i = 1, 4 do
+			local img = wins[i]
+			if DoesWindowNameExist(img) then
+				WindowSetShowing(img, false)
+			end
+		end
+		st.visible = false
+		return
+	end
+
 	local wx = math.floor(ox % vw)
 	if wx < 0 then wx = wx + vw end
 	local wy = math.floor(oy % vh)
 	if wy < 0 then wy = wy + vh end
-	local coords = {
-		{ wx - vw, wy - vh },
-		{ wx,      wy - vh },
-		{ wx - vw, wy      },
-		{ wx,      wy      },
-	}
+	local qa = math.floor(alpha * 250 + 0.5)
+
+	local posDirty   = (st.visible ~= true) or (st.wx ~= wx) or (st.wy ~= wy) or (st.vw ~= vw) or (st.vh ~= vh)
+	local colorDirty = (st.visible ~= true) or (st.r ~= r) or (st.g ~= g) or (st.b ~= b)
+	local alphaDirty = (st.visible ~= true) or (st.qa ~= qa)
+	local showDirty  = (st.visible ~= true)
+
+	if not (posDirty or colorDirty or alphaDirty or showDirty) then
+		return
+	end
+
 	for i = 1, 4 do
-		local img = host .. prefix .. tostring(i)
+		local img = wins[i]
 		if DoesWindowNameExist(img) then
-			if visible and alpha > 0.005 then
+			if posDirty then
+				local px = (i == 1 or i == 3) and (wx - vw) or wx
+				local py = (i == 1 or i == 2) and (wy - vh) or wy
 				WindowClearAnchors(img)
-				WindowAddAnchor(img, "topleft", host, "topleft", coords[i][1], coords[i][2])
+				WindowAddAnchor(img, "topleft", host, "topleft", px, py)
+			end
+			if colorDirty then
 				WindowSetTintColor(img, r, g, b)
+			end
+			if alphaDirty then
 				WindowSetAlpha(img, alpha)
+			end
+			if showDirty then
 				WindowSetShowing(img, true)
-			else
-				WindowSetShowing(img, false)
 			end
 		end
+	end
+
+	st.visible = true
+	st.wx = wx; st.wy = wy; st.vw = vw; st.vh = vh
+	st.r = r; st.g = g; st.b = b; st.qa = qa
+end
+
+local function UpdateSunbeamLayer(sunWin, show, r, g, b, alpha, rotDeg)
+	local st = WA._SunState
+	if not DoesWindowNameExist(sunWin) then return end
+	if not show then
+		if st.visible ~= false then
+			WindowSetShowing(sunWin, false)
+			st.visible = false
+		end
+		return
+	end
+	local qa   = math.floor(alpha * 250 + 0.5)
+	local qrot = math.floor((rotDeg or 0) * 10 + 0.5)
+	if st.visible ~= true or st.qrot ~= qrot then
+		if DynamicImageSetRotation then
+			pcall(DynamicImageSetRotation, sunWin, qrot * 0.1)
+		end
+		st.qrot = qrot
+	end
+	if st.visible ~= true or st.r ~= r or st.g ~= g or st.b ~= b then
+		WindowSetTintColor(sunWin, r, g, b)
+		st.r = r; st.g = g; st.b = b
+	end
+	if st.visible ~= true or st.qa ~= qa then
+		WindowSetAlpha(sunWin, alpha)
+		st.qa = qa
+	end
+	if st.visible ~= true then
+		WindowSetShowing(sunWin, true)
+		st.visible = true
+	end
+end
+
+local function UpdateToneLayer(toneWin, show, r, g, b, alpha)
+	local st = WA._ToneState
+	if not DoesWindowNameExist(toneWin) then return end
+	if not show then
+		if st.visible ~= false then
+			WindowSetShowing(toneWin, false)
+			st.visible = false
+		end
+		return
+	end
+	local qa = math.floor(alpha * 250 + 0.5)
+	if st.visible ~= true or st.r ~= r or st.g ~= g or st.b ~= b then
+		WindowSetTintColor(toneWin, r, g, b)
+		st.r = r; st.g = g; st.b = b
+	end
+	if st.visible ~= true or st.qa ~= qa then
+		WindowSetAlpha(toneWin, alpha)
+		st.qa = qa
+	end
+	if st.visible ~= true then
+		WindowSetShowing(toneWin, true)
+		st.visible = true
 	end
 end
 
@@ -534,12 +653,14 @@ function WA.EvaluateNow()
 	local preset = WA.ResolveEnvironment()
 	if preset == "none" then
 		if effMode == "off" or WA.MasterAlpha <= 0.01 then
+			ResetLayerDirtyCache()
 			WA.HideImmediate()
 		else
 			WA.SetFrameTickEnabled(true)
 		end
 	else
 		if WA.EnsureHostWindow() then
+			ResetLayerDirtyCache()
 			WindowSetShowing(WA.HOST_WIN, true)
 			WA.SetFrameTickEnabled(true)
 		end
@@ -604,9 +725,9 @@ function WA.OnFrameTick(timePassed)
 	local vw = math.max(640, WA.ViewW or 1280)
 	local vh = math.max(400, WA.ViewH or 720)
 	local mA = Clamp(WA.MasterAlpha, 0.0, 1.0)
-	local host = WA.HOST_WIN
-	local sunWin  = host .. "Sunbeam"
-	local toneWin = host .. "Tone"
+	local cacheWins = EnsureCachedLayerNames()
+	local sunWin  = cacheWins.Sun
+	local toneWin = cacheWins.Tone
 
 	if preset == "snow" then
 		SetLayerTextures("artemis_weather_snow", "artemis_vignette_frost")
@@ -618,12 +739,8 @@ function WA.OnFrameTick(timePassed)
 
 		LayoutTiledPool("Far",  WA.FarX,  WA.FarY,  vw, vh, 224, 240, 255, Clamp(0.56 * mA, 0, 0.72), true)
 		LayoutTiledPool("Near", WA.NearX, WA.NearY, vw, vh, 248, 252, 255, Clamp(0.92 * mA, 0, 0.92), true)
-		if DoesWindowNameExist(sunWin) then WindowSetShowing(sunWin, false) end
-		if DoesWindowNameExist(toneWin) then
-			WindowSetTintColor(toneWin, 175, 225, 255)
-			WindowSetAlpha(toneWin, Clamp(0.42 * mA, 0, 0.44))
-			WindowSetShowing(toneWin, true)
-		end
+		UpdateSunbeamLayer(sunWin, false, 255, 255, 255, 0, 0)
+		UpdateToneLayer(toneWin, true, 175, 225, 255, Clamp(0.42 * mA, 0, 0.44))
 
 	elseif preset == "rain" then
 		SetLayerTextures("artemis_weather_rain", "artemis_weather_tone")
@@ -635,12 +752,8 @@ function WA.OnFrameTick(timePassed)
 
 		LayoutTiledPool("Far",  WA.FarX,  WA.FarY,  vw, vh, 178, 212, 248, Clamp(0.52 * mA, 0, 0.65), true)
 		LayoutTiledPool("Near", WA.NearX, WA.NearY, vw, vh, 216, 236, 255, Clamp(0.84 * mA, 0, 0.85), true)
-		if DoesWindowNameExist(sunWin) then WindowSetShowing(sunWin, false) end
-		if DoesWindowNameExist(toneWin) then
-			WindowSetTintColor(toneWin, 46, 84, 136)
-			WindowSetAlpha(toneWin, Clamp(0.48 * mA, 0, 0.36))
-			WindowSetShowing(toneWin, true)
-		end
+		UpdateSunbeamLayer(sunWin, false, 255, 255, 255, 0, 0)
+		UpdateToneLayer(toneWin, true, 46, 84, 136, Clamp(0.48 * mA, 0, 0.36))
 
 	elseif preset == "sunbeam" then
 		SetLayerTextures(nil, "artemis_weather_tone")
@@ -666,27 +779,8 @@ function WA.OnFrameTick(timePassed)
 		end
 
 		local breath = 0.82 + 0.18 * math.sin(WA.Clock * 0.65)
-		if DoesWindowNameExist(sunWin) then
-			if sunBaseA > 0.01 then
-				if DynamicImageSetRotation then
-					pcall(DynamicImageSetRotation, sunWin, math.sin(WA.Clock * 0.22) * 2.4)
-				end
-				WindowSetTintColor(sunWin, sunR, sunG, sunB)
-				WindowSetAlpha(sunWin, Clamp(sunBaseA * breath * mA, 0, 0.68))
-				WindowSetShowing(sunWin, true)
-			else
-				WindowSetShowing(sunWin, false)
-			end
-		end
-		if DoesWindowNameExist(toneWin) then
-			if tonBaseA > 0.01 then
-				WindowSetTintColor(toneWin, tonR, tonG, tonB)
-				WindowSetAlpha(toneWin, Clamp(tonBaseA * mA, 0, 0.42))
-				WindowSetShowing(toneWin, true)
-			else
-				WindowSetShowing(toneWin, false)
-			end
-		end
+		UpdateSunbeamLayer(sunWin, sunBaseA > 0.01, sunR, sunG, sunB, Clamp(sunBaseA * breath * mA, 0, 0.68), math.sin(WA.Clock * 0.22) * 2.4)
+		UpdateToneLayer(toneWin, tonBaseA > 0.01, tonR, tonG, tonB, Clamp(tonBaseA * mA, 0, 0.42))
 	end
 end
 

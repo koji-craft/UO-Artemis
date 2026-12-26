@@ -214,6 +214,24 @@ local function FormatGoldUnit(num)
     return tostring(math.floor(n))
 end
 
+-- BUG-570: Adaptive unit-price formatter (>=1000: integer+commas, >=10: integer or 1 decimal, <10: 1 decimal)
+local function FormatUnitPriceText(val)
+    local n = tonumber(val) or 0
+    if n <= 0 then return "0" end
+    if n >= 1000 then
+        return FormatGold(math.floor(n + 0.5))
+    elseif n >= 10 then
+        local r10 = math.floor(n * 10 + 0.5)
+        if (r10 % 10) == 0 then
+            return tostring(math.floor(r10 / 10))
+        end
+        return string.format("%.1f", r10 / 10)
+    else
+        return string.format("%.1f", n)
+    end
+end
+VS.FormatUnitPriceText = FormatUnitPriceText
+
 ----------------------------------------------------------------
 -- UOSA LuaPlus-Safe String Splitters (string.gmatch yields 0 tokens in UOSA LuaPlus!)
 ----------------------------------------------------------------
@@ -394,7 +412,7 @@ VS.CORE_PROPS = {
     { key = "comb:1",  offset = 44, tb = 4,  tid = 1062747, name = "武器ダメージ (DI)",     short = "武器ダメ",    enName = "Damage Increase (DI)",          enShort = "Damage Inc (DI)",  def = 25,  step = 5,  min = 1, max = 100, group = "combat" },
     { key = "comb:4",  offset = 47, tb = 7,  tid = 1075629, name = "速度増加 (SSI)",        short = "速度増加",    enName = "Swing Speed Increase (SSI)",    enShort = "Swing Speed (SSI)", def = 10, step = 5,  min = 5, max = 60,  group = "combat" },
     { key = "misc:17", offset = 93, tb = 27, tid = 1075624, name = "POT強化 (EP)",          short = "POT強化",     enName = "Enhance Potions (EP)",          enShort = "Enhance Pots (EP)", def = 25, step = 5,  min = 5, max = 55,  group = "combat" },
-    { key = "misc:19", offset = 95, tb = 29, tid = 1061153, name = "幸運 (Luck)",           short = "幸運 (Luck)", enName = "Luck",                          enShort = "Luck",             def = 100, step = 20, min = 1, max = 500, group = "combat" },
+    { key = "misc:19", offset = 95, tb = 29, tid = 1061153, name = "幸運 (Luck)",           short = "幸運 (Luck)", enName = "Luck",                          enShort = "Luck",             def = 100, step = 10, min = 1, max = 500, group = "combat" },
     -- Stats & Regen
     { key = "stat:1",  offset = 130, tb = 63, tid = 1062728, name = "STR ボーナス",         short = "STR+",        enName = "Strength Bonus (STR+)",      enShort = "STR Bonus",      def = 8,   step = 1,  min = 1, max = 20,  group = "stat" },
     { key = "stat:2",  offset = 131, tb = 64, tid = 1062729, name = "DEX ボーナス",         short = "DEX+",        enName = "Dexterity Bonus (DEX+)",     enShort = "DEX Bonus",      def = 8,   step = 1,  min = 1, max = 20,  group = "stat" },
@@ -2452,6 +2470,37 @@ local function ResolveGumpWidgetId(btnWin, rawWin)
     return VS.GUMP_RESULTS
 end
 
+local function FormatChargeUnitSubText(item, isCompact)
+    if not item or item.chargeCount == nil then return "", nil end
+    local cnt  = tonumber(item.chargeCount)
+    local cMax = tonumber(item.chargeMax)
+    local cUnit = tonumber(item.chargeUnitPrice) or 0
+    if not cnt then return "", nil end
+
+    if cnt == 0 then
+        if isCompact then
+            return VL("残0", "0ch"), { r = 217, g = 165, b = 115 }
+        end
+        return VL("チャージ残数: 0", "0 charges"), { r = 217, g = 165, b = 115 }
+    end
+
+    if cnt >= 1 and cUnit > 0 then
+        local uStr = FormatUnitPriceText(cUnit)
+        local cntJP = (cMax and cMax > 0) and string.format("%d/%dチャージ", cnt, cMax) or string.format("%dチャージ", cnt) -- loc-skip:opl-match
+        local cntEN = (cMax and cMax > 0) and string.format("%d/%d ch", cnt, cMax) or string.format("%d ch", cnt)
+        if isCompact then
+            local cTag = (cMax and cMax > 0) and string.format("%d/%dch", cnt, cMax) or string.format("%dch", cnt)
+            return string.format("@%s/ch (%s)", uStr, cTag), { r = 125, g = 211, b = 252 }
+        end
+        return VL(
+            string.format("1チャージ単価: %s gp (%s)", uStr, cntJP),
+            string.format("@%s gp/ch (%s)", uStr, cntEN)
+        ), { r = 125, g = 211, b = 252 }
+    end
+    return "", nil
+end
+VS.FormatChargeUnitSubText = FormatChargeUnitSubText
+
 local function ParseTooltipDetails(rawTooltip)
     local info = {
         rawTooltip      = rawTooltip or "",
@@ -2475,6 +2524,10 @@ local function ParseTooltipDetails(rawTooltip)
         isInContainerGuess = false,
         containerTipJP     = nil,
         containerTipEN     = nil,
+        chargeCount        = nil,
+        chargeMax          = nil,
+        chargeUnitPrice    = 0,
+        chargeSourcePrio   = 0,
     }
     if not rawTooltip or rawTooltip == "" then
         return info
@@ -2643,6 +2696,52 @@ local function ParseTooltipDetails(rawTooltip)
             end
         end
 
+        -- BUG-570: Parse Charges / Uses Remaining (JP & EN, excluding cooldown/charge-time lines; Uses Remaining takes priority over generic Charges per BUG-398)
+        local isChargeTimeLine = (string.find(normColonLn, "チャージ時間", 1, true) ~= nil) -- loc-skip:opl-match
+            or (string.find(normColonLow, "charge time", 1, true) ~= nil)
+            or (string.find(normColonLow, "recharge time", 1, true) ~= nil)
+        if not isChargeTimeLine then
+            local p2CurStr, p2MaxStr = string.match(normColonLn, "残り使用回数%s*:?%s*([%d,]+)%s*/%s*([%d,]+)") -- loc-skip:opl-match
+            if not p2CurStr then p2CurStr = string.match(normColonLn, "残り使用回数%s*:?%s*([%d,]+)") end -- loc-skip:opl-match
+            if not p2CurStr then p2CurStr, p2MaxStr = string.match(normColonLn, "使用回数%s*:?%s*([%d,]+)%s*/%s*([%d,]+)") end -- loc-skip:opl-match
+            if not p2CurStr then p2CurStr = string.match(normColonLn, "使用回数%s*:?%s*([%d,]+)") end -- loc-skip:opl-match
+            if not p2CurStr then p2CurStr, p2MaxStr = string.match(normColonLn, "残り回数%s*:?%s*([%d,]+)%s*/%s*([%d,]+)") end -- loc-skip:opl-match
+            if not p2CurStr then p2CurStr = string.match(normColonLn, "残り回数%s*:?%s*([%d,]+)") end -- loc-skip:opl-match
+            if not p2CurStr then p2CurStr, p2MaxStr = string.match(normColonLow, "uses?%s+remaining%s*:?%s*([%d,]+)%s*/%s*([%d,]+)") end
+            if not p2CurStr then p2CurStr = string.match(normColonLow, "uses?%s+remaining%s*:?%s*([%d,]+)") end
+
+            if p2CurStr then
+                local cNum = tonumber((string.gsub(p2CurStr, ",", "")))
+                local mNum = p2MaxStr and tonumber((string.gsub(p2MaxStr, ",", ""))) or nil
+                if cNum and cNum >= 0 then
+                    info.chargeCount      = cNum
+                    info.chargeMax        = (mNum and mNum > 0) and mNum or nil
+                    info.chargeSourcePrio = 2
+                end
+            elseif (info.chargeSourcePrio or 0) < 1 then
+                local p1CurStr, p1MaxStr = string.match(normColonLn, "チャージ%s*:%s*([%d,]+)%s*/%s*([%d,]+)") -- loc-skip:opl-match
+                if not p1CurStr then p1CurStr = string.match(normColonLn, "チャージ%s*:%s*([%d,]+)") end -- loc-skip:opl-match
+                if not p1CurStr then p1CurStr = string.match(normColonLn, "^([%d,]+)%s*チャージ") end -- loc-skip:opl-match
+                if not p1CurStr then p1CurStr, p1MaxStr = string.match(normColonLow, "charges?%s+remaining%s*:%s*([%d,]+)%s*/%s*([%d,]+)") end
+                if not p1CurStr then p1CurStr = string.match(normColonLow, "charges?%s+remaining%s*:%s*([%d,]+)") end
+                if not p1CurStr then p1CurStr, p1MaxStr = string.match(normColonLow, "remaining%s+charges?%s*:%s*([%d,]+)%s*/%s*([%d,]+)") end
+                if not p1CurStr then p1CurStr = string.match(normColonLow, "remaining%s+charges?%s*:%s*([%d,]+)") end
+                if not p1CurStr then p1CurStr, p1MaxStr = string.match(normColonLow, "charges?%s*:%s*([%d,]+)%s*/%s*([%d,]+)") end
+                if not p1CurStr then p1CurStr = string.match(normColonLow, "charges?%s*:%s*([%d,]+)") end
+                if not p1CurStr then p1CurStr = string.match(normColonLow, "^([%d,]+)%s+charges?%s+remaining") end
+
+                if p1CurStr then
+                    local cNum = tonumber((string.gsub(p1CurStr, ",", "")))
+                    local mNum = p1MaxStr and tonumber((string.gsub(p1MaxStr, ",", ""))) or nil
+                    if cNum and cNum >= 0 then
+                        info.chargeCount      = cNum
+                        info.chargeMax        = (mNum and mNum > 0) and mNum or nil
+                        info.chargeSourcePrio = 1
+                    end
+                end
+            end
+        end
+
         -- Collect clean property lines for the Side-by-Side Comparison Tray & Tooltip
         local isBoilerplate = (string.find(ln, "^重量") ~= nil) or (string.find(llow, "^weight") ~= nil)
             or (string.find(ln, "^値段") ~= nil) or (string.find(ln, "^価格") ~= nil) or (string.find(llow, "^price") ~= nil)
@@ -2714,6 +2813,9 @@ local function ParseTooltipDetails(rawTooltip)
         end
     end
 
+    if info.tooltipPrice and info.tooltipPrice > 0 and info.chargeCount and info.chargeCount >= 1 then
+        info.chargeUnitPrice = info.tooltipPrice / info.chargeCount
+    end
     return info
 end
 
@@ -2956,7 +3058,15 @@ function VS.ParseResultsGump()
                 parsed.priceNum              = priceNum
                 parsed.priceDigits           = priceDigits
                 parsed.priceDisplay          = priceDisplay
-                parsed.unitPrice    = (priceNum > 0 and parsed.quantity > 0) and (priceNum / parsed.quantity) or 0
+                local chCnt = tonumber(parsed.chargeCount)
+                parsed.chargeUnitPrice = (priceNum > 0 and chCnt and chCnt >= 1) and (priceNum / chCnt) or 0
+                if (tonumber(parsed.quantity) or 1) > 1 then
+                    parsed.unitPrice = (priceNum > 0 and parsed.quantity > 0) and (priceNum / parsed.quantity) or 0
+                elseif parsed.chargeUnitPrice > 0 then
+                    parsed.unitPrice = parsed.chargeUnitPrice
+                else
+                    parsed.unitPrice = (priceNum > 0 and parsed.quantity > 0) and (priceNum / parsed.quantity) or 0
+                end
                 parsed.facetInfo    = FACET_INFO[facetTid] or { name = "不明", short = "不明", enName = "Unknown", enShort = "Unknown", color = { r = 148, g = 163, b = 184 }, isFel = false }
                 parsed.isBestUnit   = false
 
@@ -5514,6 +5624,11 @@ function VS.RebuildResultsWindow(forceShow)
             local metaStr = (item.isAuction and VL("★オークション | ", "★Auction | ") or VL("通常ベンダー | ", "Vendor | ")) .. VS.FacetShort(fInfo)
             if (tonumber(item.quantity) or 1) > 1 then
                 metaStr = metaStr .. " | " .. VL("×", "x") .. FormatGold(item.quantity)
+            elseif item.chargeCount ~= nil and (tonumber(item.chargeCount) or 0) >= 1 and (tonumber(item.chargeUnitPrice) or 0) > 0 then
+                metaStr = metaStr .. " | @" .. FormatGoldUnit(item.chargeUnitPrice) .. "/ch"
+            end
+            if Artemis.UI and Artemis.UI.FitTextToWidth then
+                metaStr = Artemis.UI.FitTextToWidth(metaStr, "UO_DefaultText", 0.72, colW - 58, "..")
             end
             UI.Label(cPfx .. "MetaLbl", winName, cx + 52, cy + 46, metaStr, {
                 width = colW - 56, height = 16, font = "uo_gothic_11", color = fInfo.color
@@ -5545,6 +5660,10 @@ function VS.RebuildResultsWindow(forceShow)
                 end
             end
             local pLines = {}
+            local chargeLineText, chargeLineCol = FormatChargeUnitSubText(item, false)
+            if chargeLineText ~= "" then
+                table.insert(pLines, chargeLineText)
+            end
             if durTip and durTip ~= "" then
                 table.insert(pLines, durTip)
             end
@@ -5560,7 +5679,7 @@ function VS.RebuildResultsWindow(forceShow)
             local maxLines = math.min(#pLines, 21)
             for lIdx = 1, maxLines do
                 local lnText = pLines[lIdx]
-                local lnCol  = ClassifyPropLineColor(lnText)
+                local lnCol  = (lIdx == 1 and chargeLineText ~= "" and chargeLineCol) or ClassifyPropLineColor(lnText)
                 if lIdx % 2 == 0 then
                     B.SolidRect(cPfx .. "RowStripe" .. lIdx, winName, cx + 4, lineY - 1, colW - 8, lineH, { r = 22, g = 32, b = 50 }, 0.55, "default")
                 end
@@ -5763,6 +5882,22 @@ function VS.RebuildResultsWindow(forceShow)
                     string.format("[!] %dPlat+%s (Total %s gp / 1B+)", item.platinumCount or 1, FormatGoldUnit(item.platinumRemGold or 0), FormatGoldUnit(item.priceNum))
                 )
                 subPriceCol = { r = 248, g = 113, b = 113 }
+            end
+
+            -- BUG-570: Show per-charge unit price on PriceSub (or append compactly after emergency warning)
+            if item.chargeCount ~= nil then
+                if subPriceStr == "" then
+                    local chText, chCol = FormatChargeUnitSubText(item, false)
+                    if chText ~= "" then
+                        subPriceStr = chText
+                        subPriceCol = chCol or { r = 125, g = 211, b = 252 }
+                    end
+                else
+                    local chCompact = FormatChargeUnitSubText(item, true)
+                    if chCompact ~= "" then
+                        subPriceStr = subPriceStr .. " | " .. chCompact
+                    end
+                end
             end
 
             if subPriceStr ~= "" then
@@ -9219,6 +9354,85 @@ function VS.RunSelfTestSuite()
         GenericGumpGetToolTipText = origGetTip528
         if GumpData and GumpData.Gumps then GumpData.Gumps[VS.GUMP_RESULTS] = savedGump528 end
         VS.State.resultsItems = savedItems528
+    end
+
+    -- 8u. BUG-570: Charge-bearing item per-charge unit price parsing, zero-div safety, cooldown exclusion & [★最安] integration
+    do
+        local pTotem = ParseTooltipDetails("色とりどりの幸運トーテム\n値段 : 55,000,000\nチャージ: 2\n重量: 1 ストーン") -- loc-skip:opl-match
+        local subTotem = FormatChargeUnitSubText(pTotem, false)
+        Check(pTotem and pTotem.chargeCount == 2 and pTotem.chargeUnitPrice == 27500000 and string.find(subTotem, "27,500,000", 1, true) ~= nil, "BUG570_Case1_JPTotem_27_5M_PerCharge")
+
+        local pArcane = ParseTooltipDetails("Arcane Robe\nPrice: 300,000\nArcane Charges: 15 / 20")
+        local pUses   = ParseTooltipDetails("Fukiya\nPrice: 50,000\nPoison Charges: 5\nUses Remaining: 50")
+        local pSimple = ParseTooltipDetails("Teleport Ring\nPrice: 90,000\nCharges: 3")
+        Check(
+            pArcane and pArcane.chargeCount == 15 and pArcane.chargeMax == 20 and pArcane.chargeUnitPrice == 20000
+                and pUses and pUses.chargeCount == 50 and pUses.chargeUnitPrice == 1000
+                and pSimple and pSimple.chargeCount == 3 and pSimple.chargeUnitPrice == 30000,
+            "BUG570_Case2_EN_Arcane_UsesPriority_Charges"
+        )
+
+        local pCdEN = ParseTooltipDetails("Cooldown Artifact\nPrice: 100,000\nCharge time left: 5")
+        local pCdJP = ParseTooltipDetails("クールダウン品\n値段 : 100,000\nチャージ時間: 5") -- loc-skip:opl-match
+        Check(pCdEN and pCdEN.chargeCount == nil and pCdJP and pCdJP.chargeCount == nil, "BUG570_Case3_ExcludeChargeTimeCooldown")
+
+        local pZero = ParseTooltipDetails("Empty Totem\n値段 : 10,000,000\nチャージ: 0") -- loc-skip:opl-match
+        local subZero = FormatChargeUnitSubText(pZero, false)
+        Check(pZero and pZero.chargeCount == 0 and pZero.chargeUnitPrice == 0 and subZero ~= "", "BUG570_Case4_ZeroCharge_NoDivByZero")
+
+        -- Case 5: 30M (1ch) vs 55M (2ch = 27.5M/ch) -> 55M wins [★最安] (isBestUnit)
+        local origGetTip570  = GenericGumpGetToolTipText
+        local savedGump570   = GumpData and GumpData.Gumps and GumpData.Gumps[VS.GUMP_RESULTS]
+        local savedItems570  = VS.State.resultsItems
+        local savedSort570   = VS.State.sortHighToLow
+        local savedPage570   = VS.State.serverResultsPage
+        local savedDepth570  = VS.State.priceContDepth
+
+        VS.State.sortHighToLow     = false
+        VS.State.serverResultsPage = 1
+        VS.State.priceContDepth    = 0
+
+        local root570 = "MockVS570Root"
+        local cI1, cM1 = "MockVS570_I1", "MockVS570_M1"
+        local cI2, cM2 = "MockVS570_I2", "MockVS570_M2"
+        for _, wn in ipairs({ root570, cI1, cM1, cI2, cM2 }) do
+            if not DoesWindowNameExist(wn) then pcall(CreateWindowFromTemplate, wn, "ArtemisSolidRectTemplate", "Root") end
+            if DoesWindowNameExist(wn) then WindowSetShowing(wn, false) end
+        end
+        GumpData = GumpData or { Gumps = {} }
+        GumpData.Gumps[VS.GUMP_RESULTS] = {
+            windowName = root570,
+            Buttons    = { cI1, cM1, cI2, cM2 },
+            Labels = {
+                [1] = { tid = 1154695 },
+                [2] = { tid = 1012000, tidParms = { L"30,000,000" } },
+                [3] = { tid = 1012000 },
+                [4] = { tid = 1012000, tidParms = { L"55,000,000" } },
+                [5] = { tid = 1012000 },
+            },
+        }
+        GenericGumpGetToolTipText = function(_, wn)
+            if wn == cI1 then return W("色とりどりの幸運トーテム\n値段 : 30,000,000\nチャージ: 1") end -- loc-skip:opl-match
+            if wn == cI2 then return W("色とりどりの幸運トーテム\n値段 : 55,000,000\nチャージ: 2") end -- loc-skip:opl-match
+            return L""
+        end
+        VS.ParseResultsGump()
+        local it570 = VS.State.resultsItems or {}
+        Check(
+            #it570 == 2
+                and it570[1].chargeCount == 1 and it570[1].unitPrice == 30000000 and it570[1].isBestUnit == false
+                and it570[2].chargeCount == 2 and it570[2].unitPrice == 27500000 and it570[2].isBestUnit == true,
+            "BUG570_Case5_BestUnitPrefersLowerPerChargePrice"
+        )
+        for _, wn in ipairs({ cI1, cM1, cI2, cM2, root570 }) do
+            if DoesWindowNameExist(wn) then pcall(DestroyWindow, wn) end
+        end
+        GenericGumpGetToolTipText  = origGetTip570
+        if GumpData and GumpData.Gumps then GumpData.Gumps[VS.GUMP_RESULTS] = savedGump570 end
+        VS.State.resultsItems      = savedItems570
+        VS.State.sortHighToLow     = savedSort570
+        VS.State.serverResultsPage = savedPage570
+        VS.State.priceContDepth    = savedDepth570
     end
 
     Check(res.untranslatedEN == 0, "Zero_Untranslated_JP_In_EN_Mode_AllWindows")

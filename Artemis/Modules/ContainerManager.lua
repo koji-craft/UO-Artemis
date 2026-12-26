@@ -1502,8 +1502,43 @@ function ContainerWindow.Shutdown()
     end
 
     local isSilentClose = (openInfo and openInfo.isSilentScan == true)
+    local cDataClose = WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[id]
+    local isCorpseClose = ((openInfo and openInfo.isCorpse == true) or (cDataClose and cDataClose.isCorpse == true))
+    local isTransientClose = isCorpseClose
+        or (ContainerWindow.IsTransientWorldContainer and ContainerWindow.IsTransientWorldContainer(id, openInfo) == true)
+
     ContainerWindow.SnapshotPlayerSubBagItems(id, isSilentClose)
     ContainerWindow.ReleaseChargeQueueForContainer(id, isSilentClose)
+
+    -- BUG-575 (ML-06): Purge ItemLocationMap / NewItems entries belonging to this closed container
+    local regMap = ContainerWindow.RegisteredItems and ContainerWindow.RegisteredItems[id]
+    if regMap then
+        for oid, _ in pairs(regMap) do
+            if ContainerWindow.ItemLocationMap and ContainerWindow.ItemLocationMap[oid]
+                and ContainerWindow.ItemLocationMap[oid].containerId == id then
+                ContainerWindow.ItemLocationMap[oid] = nil
+            end
+            if ContainerWindow.NewItems then
+                ContainerWindow.NewItems[oid] = nil
+            end
+        end
+    end
+    if cDataClose and cDataClose.ContainedItems then
+        for i = 1, (cDataClose.numItems or #cDataClose.ContainedItems) do
+            local ent = cDataClose.ContainedItems[i]
+            local oid = ent and ent.objectId
+            if oid and oid ~= 0 then
+                if ContainerWindow.ItemLocationMap and ContainerWindow.ItemLocationMap[oid]
+                    and ContainerWindow.ItemLocationMap[oid].containerId == id then
+                    ContainerWindow.ItemLocationMap[oid] = nil
+                end
+                if ContainerWindow.NewItems then
+                    ContainerWindow.NewItems[oid] = nil
+                end
+            end
+        end
+    end
+
     ContainerWindow.ReleaseRegisteredObjects(id, true)
     ContainerWindow.RegisteredItems[id] = nil
 
@@ -1515,7 +1550,8 @@ function ContainerWindow.Shutdown()
         ContainerWindow.RequestedArt[id] = nil
     end
 
-    if WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[id] then
+    -- BUG-575 (ML-04): Unregister ContainerWindow unconditionally even if Lua table has not populated yet
+    if WindowData and WindowData.ContainerWindow and UnregisterWindowData then
         pcall(UnregisterWindowData, WindowData.ContainerWindow.Type, id)
     end
 
@@ -1526,13 +1562,16 @@ function ContainerWindow.Shutdown()
     if Artemis and Artemis.ContainerSearch and Artemis.ContainerSearch.OnContainerClosed then
         pcall(Artemis.ContainerSearch.OnContainerClosed, id)
     end
+    if Artemis and Artemis.RareDropAlert and Artemis.RareDropAlert.ClearHighlightsForContainer then
+        pcall(Artemis.RareDropAlert.ClearHighlightsForContainer, id)
+    end
     if ContainerWindow.DetectedMaxItems then
         ContainerWindow.DetectedMaxItems[id] = nil
     end
     if ContainerWindow.PendingMaxItemsProps then
         local pmReq = ContainerWindow.PendingMaxItemsProps[id]
         ContainerWindow.PendingMaxItemsProps[id] = nil
-        if pmReq and pmReq.registeredByUs and WindowData and WindowData.ItemProperties and WindowData.ItemProperties[id] and WindowData.ItemProperties.CurrentHover ~= id then
+        if pmReq and pmReq.registeredByUs and WindowData and WindowData.ItemProperties and WindowData.ItemProperties.CurrentHover ~= id then
             local isPinned = (ItemProperties and ItemProperties.IsPinnedObjectProps and ItemProperties.IsPinnedObjectProps(id))
                 or (ItemProperties and ItemProperties.PendingRegisteredProps and ItemProperties.PendingRegisteredProps[id] ~= nil)
             if not isPinned and UnregisterWindowData then
@@ -1570,9 +1609,35 @@ function ContainerWindow.Shutdown()
     if ContainerWindow._QuantityTopLeft then
         ContainerWindow._QuantityTopLeft[id] = nil
     end
+    if ContainerWindow.SavedGridIndices then
+        ContainerWindow.SavedGridIndices[id] = nil
+    end
+    if ContainerWindow.PendingDropGridIndex then
+        ContainerWindow.PendingDropGridIndex[id] = nil
+    end
+    if ContainerWindow._RBtnSuppressClose then
+        ContainerWindow._RBtnSuppressClose[id] = nil
+    end
+    if ContainerWindow.GridToSlotMap then
+        ContainerWindow.GridToSlotMap[id] = nil
+    end
+    -- Purge per-container mode/lock metadata for corpses and transient non-player containers
+    if isTransientClose and not ContainerWindow.IsPlayerPrimaryBackpack(id) then
+        if ContainerWindow.PosLocks then ContainerWindow.PosLocks[id] = nil end
+        if ContainerWindow.SizeLocks then ContainerWindow.SizeLocks[id] = nil end
+        if ContainerWindow.ArtLocks then ContainerWindow.ArtLocks[id] = nil end
+        if ContainerWindow.HybridModes then ContainerWindow.HybridModes[id] = nil end
+        if ContainerWindow.ViewModes then ContainerWindow.ViewModes[id] = nil end
+        if ContainerWindow.ParentContainerMap then ContainerWindow.ParentContainerMap[id] = nil end
+        if Artemis and Artemis.ContainerFilter and Artemis.ContainerFilter.ClearContainerOverride then
+            Artemis.ContainerFilter.ClearContainerOverride(id)
+        elseif Artemis and Artemis.ContainerFilter and Artemis.ContainerFilter.ContainerOverrides then
+            Artemis.ContainerFilter.ContainerOverrides[id] = nil
+        end
+    end
     if ContainerWindow.LiveContainerOplRegs and ContainerWindow.LiveContainerOplRegs[id] then
         ContainerWindow.LiveContainerOplRegs[id] = nil
-        if WindowData and WindowData.ItemProperties and WindowData.ItemProperties[id] and WindowData.ItemProperties.CurrentHover ~= id then
+        if WindowData and WindowData.ItemProperties and WindowData.ItemProperties.CurrentHover ~= id then
             local isPinned = (ItemProperties and ItemProperties.IsPinnedObjectProps and ItemProperties.IsPinnedObjectProps(id))
             if not isPinned and UnregisterWindowData then
                 pcall(UnregisterWindowData, WindowData.ItemProperties.Type, id)
@@ -1588,6 +1653,10 @@ function ContainerWindow.Shutdown()
 
     if ItemProperties and ItemProperties.GetCurrentWindow and ItemProperties.GetCurrentWindow() == this then
         ItemProperties.ClearMouseOverItem()
+    end
+    -- BUG-575 (ML-05): Purge UIBuilder / label color cache records belonging to this container window
+    if Artemis and Artemis.UI and Artemis.UI.CleanupWindowRecords then
+        pcall(Artemis.UI.CleanupWindowRecords, this)
     end
 end
 
@@ -2125,32 +2194,33 @@ function ContainerWindow.ApplyContainerScale(id)
     WindowSetScale(this, effectiveScale)
 
     local data = WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[id]
+    local info = ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[id]
     local capSlots = ContainerWindow.MAX_INVENTORY_SLOTS or 125
-    local maxSlots = math.min(capSlots, math.max((data and data.numGridSockets) or 0, (data and data.maxSlots) or 0, 125))
-    for i = 1, maxSlots do
+    -- BUG-575 (PB-08): Scale only actually created grid sockets and list rows instead of scanning fixed 125x6 on 5-item corpses
+    local maxGrid = math.min(capSlots, math.max((data and tonumber(data.numGridSockets)) or 0, (info and tonumber(info.numGridSockets)) or 0))
+    for i = 1, maxGrid do
         local sock = this .. "GridViewSocket" .. i
         if DoesWindowNameExist(sock) then
             WindowSetScale(sock, winScale)
-        end
-        if DoesWindowNameExist(sock .. "Quantity") then
-            WindowSetScale(sock .. "Quantity", 0.82 * winScale)
-        end
-        if DoesWindowNameExist(sock .. "FilterBadge") then
-            WindowSetScale(sock .. "FilterBadge", 0.68 * winScale)
-        end
-        if DoesWindowNameExist(sock .. "ProtectMark") then
-            WindowSetScale(sock .. "ProtectMark", winScale)
-        end
-        if DoesWindowNameExist(sock .. "BookTitleBg") then
-            WindowSetScale(sock .. "BookTitleBg", winScale)
-        end
-        if DoesWindowNameExist(sock .. "BookTitle") then
-            WindowSetScale(sock .. "BookTitle", 0.85 * winScale)
+            if DoesWindowNameExist(sock .. "Quantity") then
+                WindowSetScale(sock .. "Quantity", 0.82 * winScale)
+            end
+            if DoesWindowNameExist(sock .. "FilterBadge") then
+                WindowSetScale(sock .. "FilterBadge", 0.68 * winScale)
+            end
+            if DoesWindowNameExist(sock .. "ProtectMark") then
+                WindowSetScale(sock .. "ProtectMark", winScale)
+            end
+            if DoesWindowNameExist(sock .. "BookTitleBg") then
+                WindowSetScale(sock .. "BookTitleBg", winScale)
+            end
+            if DoesWindowNameExist(sock .. "BookTitle") then
+                WindowSetScale(sock .. "BookTitle", 0.85 * winScale)
+            end
         end
     end
 
-    local numItems = (data and tonumber(data.numItems)) or 0
-    local listMax = math.max(numItems, maxSlots)
+    local listMax = math.max((data and tonumber(data.numCreatedSlots)) or 0, 0)
     local listParent = this .. "ListViewScrollChild"
     for i = 1, listMax do
         local row = listParent .. "Item" .. i
@@ -4113,13 +4183,6 @@ function ContainerWindow.UpdateContents(id, forceUpdate)
 
     ContainerWindow.HideAllContents(this, data.numCreatedSlots)
 
-    -- Update Title, Item Count badge & Container Self-Icon cleanly using unified helper
-    ContainerWindow.UpdateContainerTitle(id)
-    ContainerWindow.UpdateContainerHeaderIcon(id)
-    if ContainerWindow.IsPlayerPrimaryBackpack(id) then
-        ContainerWindow.UpdateBackpackWeightDisplay(id)
-    end
-
     ContainerWindow.ReleaseRegisteredObjects(id, false)
     ContainerWindow.RegisteredItems[id] = {}
 
@@ -4192,8 +4255,6 @@ function ContainerWindow.UpdateContents(id, forceUpdate)
             end
         end
     end
-
-    ContainerWindow.SnapshotPlayerSubBagItems(id)
 
     -- [BUG-492] Rare Item Discovery Alert classification (Case 1: New Dropped Bag / Case 2: Backpack Direct Drop / Case 3: World Chest / Ignored: Bank, Secure, Vendor)
     local rda = Artemis and Artemis.RareDropAlert
@@ -4348,6 +4409,11 @@ function ContainerWindow.UpdateContents(id, forceUpdate)
 
         -- Pass 2: Resolve items with invalid (<=0 or >maxGridSlots) or colliding gridIndex
         -- Prefer their previously known savedMap[oid] slot if free; otherwise pick the first free slot
+        ContainerWindow.GridToSlotMap = ContainerWindow.GridToSlotMap or {}
+        local g2sMap = {}
+        ContainerWindow.GridToSlotMap[id] = g2sMap
+        local hasUnresolvedItem = false
+
         for i = 1, numItems do
             local item = contents and contents[i]
             local oid  = item and item.objectId
@@ -4372,6 +4438,7 @@ function ContainerWindow.UpdateContents(id, forceUpdate)
                 end
 
                 item.gridIndex = gIdx
+                g2sMap[gIdx]   = i
 
                 ContainerWindow.ItemLocationMap[oid] = {
                     containerId = id,
@@ -4380,9 +4447,15 @@ function ContainerWindow.UpdateContents(id, forceUpdate)
                 }
 
                 ContainerWindow.RegisteredItems[id][oid] = true
-                ContainerWindow.EnsureObjectInfo(oid, false, true)
-                ContainerWindow.UpdateObject(this, oid)
+                local objInf = ContainerWindow.EnsureObjectInfo(oid, false, true)
+                if not objInf or (tonumber(objInf.objectType) or 0) <= 0 then
+                    hasUnresolvedItem = true
+                end
+                ContainerWindow.UpdateObject(this, oid, i)
             end
+        end
+        if info then
+            info.needsFollowUp = hasUnresolvedItem or (numItems == 0)
         end
 
         if engineMode == "List" then
@@ -4448,6 +4521,8 @@ function ContainerWindow.UpdateContents(id, forceUpdate)
     if curWinW and curWinW > 0 then
         ContainerWindow.UpdateHeaderControls(id, curWinW)
     else
+        ContainerWindow.UpdateContainerTitle(id)
+        ContainerWindow.UpdateContainerHeaderIcon(id)
         ContainerWindow.UpdateBackpackWeightDisplay(id)
     end
     ContainerWindow.CheckPlayerCorpseRecovered(id, false)
@@ -5943,7 +6018,7 @@ function ContainerWindow.StepChargeOplQueue(now)
     end
 end
 
-function ContainerWindow.UpdateObject(windowName, updateId)
+function ContainerWindow.UpdateObject(windowName, updateId, knownSlotIdx)
     if not DoesWindowNameExist(windowName) or not updateId or updateId == 0 then
         return
     end
@@ -5962,15 +6037,32 @@ function ContainerWindow.UpdateObject(windowName, updateId)
         return
     end
 
-    -- Verify updateId belongs to this container's ContainedItems (never rely on item.containerId which can be 0 on first packet)
+    -- BUG-575 (PB-08): O(1) slot lookup via knownSlotIdx or ItemLocationMap hint; fall back to linear scan only on miss
     local listIndex = 0
     local gridIndex = 1
-    for i = 1, (cData.numItems or 0) do
-        local entry = cData.ContainedItems[i]
-        if entry and entry.objectId == updateId then
-            listIndex = i
-            gridIndex = (entry.gridIndex and entry.gridIndex >= 1) and entry.gridIndex or i
-            break
+    local itemsTbl = cData.ContainedItems
+    if knownSlotIdx and itemsTbl[knownSlotIdx] and itemsTbl[knownSlotIdx].objectId == updateId then
+        local entry = itemsTbl[knownSlotIdx]
+        listIndex = knownSlotIdx
+        gridIndex = (entry.gridIndex and entry.gridIndex >= 1) and entry.gridIndex or knownSlotIdx
+    else
+        local locHint = ContainerWindow.ItemLocationMap and ContainerWindow.ItemLocationMap[updateId]
+        if locHint and locHint.containerId == containerId and locHint.slotNum then
+            local entry = itemsTbl[locHint.slotNum]
+            if entry and entry.objectId == updateId then
+                listIndex = locHint.slotNum
+                gridIndex = (entry.gridIndex and entry.gridIndex >= 1) and entry.gridIndex or listIndex
+            end
+        end
+        if listIndex == 0 then
+            for i = 1, (cData.numItems or 0) do
+                local entry = itemsTbl[i]
+                if entry and entry.objectId == updateId then
+                    listIndex = i
+                    gridIndex = (entry.gridIndex and entry.gridIndex >= 1) and entry.gridIndex or i
+                    break
+                end
+            end
         end
     end
     if listIndex == 0 then
@@ -7022,6 +7114,14 @@ function ContainerWindow.GetSlotNumFromGridIndex(containerId, gridIndex)
     if ContainerWindow.ViewModes[containerId] == "Grid" then
         local cData = WindowData.ContainerWindow[containerId]
         if cData and cData.ContainedItems then
+            local g2s = ContainerWindow.GridToSlotMap and ContainerWindow.GridToSlotMap[containerId]
+            if g2s then
+                local fastIdx = g2s[gridIndex]
+                local fastItem = fastIdx and cData.ContainedItems[fastIdx]
+                if fastItem and fastItem.gridIndex == gridIndex then
+                    return fastIdx
+                end
+            end
             for index, item in ipairs(cData.ContainedItems) do
                 if item.gridIndex == gridIndex then
                     return index
@@ -9205,13 +9305,17 @@ function Artemis.ContainerManager.OnFastTick()
 
     for id, info in pairs(ContainerWindow.OpenContainers) do
         if info and not info.inUpdate then
-            -- Schedule follow-up refreshes at +0.20s and +0.60s after opening so asynchronous server packets always populate
+            -- BUG-575 (PB-08): Only run +0.20s/+0.60s follow-up redraws when unresolved ObjectInfo or empty initial packet remains
             if not info.followUp1 and (now - (info.openTime or 0)) >= 0.20 then
                 info.followUp1 = true
-                info.dirty = 1
+                if info.needsFollowUp ~= false then
+                    info.dirty = 1
+                end
             elseif not info.followUp2 and (now - (info.openTime or 0)) >= 0.60 then
                 info.followUp2 = true
-                info.dirty = 1
+                if info.needsFollowUp ~= false then
+                    info.dirty = 1
+                end
             end
 
             if info.dirty == 1 then

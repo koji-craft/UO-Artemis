@@ -760,17 +760,51 @@ function CC.ProcessLogLineForSync(lineUtf8)
 	end
 end
 
+local CHRONO_WATCH_LOGS = { "System", "Chat" }
+
 function CC.OnSystemLogUpdated()
 	if not (TextLogGetNumEntries and TextLogGetEntry) then return end
-	for _, logName in ipairs({ "System", "Chat" }) do
+	-- BUG-578 (PB-15): Track per-log unread cursor & tail signature so each event decodes only newly arrived lines
+	CC._LogCursor = CC._LogCursor or {}
+	for _, logName in ipairs(CHRONO_WATCH_LOGS) do
 		local okN, total = pcall(TextLogGetNumEntries, logName)
 		if okN and type(total) == "number" and total > 0 then
-			local startIdx = math.max(0, total - 4)
-			for i = startIdx, total - 1 do
-				local okE, _, _, textW = pcall(TextLogGetEntry, logName, i)
-				if okE and textW and textW ~= L"" then
-					local s = Artemis.S and Artemis.S(textW) or WStringToString(textW)
-					CC.ProcessLogLineForSync(s)
+			local cur = CC._LogCursor[logName]
+			local startIdx = nil
+			local okTail, tailTs, _, tailW = pcall(TextLogGetEntry, logName, total - 1)
+			local tailSig = (okTail and tailW) and (tostring(tailTs or "") .. ":" .. tostring(wstring.len(tailW))) or nil
+			if not cur then
+				startIdx = math.max(0, total - 4)
+			elseif total > cur.count then
+				startIdx = math.max(cur.count, total - 8)
+			elseif total < cur.count then
+				startIdx = math.max(0, total - 4)
+			elseif tailSig ~= cur.tailSig or tailW ~= cur.tailW then
+				-- Ring buffer full & shifted: scan up to 4 newest lines after matching previous tail
+				startIdx = math.max(0, total - 4)
+				if cur.tailW then
+					for probe = total - 2, math.max(0, total - 6), -1 do
+						local okP, pTs, _, pW = pcall(TextLogGetEntry, logName, probe)
+						if okP and pW == cur.tailW and tostring(pTs or "") == cur.tailTs then
+							startIdx = probe + 1
+							break
+						end
+					end
+				end
+			end
+			CC._LogCursor[logName] = {
+				count   = total,
+				tailSig = tailSig,
+				tailTs  = okTail and tostring(tailTs or "") or "",
+				tailW   = okTail and tailW or nil,
+			}
+			if startIdx and startIdx < total then
+				for i = startIdx, total - 1 do
+					local okE, _, _, textW = pcall(TextLogGetEntry, logName, i)
+					if okE and textW and textW ~= L"" then
+						local s = Artemis.S and Artemis.S(textW) or WStringToString(textW)
+						CC.ProcessLogLineForSync(s)
+					end
 				end
 			end
 		end

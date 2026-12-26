@@ -882,6 +882,14 @@ function CC.InstallChatUtf8RepairHook()
 	ChatWindow._ArtemisUtf8RepairWrapped = true
 	local origSync = ChatWindow.SyncLogEntries
 	ChatWindow.SyncLogEntries = function(...)
+		-- BUG-573: Fast-exit before origSync when "Chat" TextLog count is unchanged and below ring rotation cap
+		if not ChatWindow._DirtyLog and TextLogGetNumEntries then
+			local curCnt  = tonumber(TextLogGetNumEntries("Chat")) or 0
+			local lastCnt = tonumber(ChatWindow.LastTextLogCount) or 0
+			if curCnt > 0 and curCnt == lastCnt and curCnt < 300 then
+				return false
+			end
+		end
 		local changed = origSync(...)
 		if CC.RepairChatLogEntries(ChatWindow.LogEntries) then
 			changed = true
@@ -903,6 +911,34 @@ function CC.InstallHooks()
 
 	-- BUG-546: Auto-repair UTF-8 mojibake in ChatWindow.LogEntries without touching Source/ChatWindow.lua
 	CC.InstallChatUtf8RepairHook()
+
+	-- BUG-573 (Rule 6): Throttle ChatWindow.OnUpdate unlocked-position C++ polling to 4Hz (0.25s) when idle
+	if type(ChatWindow.OnUpdate) == "function" and not ChatWindow._ArtemisOnUpdateThrottled then
+		ChatWindow._ArtemisOnUpdateThrottled = true
+		local origOnUpdate = ChatWindow.OnUpdate
+		ChatWindow.OnUpdate = function(elapsedTime, ...)
+			local dt = tonumber(elapsedTime) or 0.016
+			local canThrottle = (ChatWindow._AnchorsReady == true)
+				and (ChatWindow.windowLocked ~= true)
+				and not (SnapUtils and (SnapUtils.CurWindow == "ChatWindow" or SnapUtils.CurWindow == "ChatWindow2"
+					or (SnapUtils.MovingWindows and (SnapUtils.MovingWindows["ChatWindow"] or SnapUtils.MovingWindows["ChatWindow2"]))))
+			if canThrottle then
+				ChatWindow._PosPollAccum = (ChatWindow._PosPollAccum or 0) + dt
+				if ChatWindow._PosPollAccum < 0.25 then
+					ChatWindow._AnchorsReady = false
+					local ok, r1 = pcall(origOnUpdate, elapsedTime, ...)
+					ChatWindow._AnchorsReady = true
+					if not ok then error(r1) end
+					return r1
+				else
+					ChatWindow._PosPollAccum = 0
+				end
+			else
+				ChatWindow._PosPollAccum = 0
+			end
+			return origOnUpdate(elapsedTime, ...)
+		end
+	end
 
 	local origRefresh = ChatWindow.RefreshAllWindows
 	ChatWindow.RefreshAllWindows = function(...)

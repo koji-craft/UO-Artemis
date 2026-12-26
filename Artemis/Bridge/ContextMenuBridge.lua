@@ -61,6 +61,7 @@ ContextMenu.ActiveSubMenuItems = {}
 ContextMenu.HideMenuExpireAt = 0
 ContextMenu.SilentSuppressCount = 0
 ContextMenu.SilentSuppressOwnerId = 0
+ContextMenu.PendingSilentProbe = nil
 ContextMenu.PendingAppended = nil
 ContextMenu.ActiveAppendedCallback = nil
 ContextMenu.PendingAutoSelect = nil
@@ -98,6 +99,34 @@ end
 
 function ContextMenu.OnFastTick()
 	local now = (Interface and Interface.TimeSinceLogin) or 0
+	-- BUG-571: Detect silent probe server reply (0xBF 0x14) directly when UOSA.exe C++ (0x004F0B8A)
+	-- updates WindowData.ContextMenu.menuItems and resets hideMenu 1 -> 0 without firing ContextMenu.Show()
+	local psp = ContextMenu.PendingSilentProbe
+	if psp then
+		local cm = WindowData and WindowData.ContextMenu
+		if now <= (psp.expireAt or 0) then
+			if cm and tonumber(cm.hideMenu) == 0 and tonumber(cm.objectId) == psp.ownerId
+				and type(cm.menuItems) == "table" and #cm.menuItems > 0 then
+				ContextMenu.PendingSilentProbe = nil
+				local supCnt = tonumber(ContextMenu.SilentSuppressCount) or 0
+				if supCnt > 0 then
+					supCnt = supCnt - 1
+					ContextMenu.SilentSuppressCount = supCnt
+				end
+				if supCnt <= 0 then
+					ContextMenu.SilentSuppressOwnerId = 0
+					ContextMenu.HideMenuExpireAt = 0
+				end
+				local pid = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
+				if pid > 0 and psp.ownerId == pid and Artemis and Artemis.AFK and Artemis.AFK.OnPlayerContextMenuUpdated then
+					pcall(Artemis.AFK.OnPlayerContextMenuUpdated, cm.menuItems)
+				end
+			end
+		else
+			-- Timed out without server reply: clear probe without falsely marking READY
+			ContextMenu.PendingSilentProbe = nil
+		end
+	end
 	local pas = ContextMenu.PendingAutoSelect
 	if pas and now >= (pas.expireAt or 0) then
 		local onFail = pas.onFail
@@ -174,7 +203,17 @@ function ContextMenu.RequestSilentProbe(ownerId, ttlSec)
 	if id <= 0 or not RequestContextMenu then
 		return false
 	end
-	ContextMenu.SuppressNextServerMenu(id, ttlSec or 2.5)
+	local now = (Interface and Interface.TimeSinceLogin) or 0
+	local ttl = tonumber(ttlSec) or 2.5
+	local cm  = WindowData and WindowData.ContextMenu
+	local prevItemsRef = cm and cm.menuItems or nil
+	ContextMenu.SuppressNextServerMenu(id, ttl)
+	ContextMenu.PendingSilentProbe = {
+		ownerId      = id,
+		prevItemsRef = prevItemsRef,
+		sentAt       = now,
+		expireAt     = now + ttl,
+	}
 	pcall(RequestContextMenu, id)
 	return true
 end
@@ -213,6 +252,7 @@ function ContextMenu.RequestContextActionByTid(ownerId, targetTids, textKeywords
 	-- BUG-227: Clear any leftover silent suppression counts so server 0xBF 0x14 is captured cleanly by PendingAutoSelect
 	ContextMenu.SilentSuppressCount = 0
 	ContextMenu.SilentSuppressOwnerId = 0
+	ContextMenu.PendingSilentProbe = nil
 	ContextMenu.HideMenuExpireAt = math.max(tonumber(ContextMenu.HideMenuExpireAt) or 0, now + 2.5)
 	ContextMenu.PendingAutoSelect = {
 		ownerId         = id,
@@ -264,6 +304,7 @@ function ContextMenu.RequestServerContextMenu(objectId, extraItem, extraCallback
 	ContextMenu.ActiveSubMenuItems = {}
 	ContextMenu.SilentSuppressCount = 0
 	ContextMenu.SilentSuppressOwnerId = 0
+	ContextMenu.PendingSilentProbe = nil
 	ContextMenu.HideMenuExpireAt = 0
 	if WindowData and WindowData.ContextMenu then
 		WindowData.ContextMenu.hideMenu = 0
@@ -556,13 +597,15 @@ function ContextMenu.Show()
 			return
 		end
 	end
-	-- [BUG-485] Notify AFKManager on any server-originated self context menu (0xBF 0x14) before silent suppression returns
+	-- [BUG-485 / BUG-571] Notify AFKManager on any server-originated self context menu (0xBF 0x14) before silent suppression returns
 	if not ContextMenu.IsLuaDriven then
 		local cmSelf = WindowData and WindowData.ContextMenu
 		local pid = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
-		if pid > 0 and cmSelf and tonumber(cmSelf.objectId) == pid and type(cmSelf.menuItems) == "table"
-			and Artemis and Artemis.AFK and Artemis.AFK.OnPlayerContextMenuUpdated then
-			pcall(Artemis.AFK.OnPlayerContextMenuUpdated, cmSelf.menuItems)
+		if pid > 0 and cmSelf and tonumber(cmSelf.objectId) == pid and type(cmSelf.menuItems) == "table" then
+			ContextMenu.PendingSilentProbe = nil
+			if Artemis and Artemis.AFK and Artemis.AFK.OnPlayerContextMenuUpdated then
+				pcall(Artemis.AFK.OnPlayerContextMenuUpdated, cmSelf.menuItems)
+			end
 		end
 	end
 	local supCnt = tonumber(ContextMenu.SilentSuppressCount) or 0

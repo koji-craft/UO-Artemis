@@ -540,6 +540,7 @@ function AT.InstallTargetTypeHooks()
 			-- Clear any transient RangeFallback when user explicitly changes TargetType
 			AT.RangeFallbackTT[key]  = nil
 			AT.RangeFallbackTID[key] = nil
+			if AT.InvalidateRangeSyncCache then AT.InvalidateRangeSyncCache(hbId, itemIndex) end
 		end
 		if AT.Enabled and subIndex == 0 and TT and IsVirtualizableSpellSlot(hbId, itemIndex, 0) then
 			if targetType == TT.TARGETTYPE_CURRENT or targetType == TT.TARGETTYPE_OBJECT_ID then
@@ -608,6 +609,7 @@ function AT.InstallTargetTypeHooks()
 				elseif not AT.Enabled and AT.RangeFallbackTT[key] then
 					AT.RangeFallbackTID[key] = tonumber(targetId) or 0
 				end
+				if AT.InvalidateRangeSyncCache then AT.InvalidateRangeSyncCache(hbId, itemIndex) end
 			end
 			return AT._RawSetTargetId(hbId, itemIndex, subIndex, targetId)
 		end
@@ -773,41 +775,151 @@ function AT.SetRangeFallback(hbId, itemIndex, enable)
 	end
 end
 
+-- BUG-574: Per-slot & per-tick range-sync cache so 20Hz spell loops do 0 C++ calls when target & distance are unchanged
+-- Preserves 100% BUG-173 responsiveness (any target switch, 1-tile move, death/res, or slot TargetType edit triggers immediate evaluation).
+AT._RangeSyncCache = AT._RangeSyncCache or {}
+AT._TickTgtId      = -1
+AT._TickTgtDead    = -1
+AT._TickTgtDist    = -999
+AT._TickPlayerId   = 0
+AT._TickActive     = false
+
+function AT.InvalidateRangeSyncCache(hbId, itemIndex)
+	if hbId and itemIndex then
+		AT._RangeSyncCache[(tonumber(hbId) or 0) * 100 + (tonumber(itemIndex) or 0)] = nil
+	else
+		AT._RangeSyncCache = {}
+	end
+end
+
+function AT.BeginRangeSyncTick()
+	if AT.Enabled then
+		AT._TickActive = false
+		return
+	end
+	local ct = WindowData and WindowData.CurrentTarget
+	local hasTgt = ct and (ct.HasTarget == true or ct.HasTarget == 1)
+	local tid = (hasTgt and tonumber(ct.TargetId)) or 0
+	local pid = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
+	local dead = 0
+	local dist = -1
+	if tid > 0 then
+		if IsMobile and IsMobile(tid) and IsMobileDead(tid) then
+			dead = 1
+		end
+		if GetDistanceFromPlayer then
+			dist = math.floor((tonumber(GetDistanceFromPlayer(tid)) or -1) + 0.5)
+		end
+	end
+	AT._TickPlayerId = pid
+	AT._TickTgtId    = tid
+	AT._TickTgtDead  = dead
+	AT._TickTgtDist  = dist
+	AT._TickActive   = true
+end
+
+function AT.EndRangeSyncTick()
+	AT._TickActive = false
+end
+
 function AT.SyncOutOfRangeFallback(hbId, itemIndex, spellId)
 	if AT.Enabled or not AT._RawGetTargetType or not AT._RawSetTargetType then
 		return false
 	end
-	if not HotbarHasItem or not HotbarHasItem(hbId, itemIndex) then
-		return false
-	end
-	if not IsVirtualizableSpellSlot(hbId, itemIndex, 0) then
-		AT.SetRangeFallback(hbId, itemIndex, false)
-		return false
-	end
-	spellId = tonumber(spellId) or (UserActionGetId and tonumber((UserActionGetId(hbId, itemIndex, 0)))) or 0
-	local key = SlotKey(hbId, itemIndex, 0)
-	local logTT = AT.RangeFallbackTT[key] or tonumber(AT._RawGetTargetType(hbId, itemIndex, 0)) or 0
-	local logTid = AT.RangeFallbackTID[key] or (AT._RawGetTargetId and tonumber(AT._RawGetTargetId(hbId, itemIndex, 0))) or 0
+	local nHb = tonumber(hbId) or 0
+	local nSl = tonumber(itemIndex) or 0
+	local intKey = nHb * 100 + nSl
+	local nSpell = tonumber(spellId) or 0
 	local TT = SystemData and SystemData.Hotbar and SystemData.Hotbar.TargetType
-	if not TT or (logTT ~= TT.TARGETTYPE_CURRENT and logTT ~= TT.TARGETTYPE_OBJECT_ID) then
+	if not TT then return false end
+
+	local curTgtId, curTgtDead, curTgtDist
+	if AT._TickActive then
+		curTgtId   = AT._TickTgtId
+		curTgtDead = AT._TickTgtDead
+		curTgtDist = AT._TickTgtDist
+	else
+		local ct = WindowData and WindowData.CurrentTarget
+		local hasTgt = ct and (ct.HasTarget == true or ct.HasTarget == 1)
+		curTgtId   = (hasTgt and tonumber(ct.TargetId)) or 0
+		curTgtDead = (curTgtId > 0 and IsMobile and IsMobile(curTgtId) and IsMobileDead(curTgtId)) and 1 or 0
+		curTgtDist = (curTgtId > 0 and GetDistanceFromPlayer and math.floor((tonumber(GetDistanceFromPlayer(curTgtId)) or -1) + 0.5)) or -1
+	end
+
+	local cached = AT._RangeSyncCache[intKey]
+	if cached and (nSpell == 0 or cached.spellId == nSpell) then
+		if not cached.eligible then
+			return false
+		end
+		local fbActive = (AT.RangeFallbackTT[cached.key] ~= nil)
+		if cached.logTT == TT.TARGETTYPE_CURRENT then
+			if cached.lastTgtId == curTgtId and cached.lastTgtDead == curTgtDead
+				and cached.lastTgtDist == curTgtDist and cached.lastFallback == fbActive then
+				return fbActive
+			end
+		elseif cached.logTT == TT.TARGETTYPE_OBJECT_ID then
+			local oTid = cached.logTid or 0
+			local oDead = (oTid > 0 and IsMobile and IsMobile(oTid) and IsMobileDead(oTid)) and 1 or 0
+			local oDist = (oTid > 0 and GetDistanceFromPlayer and math.floor((tonumber(GetDistanceFromPlayer(oTid)) or -1) + 0.5)) or -1
+			if cached.lastObjDead == oDead and cached.lastObjDist == oDist and cached.lastFallback == fbActive then
+				return fbActive
+			end
+			cached.lastObjDead = oDead
+			cached.lastObjDist = oDist
+		end
+	end
+
+	if not HotbarHasItem or not HotbarHasItem(hbId, itemIndex) then
+		AT._RangeSyncCache[intKey] = { eligible = false, spellId = nSpell }
+		return false
+	end
+	local key = (cached and cached.key) or SlotKey(hbId, itemIndex, 0)
+	if not IsVirtualizableSpellSlot(hbId, itemIndex, 0) then
 		if AT.RangeFallbackTT[key] then
 			AT.SetRangeFallback(hbId, itemIndex, false)
 		end
+		AT._RangeSyncCache[intKey] = { eligible = false, spellId = nSpell, key = key }
 		return false
 	end
-	local shouldFb = AT.ShouldFallbackToCursor(spellId, logTT, logTid)
+	if nSpell <= 0 then
+		nSpell = (UserActionGetId and tonumber((UserActionGetId(hbId, itemIndex, 0)))) or 0
+	end
+	local logTT  = AT.RangeFallbackTT[key] or tonumber((AT._RawGetTargetType(hbId, itemIndex, 0))) or 0
+	local logTid = AT.RangeFallbackTID[key] or (AT._RawGetTargetId and tonumber((AT._RawGetTargetId(hbId, itemIndex, 0)))) or 0
+	if logTT ~= TT.TARGETTYPE_CURRENT and logTT ~= TT.TARGETTYPE_OBJECT_ID then
+		if AT.RangeFallbackTT[key] then
+			AT.SetRangeFallback(hbId, itemIndex, false)
+		end
+		AT._RangeSyncCache[intKey] = { eligible = false, spellId = nSpell, key = key, logTT = logTT }
+		return false
+	end
+	local shouldFb = AT.ShouldFallbackToCursor(nSpell, logTT, logTid)
+	local resultFb = false
 	if shouldFb then
 		AT.SetRangeFallback(hbId, itemIndex, true)
-		return true
+		resultFb = true
 	else
 		if AT.RangeFallbackTT[key] then
 			AT.SetRangeFallback(hbId, itemIndex, false)
 		end
-		return false
+		resultFb = false
 	end
+	local rec = cached or {}
+	rec.eligible     = true
+	rec.spellId      = nSpell
+	rec.key          = key
+	rec.logTT        = logTT
+	rec.logTid       = logTid
+	rec.lastTgtId    = curTgtId
+	rec.lastTgtDead  = curTgtDead
+	rec.lastTgtDist  = curTgtDist
+	rec.lastFallback = resultFb
+	AT._RangeSyncCache[intKey] = rec
+	return resultFb
 end
 
 function AT.RestoreAllRangeFallbacks()
+	AT._RangeSyncCache = {}
 	if not AT.RangeFallbackTT or next(AT.RangeFallbackTT) == nil then
 		AT.RangeFallbackTT  = {}
 		AT.RangeFallbackTID = {}

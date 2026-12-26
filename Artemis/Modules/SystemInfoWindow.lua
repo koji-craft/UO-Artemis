@@ -398,9 +398,22 @@ function SI.GetOwnCharacterName()
 	return ""
 end
 
-function SI.ReadTelemetryStore()
+SI._LastTeleMissingAt     = -999
+SI.TELE_MISSING_BACKOFF_SEC = 15.0
+
+function SI.ReadTelemetryStore(force)
 	if not (TextLogCreate and TextLogLoadFromFile and TextLogGetNumEntries and TextLogGetEntry and TextLogDestroy) then
 		return false
+	end
+
+	-- BUG-573: Back off 15s when launcher telemetry file was absent and SystemInfoWindow is hidden
+	local nowT = (Artemis and Artemis.Scheduler and tonumber(Artemis.Scheduler.TotalTime))
+		or (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+	local isWinOpen = (DoesWindowNameExist and SI.WindowName and DoesWindowNameExist(SI.WindowName) and WindowGetShowing and WindowGetShowing(SI.WindowName)) == true
+	if force ~= true and not isWinOpen and (SI._LastTeleMissingAt or -999) > 0 then
+		if (nowT - SI._LastTeleMissingAt) < (SI.TELE_MISSING_BACKOFF_SEC or 15.0) then
+			return false
+		end
 	end
 
 	local logName = "ArtemisSysTeleReader"
@@ -432,10 +445,12 @@ function SI.ReadTelemetryStore()
 		lines = loadFrom(SI.TELEMETRY_FALLBACK)
 	end
 	if #lines == 0 then
-		SI.Telemetry.fresh   = false
-		SI.Telemetry.ownProc = nil
+		SI._LastTeleMissingAt = nowT
+		SI.Telemetry.fresh    = false
+		SI.Telemetry.ownProc  = nil
 		return false
 	end
+	SI._LastTeleMissingAt = -999
 
 	local envEpoch = 0
 	local envMod100k = -1
@@ -1164,7 +1179,7 @@ function SI.UpdateDisplay(force)
 	if not vk.checked then
 		SI.InspectClientSideVulkan(true)
 	end
-	SI.ReadTelemetryStore()
+	SI.ReadTelemetryStore(force == true)
 
 	local tele = SI.Telemetry
 	local own  = tele.fresh and tele.ownProc or nil
@@ -1547,7 +1562,7 @@ function SI.Initialize()
 	SI.RegisterOptionalTachometerPods()
 	if SI.LoadBool(SI.VISIBLE_KEY, false) then
 		SI.InspectClientSideVulkan(true)
-		SI.ReadTelemetryStore()
+		SI.ReadTelemetryStore(true)
 		SI.BuildWindow()
 	end
 
@@ -1559,7 +1574,7 @@ function SI.Initialize()
 				if DoesWindowNameExist(SI.WindowName) and WindowGetShowing(SI.WindowName) then
 					SI.UpdateDisplay(false)
 				elseif not SI.Telemetry.fresh then
-					SI.ReadTelemetryStore()
+					SI.ReadTelemetryStore(false)
 				end
 			end
 		end)
@@ -1676,9 +1691,9 @@ function SI.RunSelfTestSuite()
 	end
 
 	-- 2. Verify Launcher Telemetry + Method 1 Client-Side Vulkan / DXVK Cross-Check inside real UOSA.exe!
-	SI.ReadTelemetryStore()
+	SI.ReadTelemetryStore(true)
 	local vk = SI.InspectClientSideVulkan(true)
-	SI.ReadTelemetryStore()
+	SI.ReadTelemetryStore(true)
 	Check(vk.checked == true, "VK_CHECK_EXECUTED")
 	Check(vk.dllPresent == true, "VK_D3D9_DLL_MZ_DETECTED")
 	Check(vk.vulkanBound == true, "VK_INSTANCE_PROC_BOUND")
@@ -1695,7 +1710,7 @@ function SI.RunSelfTestSuite()
 	Check(SI.LastGcFreedKB ~= nil, "MANUAL_GC_EXECUTED")
 
 	-- 4. Verify Launcher Telemetry Store Parsing & Compact <-> Expanded Toggle
-	SI.ReadTelemetryStore()
+	SI.ReadTelemetryStore(true)
 	SI.ToggleExpandedMode() -- Expanded -> Compact
 	local sw1 = tonumber((WindowGetDimensions(SI.WindowName))) or 0
 	Check(sw1 == SI.COMPACT_W, "SYSINFO_COMPACT_WIDTH")

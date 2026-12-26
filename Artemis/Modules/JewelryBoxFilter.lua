@@ -554,11 +554,27 @@ local function FindJewelryBoxGump()
 		end
 	end
 
+	-- BUG-576 (PB-09): Negative cache for non-JewelryBox gumps keyed by (winName, btnCount, lblCount)
+	JBF._NonJewelryCache = JBF._NonJewelryCache or {}
+	for k, _ in pairs(JBF._NonJewelryCache) do
+		if not DoesWindowNameExist(k) then
+			JBF._NonJewelryCache[k] = nil
+		end
+	end
+
 	for i = 1, #candidates do
 		local c = candidates[i]
-		local texts, labelEntries = CollectGumpLabels(c.winName, c.gData)
-		if IsJewelryBoxLabels(texts) then
-			return c.gumpId, c.winName, c.gData, texts, labelEntries
+		local btnCount = (GenericGump and GenericGump.ButtonsByWindow and GenericGump.ButtonsByWindow[c.winName] and #GenericGump.ButtonsByWindow[c.winName]) or 0
+		local lblCount = (GenericGump and GenericGump.LabelsByWindow and GenericGump.LabelsByWindow[c.winName] and #GenericGump.LabelsByWindow[c.winName]) or 0
+		local neg = JBF._NonJewelryCache[c.winName]
+		if not (neg and neg.btnCount == btnCount and neg.lblCount == lblCount and neg.gumpId == c.gumpId) then
+			local texts, labelEntries = CollectGumpLabels(c.winName, c.gData)
+			if IsJewelryBoxLabels(texts) then
+				JBF._NonJewelryCache[c.winName] = nil
+				return c.gumpId, c.winName, c.gData, texts, labelEntries
+			elseif texts and #texts > 0 then
+				JBF._NonJewelryCache[c.winName] = { btnCount = btnCount, lblCount = lblCount, gumpId = c.gumpId }
+			end
 		end
 	end
 	return nil, nil, nil, nil, nil

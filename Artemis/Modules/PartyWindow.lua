@@ -1549,13 +1549,14 @@ local function UpdateSlotPortrait(win, mobileId, cache, portDiam)
 		return
 	end
 
+	-- BUG-577 (PB-14): Only temporarily register Paperdoll when SystemData.PaperdollTexture[mobileId] is missing
+	local texData = SystemData and SystemData.PaperdollTexture and SystemData.PaperdollTexture[mobileId]
 	local tempReg = false
-	if WindowData and WindowData.Paperdoll and not WindowData.Paperdoll[mobileId] then
+	if not texData and WindowData and WindowData.Paperdoll and not WindowData.Paperdoll[mobileId] then
 		pcall(RegisterWindowData, WindowData.Paperdoll.Type, mobileId)
 		tempReg = true
+		texData = SystemData and SystemData.PaperdollTexture and SystemData.PaperdollTexture[mobileId]
 	end
-
-	local texData = SystemData and SystemData.PaperdollTexture and SystemData.PaperdollTexture[mobileId]
 	local mobData = nil
 	if Interface and Interface.GetMobileData then
 		local ok, md = pcall(Interface.GetMobileData, mobileId, true)
@@ -1661,6 +1662,103 @@ function PartyHealthBar.UnregisterRefreshHook(id)
 	end
 end
 
+-- BUG-591: Default UI parity (PartyHealthBar.lua:309-316) — resolve member vitals with 100% (1/1) fallback
+-- when 0xA2 (mana) / 0xA3 (stamina) have not yet arrived (MaxMana=0 / MaxStamina=0) and member is alive.
+function PartyHealthBar.ResolveMemberVitals(mobileId, isSelf)
+	local ms = WindowData and WindowData.MobileStatus and WindowData.MobileStatus[mobileId]
+	local curHp, maxHp, curMp, maxMp, curSp, maxSp, isDead = 0, 0, 0, 0, 0, 0, false
+
+	if isSelf and WindowData and WindowData.PlayerStatus then
+		local ps = WindowData.PlayerStatus
+		local psMaxHp = tonumber(ps.MaxHealth) or 0
+		if psMaxHp > 0 then
+			curHp = tonumber(ps.CurrentHealth)  or 0
+			maxHp = psMaxHp
+			curMp = tonumber(ps.CurrentMana)    or 0
+			maxMp = (tonumber(ps.MaxMana) or 0) > 0 and tonumber(ps.MaxMana) or 100
+			curSp = tonumber(ps.CurrentStamina) or 0
+			maxSp = (tonumber(ps.MaxStamina) or 0) > 0 and tonumber(ps.MaxStamina) or 100
+			isDead = (curHp <= 0 and maxHp > 0)
+		elseif ms then
+			curHp = tonumber(ms.CurrentHealth) or 0
+			maxHp = (tonumber(ms.MaxHealth) or 0) > 0 and tonumber(ms.MaxHealth) or 0
+			isDead = (ms.IsDead == true) or (maxHp > 0 and curHp <= 0)
+			local msMaxMp = tonumber(ms.MaxMana) or 0
+			local msMaxSp = tonumber(ms.MaxStamina) or 0
+			if msMaxMp > 0 then
+				curMp = tonumber(ms.CurrentMana) or 0
+				maxMp = msMaxMp
+			elseif not isDead then
+				curMp = 1
+				maxMp = 1
+			end
+			if msMaxSp > 0 then
+				curSp = tonumber(ms.CurrentStamina) or 0
+				maxSp = msMaxSp
+			elseif not isDead then
+				curSp = 1
+				maxSp = 1
+			end
+		end
+	else
+		-- R-01-103: Per-stat live MobileStatus vs Artemis PeerVitals fallback (eliminates stale pre-party 72%/0/0 snapshots)
+		local pv   = PartySync.PeerVitals and PartySync.PeerVitals[mobileId] or nil
+		local pvAt = (pv and tonumber(pv.updatedAt)) or -1
+		local hpAt = (PartyWindow.LiveHpAt and tonumber(PartyWindow.LiveHpAt[mobileId])) or -1
+		local mpAt = (PartyWindow.LiveMpAt and tonumber(PartyWindow.LiveMpAt[mobileId])) or -1
+		local spAt = (PartyWindow.LiveSpAt and tonumber(PartyWindow.LiveSpAt[mobileId])) or -1
+
+		local msMaxHp = (ms and tonumber(ms.MaxHealth))  or 0
+		local msMaxMp = (ms and tonumber(ms.MaxMana))    or 0
+		local msMaxSp = (ms and tonumber(ms.MaxStamina)) or 0
+
+		if ms and msMaxHp > 0 and (hpAt >= pvAt or not (pv and (tonumber(pv.maxHp) or 0) > 0)) then
+			curHp = tonumber(ms.CurrentHealth) or 0
+			maxHp = msMaxHp
+		elseif pv and (tonumber(pv.maxHp) or 0) > 0 then
+			curHp = tonumber(pv.curHp) or 0
+			maxHp = tonumber(pv.maxHp) or 100
+		elseif ms and msMaxHp > 0 then
+			curHp = tonumber(ms.CurrentHealth) or 0
+			maxHp = msMaxHp
+		end
+
+		isDead = (ms and ms.IsDead == true) or (maxHp > 0 and curHp <= 0)
+
+		if ms and msMaxMp > 0 and (mpAt >= pvAt or not (pv and (tonumber(pv.maxMp) or 0) > 0)) then
+			curMp = tonumber(ms.CurrentMana) or 0
+			maxMp = msMaxMp
+		elseif pv and (tonumber(pv.maxMp) or 0) > 0 then
+			curMp = tonumber(pv.curMp) or 0
+			maxMp = tonumber(pv.maxMp) or 100
+		elseif ms and msMaxMp > 0 then
+			curMp = tonumber(ms.CurrentMana) or 0
+			maxMp = msMaxMp
+		elseif not isDead then
+			-- 0xA2 not yet received while alive -> fill 100% until server sends real mana update
+			curMp = 1
+			maxMp = 1
+		end
+
+		if ms and msMaxSp > 0 and (spAt >= pvAt or not (pv and (tonumber(pv.maxSp) or 0) > 0)) then
+			curSp = tonumber(ms.CurrentStamina) or 0
+			maxSp = msMaxSp
+		elseif pv and (tonumber(pv.maxSp) or 0) > 0 then
+			curSp = tonumber(pv.curSp) or 0
+			maxSp = tonumber(pv.maxSp) or 100
+		elseif ms and msMaxSp > 0 then
+			curSp = tonumber(ms.CurrentStamina) or 0
+			maxSp = msMaxSp
+		elseif not isDead then
+			-- 0xA3 not yet received while alive -> fill 100% until server sends real stamina update
+			curSp = 1
+			maxSp = 1
+		end
+	end
+
+	return curHp, maxHp, curMp, maxMp, curSp, maxSp, isDead
+end
+
 function PartyHealthBar.RefreshSlot(slotIdx)
 	PartyWindow.EnsurePoolAllocated()
 	local win = PartyWindow.BAR_PREFIX .. tostring(slotIdx)
@@ -1764,76 +1862,7 @@ function PartyHealthBar.RefreshSlot(slotIdx)
 	-- Member Name, Range & Vitals
 	local isSelf  = (mobileId == GetPlayerId())
 	local inSight = isSelf or ((IsMobile and IsMobile(mobileId)) == true)
-	local ms      = WindowData and WindowData.MobileStatus and WindowData.MobileStatus[mobileId]
-	local curHp, maxHp, curMp, maxMp, curSp, maxSp, isDead = 0, 100, 0, 100, 0, 100, false
-
-	if isSelf and WindowData and WindowData.PlayerStatus then
-		local ps = WindowData.PlayerStatus
-		local psMaxHp = tonumber(ps.MaxHealth) or 0
-		if psMaxHp > 0 then
-			curHp = tonumber(ps.CurrentHealth)  or 0
-			maxHp = psMaxHp
-			curMp = tonumber(ps.CurrentMana)    or 0
-			maxMp = (tonumber(ps.MaxMana) or 0) > 0 and tonumber(ps.MaxMana) or 100
-			curSp = tonumber(ps.CurrentStamina) or 0
-			maxSp = (tonumber(ps.MaxStamina) or 0) > 0 and tonumber(ps.MaxStamina) or 100
-			isDead = (curHp <= 0 and maxHp > 0)
-		elseif ms then
-			curHp = tonumber(ms.CurrentHealth)  or 0
-			maxHp = (tonumber(ms.MaxHealth) or 0) > 0 and tonumber(ms.MaxHealth) or 100
-			curMp = tonumber(ms.CurrentMana)    or 0
-			maxMp = (tonumber(ms.MaxMana) or 0) > 0 and tonumber(ms.MaxMana) or 100
-			curSp = tonumber(ms.CurrentStamina) or 0
-			maxSp = (tonumber(ms.MaxStamina) or 0) > 0 and tonumber(ms.MaxStamina) or 100
-			isDead = (ms.IsDead == true) or (maxHp > 0 and curHp <= 0)
-		end
-	else
-		-- R-01-103: Per-stat live MobileStatus vs Artemis PeerVitals fallback (eliminates stale pre-party 72%/0/0 snapshots)
-		local pv   = PartySync.PeerVitals and PartySync.PeerVitals[mobileId] or nil
-		local pvAt = (pv and tonumber(pv.updatedAt)) or -1
-		local hpAt = (PartyWindow.LiveHpAt and tonumber(PartyWindow.LiveHpAt[mobileId])) or -1
-		local mpAt = (PartyWindow.LiveMpAt and tonumber(PartyWindow.LiveMpAt[mobileId])) or -1
-		local spAt = (PartyWindow.LiveSpAt and tonumber(PartyWindow.LiveSpAt[mobileId])) or -1
-
-		local msMaxHp = (ms and tonumber(ms.MaxHealth))  or 0
-		local msMaxMp = (ms and tonumber(ms.MaxMana))    or 0
-		local msMaxSp = (ms and tonumber(ms.MaxStamina)) or 0
-
-		if ms and msMaxHp > 0 and (hpAt >= pvAt or not (pv and (tonumber(pv.maxHp) or 0) > 0)) then
-			curHp = tonumber(ms.CurrentHealth) or 0
-			maxHp = msMaxHp
-		elseif pv and (tonumber(pv.maxHp) or 0) > 0 then
-			curHp = tonumber(pv.curHp) or 0
-			maxHp = tonumber(pv.maxHp) or 100
-		elseif ms and msMaxHp > 0 then
-			curHp = tonumber(ms.CurrentHealth) or 0
-			maxHp = msMaxHp
-		end
-
-		if ms and msMaxMp > 0 and (mpAt >= pvAt or not (pv and (tonumber(pv.maxMp) or 0) > 0)) then
-			curMp = tonumber(ms.CurrentMana) or 0
-			maxMp = msMaxMp
-		elseif pv and (tonumber(pv.maxMp) or 0) > 0 then
-			curMp = tonumber(pv.curMp) or 0
-			maxMp = tonumber(pv.maxMp) or 100
-		elseif ms and msMaxMp > 0 then
-			curMp = tonumber(ms.CurrentMana) or 0
-			maxMp = msMaxMp
-		end
-
-		if ms and msMaxSp > 0 and (spAt >= pvAt or not (pv and (tonumber(pv.maxSp) or 0) > 0)) then
-			curSp = tonumber(ms.CurrentStamina) or 0
-			maxSp = msMaxSp
-		elseif pv and (tonumber(pv.maxSp) or 0) > 0 then
-			curSp = tonumber(pv.curSp) or 0
-			maxSp = tonumber(pv.maxSp) or 100
-		elseif ms and msMaxSp > 0 then
-			curSp = tonumber(ms.CurrentStamina) or 0
-			maxSp = msMaxSp
-		end
-
-		isDead = (ms and ms.IsDead == true) or (maxHp > 0 and curHp <= 0)
-	end
+	local curHp, maxHp, curMp, maxMp, curSp, maxSp, isDead = PartyHealthBar.ResolveMemberVitals(mobileId, isSelf)
 
 	PartyHealthBar.windowDisabled[mobileId] = (not inSight)
 
@@ -5315,6 +5344,9 @@ local function HideRingSlot(slotIdx)
 	if DoesWindowNameExist(rw) and WindowGetShowing(rw) then
 		WindowSetShowing(rw, false)
 	end
+	if PartySync._RingSlotCache then
+		PartySync._RingSlotCache[slotIdx] = nil
+	end
 end
 
 local function LookupCallerWaypointCoords(callerName, fallbackWx, fallbackWy)
@@ -5404,23 +5436,45 @@ local function RenderTargetArrowsForSlot(slotIdx, targetId, tagText, colorRGB, s
 			local tileDist = (GetDistanceFromPlayer and tonumber(GetDistanceFromPlayer(targetId))) or -1
 			local dTxt  = (tileDist >= 0) and tostring(tileDist) or ""
 
-			WindowSetScale(rw, finalScale)
-			WindowClearAnchors(rw)
-			WindowAddAnchor(rw, "center", anchorWin, "center", px, py)
+			PartySync._RingSlotCache = PartySync._RingSlotCache or {}
+			local rc = PartySync._RingSlotCache[slotIdx]
+			if not rc then
+				rc = {}
+				PartySync._RingSlotCache[slotIdx] = rc
+			end
+			if rc.scale ~= finalScale then
+				rc.scale = finalScale
+				WindowSetScale(rw, finalScale)
+			end
+			if rc.px ~= px or rc.py ~= py or rc.anchorWin ~= anchorWin then
+				rc.px = px; rc.py = py; rc.anchorWin = anchorWin
+				WindowClearAnchors(rw)
+				WindowAddAnchor(rw, "center", anchorWin, "center", px, py)
+			end
 
 			if math.abs(angle - (PartySync.ArrowState[angKey] or -999)) >= 1.0 and DoesWindowNameExist(rw .. "Arrow") then
 				DynamicImageSetRotation(rw .. "Arrow", angle)
 				PartySync.ArrowState[angKey] = angle
 			end
-			if DoesWindowNameExist(rw .. "Arrow") then
-				WindowSetTintColor(rw .. "Arrow", colorRGB.r, colorRGB.g, colorRGB.b)
+			local colKey = colorRGB.r * 65536 + colorRGB.g * 256 + colorRGB.b
+			if rc.colKey ~= colKey then
+				rc.colKey = colKey
+				if DoesWindowNameExist(rw .. "Arrow") then
+					WindowSetTintColor(rw .. "Arrow", colorRGB.r, colorRGB.g, colorRGB.b)
+				end
+				if DoesWindowNameExist(rw .. "Dist") then
+					LabelSetTextColor(rw .. "Dist", colorRGB.r, colorRGB.g, colorRGB.b)
+				end
 			end
-			if DoesWindowNameExist(rw .. "Dist") then
-				LabelSetText(rw .. "Dist", W(dTxt))
-				LabelSetTextColor(rw .. "Dist", colorRGB.r, colorRGB.g, colorRGB.b)
-			end
-			if DoesWindowNameExist(rw .. "DistShadow") then
-				LabelSetText(rw .. "DistShadow", W(dTxt))
+			if rc.dTxt ~= dTxt then
+				rc.dTxt = dTxt
+				local dW = W(dTxt)
+				if DoesWindowNameExist(rw .. "Dist") then
+					LabelSetText(rw .. "Dist", dW)
+				end
+				if DoesWindowNameExist(rw .. "DistShadow") then
+					LabelSetText(rw .. "DistShadow", dW)
+				end
 			end
 			SetShowingIfChanged(rw, true)
 			return
@@ -5440,20 +5494,46 @@ local function RenderTargetArrowsForSlot(slotIdx, targetId, tagText, colorRGB, s
 				local isEn = (Artemis and Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
 				local dTxt = isEn and string.format("PT %d", tileDist) or string.format("PT目標 %d", tileDist)
 
-				WindowSetScale(rw, finalScale)
-				WindowClearAnchors(rw)
-				WindowAddAnchor(rw, "center", anchorWin, "center", px, py)
-				if DoesWindowNameExist(rw .. "Arrow") then
+				PartySync._RingSlotCache = PartySync._RingSlotCache or {}
+				local rc = PartySync._RingSlotCache[slotIdx]
+				if not rc then
+					rc = {}
+					PartySync._RingSlotCache[slotIdx] = rc
+				end
+				local ipx = math.floor(px + 0.5)
+				local ipy = math.floor(py + 0.5)
+				if rc.scale ~= finalScale then
+					rc.scale = finalScale
+					WindowSetScale(rw, finalScale)
+				end
+				if rc.px ~= ipx or rc.py ~= ipy or rc.anchorWin ~= anchorWin then
+					rc.px = ipx; rc.py = ipy; rc.anchorWin = anchorWin
+					WindowClearAnchors(rw)
+					WindowAddAnchor(rw, "center", anchorWin, "center", px, py)
+				end
+				if math.abs(rot - (PartySync.ArrowState[angKey] or -999)) >= 1.0 and DoesWindowNameExist(rw .. "Arrow") then
 					DynamicImageSetRotation(rw .. "Arrow", rot)
-					WindowSetTintColor(rw .. "Arrow", colorRGB.r, colorRGB.g, colorRGB.b)
 					PartySync.ArrowState[angKey] = rot
 				end
-				if DoesWindowNameExist(rw .. "Dist") then
-					LabelSetText(rw .. "Dist", W(dTxt))
-					LabelSetTextColor(rw .. "Dist", colorRGB.r, colorRGB.g, colorRGB.b)
+				local colKey = colorRGB.r * 65536 + colorRGB.g * 256 + colorRGB.b
+				if rc.colKey ~= colKey then
+					rc.colKey = colKey
+					if DoesWindowNameExist(rw .. "Arrow") then
+						WindowSetTintColor(rw .. "Arrow", colorRGB.r, colorRGB.g, colorRGB.b)
+					end
+					if DoesWindowNameExist(rw .. "Dist") then
+						LabelSetTextColor(rw .. "Dist", colorRGB.r, colorRGB.g, colorRGB.b)
+					end
 				end
-				if DoesWindowNameExist(rw .. "DistShadow") then
-					LabelSetText(rw .. "DistShadow", W(dTxt))
+				if rc.dTxt ~= dTxt then
+					rc.dTxt = dTxt
+					local dW = W(dTxt)
+					if DoesWindowNameExist(rw .. "Dist") then
+						LabelSetText(rw .. "Dist", dW)
+					end
+					if DoesWindowNameExist(rw .. "DistShadow") then
+						LabelSetText(rw .. "DistShadow", dW)
+					end
 				end
 				SetShowingIfChanged(rw, visible ~= false)
 				return
@@ -5868,10 +5948,10 @@ local function RefreshPartySlotsForMobileId(mobId)
 	end
 end
 
--- R-01-103: Pure MobileStatus.Event handler records per-stat live arrival timestamps
+-- R-01-103 / BUG-577 (ML-10): Pure MobileStatus.Event handler records per-stat timestamps ONLY for active party members
 function PartyWindow.OnMobileStatusUpdated()
 	local mobId = WindowData and WindowData.UpdateInstanceId and tonumber(WindowData.UpdateInstanceId) or 0
-	if mobId > 0 then
+	if mobId > 0 and PartyWindow.MobileSlotIdx and PartyWindow.MobileSlotIdx[mobId] then
 		local ms = WindowData and WindowData.MobileStatus and WindowData.MobileStatus[mobId]
 		if ms then
 			local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
@@ -5986,10 +6066,25 @@ local function EmitEnemyDebuff(enemyId, code, durSec)
 	if enemyId <= 0 or not PartySync.IsEnemyCandidate(enemyId, false) then return end
 	local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
 	local key = tostring(enemyId) .. ":" .. tostring(code)
-	if (now - (PartySync.Telemetry.LastEdbgSentAt[key] or -999)) < 1.2 then
+	local edbgTbl = PartySync.Telemetry.LastEdbgSentAt
+	if (now - (edbgTbl[key] or -999)) < 1.2 then
 		return
 	end
-	PartySync.Telemetry.LastEdbgSentAt[key] = now
+	if not edbgTbl[key] then
+		local cnt = 0
+		for k, ts in pairs(edbgTbl) do
+			if (now - (tonumber(ts) or 0)) > 15.0 then
+				edbgTbl[k] = nil
+			else
+				cnt = cnt + 1
+			end
+		end
+		if cnt >= 64 then
+			PartySync.Telemetry.LastEdbgSentAt = {}
+			edbgTbl = PartySync.Telemetry.LastEdbgSentAt
+		end
+	end
+	edbgTbl[key] = now
 
 	-- Notify local extensions immediately (works in 1on1 / solo too)
 	for _, fn in pairs(PartySync.Telemetry.LocalDebuffListeners) do
@@ -6115,18 +6210,23 @@ function PartySync.Telemetry.OnTextArrived()
 	local T   = PartySync.Telemetry
 	local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
 	local tid = tonumber(SystemData.TextID) or 0
-	local txt = ""
-	if SystemData.Text then
-		txt = (Artemis and Artemis.UTF8 and Artemis.UTF8.FromWString and Artemis.UTF8.FromWString(SystemData.Text)) or tostring(SystemData.Text or "")
+	local canSend = CanSendPartyTelemetry()
+	local hasPending = (T.PendingSpell ~= nil)
+	local hasDs = (tid >= 1063089 and tid <= 1063095 and now <= (T.PendingDSUntil or 0))
+	local hasSpl = (tid == 1060159)
+
+	-- BUG-577 (PB-15): Exit before UTF-8 conversion when telemetry sending is disabled and no local debuff check applies
+	if not canSend and not hasPending and not hasDs and not hasSpl then
+		return
 	end
 
 	-- 1. Cancel pending CS / Curse on spell failure / resist / reflection
-	if T.PendingSpell and TELEM_FAIL_TIDS[tid] then
+	if hasPending and TELEM_FAIL_TIDS[tid] then
 		T.PendingSpell = nil
 	end
 
 	-- 2. Death Strike (Spell 502) hit Cliloc range 1063089..1063095
-	if tid >= 1063089 and tid <= 1063095 and now <= (T.PendingDSUntil or 0) then
+	if hasDs then
 		T.PendingDSUntil = 0
 		local enemyId = ResolveRecentEnemyId()
 		if enemyId > 0 then
@@ -6135,7 +6235,7 @@ function PartySync.Telemetry.OnTextArrived()
 	end
 
 	-- 3. Splintering Weapon (Cliloc 1060159 "Your target is bleeding!" while wielding Splintering weapon and NOT Bleed Attack SPM 2)
-	if tid == 1060159 then
+	if hasSpl then
 		local lastSpm = (Interface and tonumber(Interface.LastSpecialMove)) or 0
 		if lastSpm ~= 2 and HasEquippedSplinteringWeapon() then
 			local enemyId = ResolveRecentEnemyId()
@@ -6145,13 +6245,16 @@ function PartySync.Telemetry.OnTextArrived()
 		end
 	end
 
-	-- 4. Self Aggro ("<Name> is attacking you!" / "<Name>があなたを攻撃")
-	if txt ~= "" then
-		local attackerName = string.match(txt, "^(.+) is attacking you!")
-			or string.match(txt, "^(.+)があなたを攻撃")
-		if attackerName then
-			local attId = ResolveAttackerIdByName(attackerName)
-			BroadcastSelfAggro(attId)
+	-- 4. Self Aggro ("<Name> is attacking you!" / "<Name>があなたを攻撃") — decode UTF-8 ONLY when party telemetry is active
+	if canSend and SystemData.Text then
+		local txt = (Artemis and Artemis.UTF8 and Artemis.UTF8.FromWString and Artemis.UTF8.FromWString(SystemData.Text)) or tostring(SystemData.Text or "")
+		if txt ~= "" then
+			local attackerName = string.match(txt, "^(.+) is attacking you!")
+				or string.match(txt, "^(.+)があなたを攻撃")
+			if attackerName then
+				local attId = ResolveAttackerIdByName(attackerName)
+				BroadcastSelfAggro(attId)
+			end
 		end
 	end
 end
@@ -7123,6 +7226,19 @@ function PartyWindow.RunSelfTestSuite()
 		end
 	end
 
+	-- 10. BUG-591: Unreceived 0xA2/0xA3 Mana/Stamina 100% Fallback & Live/Dead Regression Self-Test
+	if PartyWindow.RunBug591SelfTest then
+		local b591 = PartyWindow.RunBug591SelfTest()
+		Check(b591 and b591.failed == 0 and (b591.passed or 0) >= 6, "BUG591_REGRESSION_SELF_TEST")
+		if b591 and b591.checks then
+			for _, ck in ipairs(b591.checks) do
+				if not ck.ok then
+					res.failures[#res.failures + 1] = "BUG591:" .. tostring(ck.name)
+				end
+			end
+		end
+	end
+
 	PartyWindow.SaveSettings()
 	PartyWindow.RestoreSavedPositions()
 
@@ -7283,6 +7399,113 @@ function PartySync.RunBug565SelfTest()
 	PartySync.SelfPinnedId        = origSelfPinnedId
 	WindowData                    = origWindowData
 	if Artemis then Artemis.DataStore = origDS end
+
+	if not okRun then
+		results.failed = results.failed + 1
+		table.insert(results.checks, { name = "RUNTIME_ERROR: " .. tostring(runErr), ok = false })
+	end
+	return results
+end
+
+----------------------------------------------------------------
+-- BUG-591: Regression Self-Test (Unreceived 0xA2/0xA3 100% Fallback / Live 0% & 50% / Dead 0px / PeerVitals)
+----------------------------------------------------------------
+function PartyWindow.RunBug591SelfTest()
+	local results = { passed = 0, failed = 0, checks = {} }
+	local function assertCheck(cond, name)
+		if cond then
+			results.passed = results.passed + 1
+			table.insert(results.checks, { name = name, ok = true })
+		else
+			results.failed = results.failed + 1
+			table.insert(results.checks, { name = name, ok = false })
+		end
+	end
+
+	local origWindowData = WindowData
+	local origPeerVitals = PartySync.PeerVitals
+	local origLiveHpAt   = PartyWindow.LiveHpAt
+	local origLiveMpAt   = PartyWindow.LiveMpAt
+	local origLiveSpAt   = PartyWindow.LiveSpAt
+
+	local okRun, runErr = pcall(function()
+		local OTHER_ID = 999591
+		WindowData = {
+			MobileStatus = {},
+		}
+		PartySync.PeerVitals = {}
+		PartyWindow.LiveHpAt = {}
+		PartyWindow.LiveMpAt = {}
+		PartyWindow.LiveSpAt = {}
+
+		-- Case A: Unreceived 0xA2/0xA3 (MaxMana=0, MaxStamina=0, alive, no PeerVitals) -> 100% (1/1)
+		WindowData.MobileStatus[OTHER_ID] = {
+			CurrentHealth = 100, MaxHealth = 100,
+			CurrentMana = 0, MaxMana = 0,
+			CurrentStamina = 0, MaxStamina = 0,
+			IsDead = false,
+		}
+		local cHp, mHp, cMp, mMp, cSp, mSp, dead = PartyHealthBar.ResolveMemberVitals(OTHER_ID, false)
+		assertCheck(cHp == 100 and mHp == 100 and cMp == 1 and mMp == 1 and cSp == 1 and mSp == 1 and dead == false, "CASE_A_UNRECEIVED_ALIVE_100_PCT")
+
+		-- Case B1: Received 0xA2/0xA3 with real 0% (OOM / out of stamina) -> exact 0/120 & 0/150
+		WindowData.MobileStatus[OTHER_ID] = {
+			CurrentHealth = 80, MaxHealth = 100,
+			CurrentMana = 0, MaxMana = 120,
+			CurrentStamina = 0, MaxStamina = 150,
+			IsDead = false,
+		}
+		cHp, mHp, cMp, mMp, cSp, mSp, dead = PartyHealthBar.ResolveMemberVitals(OTHER_ID, false)
+		assertCheck(cMp == 0 and mMp == 120 and cSp == 0 and mSp == 150 and dead == false, "CASE_B1_RECEIVED_REAL_ZERO")
+
+		-- Case B2: Received 0xA2/0xA3 with partial values (50%) -> exact 60/120 & 75/150
+		WindowData.MobileStatus[OTHER_ID] = {
+			CurrentHealth = 95, MaxHealth = 100,
+			CurrentMana = 60, MaxMana = 120,
+			CurrentStamina = 75, MaxStamina = 150,
+			IsDead = false,
+		}
+		cHp, mHp, cMp, mMp, cSp, mSp, dead = PartyHealthBar.ResolveMemberVitals(OTHER_ID, false)
+		assertCheck(cMp == 60 and mMp == 120 and cSp == 75 and mSp == 150 and dead == false, "CASE_B2_RECEIVED_PARTIAL_50_PCT")
+
+		-- Case C: Dead member (IsDead=true, 0/0 MP/SP) -> no 100% fallback, stays empty (0/0, isDead=true)
+		WindowData.MobileStatus[OTHER_ID] = {
+			CurrentHealth = 0, MaxHealth = 100,
+			CurrentMana = 0, MaxMana = 0,
+			CurrentStamina = 0, MaxStamina = 0,
+			IsDead = true,
+		}
+		cHp, mHp, cMp, mMp, cSp, mSp, dead = PartyHealthBar.ResolveMemberVitals(OTHER_ID, false)
+		assertCheck(dead == true and cMp == 0 and mMp == 0 and cSp == 0 and mSp == 0, "CASE_C_DEAD_EMPTY_NO_FALLBACK")
+
+		-- Case D: PeerVitals present while MobileStatus MaxMana/MaxStamina=0 -> uses PeerVitals, not 1/1
+		WindowData.MobileStatus[OTHER_ID] = {
+			CurrentHealth = 90, MaxHealth = 100,
+			CurrentMana = 0, MaxMana = 0,
+			CurrentStamina = 0, MaxStamina = 0,
+			IsDead = false,
+		}
+		PartySync.PeerVitals[OTHER_ID] = {
+			curHp = 90, maxHp = 100,
+			curMp = 40, maxMp = 100,
+			curSp = 30, maxSp = 100,
+			updatedAt = 10,
+		}
+		cHp, mHp, cMp, mMp, cSp, mSp, dead = PartyHealthBar.ResolveMemberVitals(OTHER_ID, false)
+		assertCheck(cMp == 40 and mMp == 100 and cSp == 30 and mSp == 100 and dead == false, "CASE_D_PEER_VITALS_TAKES_PRIORITY")
+
+		-- Case E: Out-of-sight member with no MobileStatus and no PeerVitals -> not falsely marked dead
+		WindowData.MobileStatus[OTHER_ID] = nil
+		PartySync.PeerVitals[OTHER_ID] = nil
+		cHp, mHp, cMp, mMp, cSp, mSp, dead = PartyHealthBar.ResolveMemberVitals(OTHER_ID, false)
+		assertCheck(dead == false and mHp == 0, "CASE_E_OOS_NIL_MS_NOT_FALSE_DEAD")
+	end)
+
+	WindowData           = origWindowData
+	PartySync.PeerVitals = origPeerVitals
+	PartyWindow.LiveHpAt = origLiveHpAt
+	PartyWindow.LiveMpAt = origLiveMpAt
+	PartyWindow.LiveSpAt = origLiveSpAt
 
 	if not okRun then
 		results.failed = results.failed + 1

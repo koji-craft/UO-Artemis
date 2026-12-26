@@ -137,6 +137,22 @@ local function IsVendorSearchMaintWaitActive()
 	return (vs and vs.State and vs.State.maintWaitActive == true) == true
 end
 
+-- BUG-571: Detect already-open server Vendor Search gumps (999112 search / 999113 results)
+local function IsVendorSearchGumpOpen()
+	if not GumpData or not GumpData.Gumps or not DoesWindowNameExist then
+		return false
+	end
+	local g912 = GumpData.Gumps[999112]
+	if g912 and type(g912.windowName) == "string" and g912.windowName ~= "" and DoesWindowNameExist(g912.windowName) then
+		return true
+	end
+	local g913 = GumpData.Gumps[999113]
+	if g913 and type(g913.windowName) == "string" and g913.windowName ~= "" and DoesWindowNameExist(g913.windowName) then
+		return true
+	end
+	return false
+end
+
 function AFK.CancelPendingAlarmTimers()
 	if AFK._AlarmTimerIds and Artemis and Artemis.Scheduler and Artemis.Scheduler.CancelAfter then
 		for i = 1, #AFK._AlarmTimerIds do
@@ -215,7 +231,8 @@ local function ApplyVendorSearchAvailability(isReady)
 end
 
 function AFK.OnPlayerContextMenuUpdated(menuItems)
-	if not AFK.Enabled or type(menuItems) ~= "table" then return end
+	if not AFK.Enabled or type(menuItems) ~= "table" or #menuItems == 0 then return end
+	local isSelfMenu = false
 	local isReady = false
 	for i = 1, #menuItems do
 		local item = menuItems[i]
@@ -223,14 +240,21 @@ function AFK.OnPlayerContextMenuUpdated(menuItems)
 			local rc  = tonumber(item.returnCode) or 0
 			local tid = tonumber(item.tid) or 0
 			if rc == 1016 or tid == 1154679 then
+				isSelfMenu = true
 				local flg = math.floor(tonumber(item.flags) or 0)
 				if (flg % 2) == 0 then
 					isReady = true
 				end
 				break
+			elseif rc == 520 or rc == 508 or rc == 416 or rc == 418
+				or rc == 915 or rc == 918 or rc == 1013 or rc == 1014
+				or rc == 801 or rc == 1010 or tid == 3006123 or tid == 3006145 then
+				isSelfMenu = true
 			end
 		end
 	end
+	-- BUG-571: Guard against foreign (NPC/pet/object) context menus overwriting self Vendor Search state
+	if not isSelfMenu then return end
 	ApplyVendorSearchAvailability(isReady)
 end
 
@@ -460,7 +484,10 @@ function AFK.OnOneSecondTick()
 		AFK.ShowLocalOverhead()
 	end
 
-	-- 3. [BUG-485] Vendor Search Availability Monitor (zero polling once READY; shares VendorSearchManager maint probe)
+	-- 3. [BUG-485 / BUG-571] Vendor Search Availability Monitor (zero polling once READY; shares VendorSearchManager maint probe)
+	if AFK.VendorSearchState ~= "READY" and IsVendorSearchGumpOpen() then
+		AFK.NotifyVendorSearchReady()
+	end
 	local inCombatWait = (GetCombatLogoutRemainSec() > 0)
 	if AFK.VendorSearchPrevCombatWait and not inCombatWait then
 		-- Combat logout cooldown just cleared -> probe immediately
@@ -1083,4 +1110,180 @@ function AFK.Shutdown()
 	if Artemis.Scheduler then
 		Artemis.Scheduler.Unregister("AFKManager1s")
 	end
+end
+
+----------------------------------------------------------------
+-- BUG-571: Regression Self-Test (Silent Probe Reply / Timeout / Greyed / Open Gump Sync)
+----------------------------------------------------------------
+function AFK.RunBug571VendorProbeSelfTest()
+	local res = { passed = 0, failed = 0, checks = {} }
+	local function assertCheck(cond, name)
+		if cond then
+			res.passed = res.passed + 1
+			res.checks[#res.checks + 1] = { name = name, ok = true }
+		else
+			res.failed = res.failed + 1
+			res.checks[#res.checks + 1] = { name = name, ok = false }
+		end
+	end
+
+	-- Save live environment
+	local origEnabled        = AFK.Enabled
+	local origState          = AFK.VendorSearchState
+	local origWasUnavail     = AFK.VendorSearchWasUnavailable
+	local origAlarmFired     = AFK.VendorSearchAlarmFired
+	local origProbeDelta     = AFK.VendorSearchProbeDelta
+	local origPrevCombat     = AFK.VendorSearchPrevCombatWait
+	local origKeepDelta      = AFK.KeepAliveDelta
+	local origOverDelta      = AFK.OverheadDelta
+	local origElapsed        = AFK.Elapsed
+	local origChatLog        = AFK.ChatLog
+	local origPlayAlarm      = AFK.PlayVendorSearchReadyAlarm
+	local origUpdateBanner   = AFK.UpdateBannerUI
+	local origUpdateVisuals  = AFK.UpdateAllVisuals
+	local origReqCtxMenu     = RequestContextMenu
+	local origTime           = Interface and Interface.TimeSinceLogin
+	local origPlayerId       = WindowData and WindowData.PlayerStatus and WindowData.PlayerStatus.PlayerId
+	local origCM             = WindowData and WindowData.ContextMenu
+	local origGumps          = GumpData and GumpData.Gumps
+	local origDoesWinExist   = DoesWindowNameExist
+	local origWinShowing     = WindowGetShowing
+	local origPsp            = ContextMenu and ContextMenu.PendingSilentProbe
+	local origSupCnt         = ContextMenu and ContextMenu.SilentSuppressCount
+	local origSupOwner       = ContextMenu and ContextMenu.SilentSuppressOwnerId
+	local origHideExp        = ContextMenu and ContextMenu.HideMenuExpireAt
+
+	local okRun, runErr = pcall(function()
+		local MY_ID = 777123
+		local alarmCount = 0
+		AFK.Enabled                    = true
+		AFK.ChatLog                    = false
+		AFK.PlayVendorSearchReadyAlarm = function() alarmCount = alarmCount + 1 end
+		AFK.UpdateBannerUI             = function() end
+		AFK.UpdateAllVisuals           = function() end
+		RequestContextMenu             = function() end
+
+		Interface = Interface or {}
+		Interface.TimeSinceLogin = 100.0
+		WindowData = WindowData or {}
+		WindowData.PlayerStatus = WindowData.PlayerStatus or {}
+		WindowData.PlayerStatus.PlayerId = MY_ID
+		WindowData.ContextMenu = { hideMenu = 0, objectId = 0, menuItems = {} }
+		DoesWindowNameExist = function(n) return n == "MockVSGump999112" end
+		WindowGetShowing    = function() return false end
+
+		-- Case 1: Silent probe reply (hideMenu 1 -> 0, ContextMenu.Show() NOT called) -> auto READY + alarm + SilentSuppressCount == 0
+		AFK.VendorSearchState          = "UNAVAILABLE"
+		AFK.VendorSearchWasUnavailable = true
+		AFK.VendorSearchAlarmFired     = false
+		ContextMenu.SilentSuppressCount   = 0
+		ContextMenu.SilentSuppressOwnerId = 0
+		ContextMenu.HideMenuExpireAt      = 0
+		ContextMenu.PendingSilentProbe    = nil
+		local sent1 = AFK.ProbeVendorSearch()
+		-- Simulate UOSA.exe C++ 0x004F0B8A updating menuItems & clearing hideMenu to 0 without firing OnShown
+		Interface.TimeSinceLogin = 100.4
+		WindowData.ContextMenu.objectId  = MY_ID
+		WindowData.ContextMenu.menuItems = {
+			{ returnCode = 520,  tid = 3006123, flags = 0 },
+			{ returnCode = 1016, tid = 1154679, flags = 0 },
+		}
+		WindowData.ContextMenu.hideMenu = 0
+		ContextMenu.OnFastTick()
+		assertCheck(
+			sent1 == true
+				and AFK.VendorSearchState == "READY"
+				and AFK.VendorSearchAlarmFired == true
+				and alarmCount == 1
+				and (ContextMenu.SilentSuppressCount or 0) == 0
+				and ContextMenu.PendingSilentProbe == nil,
+			"CASE1_SILENT_PROBE_DIRECT_DETECT_READY_AND_ALARM"
+		)
+
+		-- Case 2: Timeout without server reply (now > expireAt) -> PendingSilentProbe cleared, remains UNAVAILABLE (no false READY)
+		AFK.VendorSearchState          = "UNAVAILABLE"
+		AFK.VendorSearchWasUnavailable = true
+		AFK.VendorSearchAlarmFired     = false
+		Interface.TimeSinceLogin = 200.0
+		AFK.ProbeVendorSearch()
+		Interface.TimeSinceLogin = 203.0 -- > 200.0 + 2.5
+		ContextMenu.OnFastTick()
+		assertCheck(
+			ContextMenu.PendingSilentProbe == nil
+				and (ContextMenu.SilentSuppressCount or 0) == 0
+				and AFK.VendorSearchState == "UNAVAILABLE"
+				and AFK.VendorSearchAlarmFired == false,
+			"CASE2_TIMEOUT_NO_FALSE_READY"
+		)
+
+		-- Case 3: Greyed-out reply (flags = 1) keeps UNAVAILABLE & no alarm
+		AFK.VendorSearchState          = "UNAVAILABLE"
+		AFK.VendorSearchWasUnavailable = true
+		AFK.VendorSearchAlarmFired     = false
+		Interface.TimeSinceLogin = 300.0
+		AFK.ProbeVendorSearch()
+		Interface.TimeSinceLogin = 300.3
+		WindowData.ContextMenu.objectId  = MY_ID
+		WindowData.ContextMenu.menuItems = {
+			{ returnCode = 520,  tid = 3006123, flags = 0 },
+			{ returnCode = 1016, tid = 1154679, flags = 1 },
+		}
+		WindowData.ContextMenu.hideMenu = 0
+		ContextMenu.OnFastTick()
+		assertCheck(
+			AFK.VendorSearchState == "UNAVAILABLE"
+				and AFK.VendorSearchAlarmFired == false
+				and (ContextMenu.SilentSuppressCount or 0) == 0,
+			"CASE3_GREYED_OUT_STAYS_UNAVAILABLE"
+		)
+
+		-- Case 4: Open server Vendor Search gump (999112) syncs to READY on OnOneSecondTick
+		AFK.VendorSearchState          = "UNAVAILABLE"
+		AFK.VendorSearchWasUnavailable = true
+		AFK.VendorSearchAlarmFired     = false
+		AFK.KeepAliveDelta             = 0
+		AFK.OverheadDelta              = 0
+		AFK.VendorSearchProbeDelta     = 0
+		GumpData = GumpData or { Gumps = {} }
+		GumpData.Gumps = { [999112] = { windowName = "MockVSGump999112" } }
+		AFK.OnOneSecondTick(1)
+		assertCheck(
+			AFK.VendorSearchState == "READY" and AFK.VendorSearchAlarmFired == true,
+			"CASE4_OPEN_VENDOR_GUMP_SYNCS_READY"
+		)
+	end)
+
+	-- Restore live environment unconditionally
+	AFK.Enabled                    = origEnabled
+	AFK.VendorSearchState          = origState
+	AFK.VendorSearchWasUnavailable = origWasUnavail
+	AFK.VendorSearchAlarmFired     = origAlarmFired
+	AFK.VendorSearchProbeDelta     = origProbeDelta
+	AFK.VendorSearchPrevCombatWait = origPrevCombat
+	AFK.KeepAliveDelta             = origKeepDelta
+	AFK.OverheadDelta              = origOverDelta
+	AFK.Elapsed                    = origElapsed
+	AFK.ChatLog                    = origChatLog
+	AFK.PlayVendorSearchReadyAlarm = origPlayAlarm
+	AFK.UpdateBannerUI             = origUpdateBanner
+	AFK.UpdateAllVisuals           = origUpdateVisuals
+	RequestContextMenu             = origReqCtxMenu
+	if Interface and origTime ~= nil then Interface.TimeSinceLogin = origTime end
+	if WindowData and WindowData.PlayerStatus then WindowData.PlayerStatus.PlayerId = origPlayerId end
+	if WindowData then WindowData.ContextMenu = origCM end
+	if GumpData then GumpData.Gumps = origGumps end
+	DoesWindowNameExist = origDoesWinExist
+	WindowGetShowing    = origWinShowing
+	if ContextMenu then
+		ContextMenu.PendingSilentProbe    = origPsp
+		ContextMenu.SilentSuppressCount   = origSupCnt
+		ContextMenu.SilentSuppressOwnerId = origSupOwner
+		ContextMenu.HideMenuExpireAt      = origHideExp
+	end
+
+	if not okRun then
+		res.failed = res.failed + 1
+		res.checks[#res.checks + 1] = { name = "RUNTIME_ERROR: " .. tostring(runErr), ok = false }
+	end
+	return res
 end

@@ -3115,6 +3115,9 @@ function MobilesOnScreen.OnCharacterSettingsUpdated()
 			if DoesWindowNameExist(oldWin) then
 				pcall(DestroyWindow, oldWin)
 			end
+			if Artemis and Artemis.UI and Artemis.UI.CleanupWindowRecords then
+				pcall(Artemis.UI.CleanupWindowRecords, oldWin)
+			end
 			MobilesOnScreen.DockMobileLists[oldId] = nil
 		end
 	end

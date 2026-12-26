@@ -791,6 +791,14 @@ function SL.TriggerLogout(targetMode)
 	SL.PersistOwnSessionTarget(targetMode or "CHAR_SELECT")
 	SL._PendingLogoutCommitted = true
 
+	-- BUG-581: Clear C++ g_currentTargetId & Lua CurrentTarget BEFORE LOG_OUT (while still safely in-world)
+	_G._ArtemisTargetKeepOnReload = nil
+	if Actions and Actions.ClearTarget then
+		pcall(Actions.ClearTarget)
+	elseif SmartTarget and SmartTarget.ClearTarget then
+		pcall(SmartTarget.ClearTarget)
+	end
+
 	if BuffDebuff and BuffDebuff.ClearSavedState then
 		BuffDebuff.IsShuttingDown = true
 		pcall(BuffDebuff.ClearSavedState)
@@ -1191,6 +1199,12 @@ end
 function SL.OpenDialog(forceOpen)
 	if not SL.EnsureDialogCreated() then
 		-- Safe fallback if UIBuilder is unavailable
+		_G._ArtemisTargetKeepOnReload = nil
+		if Actions and Actions.ClearTarget then
+			pcall(Actions.ClearTarget)
+		elseif SmartTarget and SmartTarget.ClearTarget then
+			pcall(SmartTarget.ClearTarget)
+		end
 		if BroadcastEvent and SystemData and SystemData.Events and SystemData.Events.LOG_OUT then
 			BroadcastEvent(SystemData.Events.LOG_OUT)
 		end

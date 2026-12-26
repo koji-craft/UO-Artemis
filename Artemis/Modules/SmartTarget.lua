@@ -317,7 +317,13 @@ function SmartTarget.ForceSelectTarget(mobileId, bounceIfSame, recordHistory)
 		if recordHistory and WindowData and WindowData.CurrentTarget then
 			local prevId = tonumber(WindowData.CurrentTarget.TargetId) or 0
 			if prevId > 0 and prevId ~= mobileId and TargetWindow and TargetWindow.PreviousTargets then
-				table.insert(TargetWindow.PreviousTargets, prevId)
+				local pt = TargetWindow.PreviousTargets
+				if pt[#pt] ~= prevId then
+					table.insert(pt, prevId)
+					while #pt > 50 do
+						table.remove(pt, 1)
+					end
+				end
 			end
 		end
 		if recordHistory then

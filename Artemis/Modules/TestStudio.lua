@@ -520,6 +520,9 @@ function TS.DumpCurrentTargetData()
 		for _, ln in ipairs(lines) do
 			pcall(TextLogAddEntry, TS.DUMP_LOG_NAME, 1, W(ln))
 		end
+		-- BUG-578 (ML-17): Close incremental saving and destroy temporary dump TextLog after flush
+		pcall(TextLogSetIncrementalSaving, TS.DUMP_LOG_NAME, false, TS.DUMP_FILE_PATH)
+		pcall(TextLogDestroy, TS.DUMP_LOG_NAME)
 	end
 
 	for _, ln in ipairs(lines) do
@@ -1385,5 +1388,11 @@ function TS.Initialize()
 	TS.RegisterActionData()
 	if ActionsWindow and ActionsWindow.DataInitialized and ActionsWindow.RebuildLookupCache then
 		pcall(ActionsWindow.RebuildLookupCache)
+	end
+end
+
+function TS.Shutdown()
+	if TextLogDestroy and TS.DUMP_LOG_NAME then
+		pcall(TextLogDestroy, TS.DUMP_LOG_NAME)
 	end
 end

@@ -1447,6 +1447,9 @@ function TradeWindow.ReleaseRegisteredInfo(winName)
 		TradeWindow.OpenContainers[this] = nil
 		TradeWindow.TradeInfo[this] = nil
 		TradeWindow.NumCreatedSlots[this] = nil
+		if Artemis and Artemis.UI and Artemis.UI.CleanupWindowRecords then
+			pcall(Artemis.UI.CleanupWindowRecords, this)
+		end
 	end
 end
 
@@ -1468,7 +1471,7 @@ function TradeWindow.ReleaseRegisteredObjects(parentWindow, containerId)
 				pcall(UnregisterWindowData, WindowData.ObjectInfo.Type, id)
 			end
 		end
-		TradeWindow.RegisteredItems[containerId] = {}
+		TradeWindow.RegisteredItems[containerId] = nil
 	end
 end
 

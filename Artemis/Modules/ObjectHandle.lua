@@ -2235,6 +2235,17 @@ function ObjectHandleWindow.NotifyContainerState(containerId, numItems, isCorpse
 	containerId = tonumber(containerId) or 0
 	if containerId <= 0 then return end
 	local now = NowSec()
+	-- BUG-578 (ML-15): Prune expired OpenedContainers entries so map stays bounded
+	if not ObjectHandleWindow.OpenedContainers[containerId] then
+		ObjectHandleWindow.OpenedContainerCount = (ObjectHandleWindow.OpenedContainerCount or 0) + 1
+		if ObjectHandleWindow.OpenedContainerCount > 240 then
+			ObjectHandleWindow.OpenedContainerCount = PruneExpiredMap(ObjectHandleWindow.OpenedContainers)
+			if ObjectHandleWindow.OpenedContainerCount > 512 then
+				ObjectHandleWindow.OpenedContainers = {}
+				ObjectHandleWindow.OpenedContainerCount = 0
+			end
+		end
+	end
 	ObjectHandleWindow.OpenedContainers[containerId] = now + 2700
 	if isCorpse then
 		ObjectHandleWindow.MarkCorpseOpened(containerId)
@@ -2998,7 +3009,8 @@ local function PopulateHandlesFromData(objectsData, queueScavenger)
 								skip = true
 							end
 						elseif contKind == "special_chest" then
-							local wasOpened = (ObjectHandleWindow.OpenedContainers[objectId] == true)
+							local openedVal = ObjectHandleWindow.OpenedContainers[objectId]
+							local wasOpened = (openedVal == true) or (type(openedVal) == "number" and openedVal > NowSec())
 							if wasOpened and hideOpened then
 								skip = true
 							elseif wasOpened and oplReady and contCnt == 0 and not contLocked and emptyMode == "hide" then

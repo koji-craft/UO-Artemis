@@ -1006,8 +1006,13 @@ function DS.ForceReleaseObjectInfo(id)
 	WindowData.ObjectInfo[id] = nil
 end
 
-DS.OrphanStatusSeenAt = DS.OrphanStatusSeenAt or {}
-DS.OrphanNameSeenAt   = DS.OrphanNameSeenAt or {}
+DS.OrphanStatusSeenAt    = DS.OrphanStatusSeenAt    or {}
+DS.OrphanNameSeenAt      = DS.OrphanNameSeenAt      or {}
+DS.OrphanPropsSeenAt     = DS.OrphanPropsSeenAt     or {}
+DS.OrphanContainerSeenAt = DS.OrphanContainerSeenAt or {}
+DS.OrphanPaperdollSeenAt = DS.OrphanPaperdollSeenAt or {}
+DS.OrphanHbColorSeenAt   = DS.OrphanHbColorSeenAt   or {}
+DS.OrphanSpellbookSeenAt = DS.OrphanSpellbookSeenAt or {}
 
 function DS.IsMobileProtected(id)
 	id = tonumber(id) or 0
@@ -1054,6 +1059,243 @@ local function ForceReleaseMobileName(id, totalRefs)
 	WindowData.MobileName[id] = nil
 end
 
+local function ForceReleaseWindowDataEntry(tbl, id, maxTries)
+	if type(tbl) ~= "table" then return end
+	if UnregisterWindowData and tbl.Type ~= nil then
+		local tries = tonumber(maxTries) or 4
+		for _ = 1, tries do
+			if tbl[id] == nil then
+				break
+			end
+			pcall(UnregisterWindowData, tbl.Type, id)
+		end
+	end
+	tbl[id] = nil
+end
+
+local function BuildActiveItemPropsSet(playerId)
+	local active = {}
+	if WindowData and WindowData.ItemProperties then
+		local hov = tonumber(WindowData.ItemProperties.CurrentHover) or 0
+		if hov > 0 then active[hov] = true end
+	end
+	if ItemProperties then
+		if ItemProperties.PinnedHotbarProps then
+			for _, pid in pairs(ItemProperties.PinnedHotbarProps) do
+				local np = tonumber(pid) or 0
+				if np > 0 then active[np] = true end
+			end
+		end
+		if ItemProperties.PendingRegisteredProps then
+			for pid, _ in pairs(ItemProperties.PendingRegisteredProps) do
+				local np = tonumber(pid) or 0
+				if np > 0 then active[np] = true end
+			end
+		end
+	end
+	local thn = Artemis and Artemis.TreasureHuntNavi
+	if thn then
+		if thn.PinnedOplMapIds then
+			for mid, v in pairs(thn.PinnedOplMapIds) do
+				local nm = tonumber(mid) or 0
+				if v and nm > 0 then active[nm] = true end
+			end
+		end
+		if thn.StandaloneDigWatch and thn.StandaloneDigWatch.mapId then
+			local nm = tonumber(thn.StandaloneDigWatch.mapId) or 0
+			if nm > 0 then active[nm] = true end
+		end
+	end
+	if ContainerWindow then
+		if ContainerWindow.OpenContainers then
+			for cid, _ in pairs(ContainerWindow.OpenContainers) do
+				local nc = tonumber(cid) or 0
+				if nc > 0 then
+					active[nc] = true
+					if ContainerWindow.ResolveParentContainerId then
+						local pId = tonumber(ContainerWindow.ResolveParentContainerId(nc)) or 0
+						if pId > 0 then active[pId] = true end
+					end
+				end
+			end
+		end
+		if ContainerWindow.LiveContainerOplRegs then
+			for cid, _ in pairs(ContainerWindow.LiveContainerOplRegs) do
+				local nc = tonumber(cid) or 0
+				if nc > 0 and ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[nc] then
+					active[nc] = true
+				end
+			end
+		end
+		if ContainerWindow.ChargeInFlight then
+			for oid, _ in pairs(ContainerWindow.ChargeInFlight) do
+				local no = tonumber(oid) or 0
+				if no > 0 then active[no] = true end
+			end
+		end
+		if ContainerWindow.PendingSubContProps then
+			for oid, _ in pairs(ContainerWindow.PendingSubContProps) do
+				local no = tonumber(oid) or 0
+				if no > 0 then active[no] = true end
+			end
+		end
+		if ContainerWindow.PendingMaxItemsProps then
+			for oid, _ in pairs(ContainerWindow.PendingMaxItemsProps) do
+				local no = tonumber(oid) or 0
+				if no > 0 then active[no] = true end
+			end
+		end
+	end
+	local ps = Artemis and Artemis.PlayerSpotter
+	if ps and ps.OplProbes then
+		for mid, _ in pairs(ps.OplProbes) do
+			local nm = tonumber(mid) or 0
+			if nm > 0 then active[nm] = true end
+		end
+	end
+	if Shopkeeper and Shopkeeper.OpenWindows then
+		for _, st in pairs(Shopkeeper.OpenWindows) do
+			if type(st) == "table" and type(st.registeredProps) == "table" then
+				for oid, _ in pairs(st.registeredProps) do
+					local no = tonumber(oid) or 0
+					if no > 0 then active[no] = true end
+				end
+			end
+		end
+	end
+	local curTargetId = (TargetWindow and TargetWindow.HasTarget and tonumber(TargetWindow.TargetId))
+		or (WindowData and WindowData.CurrentTarget and WindowData.CurrentTarget.HasTarget and tonumber(WindowData.CurrentTarget.TargetId))
+		or 0
+	if curTargetId > 0 then
+		active[curTargetId] = true
+	end
+	local oor = (Artemis and Artemis.OneOnReferee) or OneOnReferee
+	if oor and oor.RegisteredItemProp then
+		for oid, _ in pairs(oor.RegisteredItemProp) do
+			local no = tonumber(oid) or 0
+			if no > 0 then active[no] = true end
+		end
+	end
+	local epc = Artemis and Artemis.EquipPropCopy
+	if epc and epc.ActiveJob and type(epc.ActiveJob.tempItemProps) == "table" then
+		for oid, _ in pairs(epc.ActiveJob.tempItemProps) do
+			local no = tonumber(oid) or 0
+			if no > 0 then active[no] = true end
+		end
+	end
+	if playerId and playerId > 0 then
+		active[playerId] = true
+	end
+	return active
+end
+
+local function BuildActiveContainerSet()
+	local active = {}
+	if ContainerWindow then
+		local bpId = tonumber(ContainerWindow.PlayerBackpack) or 0
+		if bpId > 0 then active[bpId] = true end
+		local bankId = tonumber(ContainerWindow.PlayerBank) or 0
+		if bankId > 0 and DoesWindowNameExist and DoesWindowNameExist("ContainerWindow_" .. tostring(bankId)) then
+			active[bankId] = true
+		end
+		if ContainerWindow.OpenContainers then
+			for cid, _ in pairs(ContainerWindow.OpenContainers) do
+				local nc = tonumber(cid) or 0
+				if nc > 0 then active[nc] = true end
+			end
+		end
+	end
+	if WindowData and WindowData.PlayerEquipmentSlot then
+		local bpSlotIdx = (EquipmentData and EquipmentData.EQPOS_BACKPACK) or 21
+		local bpSlot = WindowData.PlayerEquipmentSlot[bpSlotIdx]
+		local slotBpId = bpSlot and tonumber(bpSlot.objectId) or 0
+		if slotBpId > 0 then active[slotBpId] = true end
+	end
+	if TradeWindow then
+		if TradeWindow.TradeInfo then
+			for _, info in pairs(TradeWindow.TradeInfo) do
+				if type(info) == "table" then
+					local c1 = tonumber(info.containerId) or 0
+					local c2 = tonumber(info.containerId2) or 0
+					if c1 > 0 then active[c1] = true end
+					if c2 > 0 then active[c2] = true end
+				end
+			end
+		end
+		if TradeWindow.RegisteredItems then
+			for cid, _ in pairs(TradeWindow.RegisteredItems) do
+				local nc = tonumber(cid) or 0
+				if nc > 0 then active[nc] = true end
+			end
+		end
+	end
+	if Shopkeeper and Shopkeeper.OpenWindows then
+		for _, st in pairs(Shopkeeper.OpenWindows) do
+			if type(st) == "table" then
+				local sc = tonumber(st.registeredContainerId) or 0
+				if sc > 0 then active[sc] = true end
+			end
+		end
+	end
+	return active
+end
+
+local function IsPaperdollActive(mobId, playerId)
+	if mobId == playerId then return true end
+	if DoesWindowNameExist and DoesWindowNameExist("PaperdollWindow" .. tostring(mobId)) then
+		return true
+	end
+	if PaperdollWindow and PaperdollWindow.PendingReopen and PaperdollWindow.PendingReopen[mobId] then
+		return true
+	end
+	local curTargetId = (TargetWindow and TargetWindow.HasTarget and tonumber(TargetWindow.TargetId))
+		or (WindowData and WindowData.CurrentTarget and WindowData.CurrentTarget.HasTarget and tonumber(WindowData.CurrentTarget.TargetId))
+		or 0
+	if curTargetId > 0 and mobId == curTargetId then
+		return true
+	end
+	if IsPartyMember and IsPartyMember(mobId) then
+		return true
+	end
+	if PartyHealthBar and ((PartyHealthBar.hasWindow and PartyHealthBar.hasWindow[mobId]) or (PartyHealthBar.HasWindow and PartyHealthBar.HasWindow(mobId))) then
+		return true
+	end
+	if WindowData and WindowData.PartyMember then
+		local pCnt = tonumber(WindowData.PartyMember.NUM_PARTY_MEMBERS) or 0
+		for i = 1, pCnt do
+			local ent = WindowData.PartyMember[i]
+			if ent and tonumber(ent.memberId) == mobId then
+				return true
+			end
+		end
+	end
+	local epc = Artemis and Artemis.EquipPropCopy
+	if epc and epc.ActiveJob then
+		local job = epc.ActiveJob
+		if job.mobId == mobId or job.silentPdMobId == mobId or (job.tempPaperdoll and job.tempPaperdoll[mobId]) then
+			return true
+		end
+	end
+	local ccpd = Artemis and Artemis.ClassicPaperdoll
+	if ccpd and ccpd.State then
+		if (ccpd.State.PcVisible == true and tonumber(ccpd.State.PickedPcId) == mobId)
+			or tonumber(ccpd.State.SilentPdMobId) == mobId
+		then
+			return true
+		end
+	end
+	local oor = (Artemis and Artemis.OneOnReferee) or OneOnReferee
+	if oor then
+		if oor.RegisteredMobiles and oor.RegisteredMobiles[mobId] then
+			return true
+		end
+		if oor.Fighters and ((oor.Fighters[1] and oor.Fighters[1].mobId == mobId) or (oor.Fighters[2] and oor.Fighters[2].mobId == mobId)) then
+			return true
+		end
+	end
+	return false
+end
+
 function DS.RunGarbageCollection(forceSweepOrphans)
 	if DS.IsShuttingDown or (Interface and Interface.IsShuttingDown) then
 		return
@@ -1075,6 +1317,7 @@ function DS.RunGarbageCollection(forceSweepOrphans)
 	local statusTTL = isCrowd and math.min(cfg.MobileStatusTTL or 30.0, 8.0)  or (cfg.MobileStatusTTL or 30.0)
 	local nameTTL   = isCrowd and math.min(cfg.MobileNameTTL   or 45.0, 12.0) or (cfg.MobileNameTTL   or 45.0)
 	local objTTL    = cfg.ObjectInfoTTL or 25.0
+	local orphanGrace = 10.0
 
 	-- 0. First sweep any off-screen zombie OverheadTextWindow_<id> instances so their IDs are released
 	if OverheadText and OverheadText.SweepOffScreenMobiles then
@@ -1094,6 +1337,7 @@ function DS.RunGarbageCollection(forceSweepOrphans)
 				ForceReleaseMobileStatus(id, totalRefs)
 				DS.Managed.MobileStatus[id] = nil
 				DS.OrphanStatusSeenAt[id]   = nil
+				DS.OrphanHbColorSeenAt[id]  = nil
 			end
 		end
 	end
@@ -1121,16 +1365,20 @@ function DS.RunGarbageCollection(forceSweepOrphans)
 		end
 	end
 
-	-- 3. Sweep stale Managed ObjectInfo + Orphan ObjectInfo / MobileStatus / MobileName
+	-- 3. Sweep stale Managed ObjectInfo + Orphan WindowData entries
+	-- [BUG-572] Lazily build activeSet ONLY when at least one Managed.ObjectInfo entry is expired or needOrphanScan is true
 	local needOrphanScan = forceSweep or ((now - (DS.LastOrphanScanAt or 0)) >= 10.0)
 	local activeSet = nil
-	if next(DS.Managed.ObjectInfo) ~= nil or needOrphanScan then
+	if needOrphanScan then
 		activeSet = DS.BuildActiveObjectInfoSet()
 	end
 
 	for id, meta in pairs(DS.Managed.ObjectInfo) do
-		if not meta.pinned and (forceSweep or (now - meta.lastUsed) > objTTL) then
-			if not (activeSet and activeSet[id]) then
+		if not meta.pinned and (forceSweep or (now - (meta.lastUsed or 0)) > objTTL) then
+			if not activeSet then
+				activeSet = DS.BuildActiveObjectInfoSet()
+			end
+			if not activeSet[id] then
 				DS.ForceReleaseObjectInfo(id)
 			end
 			DS.Managed.ObjectInfo[id] = nil
@@ -1230,6 +1478,175 @@ function DS.RunGarbageCollection(forceSweepOrphans)
 			for k, _ in pairs(DS.OrphanNameSeenAt) do
 				if WindowData.MobileName[k] == nil then
 					DS.OrphanNameSeenAt[k] = nil
+				end
+			end
+		end
+
+		-- 3d. [BUG-572] Orphan ItemProperties scan (10s grace)
+		if WindowData and type(WindowData.ItemProperties) == "table" then
+			local activeProps = nil
+			local toRelProps = {}
+			for k, _ in pairs(WindowData.ItemProperties) do
+				if type(k) == "number" and k > 0 then
+					if not activeProps then
+						activeProps = BuildActiveItemPropsSet(playerId)
+					end
+					if activeProps[k] then
+						DS.OrphanPropsSeenAt[k] = nil
+					elseif forceSweep then
+						toRelProps[#toRelProps + 1] = k
+					else
+						local firstSeen = DS.OrphanPropsSeenAt[k]
+						if not firstSeen then
+							DS.OrphanPropsSeenAt[k] = now
+						elseif (now - firstSeen) >= orphanGrace then
+							toRelProps[#toRelProps + 1] = k
+						end
+					end
+				end
+			end
+			for i = 1, #toRelProps do
+				local oid = toRelProps[i]
+				DS.OrphanPropsSeenAt[oid] = nil
+				ForceReleaseWindowDataEntry(WindowData.ItemProperties, oid, 4)
+				if ItemProperties then
+					if ItemProperties.PendingRegisteredProps then ItemProperties.PendingRegisteredProps[oid] = nil end
+					if ItemProperties.BridgeOwnedProps then ItemProperties.BridgeOwnedProps[oid] = nil end
+					if ItemProperties.PendingPropsRetries then ItemProperties.PendingPropsRetries[oid] = nil end
+				end
+			end
+			for k, _ in pairs(DS.OrphanPropsSeenAt) do
+				if WindowData.ItemProperties[k] == nil then
+					DS.OrphanPropsSeenAt[k] = nil
+				end
+			end
+		end
+
+		-- 3e. [BUG-572] Orphan ContainerWindow scan (10s grace)
+		if WindowData and type(WindowData.ContainerWindow) == "table" then
+			local activeConts = nil
+			local toRelConts = {}
+			for k, _ in pairs(WindowData.ContainerWindow) do
+				if type(k) == "number" and k > 0 then
+					if not activeConts then
+						activeConts = BuildActiveContainerSet()
+					end
+					local isOpenWin = DoesWindowNameExist and DoesWindowNameExist("ContainerWindow_" .. tostring(k))
+					if activeConts[k] or isOpenWin then
+						DS.OrphanContainerSeenAt[k] = nil
+					elseif forceSweep then
+						toRelConts[#toRelConts + 1] = k
+					else
+						local firstSeen = DS.OrphanContainerSeenAt[k]
+						if not firstSeen then
+							DS.OrphanContainerSeenAt[k] = now
+						elseif (now - firstSeen) >= orphanGrace then
+							toRelConts[#toRelConts + 1] = k
+						end
+					end
+				end
+			end
+			for i = 1, #toRelConts do
+				local cid = toRelConts[i]
+				DS.OrphanContainerSeenAt[cid] = nil
+				ForceReleaseWindowDataEntry(WindowData.ContainerWindow, cid, 4)
+			end
+			for k, _ in pairs(DS.OrphanContainerSeenAt) do
+				if WindowData.ContainerWindow[k] == nil then
+					DS.OrphanContainerSeenAt[k] = nil
+				end
+			end
+		end
+
+		-- 3f. [BUG-572] Orphan Paperdoll scan (10s grace)
+		if WindowData and type(WindowData.Paperdoll) == "table" then
+			local toRelPd = {}
+			for k, _ in pairs(WindowData.Paperdoll) do
+				if type(k) == "number" and k > 0 then
+					if IsPaperdollActive(k, playerId) then
+						DS.OrphanPaperdollSeenAt[k] = nil
+					elseif forceSweep then
+						toRelPd[#toRelPd + 1] = k
+					else
+						local firstSeen = DS.OrphanPaperdollSeenAt[k]
+						if not firstSeen then
+							DS.OrphanPaperdollSeenAt[k] = now
+						elseif (now - firstSeen) >= orphanGrace then
+							toRelPd[#toRelPd + 1] = k
+						end
+					end
+				end
+			end
+			for i = 1, #toRelPd do
+				local mid = toRelPd[i]
+				DS.OrphanPaperdollSeenAt[mid] = nil
+				ForceReleaseWindowDataEntry(WindowData.Paperdoll, mid, 4)
+			end
+			for k, _ in pairs(DS.OrphanPaperdollSeenAt) do
+				if WindowData.Paperdoll[k] == nil then
+					DS.OrphanPaperdollSeenAt[k] = nil
+				end
+			end
+		end
+
+		-- 3g. [BUG-572] Orphan HealthBarColor scan (10s grace; never touch protected/on-screen mobiles)
+		if WindowData and type(WindowData.HealthBarColor) == "table" then
+			local toRelHbc = {}
+			for k, _ in pairs(WindowData.HealthBarColor) do
+				if type(k) == "number" and k > 0 then
+					if DS.IsMobileProtected(k) or DS.Managed.MobileStatus[k] then
+						DS.OrphanHbColorSeenAt[k] = nil
+					elseif forceSweep then
+						toRelHbc[#toRelHbc + 1] = k
+					else
+						local firstSeen = DS.OrphanHbColorSeenAt[k]
+						if not firstSeen then
+							DS.OrphanHbColorSeenAt[k] = now
+						elseif (now - firstSeen) >= orphanGrace then
+							toRelHbc[#toRelHbc + 1] = k
+						end
+					end
+				end
+			end
+			for i = 1, #toRelHbc do
+				local mid = toRelHbc[i]
+				DS.OrphanHbColorSeenAt[mid] = nil
+				ForceReleaseWindowDataEntry(WindowData.HealthBarColor, mid, 4)
+			end
+			for k, _ in pairs(DS.OrphanHbColorSeenAt) do
+				if WindowData.HealthBarColor[k] == nil then
+					DS.OrphanHbColorSeenAt[k] = nil
+				end
+			end
+		end
+
+		-- 3h. [BUG-572] Orphan Spellbook scan (10s grace; excludes existing Spellbook_<k> windows)
+		if WindowData and type(WindowData.Spellbook) == "table" then
+			local toRelSb = {}
+			for k, _ in pairs(WindowData.Spellbook) do
+				if type(k) == "number" and k > 0 then
+					if DoesWindowNameExist and DoesWindowNameExist("Spellbook_" .. tostring(k)) then
+						DS.OrphanSpellbookSeenAt[k] = nil
+					elseif forceSweep then
+						toRelSb[#toRelSb + 1] = k
+					else
+						local firstSeen = DS.OrphanSpellbookSeenAt[k]
+						if not firstSeen then
+							DS.OrphanSpellbookSeenAt[k] = now
+						elseif (now - firstSeen) >= orphanGrace then
+							toRelSb[#toRelSb + 1] = k
+						end
+					end
+				end
+			end
+			for i = 1, #toRelSb do
+				local sbId = toRelSb[i]
+				DS.OrphanSpellbookSeenAt[sbId] = nil
+				ForceReleaseWindowDataEntry(WindowData.Spellbook, sbId, 4)
+			end
+			for k, _ in pairs(DS.OrphanSpellbookSeenAt) do
+				if WindowData.Spellbook[k] == nil then
+					DS.OrphanSpellbookSeenAt[k] = nil
 				end
 			end
 		end
@@ -1843,5 +2260,222 @@ function ST.GetAllModules()
 	end
 	return list
 end
+
+----------------------------------------------------------------
+-- 7. BUG-572 Phase 1-A Regression Self-Test (Non-destructive)
+----------------------------------------------------------------
+function DS.RunBug572Phase1ASelfTest()
+	local res = { passed = 0, failed = 0, checks = {} }
+	local function assertCheck(cond, name)
+		if cond then
+			res.passed = res.passed + 1
+			res.checks[#res.checks + 1] = { name = name, ok = true }
+		else
+			res.failed = res.failed + 1
+			res.checks[#res.checks + 1] = { name = name, ok = false }
+		end
+	end
+
+	local origRegWd      = RegisterWindowData
+	local origUnregWd    = UnregisterWindowData
+	local origUpdId      = WindowData and WindowData.UpdateInstanceId
+	local origLangType   = SystemData and SystemData.Settings and SystemData.Settings.Language and SystemData.Settings.Language.type
+	local origPresetId   = Artemis.Theme and Artemis.Theme.CurrentPresetId
+	local origIsLight    = Artemis.Config and Artemis.Config.Theme and Artemis.Config.Theme.IsLightTheme
+	local TEST_OID       = 99957201
+	local TEST_SB_ID     = 99957202
+	local TEST_WIN       = "ArtemisBug572SelfTestWin"
+	local TEST_BTN       = "ArtemisBug572SelfTestBtn"
+	local TEST_LBL       = "ArtemisBug572SelfTestLbl"
+	local TEST_GAUGE     = "ArtemisBug572SelfTestGauge"
+
+	local okRun, runErr = pcall(function()
+		-- 1. Login UserSettingsChanged relogin guard (no self-recursion across multiple Login = {} reloads)
+		do
+			local origCalls = 0
+			local mockCppUsc = function()
+				origCalls = origCalls + 1
+				return true
+			end
+			local simUsc = mockCppUsc
+			local simOrig = nil
+			local simWrapper = nil
+			local simGuarded = false
+			local simConnected = false
+			for _ = 1, 3 do
+				local simLogin = {}
+				if not simOrig or simUsc ~= simWrapper then
+					simOrig = simUsc
+				end
+				simLogin.org_UserSettingsChanged = simOrig
+				if not simGuarded or simUsc ~= simWrapper then
+					simWrapper = simWrapper or function(...)
+						if simConnected then
+							return simOrig(...)
+						end
+						return false
+					end
+					simGuarded = true
+					simUsc = simWrapper
+				end
+			end
+			local rOff = simUsc()
+			simConnected = true
+			local rOn = simUsc()
+			assertCheck(rOff == false and rOn == true and origCalls == 1, "CASE1_LOGIN_USERSETTINGS_NO_SELF_RECURSION")
+		end
+
+		-- 2. One-shot async OPL snapshot + UnregisterWindowData + DataStore orphan sweep
+		if ItemProperties and WindowData and WindowData.ItemProperties then
+			local regCalls, unregCalls, sbUnregCalls = 0, 0, 0
+			RegisterWindowData = function(wType, id)
+				if id == TEST_OID and wType == WindowData.ItemProperties.Type then
+					regCalls = regCalls + 1
+					WindowData.ItemProperties[TEST_OID] = {}
+					return
+				end
+				if origRegWd then return origRegWd(wType, id) end
+			end
+			UnregisterWindowData = function(wType, id)
+				if id == TEST_OID and wType == WindowData.ItemProperties.Type then
+					unregCalls = unregCalls + 1
+					WindowData.ItemProperties[TEST_OID] = nil
+					return
+				elseif WindowData.Spellbook and id == TEST_SB_ID and wType == WindowData.Spellbook.Type then
+					sbUnregCalls = sbUnregCalls + 1
+					WindowData.Spellbook[TEST_SB_ID] = nil
+					return
+				end
+				if origUnregWd then return origUnregWd(wType, id) end
+			end
+
+			ItemProperties.InvalidateObjectPropsCache(TEST_OID, false)
+			WindowData.ItemProperties[TEST_OID] = nil
+			local missLine = ItemProperties.GetObjectProperties(TEST_OID, 1, "bug572_test")
+			local wasPending = (ItemProperties.PendingRegisteredProps[TEST_OID] ~= nil)
+				and (ItemProperties.BridgeOwnedProps[TEST_OID] == true)
+			WindowData.ItemProperties[TEST_OID] = {
+				PropertiesTids = { 1041000 },
+				PropertiesList = { Artemis.W_Raw("Test Blade") },
+			}
+			WindowData.UpdateInstanceId = TEST_OID
+			ItemProperties.OnUpdateItemPropertiesEvent()
+			local cachedSnap = ItemProperties.CachedObjectProps[TEST_OID]
+			local hitLine    = ItemProperties.GetObjectProperties(TEST_OID, 1, "bug572_test")
+			assertCheck(
+				missLine == nil
+					and wasPending
+					and regCalls == 1
+					and unregCalls == 1
+					and cachedSnap ~= nil
+					and hitLine ~= nil
+					and ItemProperties.PendingRegisteredProps[TEST_OID] == nil
+					and ItemProperties.BridgeOwnedProps[TEST_OID] == nil,
+				"CASE2A_ASYNC_ONESHOT_OPL_SNAPSHOT_AND_UNREGISTER"
+			)
+			ItemProperties.InvalidateObjectPropsCache(TEST_OID, false)
+
+			if WindowData.Spellbook then
+				WindowData.Spellbook[TEST_SB_ID] = { firstSpellNum = 1 }
+				DS.RunGarbageCollection(true)
+				assertCheck(
+					sbUnregCalls >= 1 and WindowData.Spellbook[TEST_SB_ID] == nil,
+					"CASE2B_DATASTORE_ORPHAN_SPELLBOOK_SWEEP"
+				)
+			end
+		end
+
+		-- 3. UI.CreateWindow + child Button / Label / Gauge -> UI.DestroyWindow leaves 0 metadata entries
+		local UI = Artemis.UI
+		if UI and UI.CreateWindow and UI.DestroyWindow and CreateWindowFromTemplate and DoesWindowNameExist then
+			UI.CreateWindow(TEST_WIN, { width = 160, height = 80, visible = false, savePos = false })
+			UI.CreateButton(TEST_WIN, TEST_BTN, { width = 60, height = 22, text = "OK" })
+			UI.CreateLabel(TEST_WIN, TEST_LBL, { width = 80, height = 18, text = "120/120" })
+			UI.CreateGauge(TEST_WIN, TEST_GAUGE, { width = 100, height = 16, rightText = "100%" })
+			UI.SetText(TEST_LBL, "120/120", { r = 240, g = 245, b = 250 })
+			UI.UpdateGauge(TEST_GAUGE, 50, 100, "50%", { r = 34, g = 197, b = 94, a = 0.95 })
+			local hadAllBefore = (UI.Windows[TEST_WIN] ~= nil)
+				and (UI.Buttons[TEST_BTN] ~= nil)
+				and (UI.Labels[TEST_LBL] ~= nil)
+				and (UI.Gauges[TEST_GAUGE] ~= nil)
+				and (UI._LabelColorKey[TEST_LBL] ~= nil)
+			UI.DestroyWindow(TEST_WIN)
+			assertCheck(
+				hadAllBefore
+					and UI.Windows[TEST_WIN] == nil
+					and UI.Buttons[TEST_BTN] == nil
+					and UI.Labels[TEST_LBL] == nil
+					and UI.Gauges[TEST_GAUGE] == nil
+					and UI._LabelColorKey[TEST_LBL] == nil
+					and UI._LabelColorKey[TEST_BTN .. "Label"] == nil
+					and UI._LabelColorKey[TEST_GAUGE .. "LeftText"] == nil
+					and UI._LabelColorKey[TEST_GAUGE .. "RightText"] == nil
+					and UI._WindowChildren[TEST_WIN] == nil,
+				"CASE3_UI_DESTROY_WINDOW_ZERO_LEAK"
+			)
+		end
+
+		-- 4. Artemis.W JP/EN W_LOC_CACHE + pure ASCII fast path + LeadSymbol preservation + TM.AdaptColor 0-alloc
+		local Loc = Artemis.Locale
+		if Loc and Artemis.W then
+			local langTbl = SystemData and SystemData.Settings and SystemData.Settings.Language
+			local jpnId = (langTbl and langTbl.LANGUAGE_JPN) or 2
+			local enuId = (langTbl and langTbl.LANGUAGE_ENU) or 1
+			if langTbl then langTbl.type = jpnId end
+			local jaDiag = Artemis.S(Artemis.W("状態診断"))
+			local jaSymW = Artemis.W("★ 表示する監視メーターの追加・選択")
+			local symHit1 = Loc.LookupWStringLeadSymbol(jaSymW)
+			Loc._WLeadSymCache = {}
+			Loc._WLeadSymCacheCount = 0
+			local jaSymW2 = Artemis.W("★ 表示する監視メーターの追加・選択")
+			local symHit2 = Loc.LookupWStringLeadSymbol(jaSymW2)
+
+			if langTbl then langTbl.type = enuId end
+			local enDiag = Artemis.S(Artemis.W("状態診断"))
+			local enAsc  = Loc.TranslateSingle("120/120")
+			local enRep  = Loc.TranslateSingle("Repeat 3 | Heal")
+
+			local sampleCol = { r = 240, g = 245, b = 250, a = 1.0 }
+			if Artemis.Config and Artemis.Config.Theme then
+				Artemis.Config.Theme.IsLightTheme = false
+			end
+			local darkOut = Artemis.Theme and Artemis.Theme.AdaptColor(sampleCol, { r = 18, g = 24, b = 34 }) or sampleCol
+
+			assertCheck(
+				jaDiag == "状態診断"
+					and enDiag == "Diagnostics"
+					and enAsc == "120/120"
+					and enRep == "Rep 3 | Heal"
+					and symHit1 ~= nil
+					and symHit2 ~= nil
+					and darkOut == sampleCol,
+				"CASE4_ARTEMIS_W_CACHE_ASCII_LEADSYM_AND_ADAPTCOLOR"
+			)
+		end
+	end)
+
+	RegisterWindowData   = origRegWd
+	UnregisterWindowData = origUnregWd
+	if WindowData then WindowData.UpdateInstanceId = origUpdId end
+	if SystemData and SystemData.Settings and SystemData.Settings.Language and origLangType ~= nil then
+		SystemData.Settings.Language.type = origLangType
+	end
+	if Artemis.Config and Artemis.Config.Theme and origIsLight ~= nil then
+		Artemis.Config.Theme.IsLightTheme = origIsLight
+	end
+	if Artemis.Theme and origPresetId then
+		Artemis.Theme.CurrentPresetId = origPresetId
+	end
+	if Artemis.UI and DoesWindowNameExist and DoesWindowNameExist(TEST_WIN) then
+		pcall(Artemis.UI.DestroyWindow, TEST_WIN)
+	end
+
+	if not okRun then
+		res.failed = res.failed + 1
+		res.checks[#res.checks + 1] = { name = "RUNTIME_ERROR: " .. tostring(runErr), ok = false }
+	end
+	return res
+end
+
 
 
