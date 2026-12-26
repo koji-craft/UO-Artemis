@@ -2108,7 +2108,10 @@ function Hotbar.ItemMouseOver()
 			-- Handled by NinjaRange_Auto / Fukiya_Auto / ShurikenBelt_Auto runner tooltip
 		elseif Artemis and Artemis.ArcaneEquip and Artemis.ArcaneEquip.ShowSlotTooltip
 			and Artemis.ArcaneEquip.ShowSlotTooltip(windowName, this, hotbarId, itemIndex, bindingText) then
-			-- Handled by ArcaneEquip rich tooltip
+			-- Handled by ArcaneEquip rich tooltip (Plan-C hover panel)
+		elseif Artemis and Artemis.EquipPreviewTooltip and Artemis.EquipPreviewTooltip.TryShowForHotbarSlot
+			and Artemis.EquipPreviewTooltip.TryShowForHotbarSlot(windowName, this, hotbarId, itemIndex, bindingText) then
+			-- Handled by BUG-593 Plan-C rich equip preview hover panel (Equip Items & Equip-bearing Macros)
 		elseif Artemis and Artemis.SmartTarget and Artemis.SmartTarget.ShowSlotTooltip
 			and Artemis.SmartTarget.ShowSlotTooltip(windowName, this, hotbarId, itemIndex, bindingText) then
 			-- Handled by SmartTarget rich tooltip
@@ -2157,6 +2160,9 @@ function Hotbar.ItemMouseOverEnd()
 	end
 	if ItemProperties and ItemProperties.ClearMouseOverItem then
 		ItemProperties.ClearMouseOverItem()
+	end
+	if Artemis and Artemis.EquipPreviewTooltip and Artemis.EquipPreviewTooltip.Hide then
+		Artemis.EquipPreviewTooltip.Hide()
 	end
 end
 

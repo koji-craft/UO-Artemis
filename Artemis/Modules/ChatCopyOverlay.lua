@@ -875,6 +875,217 @@ function CC.RepairChatLogEntries(entries)
 	return changed
 end
 
+-- BUG-595 (Rule 6): Collapse repetitive login Holiday Gift system messages (even when interleaved
+-- with a few other system lines like Global Chat / Guild Status) into a single line with (×N) / (xN).
+local function IsSystemChannelFilter(filterId)
+	local f = tonumber(filterId)
+	if f == nil then return false end
+	local clf = SystemData and SystemData.ChatLogFilters
+	if clf then
+		if clf.SYSTEM ~= nil and f == tonumber(clf.SYSTEM) then
+			return true
+		end
+		if (clf.SAY ~= nil and f == tonumber(clf.SAY))
+			or (clf.SHOUT ~= nil and f == tonumber(clf.SHOUT))
+			or (clf.YELL ~= nil and f == tonumber(clf.YELL))
+			or (clf.WHISPER ~= nil and f == tonumber(clf.WHISPER))
+			or (clf.EMOTE ~= nil and f == tonumber(clf.EMOTE))
+			or (clf.GESTURE ~= nil and f == tonumber(clf.GESTURE))
+			or (clf.PARTY ~= nil and f == tonumber(clf.PARTY))
+			or (clf.GUILD ~= nil and f == tonumber(clf.GUILD))
+			or (clf.ALLIANCE ~= nil and f == tonumber(clf.ALLIANCE))
+			or (clf.PRIVATE ~= nil and f == tonumber(clf.PRIVATE))
+			or (clf.CUSTOM ~= nil and f == tonumber(clf.CUSTOM))
+			or (clf.GLOBAL_CHAT ~= nil and f == tonumber(clf.GLOBAL_CHAT))
+			or (clf.TELL_SEND ~= nil and f == tonumber(clf.TELL_SEND))
+			or (clf.GM ~= nil and f == tonumber(clf.GM))
+		then
+			return false
+		end
+		if clf.SYSTEM ~= nil then
+			return false
+		end
+	end
+	return (f == 0 or f == 1)
+end
+
+local function ClassifyHolidayGiftLine(textW, filterId)
+	if not textW or textW == L"" then return nil end
+	if not IsSystemChannelFilter(filterId) then return nil end
+
+	local s = ""
+	if type(textW) == "wstring" then
+		if Artemis and Artemis.S then
+			local okS, resS = pcall(Artemis.S, textW)
+			if okS and type(resS) == "string" then s = resS end
+		elseif WStringToString then
+			local okS, resS = pcall(WStringToString, textW)
+			if okS and type(resS) == "string" then s = resS end
+		end
+	elseif type(textW) == "string" then
+		s = textW
+	end
+	if s == "" then return nil end
+	if string.find(s, "^%[.-%]:") then return nil end
+
+	if string.find(s, "ホリデーギフト", 1, true) then
+		if string.find(s, "受け取りました", 1, true)
+			or string.find(s, "バックパックに入れ", 1, true)
+			or string.find(s, "入れられました", 1, true)
+			or string.find(s, "置かれました", 1, true)
+		then
+			return "holiday_gift_ok"
+		end
+		if string.find(s, "受け取れませんでした", 1, true)
+			or string.find(s, "再度ログイン", 1, true)
+			or string.find(s, "バックパック", 1, true)
+		then
+			return "holiday_gift_fail"
+		end
+	end
+
+	local low = string.lower(s)
+	if string.find(low, "holiday gift", 1, true) then
+		if string.find(low, "could not", 1, true)
+			or string.find(low, "unable", 1, true)
+			or string.find(low, "not be placed", 1, true)
+			or string.find(low, "log back in", 1, true)
+			or string.find(low, "enough room", 1, true)
+		then
+			return "holiday_gift_fail"
+		end
+		if string.find(low, "has been placed", 1, true)
+			or string.find(low, "placed in your", 1, true)
+			or string.find(low, "received", 1, true)
+		then
+			return "holiday_gift_ok"
+		end
+	end
+
+	return nil
+end
+
+local function ParseTimestampToSec(ts)
+	if not ts or ts == L"" or ts == "" then return nil end
+	local s = (type(ts) == "wstring")
+		and ((Artemis and Artemis.S and Artemis.S(ts)) or (WStringToString and WStringToString(ts)) or "")
+		or tostring(ts)
+	local hh, mm, ss = string.match(s, "(%d+):(%d+):(%d+)")
+	if not hh then return nil end
+	return (tonumber(hh) or 0) * 3600 + (tonumber(mm) or 0) * 60 + (tonumber(ss) or 0)
+end
+
+local function IsWithinHolidayBurstWindow(tsA, tsB)
+	local a = ParseTimestampToSec(tsA)
+	local b = ParseTimestampToSec(tsB)
+	if not a or not b then return true end
+	local diff = math.abs(b - a)
+	if diff > 43200 then
+		diff = 86400 - diff
+	end
+	return diff <= 60
+end
+
+local function GetMaxClearAfterSeq()
+	local maxSeq = 0
+	if ChatWindow and type(ChatWindow.Windows) == "table" then
+		for _, wnd in pairs(ChatWindow.Windows) do
+			if wnd and type(wnd.Tabs) == "table" then
+				for _, tab in ipairs(wnd.Tabs) do
+					local c = tab and tonumber(tab.clearAfterSeq) or 0
+					if c > maxSeq then
+						maxSeq = c
+					end
+				end
+			end
+		end
+	end
+	return maxSeq
+end
+
+local function InvalidateChatLineCacheForSeq(targetSeq)
+	if not targetSeq or not (ChatWindow and type(ChatWindow.Windows) == "table") then return end
+	for _, wnd in pairs(ChatWindow.Windows) do
+		if wnd and type(wnd.lineCache) == "table" then
+			for slotIdx, cache in pairs(wnd.lineCache) do
+				if type(cache) == "table" and cache.seq == targetSeq then
+					wnd.lineCache[slotIdx] = nil
+				end
+			end
+		end
+	end
+end
+
+function CC.CollapseHolidayGiftEntries(entries)
+	if type(entries) ~= "table" or #entries == 0 then return false end
+
+	-- Find earliest unchecked entry near tail (O(k) where k = newly appended lines)
+	local firstUnchecked = #entries + 1
+	for i = #entries, 1, -1 do
+		local e = entries[i]
+		if e and e._artemisHolidayChecked then
+			break
+		end
+		firstUnchecked = i
+	end
+	if firstUnchecked > #entries then
+		return false
+	end
+
+	local maxClearSeq = GetMaxClearAfterSeq()
+	local changed = false
+	local idx = firstUnchecked
+
+	while idx <= #entries do
+		local entry = entries[idx]
+		if type(entry) ~= "table" then
+			idx = idx + 1
+		else
+			local key = ClassifyHolidayGiftLine(entry.text, entry.filterId)
+			if not key then
+				entry._artemisHolidayChecked = true
+				idx = idx + 1
+			else
+				local base = nil
+				local minLookback = math.max(1, idx - 30)
+				for j = idx - 1, minLookback, -1 do
+					local cand = entries[j]
+					if cand
+						and cand._artemisHolidayKey == key
+						and cand.filterId == entry.filterId
+						and (tonumber(cand.seq) or 0) > maxClearSeq
+						and IsWithinHolidayBurstWindow(cand.ts, entry.ts)
+					then
+						base = cand
+						break
+					end
+				end
+
+				if base then
+					base._artemisHolidayBaseText = base._artemisHolidayBaseText or base.text
+					base._artemisHolidayCount    = (base._artemisHolidayCount or 1) + 1
+					local suffix = IsEn()
+						and (" (x" .. tostring(base._artemisHolidayCount) .. ")")
+						or  (" (×" .. tostring(base._artemisHolidayCount) .. ")")
+					base.text    = base._artemisHolidayBaseText .. W(suffix)
+					base._hCache = {}
+					InvalidateChatLineCacheForSeq(base.seq)
+					table.remove(entries, idx)
+					changed = true
+				else
+					entry._artemisHolidayKey      = key
+					entry._artemisHolidayBaseText = entry.text
+					entry._artemisHolidayCount    = 1
+					entry._artemisHolidayChecked  = true
+					idx = idx + 1
+				end
+			end
+		end
+	end
+
+	return changed
+end
+
 function CC.InstallChatUtf8RepairHook()
 	if not ChatWindow or type(ChatWindow.SyncLogEntries) ~= "function" or ChatWindow._ArtemisUtf8RepairWrapped then
 		return
@@ -894,10 +1105,17 @@ function CC.InstallChatUtf8RepairHook()
 		if CC.RepairChatLogEntries(ChatWindow.LogEntries) then
 			changed = true
 		end
+		if CC.CollapseHolidayGiftEntries(ChatWindow.LogEntries) then
+			changed = true
+		end
 		return changed
 	end
-	-- Repair any existing mojibake lines already in ChatWindow.LogEntries (e.g. after /reloadui)
-	if CC.RepairChatLogEntries(ChatWindow.LogEntries) and type(ChatWindow.RefreshAllWindows) == "function" then
+	-- Repair mojibake & collapse holiday gift bursts already in ChatWindow.LogEntries (e.g. after /reloadui)
+	local initChanged = CC.RepairChatLogEntries(ChatWindow.LogEntries)
+	if CC.CollapseHolidayGiftEntries(ChatWindow.LogEntries) then
+		initChanged = true
+	end
+	if initChanged and type(ChatWindow.RefreshAllWindows) == "function" then
 		pcall(ChatWindow.RefreshAllWindows)
 	end
 end
@@ -1136,6 +1354,79 @@ function CC.RunSelfTestSuite()
 		Check(didRep == true and mockEntries[1].text == expSuka and mockEntries[1]._hCache == nil
 			and mockEntries[1]._artemisUtf8Repaired == true and mockEntries[2].text == normalJp,
 			"BUG546_RepairChatLogEntries_InPlace")
+	end
+
+	-- 5. BUG-595: Holiday Gift Login Spam Aggregation (JP interleaved 8+2+1 -> x9 / EN / SAY exclusion / clearAfterSeq / lineCache invalidation)
+	do
+		local origCW  = ChatWindow
+		local sysF    = (SystemData and SystemData.ChatLogFilters and SystemData.ChatLogFilters.SYSTEM) or 1
+		local sayF    = (SystemData and SystemData.ChatLogFilters and SystemData.ChatLogFilters.SAY) or 2
+		local jpGiftW = W("ホリデーギフトを受け取れませんでした。生きている状態で、バックパックに十分余裕がある状態で再度ログインしてください。")
+		local enGiftW = W("Your holiday gift could not be placed in your backpack. Please log back in with enough room.")
+		local globalW = W("グローバルチャットはオンになっています。")
+		local guildW  = W("upsilonのギルドステータスが更新されました。")
+
+		local mockWnd1 = {
+			Tabs = { { clearAfterSeq = 0 } },
+			lineCache = {
+				[1] = { seq = 101, y = 0 },
+				[2] = { seq = 109, y = 14 },
+			},
+		}
+		ChatWindow = { Windows = { [1] = mockWnd1 } }
+
+		-- 5a. 8 consecutive + 2 interleaved + 1 trailing -> collapsed to 1 line (count=9) + 2 interleaved lines preserved + lineCache[1] invalidated
+		local burst = {}
+		local seq = 100
+		for _ = 1, 8 do
+			seq = seq + 1
+			burst[#burst + 1] = { seq = seq, ts = L"05:30:01", filterId = sysF, text = jpGiftW, _hCache = { [300] = 28 } }
+		end
+		seq = seq + 1
+		burst[#burst + 1] = { seq = seq, ts = L"05:30:01", filterId = sysF, text = globalW }
+		seq = seq + 1
+		burst[#burst + 1] = { seq = seq, ts = L"05:30:02", filterId = sysF, text = guildW }
+		seq = seq + 1
+		burst[#burst + 1] = { seq = seq, ts = L"05:30:02", filterId = sysF, text = jpGiftW }
+
+		local c1 = CC.CollapseHolidayGiftEntries(burst)
+		Check(c1 == true
+			and #burst == 3
+			and burst[1]._artemisHolidayCount == 9
+			and burst[2].text == globalW
+			and burst[3].text == guildW
+			and mockWnd1.lineCache[1] == nil
+			and mockWnd1.lineCache[2] ~= nil,
+			"BUG595_JP_Interleaved_9x_And_LineCacheInvalidated")
+
+		-- 5b. EN Holiday Gift burst collapses cleanly
+		local enBurst = {
+			{ seq = 201, ts = L"05:30:10", filterId = sysF, text = enGiftW },
+			{ seq = 202, ts = L"05:30:10", filterId = sysF, text = enGiftW },
+			{ seq = 203, ts = L"05:30:11", filterId = sysF, text = enGiftW },
+		}
+		local c2 = CC.CollapseHolidayGiftEntries(enBurst)
+		Check(c2 == true and #enBurst == 1 and enBurst[1]._artemisHolidayCount == 3, "BUG595_EN_Collapse")
+
+		-- 5c. Player SAY speech containing holiday gift wording is NEVER collapsed
+		local sayEntries = {
+			{ seq = 301, ts = L"05:30:20", filterId = sayF, text = jpGiftW },
+			{ seq = 302, ts = L"05:30:21", filterId = sayF, text = jpGiftW },
+		}
+		local c3 = CC.CollapseHolidayGiftEntries(sayEntries)
+		Check(c3 == false and #sayEntries == 2, "BUG595_PlayerSay_NeverCollapsed")
+
+		-- 5d. clearAfterSeq boundary prevents merging into cleared older entries
+		mockWnd1.Tabs[1].clearAfterSeq = 401
+		local clearEntries = {
+			{ seq = 401, ts = L"05:30:30", filterId = sysF, text = jpGiftW, _artemisHolidayChecked = true, _artemisHolidayKey = "holiday_gift_fail", _artemisHolidayBaseText = jpGiftW, _artemisHolidayCount = 1 },
+			{ seq = 402, ts = L"05:30:31", filterId = sysF, text = jpGiftW },
+		}
+		local c4 = CC.CollapseHolidayGiftEntries(clearEntries)
+		Check(c4 == false and #clearEntries == 2 and clearEntries[1]._artemisHolidayCount == 1 and clearEntries[2]._artemisHolidayCount == 1,
+			"BUG595_ClearAfterSeqBoundary_Respected")
+
+		ChatWindow = origCW
 	end
 
 	local summary = string.format("[ChatCopyOverlay SelfTest] PASS=%d FAIL=%d%s",

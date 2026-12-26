@@ -64,7 +64,6 @@
       <EventHandlers>
         <EventHandler event="OnMouseOver" function="GenericGump.OnMouseOver" />
         <EventHandler event="OnMouseOverEnd" function="GenericGump.OnMouseOverEnd" />
-        <EventHandler event="OnInitialize" function="GenericGump.OnLabelInit" />
       </EventHandlers>
     </Label>
 

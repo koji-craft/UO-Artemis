@@ -2749,6 +2749,9 @@ local function IsRunicAtlasWindow(topWin, gumpID, gumpData)
 	if numGumpId == 89 or numGumpId == 9311 then
 		return false
 	end
+	if GumpsParsing and GumpsParsing.IsPassthroughGump and GumpsParsing.IsPassthroughGump(numGumpId, gumpData) then
+		return false
+	end
 	if numGumpId == 498 then
 		return true
 	end
@@ -2794,9 +2797,10 @@ local function IsRunicAtlasWindow(topWin, gumpID, gumpData)
 	if GenericGump and GenericGump.LabelsByWindow and GenericGump.LabelsByWindow[topWin] then
 		for _, tv in ipairs(GenericGump.LabelsByWindow[topWin]) do
 			local wn = (type(tv) == "table" and tv.windowName) or (type(tv) == "string" and tv) or nil
-			if wn and DoesWindowNameExist(wn) then
-				local lw = DoesWindowNameExist(wn .. "ChildLabel") and (wn .. "ChildLabel") or wn
-				local txtW = CleanWString(LabelGetText(lw) or L"")
+			local lw = (wn and GenericGump.ResolveSafeLabelWindow) and GenericGump.ResolveSafeLabelWindow(wn) or nil
+			if lw and LabelGetText then
+				local okL, rawW = pcall(LabelGetText, lw)
+				local txtW = (okL and type(rawW) == "wstring") and CleanWString(rawW) or L""
 				if txtW ~= L"" then
 					hasAnyLabelText = true
 					local act = ClassifyAtlasActionLabel(txtW, nil)

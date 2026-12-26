@@ -3773,6 +3773,9 @@ function ItemProperties.GetCurrentWindow()
 end
 
 function ItemProperties.ClearMouseOverItem()
+    if Artemis and Artemis.EquipPreviewTooltip and Artemis.EquipPreviewTooltip.Hide then
+        Artemis.EquipPreviewTooltip.Hide()
+    end
     if WindowData and WindowData.ItemProperties then
         WindowData.ItemProperties.WorldObject  = false
         WindowData.ItemProperties.CurrentHover = 0

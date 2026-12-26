@@ -9,7 +9,7 @@
 
 Artemis = Artemis or {}
 Artemis.Version     = "1.0.0"
-Artemis.Build       = "2026.12.26.2157"
+Artemis.Build       = "2026.12.27.0603"
 Artemis.VersionFull = "v" .. Artemis.Version .. " (Build " .. Artemis.Build .. ")"
 Interface = Interface or {}
 Interface.DebugMode = false
@@ -552,11 +552,17 @@ function Interface.CreatePlayWindowSet()
 	end
 
 	-- Initialize GenericGump / LegacyRunebook Managers
+	if GenericGump and GenericGump.RestoreCrashProbeIfSaved then
+		Artemis.SafeCall("GenericGump.RestoreProbe", GenericGump.RestoreCrashProbeIfSaved)
+	end
 	if GGManager and GGManager.Initialize then
 		Artemis.SafeCall("GGManager.Init", GGManager.Initialize)
 	end
 	if LegacyRunebookLoader and LegacyRunebookLoader.Initialize then
 		Artemis.SafeCall("LegacyRunebookLoader.Init", LegacyRunebookLoader.Initialize)
+	end
+	if Artemis.Scheduler and TrackingPointer and TrackingPointer.UpdateAll then
+		Artemis.Scheduler.Register("TrackingPointer", "frame", TrackingPointer.UpdateAll)
 	end
 
 	-- Route global ToggleWindowByName("SettingsWindow" / "MainMenuWindow") to lazy builders

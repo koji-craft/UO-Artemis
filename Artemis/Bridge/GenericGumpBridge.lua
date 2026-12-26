@@ -32,6 +32,168 @@ GenericGump.HasPendingLabels = GenericGump.HasPendingLabels or false
 GenericGump.IsDirty = GenericGump.IsDirty or false
 GenericGump.PendingRefreshedGumps = GenericGump.PendingRefreshedGumps or {}
 GenericGump._DaviesChecked = GenericGump._DaviesChecked or {}
+GenericGump.DEBUG_CRASH_PROBE = GenericGump.DEBUG_CRASH_PROBE or false
+GenericGump._ProbeLogReady = GenericGump._ProbeLogReady or false
+GenericGump._LastProbeGumpAt = GenericGump._LastProbeGumpAt or -999
+GenericGump.PROBE_LOG_NAME = "ArtemisGumpProbe"
+GenericGump.PROBE_FILE_PATH = "logs/artemis_gump_probe.txt"
+GenericGump.PROBE_SAVE_KEY = "Artemis_GumpCrashProbe"
+
+-- BUG-594 / BUG-596: Detachable crash diagnostic probe (default OFF = 0.00ms overhead).
+-- Enable in-game via `/script GenericGump.SetCrashProbe(true)` to flush every gump & scheduler step
+-- to logs/artemis_gump_probe.txt (persisted across relog until SetCrashProbe(false)).
+local function InitProbeTextLog()
+	if not (TextLogCreate and TextLogSetIncrementalSaving and TextLogAddEntry) then
+		return false
+	end
+	local logName = GenericGump.PROBE_LOG_NAME
+	if TextLogDestroy then pcall(TextLogDestroy, logName) end
+	pcall(TextLogCreate, logName, 1024)
+	if TextLogSetShowTimestamp then pcall(TextLogSetShowTimestamp, logName, false) end
+	if TextLogSetShowLogName then pcall(TextLogSetShowLogName, logName, false) end
+	if TextLogSetShowFilterName then pcall(TextLogSetShowFilterName, logName, false) end
+	if TextLogSetEnabled then pcall(TextLogSetEnabled, logName, true) end
+	if TextLogClear then pcall(TextLogClear, logName) end
+	-- BUG-596: 3rd argument MUST be a plain Lua string (never wstring L"..."), matching Core/Boot.lua
+	pcall(TextLogSetIncrementalSaving, logName, true, GenericGump.PROBE_FILE_PATH)
+	GenericGump._ProbeLogReady = true
+	return true
+end
+
+function GenericGump.SetCrashProbe(enabled, silent)
+	local on = (enabled == true)
+	GenericGump.DEBUG_CRASH_PROBE = on
+	if Interface and Interface.SaveBoolean then
+		pcall(Interface.SaveBoolean, GenericGump.PROBE_SAVE_KEY, on)
+	end
+	if on then
+		InitProbeTextLog()
+		GenericGump._LastProbeGumpAt = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+		GenericGump.ProbeLog("PROBE_ENABLED", 0, "", "file=" .. tostring(GenericGump.PROBE_FILE_PATH))
+	else
+		if GenericGump._ProbeLogReady then
+			GenericGump.ProbeLog("PROBE_DISABLED", 0, "", "")
+			if TextLogSetEnabled then pcall(TextLogSetEnabled, GenericGump.PROBE_LOG_NAME, false) end
+			if TextLogDestroy then pcall(TextLogDestroy, GenericGump.PROBE_LOG_NAME) end
+			GenericGump._ProbeLogReady = false
+		end
+	end
+	if not silent then
+		local msg = on
+			and ("[Artemis] CrashProbe ON -> " .. tostring(GenericGump.PROBE_FILE_PATH))
+			or  "[Artemis] CrashProbe OFF"
+		if TextLogAddEntry and SystemData and SystemData.ChatLogFilters then
+			pcall(TextLogAddEntry, "Chat", SystemData.ChatLogFilters.SYSTEM, StringToWString(msg))
+		elseif WindowUtils and WindowUtils.ChatPrint then
+			pcall(WindowUtils.ChatPrint, StringToWString(msg), (SystemData and SystemData.ChatLogFilters and SystemData.ChatLogFilters.SYSTEM) or 0)
+		end
+	end
+end
+
+function GenericGump.RestoreCrashProbeIfSaved()
+	if Interface and Interface.LoadBoolean then
+		local ok, saved = pcall(Interface.LoadBoolean, GenericGump.PROBE_SAVE_KEY, false)
+		if ok and saved == true then
+			GenericGump.SetCrashProbe(true, false)
+		end
+	end
+end
+
+function GenericGump.ShouldTraceScheduler()
+	if not GenericGump.DEBUG_CRASH_PROBE then return false end
+	local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+	if now <= 15.0 then return true end
+	if (now - (GenericGump._LastProbeGumpAt or -999)) <= 5.0 then return true end
+	if GumpData and type(GumpData.Gumps) == "table" and next(GumpData.Gumps) ~= nil then
+		return true
+	end
+	return false
+end
+
+function GenericGump.ProbeLog(tag, gumpId, winName, extra)
+	if not GenericGump.DEBUG_CRASH_PROBE then return end
+	if not GenericGump._ProbeLogReady then
+		InitProbeTextLog()
+	end
+	if not TextLogAddEntry then return end
+	local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+	if tag ~= "SCHED_PRE" and tag ~= "SCHED_POST" then
+		GenericGump._LastProbeGumpAt = now
+	end
+	local line = string.format("[%.3f] %s gid=%s win=%s %s", now, tostring(tag or ""), tostring(gumpId or 0), tostring(winName or ""), tostring(extra or ""))
+	pcall(TextLogAddEntry, GenericGump.PROBE_LOG_NAME, 1, StringToWString(line))
+end
+
+-- BUG-594: Strict parent-window / non-label guard (UOSA C++ LabelGetText on parent GenericGumpN causes unhandled C++ exception!)
+function GenericGump.IsParentGumpWindow(winName)
+	if type(winName) ~= "string" or winName == "" then
+		return true
+	end
+	return (string.match(winName, "^GenericGump%d+$") ~= nil)
+end
+
+function GenericGump.ResolveSafeLabelWindow(winName)
+	if type(winName) ~= "string" or winName == "" then
+		return nil
+	end
+	local childLbl = winName .. "ChildLabel"
+	if not GenericGump.IsParentGumpWindow(childLbl) and DoesWindowNameExist and DoesWindowNameExist(childLbl) then
+		return childLbl
+	end
+	if GenericGump.IsParentGumpWindow(winName) then
+		return nil
+	end
+	if not (DoesWindowNameExist and DoesWindowNameExist(winName)) then
+		return nil
+	end
+	if GenericGump.KnownLabelWindows and GenericGump.KnownLabelWindows[winName] then
+		return winName
+	end
+	if GenericGump.KnownButtonWindows and GenericGump.KnownButtonWindows[winName] then
+		return nil
+	end
+	if GenericGump.KnownImageWindows and GenericGump.KnownImageWindows[winName] then
+		return nil
+	end
+	if string.find(winName, "Label", 1, true) ~= nil then
+		return winName
+	end
+	return nil
+end
+
+-- BUG-594: Strict C++ ReplaceTokens wrapper (prevents unhandled C++ exceptions on nil / non-wstring / malformed tidParms)
+function GenericGump.SafeReplaceTokens(tid, tidParms)
+	local numTid = tonumber(tid)
+	if not numTid or numTid <= 0 or not GetStringFromTid then
+		return nil
+	end
+	local okT, baseW = pcall(GetStringFromTid, numTid)
+	if not okT or type(baseW) ~= "wstring" or baseW == L"" then
+		return nil
+	end
+	if type(tidParms) == "table" and ReplaceTokens and wstring and wstring.find and wstring.find(baseW, L"~1_", 1, true) ~= nil then
+		local cleanParms = {}
+		local idx = 1
+		while tidParms[idx] ~= nil and idx <= 16 do
+			local v = tidParms[idx]
+			if type(v) == "wstring" then
+				cleanParms[idx] = v
+			elseif type(v) == "string" or type(v) == "number" then
+				cleanParms[idx] = (Artemis and Artemis.W and Artemis.W(tostring(v))) or towstring(tostring(v))
+			else
+				break
+			end
+			idx = idx + 1
+		end
+		if #cleanParms > 0 then
+			local okR, repW = pcall(ReplaceTokens, baseW, cleanParms)
+			if okR and type(repW) == "wstring" and repW ~= L"" then
+				return repW
+			end
+		end
+	end
+	return baseW
+end
 
 -- BUG-576 (PB-09): Hoisted file-local constants & helpers (zero per-call closure/wstring allocations)
 local WSTR_TERMUR_JP = wstring.char(0x30C6, 0x30EB, 0x30DE, 0x30FC)
@@ -88,6 +250,7 @@ function GenericGump.Initialize()
 	GenericGump.IsDirty = true
 	-- [BUG-091] Pre-stage known Runic Atlas (498) / Runebook (9311) off-screen at Initialize before first C++ layout
 	local initGid = WindowGetId and tonumber(WindowGetId(windowName)) or 0
+	GenericGump.ProbeLog("INIT_PRE", initGid, windowName, "")
 	if initGid == 498 or initGid == 9311 then
 		WindowSetAlpha(windowName, 0.0)
 		WindowSetFontAlpha(windowName, 0.0)
@@ -97,6 +260,7 @@ function GenericGump.Initialize()
 			pcall(WindowForceProcessAnchors, windowName)
 		end
 	end
+	GenericGump.ProbeLog("INIT_POST", initGid, windowName, "")
 end
 
 function GenericGump.OnButtonInit()
@@ -117,9 +281,12 @@ function GenericGump.OnButtonInit()
 		GenericGump.LastGumpButtons = kept
 	end
 
-	local topWin = (WindowUtils and WindowUtils.GetTopmostDialog and WindowUtils.GetTopmostDialog(windowName)) or nil
+	-- BUG-594: Prefer ActiveInitGump during synchronous gump construction to avoid repeated C++ parent walks
+	local topWin = (GenericGump.ActiveInitGump ~= "" and GenericGump.ActiveInitGump ~= windowName and DoesWindowNameExist(GenericGump.ActiveInitGump))
+		and GenericGump.ActiveInitGump
+		or ((WindowUtils and WindowUtils.GetTopmostDialog and WindowUtils.GetTopmostDialog(windowName)) or nil)
 	if not topWin or topWin == "" or topWin == windowName then
-		topWin = (GenericGump.ActiveInitGump ~= "" and GenericGump.ActiveInitGump) or GenericGump.LastGump
+		topWin = GenericGump.LastGump
 	end
 	if topWin and topWin ~= "" then
 		GenericGump.ButtonsByWindow[topWin] = GenericGump.ButtonsByWindow[topWin] or {}
@@ -132,25 +299,27 @@ function GenericGump.OnButtonInit()
 		ordMap._seq = ordMap._seq + 1
 		ordMap[windowName] = ordMap._seq
 	end
+	GenericGump.ProbeLog("BTN_INIT", 0, windowName, "top=" .. tostring(topWin or ""))
 end
 
 function GenericGump.OnLabelInit()
 	local windowName = SystemData.ActiveWindow and SystemData.ActiveWindow.name
 	if not windowName then return end
+	-- BUG-596: Official Default UI parity — NEVER call LabelGetText / LabelSetText synchronously inside OnInitialize!
+	-- Defer UTF-8 fixing to next-frame GenericGumpFrame via HasPendingLabels = true.
 	GenericGump.IsDirty = true
+	GenericGump.HasPendingLabels = true
 	GenericGump.KnownLabelWindows[windowName] = true
 
 	local tv = { windowName = windowName }
-	if GenericGump.FixLabelWindowUtf8(windowName) then
-		tv.utf8Fixed = true
-	else
-		GenericGump.HasPendingLabels = true
-	end
 	table.insert(GenericGump.LastGumpLabels, tv)
 
-	local topWin = (WindowUtils and WindowUtils.GetTopmostDialog and WindowUtils.GetTopmostDialog(windowName)) or nil
+	-- BUG-594: Prefer ActiveInitGump during synchronous gump construction to avoid repeated C++ parent walks
+	local topWin = (GenericGump.ActiveInitGump ~= "" and GenericGump.ActiveInitGump ~= windowName and DoesWindowNameExist(GenericGump.ActiveInitGump))
+		and GenericGump.ActiveInitGump
+		or ((WindowUtils and WindowUtils.GetTopmostDialog and WindowUtils.GetTopmostDialog(windowName)) or nil)
 	if not topWin or topWin == "" or topWin == windowName then
-		topWin = (GenericGump.ActiveInitGump ~= "" and GenericGump.ActiveInitGump) or GenericGump.LastGump
+		topWin = GenericGump.LastGump
 	end
 	if topWin and topWin ~= "" then
 		GenericGump._DaviesChecked[topWin] = nil
@@ -168,6 +337,7 @@ function GenericGump.OnLabelInit()
 			ordMap[baseLblWin] = ordMap._seq
 		end
 	end
+	GenericGump.ProbeLog("LBL_INIT", 0, windowName, "top=" .. tostring(topWin or ""))
 end
 
 -- BUG-350: Capture child DynamicImage windows (GenericGumpItem%d created by tilepic/tilepichue)
@@ -179,15 +349,19 @@ function GenericGump.OnImageInit()
 	GenericGump.KnownImageWindows = GenericGump.KnownImageWindows or {}
 	GenericGump.KnownImageWindows[windowName] = true
 
-	local topWin = (WindowUtils and WindowUtils.GetTopmostDialog and WindowUtils.GetTopmostDialog(windowName)) or nil
+	-- BUG-594: Prefer ActiveInitGump during synchronous gump construction to avoid repeated C++ parent walks
+	local topWin = (GenericGump.ActiveInitGump ~= "" and GenericGump.ActiveInitGump ~= windowName and DoesWindowNameExist(GenericGump.ActiveInitGump))
+		and GenericGump.ActiveInitGump
+		or ((WindowUtils and WindowUtils.GetTopmostDialog and WindowUtils.GetTopmostDialog(windowName)) or nil)
 	if not topWin or topWin == "" or topWin == windowName then
-		topWin = (GenericGump.ActiveInitGump ~= "" and GenericGump.ActiveInitGump) or GenericGump.LastGump
+		topWin = GenericGump.LastGump
 	end
 	if topWin and topWin ~= "" and topWin ~= windowName then
 		GenericGump.ImagesByWindow = GenericGump.ImagesByWindow or {}
 		GenericGump.ImagesByWindow[topWin] = GenericGump.ImagesByWindow[topWin] or {}
 		table.insert(GenericGump.ImagesByWindow[topWin], windowName)
 	end
+	GenericGump.ProbeLog("IMG_INIT", 0, windowName, "top=" .. tostring(topWin or ""))
 end
 
 -- UOSA.exe's xmfhtmltok @...@ token parser (0x004D9E80) copies raw UTF-8 bytes
@@ -270,15 +444,16 @@ function GenericGump.DecodeUtf8WString(wstr)
 end
 
 function GenericGump.FixLabelWindowUtf8(labelWin)
-	if not labelWin or labelWin == "" or not DoesWindowNameExist(labelWin) then
+	-- BUG-594: Strictly reject top-level parent GenericGumpN or non-label windows before calling LabelGetText
+	local targetLbl = GenericGump.ResolveSafeLabelWindow(labelWin)
+	if not targetLbl then
 		return false
 	end
-	local targetLbl = DoesWindowNameExist(labelWin .. "ChildLabel") and (labelWin .. "ChildLabel") or labelWin
-	local txt = LabelGetText(targetLbl)
-	if txt and txt ~= L"" then
+	local okL, txt = pcall(LabelGetText, targetLbl)
+	if okL and type(txt) == "wstring" and txt ~= L"" then
 		local fixedTxt, changed = GenericGump.DecodeUtf8WString(txt)
 		if changed then
-			LabelSetText(targetLbl, fixedTxt)
+			pcall(LabelSetText, targetLbl, fixedTxt)
 		end
 		return true
 	end
@@ -408,7 +583,9 @@ function GenericGump.FixDaviesLockerEodonLabels()
 			local knownGid = (GenericGump.GumpsList and GenericGump.GumpsList[dialogWin])
 				or (WindowGetId and tonumber(WindowGetId(dialogWin)))
 				or 0
-			if knownGid ~= 0 and NON_DAVIES_GUMP_IDS[knownGid] then
+			if (knownGid ~= 0 and NON_DAVIES_GUMP_IDS[knownGid])
+				or (knownGid ~= 0 and GumpsParsing and GumpsParsing.PassthroughGumpIds and GumpsParsing.PassthroughGumpIds[knownGid])
+			then
 				GenericGump._DaviesChecked[dialogWin] = true
 			else
 				-- Phase 1: Lightweight title/keyword check before touching anchors or coordinate regexes
@@ -418,10 +595,10 @@ function GenericGump.FixDaviesLockerEodonLabels()
 
 				for _, tv in ipairs(tbl) do
 					local wName = (type(tv) == "table" and tv.windowName) or (type(tv) == "string" and tv) or nil
-					if wName and DoesWindowNameExist(wName) then
-						local lblWin = DoesWindowNameExist(wName .. "ChildLabel") and (wName .. "ChildLabel") or wName
-						local txtW = LabelGetText(lblWin)
-						if txtW and txtW ~= L"" then
+					local lblWin = GenericGump.ResolveSafeLabelWindow(wName)
+					if lblWin then
+						local okT, txtW = pcall(LabelGetText, lblWin)
+						if okT and type(txtW) == "wstring" and txtW ~= L"" then
 							hasAnyText = true
 							if not isLocker then
 								if wstring.find(txtW, wstrDaviesJP, 1, true)
@@ -526,6 +703,7 @@ function GenericGump.FixDaviesLockerEodonLabels()
 end
 
 function GenericGump.FixGarbledLabels()
+	GenericGump.ProbeLog("FIX_LABELS_PRE", 0, "", "nLast=" .. tostring(GenericGump.LastGumpLabels and #GenericGump.LastGumpLabels or 0))
 	local stillPending = false
 	if GenericGump.LastGumpLabels and #GenericGump.LastGumpLabels > 0 then
 		-- BUG-107: Compact LastGumpLabels in-place, removing completed/destroyed entries to stop unbounded accumulation
@@ -549,9 +727,11 @@ function GenericGump.FixGarbledLabels()
 		end
 		GenericGump.LastGumpLabels = remaining
 	end
+	GenericGump.ProbeLog("FIX_LABELS_GUMPDATA", 0, "", "")
 	if GumpData and GumpData.Gumps then
-		for _, data in pairs(GumpData.Gumps) do
-			if type(data) == "table" and type(data.Labels) == "table" then
+		for gId, data in pairs(GumpData.Gumps) do
+			local skipPassthrough = (GumpsParsing and GumpsParsing.PassthroughGumpIds and GumpsParsing.PassthroughGumpIds[gId] == true)
+			if not skipPassthrough and type(data) == "table" and type(data.Labels) == "table" then
 				for _, labelData in pairs(data.Labels) do
 					if type(labelData) == "table" and not labelData.utf8Fixed then
 						labelData.utf8Fixed = true
@@ -571,35 +751,54 @@ function GenericGump.FixGarbledLabels()
 								labelData.text = fixedT
 							end
 						end
-						if type(labelData.windowName) == "string" and labelData.windowName ~= "" then
+						-- BUG-594: Never call FixLabelWindowUtf8 on parent GenericGumpN windowName
+						if type(labelData.windowName) == "string" and labelData.windowName ~= ""
+							and not GenericGump.IsParentGumpWindow(labelData.windowName)
+						then
 							GenericGump.FixLabelWindowUtf8(labelData.windowName)
-							GenericGump.FixLabelWindowUtf8(labelData.windowName .. "ChildLabel")
 						end
 					end
 				end
 			end
 		end
 	end
+	GenericGump.ProbeLog("FIX_DAVIES_PRE", 0, "", "")
 	pcall(GenericGump.FixDaviesLockerEodonLabels)
+	GenericGump.ProbeLog("FIX_LABELS_POST", 0, "", "pending=" .. tostring(stillPending))
 	GenericGump.HasPendingLabels = stillPending
 end
 
 function GenericGump.OnShown()
+	-- BUG-594: Never synchronously re-enter GumpsParsing.CheckGumpType / FixGarbledLabels inside C++ OnShown dispatch!
+	-- Defer to next-frame GenericGumpFrame / GenericGumpFix to prevent C++ layout/tree re-entrancy crashes on 1Hz VvV gumps.
+	local winName = SystemData and SystemData.ActiveWindow and SystemData.ActiveWindow.name or ""
+	local gid = (winName ~= "" and WindowGetId) and (tonumber(WindowGetId(winName)) or 0) or 0
+	GenericGump.ProbeLog("ONSHOWN_PRE", gid, winName, "deferred=1")
 	GenericGump.ActiveInitGump = ""
 	GenericGump.IsDirty = true
-	GenericGump.FixGarbledLabels()
-	if GumpsParsing and GumpsParsing.CheckGumpType then
-		pcall(GumpsParsing.CheckGumpType, 0)
-	end
+	GenericGump.HasPendingLabels = true
+	GenericGump.ProbeLog("ONSHOWN_POST", gid, winName, "")
 end
 
 function GenericGump.Shutdown()	
 	if Interface and Interface.IsShuttingDown then return end
 	local windowName = SystemData.ActiveWindow and SystemData.ActiveWindow.name
 	if not windowName then return end
-	local gumpID = GenericGump.GumpsList[windowName]	
+	local gumpID = GenericGump.GumpsList[windowName]
+	GenericGump.ProbeLog("SHUTDOWN", gumpID or 0, windowName, "")
+	if gumpID and GumpsParsing and GumpsParsing.NoteGumpLifecycle then
+		pcall(GumpsParsing.NoteGumpLifecycle, gumpID, windowName, "shutdown")
+	end
+	-- BUG-594: Only notify VendorSearch.OnGumpClosed when VendorSearch actually owns live state/attached images
 	if Artemis and Artemis.VendorSearch and Artemis.VendorSearch.OnGumpClosed then
-		pcall(Artemis.VendorSearch.OnGumpClosed, gumpID, windowName)
+		local vs = Artemis.VendorSearch
+		local vsNeedsClose = (gumpID == 999113 or gumpID == 999112)
+			or (vs._AttachedGumpImages and next(vs._AttachedGumpImages) ~= nil)
+			or (vs.State and vs.State.activeResultsGumpWin == windowName)
+			or (vs._PendingConfirmCenter and next(vs._PendingConfirmCenter) ~= nil)
+		if vsNeedsClose then
+			pcall(vs.OnGumpClosed, gumpID, windowName)
+		end
 	end
 	if Artemis and Artemis.MessageConsole and Artemis.MessageConsole.OnGumpClosed then
 		pcall(Artemis.MessageConsole.OnGumpClosed, gumpID, windowName)
@@ -612,27 +811,34 @@ function GenericGump.Shutdown()
 				GumpsParsing.ToShow[gumpID] = nil
 				GumpData.Gumps[gumpID] = nil
 			else
-				local newWin = gData.windowName
-				if not newWin or newWin == "" or newWin == windowName then
-					if gData.Labels and gData.Labels[1] and gData.Labels[1].windowName and gData.Labels[1].windowName ~= windowName then
-						newWin = gData.Labels[1].windowName
-					elseif gData.Images and gData.Images[1] and gData.Images[1].windowName and gData.Images[1].windowName ~= windowName then
-						newWin = gData.Images[1].windowName
-					elseif gData.Buttons and gData.Buttons[1] and gData.Buttons[1] ~= windowName then
-						newWin = gData.Buttons[1]
-					elseif GenericGump.LastGump ~= "" and GenericGump.LastGump ~= windowName then
-						newWin = GenericGump.LastGump
-						GenericGump.LastGump = ""
+				-- BUG-594: Restrict PendingRefreshedGumps restoration strictly to managed GumpMaps gumps (never restore stale gData for 1Hz VvV/unknown gumps!)
+				local isManagedRefresh = (GumpsParsing.GumpMaps and GumpsParsing.GumpMaps[gumpID] ~= nil)
+					and not (GumpsParsing.PassthroughGumpIds and GumpsParsing.PassthroughGumpIds[gumpID])
+				if isManagedRefresh then
+					local newWin = gData.windowName
+					if not newWin or newWin == "" or newWin == windowName then
+						if gData.Labels and gData.Labels[1] and gData.Labels[1].windowName and gData.Labels[1].windowName ~= windowName then
+							newWin = gData.Labels[1].windowName
+						elseif gData.Images and gData.Images[1] and gData.Images[1].windowName and gData.Images[1].windowName ~= windowName then
+							newWin = gData.Images[1].windowName
+						elseif gData.Buttons and gData.Buttons[1] and gData.Buttons[1] ~= windowName then
+							newWin = gData.Buttons[1]
+						elseif GenericGump.LastGump ~= "" and GenericGump.LastGump ~= windowName then
+							newWin = GenericGump.LastGump
+							GenericGump.LastGump = ""
+						end
 					end
-				end
-				if newWin and newWin ~= "" and WindowUtils and WindowUtils.GetTopmostDialog then
-					newWin = WindowUtils.GetTopmostDialog(newWin) or newWin
-				end
-				if newWin and newWin ~= "" and newWin ~= windowName and DoesWindowNameExist(newWin) then
-					gData.windowName = newWin
-					GenericGump.GumpsList[newWin] = gumpID
-					GenericGump.PendingRefreshedGumps = GenericGump.PendingRefreshedGumps or {}
-					GenericGump.PendingRefreshedGumps[gumpID] = gData
+					if newWin and newWin ~= "" and WindowUtils and WindowUtils.GetTopmostDialog then
+						newWin = WindowUtils.GetTopmostDialog(newWin) or newWin
+					end
+					if newWin and newWin ~= "" and newWin ~= windowName and DoesWindowNameExist(newWin) then
+						gData.windowName = newWin
+						GenericGump.GumpsList[newWin] = gumpID
+						GenericGump.PendingRefreshedGumps = GenericGump.PendingRefreshedGumps or {}
+						GenericGump.PendingRefreshedGumps[gumpID] = gData
+						GumpsParsing.ParsedGumps[gumpID] = nil
+					end
+				else
 					GumpsParsing.ParsedGumps[gumpID] = nil
 				end
 			end
@@ -689,11 +895,13 @@ function GenericGump.Shutdown()
 	if GenericGump.PendingRefreshedGumps and next(GenericGump.PendingRefreshedGumps) ~= nil then
 		GenericGump.IsDirty = true
 	end
+	GenericGump.ProbeLog("SHUTDOWN_POST", gumpID or 0, windowName, "")
 end
 
 function GenericGump.OnClicked()
 	local windowName = SystemData.ActiveWindow and SystemData.ActiveWindow.name
 	if not windowName then return end
+	GenericGump._LastClickAt = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
 	if Artemis and Artemis.VeteranReward and Artemis.VeteranReward.InterceptButtonClick then
 		local ok, handled = pcall(Artemis.VeteranReward.InterceptButtonClick, windowName)
 		if ok and handled then
@@ -782,4 +990,68 @@ function GenericGump.OnHyperLinkClicked(link)
 	if link and OpenWebBrowser then
 		OpenWebBrowser(WStringToString(link))
 	end
+end
+
+----------------------------------------------------------------
+-- BUG-594: Regression Self-Test (Parent-Win Guard / SafeReplaceTokens / VvV 1Hz Passthrough / Probe Default OFF)
+----------------------------------------------------------------
+function GenericGump.RunBug594SelfTest()
+	local results = { passed = 0, failed = 0, checks = {} }
+	local function assertCheck(cond, name)
+		if cond then
+			results.passed = results.passed + 1
+			results.checks[#results.checks + 1] = { name = name, ok = true }
+		else
+			results.failed = results.failed + 1
+			results.checks[#results.checks + 1] = { name = name, ok = false }
+		end
+	end
+
+	local origExist   = DoesWindowNameExist
+	local origKnownL  = GenericGump.KnownLabelWindows
+	local origPass    = GumpsParsing and GumpsParsing.PassthroughGumpIds
+	local origRecent  = GumpsParsing and GumpsParsing._RecentGumpLifecycle
+	local origClickAt = GenericGump._LastClickAt
+
+	local okRun, runErr = pcall(function()
+		-- 1. Parent GenericGumpN is strictly rejected by ResolveSafeLabelWindow
+		DoesWindowNameExist = function(n)
+			return n == "GenericGump42" or n == "GenericGump42Label1" or n == "GenericGump42Item1ChildLabel"
+		end
+		GenericGump.KnownLabelWindows = { ["GenericGump42Label1"] = true }
+		assertCheck(GenericGump.IsParentGumpWindow("GenericGump42") == true, "CASE1_PARENT_WIN_DETECTED")
+		assertCheck(GenericGump.ResolveSafeLabelWindow("GenericGump42") == nil, "CASE2_PARENT_WIN_REJECTED")
+		assertCheck(GenericGump.ResolveSafeLabelWindow("GenericGump42Label1") == "GenericGump42Label1", "CASE3_KNOWN_LABEL_ALLOWED")
+		assertCheck(GenericGump.ResolveSafeLabelWindow("GenericGump42Item1") == "GenericGump42Item1ChildLabel", "CASE4_CHILD_LABEL_ALLOWED")
+
+		-- 2. SafeReplaceTokens handles invalid TID / malformed parms safely
+		assertCheck(GenericGump.SafeReplaceTokens(nil, { L"x" }) == nil, "CASE5_SAFE_REPLACE_NIL_TID")
+		assertCheck(GenericGump.SafeReplaceTokens(0, "bad") == nil, "CASE6_SAFE_REPLACE_ZERO_TID")
+
+		-- 3. VvV signature & server-pushed 1Hz passthrough (never blocks managed GumpMaps or user-clicked page flips)
+		if GumpsParsing then
+			GumpsParsing.PassthroughGumpIds   = {}
+			GumpsParsing._RecentGumpLifecycle = {}
+			GenericGump._LastClickAt          = -999
+			local vvvData = { windowName = "GenericGump99", Labels = { [1] = { text = L"Fight for the Altar!" } } }
+			assertCheck(GumpsParsing.IsPassthroughGump(777594, vvvData) == true, "CASE7_VVV_SIG_PASSTHROUGH")
+			assertCheck(GumpsParsing.IsPassthroughGump(498, vvvData) == false, "CASE8_MANAGED_GUMPMAP_NEVER_PASSTHROUGH")
+			assertCheck(GenericGump.DEBUG_CRASH_PROBE == false, "CASE9_PROBE_DEFAULT_OFF")
+			assertCheck(type(GenericGump.PROBE_FILE_PATH) == "string" and GenericGump.PROBE_FILE_PATH == "logs/artemis_gump_probe.txt", "CASE10_PROBE_PATH_PLAIN_STRING")
+		end
+	end)
+
+	DoesWindowNameExist           = origExist
+	GenericGump.KnownLabelWindows = origKnownL
+	GenericGump._LastClickAt      = origClickAt
+	if GumpsParsing then
+		GumpsParsing.PassthroughGumpIds   = origPass
+		GumpsParsing._RecentGumpLifecycle = origRecent
+	end
+
+	if not okRun then
+		results.failed = results.failed + 1
+		results.checks[#results.checks + 1] = { name = "RUNTIME_ERROR: " .. tostring(runErr), ok = false }
+	end
+	return results
 end

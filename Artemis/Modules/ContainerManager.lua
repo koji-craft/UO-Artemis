@@ -4929,6 +4929,11 @@ local function ExtractProtectionFlagsFromProps(props)
     }
 end
 
+-- BUG-593: Shared public export of BUG-496 Insured / Blessed / Cursed OPL parser
+function ContainerWindow.ExtractProtectionFlags(props)
+    return ExtractProtectionFlagsFromProps(props)
+end
+
 function ContainerWindow.GetItemProtectionMark(oid, item, containerId)
     oid = tonumber(oid) or 0
     containerId = tonumber(containerId) or 0

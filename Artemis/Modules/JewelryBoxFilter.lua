@@ -368,17 +368,25 @@ local function CollectGumpLabels(winName, gData)
 	end
 
 	local function pushLabelWin(lWin)
-		if not lWin or seen[lWin] or not DoesWindowNameExist(lWin) then return end
-		seen[lWin] = true
-		local ok, raw = pcall(LabelGetText, lWin)
-		if ok and raw and raw ~= L"" then
+		-- BUG-594: Strictly reject parent GenericGumpN / non-label windows before LabelGetText
+		if type(lWin) ~= "string" or lWin == "" then return end
+		local safeWin = nil
+		if GenericGump and GenericGump.ResolveSafeLabelWindow then
+			safeWin = GenericGump.ResolveSafeLabelWindow(lWin)
+		elseif string.match(lWin, "^GenericGump%d+$") == nil and DoesWindowNameExist(lWin) then
+			safeWin = lWin
+		end
+		if not safeWin or seen[safeWin] then return end
+		seen[safeWin] = true
+		local ok, raw = pcall(LabelGetText, safeWin)
+		if ok and type(raw) == "wstring" and raw ~= L"" then
 			local txt = DecodeGumpWString(raw)
 			if txt ~= "" then
 				texts[#texts + 1] = txt
-				local lx, ly = WindowGetScreenPosition(lWin)
+				local lx, ly = WindowGetScreenPosition(safeWin)
 				local relX = math.floor(((tonumber(lx) or gx) - gx) / gScale + 0.5)
 				local relY = math.floor(((tonumber(ly) or gy) - gy) / gScale + 0.5)
-				entries[#entries + 1] = { text = txt, winName = lWin, relX = relX, relY = relY }
+				entries[#entries + 1] = { text = txt, winName = safeWin, relX = relX, relY = relY }
 			end
 		end
 	end
@@ -564,16 +572,28 @@ local function FindJewelryBoxGump()
 
 	for i = 1, #candidates do
 		local c = candidates[i]
+		local isPass = (GumpsParsing and GumpsParsing.IsPassthroughGump and GumpsParsing.IsPassthroughGump(c.gumpId, c.gData)) == true
 		local btnCount = (GenericGump and GenericGump.ButtonsByWindow and GenericGump.ButtonsByWindow[c.winName] and #GenericGump.ButtonsByWindow[c.winName]) or 0
-		local lblCount = (GenericGump and GenericGump.LabelsByWindow and GenericGump.LabelsByWindow[c.winName] and #GenericGump.LabelsByWindow[c.winName]) or 0
-		local neg = JBF._NonJewelryCache[c.winName]
-		if not (neg and neg.btnCount == btnCount and neg.lblCount == lblCount and neg.gumpId == c.gumpId) then
-			local texts, labelEntries = CollectGumpLabels(c.winName, c.gData)
-			if IsJewelryBoxLabels(texts) then
-				JBF._NonJewelryCache[c.winName] = nil
-				return c.gumpId, c.winName, c.gData, texts, labelEntries
-			elseif texts and #texts > 0 then
-				JBF._NonJewelryCache[c.winName] = { btnCount = btnCount, lblCount = lblCount, gumpId = c.gumpId }
+		if btnCount < 6 and type(c.gData) == "table" and type(c.gData.Buttons) == "table" then
+			local gb = 0
+			for _ in pairs(c.gData.Buttons) do
+				gb = gb + 1
+				if gb >= 6 then break end
+			end
+			if gb > btnCount then btnCount = gb end
+		end
+		-- BUG-594: Skip passthrough gumps and small-button gumps (< 6 buttons, e.g. VvV battle gump) BEFORE reading labels
+		if not isPass and btnCount >= 6 then
+			local lblCount = (GenericGump and GenericGump.LabelsByWindow and GenericGump.LabelsByWindow[c.winName] and #GenericGump.LabelsByWindow[c.winName]) or 0
+			local neg = JBF._NonJewelryCache[c.winName]
+			if not (neg and neg.btnCount == btnCount and neg.lblCount == lblCount and neg.gumpId == c.gumpId) then
+				local texts, labelEntries = CollectGumpLabels(c.winName, c.gData)
+				if IsJewelryBoxLabels(texts) then
+					JBF._NonJewelryCache[c.winName] = nil
+					return c.gumpId, c.winName, c.gData, texts, labelEntries
+				elseif texts and #texts > 0 then
+					JBF._NonJewelryCache[c.winName] = { btnCount = btnCount, lblCount = lblCount, gumpId = c.gumpId }
+				end
 			end
 		end
 	end

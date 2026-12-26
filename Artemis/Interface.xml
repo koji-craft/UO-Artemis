@@ -28,6 +28,7 @@
 	<Include file="Source/UO_StandardDialog.xml" />
 	<!-- Source/GenericGump.xml is preserved untouched as Default UI original (BUG-350) -->
 	<Include file="Bridge/GenericGump.xml" />
+	<Include file="Modules/TrackingPointer.xml" />
 	<Include file="Source/LegacyRunebook.xml" />
 	<Include file="Source/Generic/NewPlayerInstruction.xml" />
 	<Include file="Source/Generic/TwoButtonDialog.xml" />
@@ -190,6 +191,8 @@
 		<Script file="Modules/VendorSearchManager.lua" />
 		<Script file="Modules/EquipPropCopy.lua" />
 		<Script file="Modules/ArcaneEquip.lua" />
+		<Script file="Modules/EquipPreviewTooltip.lua" />
+		<Script file="Modules/TrackingPointer.lua" />
 		<Script file="Modules/HuePickerWindow.lua" />
 		<Script file="Modules/CenterScreenText.lua" />
 		<Script file="Modules/FieldEffectManager.lua" />

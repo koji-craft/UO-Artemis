@@ -17,6 +17,10 @@ GumpsParsing = GumpsParsing or {}
 GumpsParsing.ParsedGumps = GumpsParsing.ParsedGumps or {} -- contains the name of all the identified gumps
 
 GumpsParsing.ToShow = GumpsParsing.ToShow or {}
+-- BUG-594: Unknown 1Hz auto-refreshing gumps (e.g. VvV battle status gump) are marked passthrough
+-- so Artemis never mutates, hides, or runs multi-module label scans against them (matches Default UI 1:1).
+GumpsParsing.PassthroughGumpIds = GumpsParsing.PassthroughGumpIds or {}
+GumpsParsing._RecentGumpLifecycle = GumpsParsing._RecentGumpLifecycle or {}
 
 GumpsParsing.SOSTids = {1153537, 1153538, 1153539, 1153540, 1153541, 1153542, 1153543, 1153544, 1153545, 1153546, 1153547, 1153548, 1153549, 1153550, 1153584, 1153585, 1153586}
 
@@ -95,7 +99,96 @@ GumpsParsing.GumpMaps = {
 -- GumpsParsing Functions
 ----------------------------------------------------------------
 
+function GumpsParsing.NoteGumpLifecycle(gumpID, windowName, kind)
+	if not gumpID or (GumpsParsing.GumpMaps and GumpsParsing.GumpMaps[gumpID]) then
+		return
+	end
+	local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+	local rec = GumpsParsing._RecentGumpLifecycle[gumpID]
+	if not rec then
+		GumpsParsing._RecentGumpLifecycle[gumpID] = { lastWin = windowName or "", lastAt = now, rapidCount = 0 }
+		return
+	end
+	if kind == "arrive" and windowName and windowName ~= "" and windowName ~= rec.lastWin then
+		-- BUG-594: Only count server-pushed refreshes (no user gump click in the last 1.5s)
+		-- so rapid user page-flips in Jewelry Box / Davies' Locker / Crafting never trigger passthrough.
+		local lastClick = (GenericGump and tonumber(GenericGump._LastClickAt)) or -999
+		local isUserDriven = ((now - lastClick) <= 1.5)
+		if (not isUserDriven) and (now - (rec.lastAt or 0)) <= 3.5 then
+			rec.rapidCount = (rec.rapidCount or 0) + 1
+			if rec.rapidCount >= 2 then
+				GumpsParsing.PassthroughGumpIds[gumpID] = true
+				if GenericGump and GenericGump.ProbeLog then
+					GenericGump.ProbeLog("PASSTHROUGH_1HZ", gumpID, windowName, "rapidCount=" .. tostring(rec.rapidCount))
+				end
+			end
+		else
+			rec.rapidCount = 0
+		end
+		rec.lastWin = windowName
+		rec.lastAt  = now
+	elseif kind == "shutdown" then
+		rec.lastShutdownAt = now
+	end
+end
+
+local function HasVvVSignatureInGumpData(data)
+	if type(data) ~= "table" or type(data.Labels) ~= "table" then
+		return false
+	end
+	for _, lbl in pairs(data.Labels) do
+		if type(lbl) == "table" then
+			local rawW = nil
+			if type(lbl.text) == "wstring" and lbl.text ~= L"" then
+				rawW = lbl.text
+			elseif lbl.tid and tonumber(lbl.tid) and tonumber(lbl.tid) > 0 and GetStringFromTid then
+				local okT, tw = pcall(GetStringFromTid, tonumber(lbl.tid))
+				if okT and type(tw) == "wstring" and tw ~= L"" then
+					rawW = tw
+				end
+			end
+			if rawW then
+				local s = (Artemis and Artemis.S and Artemis.S(rawW)) or (WStringToString and WStringToString(rawW)) or ""
+				if s ~= "" then
+					local low = string.lower(s)
+					if string.find(low, "fight for the altar", 1, true)
+						or string.find(low, "vice vs virtue", 1, true)
+						or string.find(low, "vice versus virtue", 1, true)
+						or string.find(low, "occupying guild", 1, true)
+						or string.find(s, "祭壇", 1, true)
+						or string.find(s, "占領ギルド", 1, true)
+					then
+						return true
+					end
+				end
+			end
+		end
+	end
+	return false
+end
+
+function GumpsParsing.IsPassthroughGump(gumpID, data)
+	if not gumpID then return false end
+	if GumpsParsing.GumpMaps and GumpsParsing.GumpMaps[gumpID] then
+		return false
+	end
+	if GumpsParsing.PassthroughGumpIds and GumpsParsing.PassthroughGumpIds[gumpID] then
+		return true
+	end
+	if data and HasVvVSignatureInGumpData(data) then
+		GumpsParsing.PassthroughGumpIds[gumpID] = true
+		if GenericGump and GenericGump.ProbeLog then
+			GenericGump.ProbeLog("PASSTHROUGH_VVV", gumpID, data.windowName or "", "sig=vvv")
+		end
+		return true
+	end
+	return false
+end
+
 function GumpsParsing.CheckGumpType(timePassed)
+	if GenericGump and GenericGump.ProbeLog then
+		GenericGump.ProbeLog("CHECK_GUMP_PRE", 0, "", "")
+	end
 	if GenericGump and GenericGump.PendingRefreshedGumps and GumpData and GumpData.Gumps then
 		for gId, savedData in pairs(GenericGump.PendingRefreshedGumps) do
 			if savedData and savedData.windowName and DoesWindowNameExist(savedData.windowName) then
@@ -187,6 +280,18 @@ function GumpsParsing.MainParsingCheck(timePassed)
 
 		if GumpData.Gumps[gumpID].windowName and GumpData.Gumps[gumpID].windowName ~= "" then
 			GenericGump.GumpsList[GumpData.Gumps[gumpID].windowName] = gumpID
+			GumpsParsing.NoteGumpLifecycle(gumpID, GumpData.Gumps[gumpID].windowName, "arrive")
+		end
+
+		if GenericGump and GenericGump.ProbeLog then
+			GenericGump.ProbeLog("PARSING_ENTER", gumpID, GumpData.Gumps[gumpID].windowName or "", "")
+		end
+
+		-- BUG-594: Complete zero-interference passthrough for VvV battle status & rapid 1Hz unknown gumps (Default UI parity)
+		if GumpsParsing.IsPassthroughGump(gumpID, GumpData.Gumps[gumpID]) then
+			GumpsParsing.ParsedGumps[gumpID] = "PassthroughGump"
+			GumpsParsing.ToShow[gumpID] = 1
+			continue
 		end
 
 		-- BUG-122: Dispatch to MessageConsole BEFORE GumpMaps branch (skips only high-frequency dedicated UI gumps)
@@ -194,7 +299,9 @@ function GumpsParsing.MainParsingCheck(timePassed)
 			and not (gumpID == 999112 or gumpID == 999113 or gumpID == 999115
 				or gumpID == 498 or gumpID == 475 or gumpID == 452 or gumpID == 453
 				or gumpID == 403 or gumpID == 999071 or gumpID == 999060 or gumpID == 999074) then
+			if GenericGump and GenericGump.ProbeLog then GenericGump.ProbeLog("MC_PRE", gumpID, GumpData.Gumps[gumpID].windowName or "", "") end
 			pcall(Artemis.MessageConsole.OnOtherGumpArrived, gumpID, GumpData.Gumps[gumpID])
+			if GenericGump and GenericGump.ProbeLog then GenericGump.ProbeLog("MC_POST", gumpID, GumpData.Gumps[gumpID].windowName or "", "") end
 		end
 
 		if GumpsParsing.GumpMaps[gumpID] then
@@ -394,8 +501,10 @@ function GumpsParsing.MainParsingCheck(timePassed)
 			if rawWin and rawWin ~= "" and DoesWindowNameExist(rawWin)
 				and Artemis and Artemis.RunebookManager and Artemis.RunebookManager.IsRunicAtlasWindow
 			then
+				if GenericGump and GenericGump.ProbeLog then GenericGump.ProbeLog("ATLAS_PRE", gumpID, rawWin, "") end
 				local okA, resA = pcall(Artemis.RunebookManager.IsRunicAtlasWindow, rawWin, gumpID, GumpData.Gumps[gumpID])
 				isAtlas = (okA and resA == true)
+				if GenericGump and GenericGump.ProbeLog then GenericGump.ProbeLog("ATLAS_POST", gumpID, rawWin, "atlas=" .. tostring(isAtlas)) end
 			end
 			if isAtlas then
 				GumpsParsing.ToShow[gumpID] = 0
@@ -419,17 +528,29 @@ function GumpsParsing.MainParsingCheck(timePassed)
 				if hasReadyContent then
 					GumpsParsing.ParsedGumps[gumpID] = "OtherGenericGump"
 				end
+				local cWin = curData and curData.windowName or ""
+				if GenericGump and GenericGump.ProbeLog then
+					GenericGump.ProbeLog("PARSING_OTHER", gumpID, cWin, "")
+				end
 				if Artemis and Artemis.VeteranReward and Artemis.VeteranReward.OnOtherGumpArrived then
+					if GenericGump and GenericGump.ProbeLog then GenericGump.ProbeLog("VRM_PRE", gumpID, cWin, "") end
 					pcall(Artemis.VeteranReward.OnOtherGumpArrived, gumpID, curData)
+					if GenericGump and GenericGump.ProbeLog then GenericGump.ProbeLog("VRM_POST", gumpID, cWin, "") end
 				end
 				if Artemis and Artemis.AnimalLore and Artemis.AnimalLore.OnOtherGumpArrived then
+					if GenericGump and GenericGump.ProbeLog then GenericGump.ProbeLog("AL_PRE", gumpID, cWin, "") end
 					pcall(Artemis.AnimalLore.OnOtherGumpArrived, gumpID, curData)
+					if GenericGump and GenericGump.ProbeLog then GenericGump.ProbeLog("AL_POST", gumpID, cWin, "") end
 				end
 				if Artemis and Artemis.TreasureHuntNavi and Artemis.TreasureHuntNavi.OnOtherGumpArrived then
+					if GenericGump and GenericGump.ProbeLog then GenericGump.ProbeLog("THN_PRE", gumpID, cWin, "") end
 					pcall(Artemis.TreasureHuntNavi.OnOtherGumpArrived, gumpID, curData)
+					if GenericGump and GenericGump.ProbeLog then GenericGump.ProbeLog("THN_POST", gumpID, cWin, "") end
 				end
 				if Artemis and Artemis.VendorSearch and Artemis.VendorSearch.OnOtherGumpArrived then
+					if GenericGump and GenericGump.ProbeLog then GenericGump.ProbeLog("VS_PRE", gumpID, cWin, "") end
 					pcall(Artemis.VendorSearch.OnOtherGumpArrived, gumpID, curData)
+					if GenericGump and GenericGump.ProbeLog then GenericGump.ProbeLog("VS_POST", gumpID, cWin, "") end
 				end
 			end
 		end
@@ -471,6 +592,9 @@ function GumpsParsing.PressButton(gumpID, buttonID)
 	if not GumpData or not GumpData.Gumps[gumpID] or not GumpData.Gumps[gumpID].windowName then
 		return
 	end
+	if GenericGump then
+		GenericGump._LastClickAt = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+	end
 	local gumpId = WindowGetId(GumpData.Gumps[gumpID].windowName)
 	if gumpId and GumpData.Gumps[gumpID].Buttons and GumpData.Gumps[gumpID].Buttons[buttonID] and DoesWindowNameExist(GumpData.Gumps[gumpID].Buttons[buttonID]) then
 		GenericGumpOnClicked(gumpId, GumpData.Gumps[gumpID].Buttons[buttonID])
@@ -497,7 +621,13 @@ function GumpsParsing.ShowHide(timePassed)
 			if GumpsParsing.ToShow[gumpID] ~= nil then
 				local showGump = GumpsParsing.ToShow[gumpID] == 1
 				if showGump ~= WindowGetShowing(GumpData.Gumps[gumpID].windowName) then
+					if GenericGump and GenericGump.ProbeLog then
+						GenericGump.ProbeLog("SHOWHIDE_PRE", gumpID, GumpData.Gumps[gumpID].windowName, "show=" .. tostring(showGump))
+					end
 					WindowSetShowing(GumpData.Gumps[gumpID].windowName, showGump)
+					if GenericGump and GenericGump.ProbeLog then
+						GenericGump.ProbeLog("SHOWHIDE_POST", gumpID, GumpData.Gumps[gumpID].windowName, "show=" .. tostring(showGump))
+					end
 				end
 			end
 		end
@@ -530,7 +660,8 @@ function GumpsParsing.SOSGump(data)
 	for _, labelData in pairs(data.Labels) do
 		for i = 1, #GumpsParsing.SOSTids do
 			if labelData.tid == GumpsParsing.SOSTids[i] then
-				local sosText = ReplaceTokens(GetStringFromTid(labelData.tid), labelData.tidParms)
+				local sosText = (GenericGump and GenericGump.SafeReplaceTokens and GenericGump.SafeReplaceTokens(labelData.tid, labelData.tidParms))
+					or ReplaceTokens(GetStringFromTid(labelData.tid), labelData.tidParms)
 				local latVal, latDir, longVal, longDir = GumpsParsing.GetSOSCoords(labelData.tidParms[1])
 				local x, y = MapCommon.ConvertToXYMinutes(latVal, longVal, latDir, longDir, 1, 1)
 				local sosID = Interface.LastItem

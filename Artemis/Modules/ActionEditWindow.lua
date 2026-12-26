@@ -387,6 +387,12 @@ local function ReleaseResourcePreview()
 end
 
 function AE.Close()
+	if ItemProperties and ItemProperties.ClearMouseOverItem then
+		pcall(ItemProperties.ClearMouseOverItem)
+	end
+	if Tooltips and Tooltips.ClearTooltip then
+		pcall(Tooltips.ClearTooltip)
+	end
 	ActionEditWindow.UnregisterEquipItems()
 	ReleaseResourcePreview()
 	ActionEditWindow.CurEditItem      = nil
@@ -423,6 +429,57 @@ local function ApplyItemSprite(spriteWin, objectId)
 	end
 end
 
+local function UpdateEquipSlotVisual(slotIdx, oid, pdSet)
+	local win  = AE.WIN
+	local card = win .. "EqCard" .. slotIdx
+	local spr  = win .. "EqSpr" .. slotIdx
+	local miss = win .. "EqMiss" .. slotIdx
+	local ept  = Artemis and Artemis.EquipPreviewTooltip
+	oid = tonumber(oid) or 0
+
+	if oid <= 0 or oid == -1 then
+		if DoesWindowNameExist(spr) then DynamicImageSetTexture(spr, "", 0, 0) end
+		if DoesWindowNameExist(miss) then WindowSetShowing(miss, false) end
+		Artemis.UI.ApplyStyle(card .. "Border", { r = 42, g = 56, b = 76, a = 0.85 })
+		return
+	end
+
+	local live = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[oid]
+	local carried = false
+	if ept and ept.IsItemCarried then
+		carried = ept.IsItemCarried(oid, pdSet)
+	else
+		carried = (live ~= nil)
+	end
+
+	if carried and live then
+		if ept and ept.RememberItem then ept.RememberItem(oid, live) end
+		if ept and ept.ApplyItemSpriteToBox then
+			ept.ApplyItemSpriteToBox(spr, oid, 36, false)
+		else
+			ApplyItemSprite(spr, oid)
+		end
+		if DoesWindowNameExist(miss) then WindowSetShowing(miss, false) end
+		local prot = (ept and ept.GetItemProtectionCode) and ept.GetItemProtectionCode(oid, false) or ""
+		if prot == "NO" then
+			Artemis.UI.ApplyStyle(card .. "Border", { r = 225, g = 108, b = 96, a = 0.95 })
+		else
+			Artemis.UI.ApplyStyle(card .. "Border", { r = 80, g = 165, b = 240, a = 0.95 })
+		end
+	else
+		local drewCached = false
+		if ept and ept.ApplyItemSpriteToBox then
+			drewCached = ept.ApplyItemSpriteToBox(spr, oid, 36, true)
+		else
+			if DoesWindowNameExist(spr) then DynamicImageSetTexture(spr, "", 0, 0) end
+		end
+		if DoesWindowNameExist(miss) then
+			WindowSetShowing(miss, not drewCached)
+		end
+		Artemis.UI.ApplyStyle(card .. "Border", { r = 152, g = 74, b = 74, a = 0.88 })
+	end
+end
+
 function ActionEditWindow.OnObjectInfoUpdated()
 	if not AE.State or not DoesWindowNameExist(AE.WIN) or not WindowGetShowing(AE.WIN) then
 		return
@@ -432,7 +489,7 @@ function ActionEditWindow.OnObjectInfoUpdated()
 	if AE.State.mode == "equip" then
 		for i = 1, AE.MAX_EQUIP_SLOTS do
 			if ActionEditWindow.Equip.RegisteredObjects[i] == updateId then
-				ApplyItemSprite(AE.WIN .. "EqSpr" .. i, updateId)
+				UpdateEquipSlotVisual(i, updateId)
 			end
 		end
 	elseif AE.State.mode == "resource" and ActionEditWindow.ResourceRegisteredObject == updateId then
@@ -576,20 +633,31 @@ function AE.EnsureWindowBuilt()
 		local idx  = i
 		local card = win .. "EqCard" .. i
 		UI.CreateCard(win, card, {
-			x       = cx,
-			y       = cy,
-			width   = 42,
-			height  = 50,
-			tooltip = "右クリックでリストから除外",
-			onDrop  = function() AE.HandleItemDrop() end,
-			onClick = function() AE.HandleItemDrop() end,
-			onRClick = function() AE.RemoveEquipAtSlot(idx) end,
+			x          = cx,
+			y          = cy,
+			width      = 42,
+			height     = 50,
+			onDrop     = function() AE.HandleItemDrop() end,
+			onClick    = function() AE.HandleItemDrop() end,
+			onRClick   = function() AE.RemoveEquipAtSlot(idx) end,
+			onHover    = function() AE.OnEquipSlotHover(idx) end,
+			onHoverEnd = function() AE.OnEquipSlotHoverEnd(idx) end,
 		})
 		local spr = win .. "EqSpr" .. i
 		CreateWindowFromTemplate(spr, "ArtemisItemSpriteTemplate", card)
 		WindowSetDimensions(spr, 36, 36)
 		WindowClearAnchors(spr)
 		WindowAddAnchor(spr, "center", card, "center", 0, 0)
+
+		local missLbl = win .. "EqMiss" .. i
+		CreateWindowFromTemplate(missLbl, "ArtemisLabelCenterTemplate", card)
+		WindowSetDimensions(missLbl, 36, 22)
+		WindowClearAnchors(missLbl)
+		WindowAddAnchor(missLbl, "center", card, "center", 0, 1)
+		WindowSetScale(missLbl, 0.92)
+		LabelSetText(missLbl, W("?"))
+		LabelSetTextColor(missLbl, 185, 118, 118)
+		WindowSetShowing(missLbl, false)
 	end
 
 	UI.CreateButton(win, win .. "BtnAddEq", {
@@ -749,12 +817,70 @@ function AE.StepDelayInput(delta)
 	Artemis.UI.SetEditBoxText(AE.WIN .. "Edit", string.format("%.1f", nxt))
 end
 
+function AE.OnEquipSlotHover(slotIdx)
+	if not AE.State or AE.State.mode ~= "equip" then return end
+	local card = AE.WIN .. "EqCard" .. tostring(slotIdx)
+	if not DoesWindowNameExist(card) then return end
+
+	local oid = tonumber(ActionEditWindow.Equip.RegisteredObjects[slotIdx]) or 0
+	if oid <= 0 or oid == -1 then
+		if Tooltips and Tooltips.CreateTextOnlyTooltip then
+			Tooltips.CreateTextOnlyTooltip(card, W("アイテムをドロップして登録"))
+			Tooltips.Finalize()
+			Tooltips.AnchorTooltip(Tooltips.ANCHOR_WINDOW_TOP)
+		end
+		return
+	end
+
+	local ept = Artemis and Artemis.EquipPreviewTooltip
+	local live = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[oid]
+	local carried = (ept and ept.IsItemCarried) and ept.IsItemCarried(oid) or (live ~= nil)
+
+	if carried and live and ItemProperties and ItemProperties.SetActiveItem then
+		if ept and ept.RememberItem then ept.RememberItem(oid, live) end
+		ItemProperties.SetActiveItem({
+			windowName = card,
+			itemId     = oid,
+			itemType   = WindowData.ItemProperties.TYPE_ITEM,
+			detail     = ItemProperties.DETAIL_LONG,
+		})
+		return
+	end
+
+	-- Un-carried (missing) item tooltip: show remembered name or hex ID + right-click remove guide
+	if Tooltips and Tooltips.CreateTextOnlyTooltip then
+		local missName = (ept and ept.FormatMissingName) and ept.FormatMissingName(oid) or string.format("未記録 (0x%08X)", oid)
+		Tooltips.CreateTextOnlyTooltip(card, nil)
+		Tooltips.SetTooltipText(1, 1, W("× 未所持"))
+		Tooltips.SetTooltipColor(1, 1, 255, 140, 110)
+		Tooltips.SetTooltipText(2, 1, W(missName))
+		Tooltips.SetTooltipColor(2, 1, 225, 232, 240)
+		Tooltips.SetTooltipText(3, 1, W("銀行・家・未開封サブバッグ内、または消失済み"))
+		Tooltips.SetTooltipColor(3, 1, 165, 178, 195)
+		Tooltips.SetTooltipText(4, 1, W("[右クリック] リストから除外"))
+		Tooltips.SetTooltipColor(4, 1, 120, 215, 255)
+		Tooltips.Finalize()
+		Tooltips.AnchorTooltip(Tooltips.ANCHOR_WINDOW_TOP)
+	end
+end
+
+function AE.OnEquipSlotHoverEnd(slotIdx)
+	if ItemProperties and ItemProperties.ClearMouseOverItem then
+		pcall(ItemProperties.ClearMouseOverItem)
+	end
+	if Tooltips and Tooltips.ClearTooltip then
+		pcall(Tooltips.ClearTooltip)
+	end
+end
+
 function AE.RefreshEquipMode()
 	if not AE.State then return end
 	local st  = AE.State
 	local win = AE.WIN
 	ActionEditWindow.UnregisterEquipItems()
 
+	local ept = Artemis and Artemis.EquipPreviewTooltip
+	local pdSet = (ept and ept.BuildPaperdollSet) and ept.BuildPaperdollSet() or nil
 	local count = tonumber(UserActionEquipItemsGetNumItems and UserActionEquipItemsGetNumItems(st.hotbarId, st.itemIndex, st.subIndex)) or 0
 	for i = 1, AE.MAX_EQUIP_SLOTS do
 		local card = win .. "EqCard" .. i
@@ -763,12 +889,13 @@ function AE.RefreshEquipMode()
 		if oid and oid ~= -1 and oid ~= 0 then
 			ActionEditWindow.Equip.RegisteredObjects[i] = oid
 			AcquireObjInfo(oid)
-			ApplyItemSprite(win .. "EqSpr" .. i, oid)
-			Artemis.UI.ApplyStyle(card .. "Border", { r = 80, g = 165, b = 240, a = 0.95 })
+			UpdateEquipSlotVisual(i, oid, pdSet)
 		else
-			DynamicImageSetTexture(win .. "EqSpr" .. i, "", 0, 0)
-			Artemis.UI.ApplyStyle(card .. "Border", { r = 42, g = 56, b = 76, a = 0.85 })
+			UpdateEquipSlotVisual(i, 0, pdSet)
 		end
+	end
+	if ept and ept.FlushCache then
+		ept.FlushCache(false)
 	end
 	SetSingleLineLabel(
 		win .. "Subtitle",

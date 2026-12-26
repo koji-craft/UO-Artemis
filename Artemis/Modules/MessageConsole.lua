@@ -1319,11 +1319,21 @@ local function ResolveGumpLabelText(labelData)
 	if type(labelData) ~= "table" then return "" end
 	local lw = labelData.windowName
 	if type(lw) == "string" and lw ~= "" and LabelGetText then
-		local childWin = lw .. "ChildLabel"
-		local targetWin = (DoesWindowNameExist(childWin) and childWin) or (DoesWindowNameExist(lw) and lw) or nil
+		-- BUG-594: Strictly guard against calling LabelGetText on parent GenericGumpN or non-label windows
+		local targetWin = nil
+		if GenericGump and GenericGump.ResolveSafeLabelWindow then
+			targetWin = GenericGump.ResolveSafeLabelWindow(lw)
+		else
+			local childWin = lw .. "ChildLabel"
+			if DoesWindowNameExist(childWin) then
+				targetWin = childWin
+			elseif DoesWindowNameExist(lw) and string.match(lw, "^GenericGump%d+$") == nil then
+				targetWin = lw
+			end
+		end
 		if targetWin then
 			local okL, wTxt = pcall(LabelGetText, targetWin)
-			if okL and wTxt and wTxt ~= L"" then
+			if okL and type(wTxt) == "wstring" and wTxt ~= L"" then
 				local cleaned = CleanGumpText(wTxt)
 				if cleaned ~= "" then return cleaned end
 			end
@@ -1335,14 +1345,16 @@ local function ResolveGumpLabelText(labelData)
 	end
 	local tid = tonumber(labelData.tid)
 	if tid and tid > 0 and GetStringFromTid then
-		local okT, wTid = pcall(GetStringFromTid, tid)
-		if okT and wTid and wTid ~= L"" then
-			if type(labelData.tidParms) == "table" and #labelData.tidParms > 0 and ReplaceTokens then
-				local okR, repW = pcall(ReplaceTokens, wTid, labelData.tidParms)
-				if okR and repW and repW ~= L"" then
-					wTid = repW
-				end
+		local wTid = nil
+		if GenericGump and GenericGump.SafeReplaceTokens then
+			wTid = GenericGump.SafeReplaceTokens(tid, labelData.tidParms)
+		else
+			local okT, baseW = pcall(GetStringFromTid, tid)
+			if okT and type(baseW) == "wstring" and baseW ~= L"" then
+				wTid = baseW
 			end
+		end
+		if wTid and wTid ~= L"" then
 			local cleaned = CleanGumpText(wTid)
 			if cleaned ~= "" then return cleaned end
 		end
@@ -1452,6 +1464,9 @@ end
 function MC.OnOtherGumpArrived(gumpID, gData, forcedWinName)
 	local gidNum = tonumber(gumpID)
 	if gidNum and SKIP_DEDICATED_GUMP_IDS[gidNum] then
+		return false
+	end
+	if GumpsParsing and GumpsParsing.IsPassthroughGump and GumpsParsing.IsPassthroughGump(gidNum or gumpID, gData) then
 		return false
 	end
 	if (not gData) and gumpID and GumpData and GumpData.Gumps then
@@ -1599,7 +1614,8 @@ function MC.ScanOpenGumps()
 	if GumpData and type(GumpData.Gumps) == "table" then
 		for gid, gd in pairs(GumpData.Gumps) do
 			local gidNum = tonumber(gid)
-			if type(gd) == "table" and not (gidNum and SKIP_DEDICATED_GUMP_IDS[gidNum]) then
+			local isPass = (GumpsParsing and GumpsParsing.IsPassthroughGump and GumpsParsing.IsPassthroughGump(gidNum or gid, gd)) == true
+			if type(gd) == "table" and not isPass and not (gidNum and SKIP_DEDICATED_GUMP_IDS[gidNum]) then
 				local rw = (type(gd.windowName) == "string") and gd.windowName or ""
 				if rw ~= "" then scannedWins[rw] = true end
 				pcall(MC.OnOtherGumpArrived, gid, gd, rw)
@@ -1611,8 +1627,9 @@ function MC.ScanOpenGumps()
 			if type(topWin) == "string" and topWin ~= "" and not scannedWins[topWin] and DoesWindowNameExist(topWin) then
 				local gid = GenericGump.GumpsList and GenericGump.GumpsList[topWin]
 				local gidNum = tonumber(gid)
-				if not (gidNum and SKIP_DEDICATED_GUMP_IDS[gidNum]) then
-					local gd = (gid and GumpData and GumpData.Gumps) and GumpData.Gumps[gid] or nil
+				local gd = (gid and GumpData and GumpData.Gumps) and GumpData.Gumps[gid] or nil
+				local isPass = (GumpsParsing and GumpsParsing.IsPassthroughGump and GumpsParsing.IsPassthroughGump(gidNum or gid, gd)) == true
+				if not isPass and not (gidNum and SKIP_DEDICATED_GUMP_IDS[gidNum]) then
 					pcall(MC.OnOtherGumpArrived, gid, gd, topWin)
 				end
 			end

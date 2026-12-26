@@ -43,6 +43,7 @@ AEQ.KIND_DEFS = {
 	robe = {
 		id       = "robe",
 		label    = "神秘ローブ",
+		enLabel  = "Robe",
 		jp       = "神秘ローブ",
 		en       = "arcane robe",
 		objTypes = { [7939] = true, [9859] = true, [9860] = true },
@@ -50,6 +51,7 @@ AEQ.KIND_DEFS = {
 	cloak = {
 		id       = "cloak",
 		label    = "神秘クローク",
+		enLabel  = "Cloak",
 		jp       = "神秘クローク",
 		en       = "arcane cloak",
 		objTypes = { [5397] = true, [9862] = true, [11012] = true },
@@ -57,6 +59,7 @@ AEQ.KIND_DEFS = {
 	gloves = {
 		id       = "gloves",
 		label    = "神秘レザーグローブ",
+		enLabel  = "Gloves",
 		jp       = "神秘レザーグローブ",
 		en       = "arcane leather gloves",
 		objTypes = { [5062] = true, [5070] = true },
@@ -64,6 +67,7 @@ AEQ.KIND_DEFS = {
 	boots = {
 		id       = "boots",
 		label    = "神秘ロングブーツ",
+		enLabel  = "Boots",
 		jp       = "神秘ロングブーツ",
 		en       = "arcane thigh boots",
 		objTypes = { [5905] = true, [5906] = true },
@@ -1149,9 +1153,120 @@ function AEQ.HandleContextMenuReturnCode(returnCode, param)
 	return false
 end
 
+function AEQ.GetHoverSummary(hotbarId, itemIndex)
+	local info = AEQ.InspectSlot(hotbarId, itemIndex, 0)
+	if not info then return nil end
+
+	local stepItems = (info.macroIndex and info.macroIndex > 0) and AEQ.ReadStep2EquipItems(info.macroIndex) or {}
+	local meta = (info.macroId and info.macroId > 0) and AEQ.LoadMeta(info.macroId) or {}
+	local extraTypeMap = BuildExtraTypeToKindMap(meta)
+
+	local trackedKinds = {}
+	local trackedCount = 0
+	for i = 1, #AEQ.KIND_ORDER do
+		local k = AEQ.KIND_ORDER[i]
+		if meta[k] then
+			trackedKinds[k] = true
+			trackedCount = trackedCount + 1
+		end
+	end
+	for i = 1, #stepItems do
+		local insp = AEQ.InspectArcaneItem(stepItems[i], false, false, extraTypeMap)
+		if insp.isArcane and insp.kind and not trackedKinds[insp.kind] then
+			trackedKinds[insp.kind] = true
+			trackedCount = trackedCount + 1
+		end
+	end
+
+	local isEn = (Artemis and Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
+	local arcaneLines = {}
+	if trackedCount > 0 then
+		-- O(1) cache-only scan for hover panel (zero OPL packet burst on mouseover)
+		local _, bpStats = ScanBackpackTier1Arcane(trackedKinds, false, false, extraTypeMap)
+		local wornCharges = {}
+		local pid = GetPlayerId()
+		if pid > 0 and WindowData and WindowData.Paperdoll and WindowData.Paperdoll[pid] then
+			local pd = WindowData.Paperdoll[pid]
+			local maxSlots = tonumber(pd.numSlots) or 19
+			for s = 1, maxSlots do
+				local slotInfo = pd[s]
+				local oid = slotInfo and tonumber(slotInfo.slotId) or 0
+				if oid > 0 then
+					local insp = AEQ.InspectArcaneItem(oid, false, false, extraTypeMap)
+					if insp.isArcane and insp.kind and trackedKinds[insp.kind] then
+						wornCharges[insp.kind] = insp.charges
+					end
+				end
+			end
+		end
+
+		local segs = {}
+		for i = 1, #AEQ.KIND_ORDER do
+			local k = AEQ.KIND_ORDER[i]
+			if trackedKinds[k] then
+				local lbl = isEn and (AEQ.KIND_DEFS[k].enLabel or AEQ.KIND_DEFS[k].label) or AEQ.KIND_DEFS[k].label
+				local st = bpStats[k]
+				local wornCh = wornCharges[k]
+				local hasWorn = (wornCh ~= nil and wornCh >= 1)
+				if st and st.chargedCount > 0 then
+					if hasWorn then
+						segs[#segs + 1] = isEn
+							and string.format("%s:%d(min %dch)/Worn %dch", lbl, st.chargedCount, st.minCharge or 0, wornCh)
+							or  string.format("%s:残%d(最少%dch)/装着%dch", lbl, st.chargedCount, st.minCharge or 0, wornCh)
+					else
+						segs[#segs + 1] = isEn
+							and string.format("%s:%d(min %dch)", lbl, st.chargedCount, st.minCharge or 0)
+							or  string.format("%s:残%d(最少%dch)", lbl, st.chargedCount, st.minCharge or 0)
+					end
+				else
+					if hasWorn then
+						segs[#segs + 1] = isEn
+							and string.format("%s:0/Worn %dch", lbl, wornCh)
+							or  string.format("%s:在庫0/装着%dch", lbl, wornCh)
+					else
+						segs[#segs + 1] = isEn
+							and string.format("%s:No Stock", lbl)
+							or  string.format("%s:在庫なし", lbl)
+					end
+				end
+			end
+		end
+
+		if #segs <= 2 then
+			arcaneLines[1] = (isEn and "Arcane: " or "神秘在庫: ") .. table.concat(segs, " | ")
+		else
+			arcaneLines[1] = (isEn and "Arcane: " or "神秘在庫: ") .. table.concat({ segs[1], segs[2] }, " | ")
+			local rest = {}
+			for j = 3, #segs do rest[#rest + 1] = segs[j] end
+			arcaneLines[2] = "  " .. table.concat(rest, " | ")
+		end
+	end
+
+	return {
+		title        = isEn and "Arcane Auto-Equip" or "神秘装備対応・一括装備",
+		items        = stepItems,
+		arcaneLines  = arcaneLines,
+		trackedCount = trackedCount,
+	}
+end
+
 function AEQ.ShowSlotTooltip(windowName, slotWin, hotbarId, itemIndex, bindingText)
 	local info = AEQ.InspectSlot(hotbarId, itemIndex, 0)
 	if not info then return false end
+
+	-- BUG-593: Delegate to Plan-C 2-column rich equip hover panel when available
+	if Artemis and Artemis.EquipPreviewTooltip and Artemis.EquipPreviewTooltip.ShowPanel then
+		local sum = AEQ.GetHoverSummary(hotbarId, itemIndex)
+		if sum then
+			return Artemis.EquipPreviewTooltip.ShowPanel({
+				anchorWin   = (slotWin and DoesWindowNameExist(slotWin)) and slotWin or windowName,
+				title       = sum.title,
+				items       = sum.items,
+				arcaneLines = sum.arcaneLines,
+				bindingText = bindingText,
+			})
+		end
+	end
 
 	local stepItems = (info.macroIndex and info.macroIndex > 0) and AEQ.ReadStep2EquipItems(info.macroIndex) or {}
 	local meta = (info.macroId and info.macroId > 0) and AEQ.LoadMeta(info.macroId) or {}

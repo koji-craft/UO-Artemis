@@ -1672,11 +1672,22 @@ local function ExtractLabelTextUtf8(labelData)
 		return ""
 	end
 	local wName = labelData.windowName
-	if wName and wName ~= "" and DoesWindowNameExist(wName) then
-		local lblWin = DoesWindowNameExist(wName .. "ChildLabel") and (wName .. "ChildLabel") or wName
-		if LabelGetText then
-			local liveW = LabelGetText(lblWin)
-			if liveW and liveW ~= L"" then
+	if wName and wName ~= "" and LabelGetText then
+		-- BUG-594: Never call LabelGetText on parent GenericGumpN / non-label windows
+		local lblWin = nil
+		if GenericGump and GenericGump.ResolveSafeLabelWindow then
+			lblWin = GenericGump.ResolveSafeLabelWindow(wName)
+		else
+			local cWin = wName .. "ChildLabel"
+			if DoesWindowNameExist(cWin) then
+				lblWin = cWin
+			elseif DoesWindowNameExist(wName) and string.match(wName, "^GenericGump%d+$") == nil then
+				lblWin = wName
+			end
+		end
+		if lblWin then
+			local okL, liveW = pcall(LabelGetText, lblWin)
+			if okL and type(liveW) == "wstring" and liveW ~= L"" then
 				local s = CleanGumpWString(liveW)
 				if s ~= "" then
 					return s
@@ -1690,15 +1701,18 @@ local function ExtractLabelTextUtf8(labelData)
 			return s
 		end
 	end
-	if labelData.tid and tonumber(labelData.tid) and tonumber(labelData.tid) > 0 and GetStringFromTid then
-		local rawTidW = GetStringFromTid(tonumber(labelData.tid))
-		if rawTidW and rawTidW ~= L"" then
-			if type(labelData.tidParms) == "table" and ReplaceTokens then
-				local ok, replaced = pcall(ReplaceTokens, rawTidW, labelData.tidParms)
-				if ok and replaced then
-					rawTidW = replaced
-				end
+	local numTid = tonumber(labelData.tid)
+	if numTid and numTid > 0 and GetStringFromTid then
+		local rawTidW = nil
+		if GenericGump and GenericGump.SafeReplaceTokens then
+			rawTidW = GenericGump.SafeReplaceTokens(numTid, labelData.tidParms)
+		else
+			local okT, baseW = pcall(GetStringFromTid, numTid)
+			if okT and type(baseW) == "wstring" and baseW ~= L"" then
+				rawTidW = baseW
 			end
+		end
+		if rawTidW and rawTidW ~= L"" then
 			local s = CleanGumpWString(rawTidW)
 			if s ~= "" then
 				return s

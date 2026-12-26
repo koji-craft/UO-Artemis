@@ -159,9 +159,14 @@ function Sched.Update(timePassed)
 		Sched.MetricsAccum      = 0
 	end
 
+	-- BUG-596: Zero-cost opt-in crash probe trace (only active when GenericGump.DEBUG_CRASH_PROBE == true)
+	local probeTrace = (GenericGump and GenericGump.DEBUG_CRASH_PROBE == true and GenericGump.ShouldTraceScheduler and GenericGump.ShouldTraceScheduler()) == true
+
 	-- 2. Execute Immediate Frame Tasks (0ms: RG Gate & Cursor Target)
 	for name, task in pairs(Sched.FrameTasks) do
+		if probeTrace then GenericGump.ProbeLog("SCHED_PRE", 0, name, "tier=frame") end
 		Artemis.SafeCall("Frame:" .. name, task.fn, dt, Sched.TotalTime)
+		if probeTrace then GenericGump.ProbeLog("SCHED_POST", 0, name, "tier=frame") end
 	end
 
 	-- 3. Execute Fast Tasks (50ms: Combat HUD & Gauges)
@@ -169,7 +174,9 @@ function Sched.Update(timePassed)
 		local elapsed = Sched.FastAccum
 		Sched.FastAccum = 0
 		for name, task in pairs(Sched.FastTasks) do
+			if probeTrace then GenericGump.ProbeLog("SCHED_PRE", 0, name, "tier=fast") end
 			Artemis.SafeCall("Fast:" .. name, task.fn, elapsed, Sched.TotalTime)
+			if probeTrace then GenericGump.ProbeLog("SCHED_POST", 0, name, "tier=fast") end
 		end
 	end
 
@@ -178,7 +185,9 @@ function Sched.Update(timePassed)
 		local elapsed = Sched.SlowAccum
 		Sched.SlowAccum = 0
 		for name, task in pairs(Sched.SlowTasks) do
+			if probeTrace then GenericGump.ProbeLog("SCHED_PRE", 0, name, "tier=slow") end
 			Artemis.SafeCall("Slow:" .. name, task.fn, elapsed, Sched.TotalTime)
+			if probeTrace then GenericGump.ProbeLog("SCHED_POST", 0, name, "tier=slow") end
 		end
 	end
 
@@ -190,7 +199,9 @@ function Sched.Update(timePassed)
 			Sched.SecAccum = 0
 		end
 		for name, task in pairs(Sched.SecTasks) do
+			if probeTrace then GenericGump.ProbeLog("SCHED_PRE", 0, name, "tier=1s") end
 			Artemis.SafeCall("1s:" .. name, task.fn, elapsed, Sched.TotalTime)
+			if probeTrace then GenericGump.ProbeLog("SCHED_POST", 0, name, "tier=1s") end
 		end
 	end
 end

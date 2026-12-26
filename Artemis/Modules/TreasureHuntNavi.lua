@@ -5717,24 +5717,41 @@ THN.LockerRowsByGump = {}
 
 function THN.OnOtherGumpArrived(gumpId, gumpData)
 	if not gumpId or type(gumpData) ~= "table" or type(gumpData.Labels) ~= "table" then return end
+	if GumpsParsing and GumpsParsing.IsPassthroughGump and GumpsParsing.IsPassthroughGump(gumpId, gumpData) then
+		return
+	end
 
 	local allLabels = {}
 	for idx, lbl in pairs(gumpData.Labels) do
-		local txt = ""
-		if lbl.tid and tonumber(lbl.tid) and tonumber(lbl.tid) > 0 and GetStringFromTid then
-			local rawW = lbl.tidParms and ReplaceTokens(GetStringFromTid(lbl.tid), lbl.tidParms) or GetStringFromTid(lbl.tid)
-			txt = THN.WToUTF8(rawW)
-		elseif lbl.text then
-			txt = THN.WToUTF8(lbl.text)
-		end
-		txt = txt:gsub("<[^>]+>", ""):gsub("^%s+", ""):gsub("%s+$", "")
-		if txt ~= "" then
-			allLabels[#allLabels + 1] = {
-				idx     = idx,
-				text    = txt,
-				tid     = tonumber(lbl.tid),
-				winName = lbl.windowName,
-			}
+		if type(lbl) == "table" then
+			local txt = ""
+			local numTid = tonumber(lbl.tid)
+			if numTid and numTid > 0 and GetStringFromTid then
+				-- BUG-594: Always use GenericGump.SafeReplaceTokens to prevent C++ unhandled exceptions on nil/malformed tidParms
+				local rawW = nil
+				if GenericGump and GenericGump.SafeReplaceTokens then
+					rawW = GenericGump.SafeReplaceTokens(numTid, lbl.tidParms)
+				else
+					local okT, baseW = pcall(GetStringFromTid, numTid)
+					if okT and type(baseW) == "wstring" and baseW ~= L"" then
+						rawW = baseW
+					end
+				end
+				if rawW then
+					txt = THN.WToUTF8(rawW)
+				end
+			elseif lbl.text then
+				txt = THN.WToUTF8(lbl.text)
+			end
+			txt = txt:gsub("<[^>]+>", ""):gsub("^%s+", ""):gsub("%s+$", "")
+			if txt ~= "" then
+				allLabels[#allLabels + 1] = {
+					idx     = idx,
+					text    = txt,
+					tid     = numTid,
+					winName = lbl.windowName,
+				}
+			end
 		end
 	end
 

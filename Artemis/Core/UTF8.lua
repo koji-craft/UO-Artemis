@@ -10282,6 +10282,19 @@ Loc.ExactMap = {
 	["[CC 2D PD] 自キャラのため自分の CC PD を表示しました。"] = "[CC 2D PD] Targeted self; opened your own CC Paperdoll.",
 	["Classic Client (2D) の石アーチ完全フレームと装備グラフィックで自キャラ立ち絵を表示する独立ウィンドウ（0x07D0 枠）を有効化します（右クリックで倍率・肌色パレット・ロック操作可／OFF時負荷0.00ms）。既存のSA版ペーパードールには影響しません。"] = "Enable the standalone Classic Client (2D) full stone-arch paperdoll viewer for Self (0x07D0 frame; right-click for scale/skin/lock; 0.00ms idle when OFF). Leaves the standard SA Paperdoll untouched.",
 	["ドット絵のにじみを防ぐ filtering=false 固定で表示倍率を切り替えます。ウィンドウ上で Ctrl+マウスホイール または右クリックメニューからも変更できます（自分・他PC ウィンドウ双方に反映）。"] = "Switch pixel-sharp (filtering=false) scale factor. Also adjustable via Ctrl+Mouse Wheel or right-click menu (applies to both Self and Other PC windows).",
+	-- BUG-593: Equip Registration Slot Tooltips & Hotbar Plan-C Equip Preview Panel
+	["アイテムをドロップして登録"] = "Drop an item here to register",
+	["× 未所持"] = "× Not Carried",
+	["銀行・家・未開封サブバッグ内、または消失済み"] = "In bank, house, unopened sub-bag, or missing",
+	["[右クリック] リストから除外"] = "[Right-Click] Remove from list",
+	["装備登録"] = "Equip Items",
+	["装備マクロ"] = "Equip Macro",
+	["保護済"] = "Protected",
+	["登録されている装備はありません"] = "No items registered",
+	["●装備 ○鞄 ×未所持 | [INS]保険 [BLS]ブレス [!NO]無保険 [CUR]呪い"] = "●Worn ○Bag ×Missing | [INS]Insured [BLS]Blessed [!NO]Uninsured [CUR]Cursed",
+	["未記録 (0x%08X)"] = "Unknown (0x%08X)",
+	["%s:在庫0/装着%dch"] = "%s:0/Worn %dch",
+	["%s:在庫なし"] = "%s:No Stock",
 }
 
 Loc.PatternRules = {
@@ -10832,6 +10845,11 @@ Loc.PatternRules = {
 	{ "^表示中: (%d+) / (%d+) 件$", "Showing: %1 / %2" },
 	-- ClassicPaperdoll (BUG-585)
 	{ "^表示中:%s*(.+)$", "Showing: %1" },
+	-- EquipPreviewTooltip (BUG-593)
+	{ "^未記録 %(0x([%x]+)%)$", "Unknown (0x%1)" },
+	{ "^神秘在庫:%s*(.+)$", "Arcane: %1" },
+	{ "^(.+):在庫0/装着(%d+)ch$", "%1:0/Worn %2ch" },
+	{ "^(.+):在庫なし$", "%1:No Stock" },
 	{ "^優先度: #(%d+) / (%d+)$", "Priority: #%1 / %2" },
 	{ "^⚠『(.+)』と同一フィルターのため表示が競合しています（フィルター変更または削除を推奨）$", "⚠ Conflicts with identical filter dock '%1' (edit or delete)" },
 	{ "^⚠ 下位ドック『(.+)』とフィルターが重複しています$", "⚠ Filter overlaps lower-priority dock '%1'" },

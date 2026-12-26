@@ -7269,6 +7269,9 @@ function VS.IsVendorTeleportConfirmGump(gumpID, data)
     if gid == VS.GUMP_SEARCH or gid == VS.GUMP_RESULTS or gid == VS.GUMP_SEARCHING or gid == 999126 then
         return false
     end
+    if GumpsParsing and GumpsParsing.IsPassthroughGump and GumpsParsing.IsPassthroughGump(gid, data) then
+        return false
+    end
     if type(data) ~= "table" then return false end
 
     if type(data.Buttons) == "table" then
@@ -7306,9 +7309,16 @@ function VS.IsVendorTeleportConfirmGump(gumpID, data)
     if rawWin and GenericGump and GenericGump.LabelsByWindow and type(GenericGump.LabelsByWindow[rawWin]) == "table" then
         for _, tv in ipairs(GenericGump.LabelsByWindow[rawWin]) do
             local wn = (type(tv) == "table" and tv.windowName) or (type(tv) == "string" and tv) or nil
-            if wn and DoesWindowNameExist and DoesWindowNameExist(wn) and LabelGetText then
-                local okL, lW = pcall(LabelGetText, wn)
-                if okL and lW then AddStr(lW) end
+            -- BUG-594: Strictly guard against calling LabelGetText on parent GenericGumpN windows
+            local safeWn = nil
+            if wn and GenericGump.ResolveSafeLabelWindow then
+                safeWn = GenericGump.ResolveSafeLabelWindow(wn)
+            elseif wn and string.match(wn, "^GenericGump%d+$") == nil and DoesWindowNameExist and DoesWindowNameExist(wn) then
+                safeWn = wn
+            end
+            if safeWn and LabelGetText then
+                local okL, lW = pcall(LabelGetText, safeWn)
+                if okL and type(lW) == "wstring" then AddStr(lW) end
             end
         end
     end
