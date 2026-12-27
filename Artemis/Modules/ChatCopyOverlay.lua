@@ -1120,6 +1120,105 @@ function CC.InstallChatUtf8RepairHook()
 	end
 end
 
+-- BUG-602 / BUG-603 (Rule 6):
+-- 1) Guard ChatWindow.OnEnterChatText against UOSA.exe LegacyChat=ON per-keystroke
+--    CHAT_ENTER_START re-fire + unfocus (0x52ff30..0x5300a4).
+-- 2) Guard ChatWindow.OnKeyEscape against double-toggling MainMenuWindow under LegacyChat=ON
+--    (UOSA.exe fires EditBox OnKeyEscape followed immediately by native ESC handler).
+function CC.InstallLegacyChatEnterGuard()
+	if not ChatWindow then return end
+	if type(ChatWindow.OnEnterChatText) == "function" and not ChatWindow._ArtemisLegacyChatGuardWrapped then
+		ChatWindow._ArtemisLegacyChatGuardWrapped = true
+		local origOnEnterChatText = ChatWindow.OnEnterChatText
+		ChatWindow.OnEnterChatText = function(...)
+			if DoesWindowNameExist("ChatWindowContainerTextInput")
+				and WindowHasFocus and WindowHasFocus("ChatWindowContainerTextInput") == true
+			then
+				return
+			end
+			local curText = L""
+			if DoesWindowNameExist("ChatWindowContainerTextInput") then
+				if TextEditBoxGetText then
+					local okT, liveTxt = pcall(TextEditBoxGetText, "ChatWindowContainerTextInput")
+					if okT and liveTxt and liveTxt ~= L"" then
+						curText = liveTxt
+					end
+				end
+				if (curText == nil or curText == L"") and ChatWindowContainerTextInput and ChatWindowContainerTextInput.Text then
+					curText = ChatWindowContainerTextInput.Text
+				end
+			end
+			if curText ~= nil and curText ~= L"" then
+				if DoesWindowNameExist("ChatWindow") and not WindowGetShowing("ChatWindow") then
+					WindowSetShowing("ChatWindow", true)
+					if ChatWindow.Windows then
+						for _, w in pairs(ChatWindow.Windows) do
+							if w and w.wndName and DoesWindowNameExist(w.wndName) then
+								WindowSetShowing(w.wndName, true)
+							end
+						end
+					end
+				end
+				if DoesWindowNameExist("ChatWindowContainer") then
+					WindowSetShowing("ChatWindowContainer", true)
+				end
+				if DoesWindowNameExist("ChatWindowContainerTextInput") then
+					WindowSetShowing("ChatWindowContainerTextInput", true)
+					WindowAssignFocus("ChatWindowContainerTextInput", true)
+				end
+				ChatWindow._LastInputFocus = true
+				if ChatWindow.IsGlassMode and ChatWindow.IsGlassMode() and ChatWindow.UpdateWindowChrome then
+					ChatWindow.UpdateWindowChrome(1)
+				end
+				if ChatWindow.RefreshInputBarStyle then
+					ChatWindow.RefreshInputBarStyle()
+				end
+				return
+			end
+			return origOnEnterChatText(...)
+		end
+	end
+
+	-- BUG-603 (Rule 6): Suppress duplicate Actions.ToggleMainMenu() from ChatWindow.OnKeyEscape when LegacyChat=ON
+	if type(ChatWindow.OnKeyEscape) == "function" and not ChatWindow._ArtemisLegacyChatEscapeGuardWrapped then
+		ChatWindow._ArtemisLegacyChatEscapeGuardWrapped = true
+		local origOnKeyEscape = ChatWindow.OnKeyEscape
+		ChatWindow.OnKeyEscape = function(...)
+			local isLegacy = (SystemData and SystemData.Settings and SystemData.Settings.Interface
+				and SystemData.Settings.Interface.LegacyChat == true)
+			if not isLegacy then
+				return origOnKeyEscape(...)
+			end
+			if ChatWindow._TabDrag then
+				if ChatWindow.CancelTabDrag then
+					ChatWindow.CancelTabDrag()
+				end
+				return
+			end
+			if ChatWindow.ResetTextBox then
+				ChatWindow.ResetTextBox()
+			end
+			if DoesWindowNameExist("ChatWindowContainerTextInput") then
+				WindowAssignFocus("ChatWindowContainerTextInput", false)
+			end
+			ChatWindow._LastInputFocus = false
+			if ChatWindow.IsGlassMode and ChatWindow.IsGlassMode() then
+				if ChatWindow.UpdateWindowChrome then
+					ChatWindow.UpdateWindowChrome(1)
+				end
+			elseif ChatWindow.autohide then
+				if ChatWindow.ApplyWindowOpacity then
+					ChatWindow.ApplyWindowOpacity(1)
+				end
+			end
+			if ChatWindow.RefreshInputBarStyle then
+				ChatWindow.RefreshInputBarStyle()
+			end
+			-- Do NOT call Actions.ToggleMainMenu(): UOSA.exe native ESC handler runs immediately after (0x53016e)
+		end
+	end
+end
+
 function CC.InstallHooks()
 	if CC._HooksInstalled then return true end
 	if not (ChatWindow and type(ChatWindow.RefreshAllWindows) == "function") then
@@ -1129,6 +1228,8 @@ function CC.InstallHooks()
 
 	-- BUG-546: Auto-repair UTF-8 mojibake in ChatWindow.LogEntries without touching Source/ChatWindow.lua
 	CC.InstallChatUtf8RepairHook()
+	-- BUG-602: Guard LegacyChat=ON per-keystroke CHAT_ENTER_START from wiping existing input text
+	CC.InstallLegacyChatEnterGuard()
 
 	-- BUG-573 (Rule 6): Throttle ChatWindow.OnUpdate unlocked-position C++ polling to 4Hz (0.25s) when idle
 	if type(ChatWindow.OnUpdate) == "function" and not ChatWindow._ArtemisOnUpdateThrottled then
@@ -1427,6 +1528,98 @@ function CC.RunSelfTestSuite()
 			"BUG595_ClearAfterSeqBoundary_Respected")
 
 		ChatWindow = origCW
+	end
+
+	-- 6. BUG-602: LegacyChat=ON CHAT_ENTER_START guard preserves non-empty input text and restores focus
+	do
+		local origCW     = ChatWindow
+		local origExist  = DoesWindowNameExist
+		local origFocus  = WindowHasFocus
+		local origAssign = WindowAssignFocus
+		local origShow   = WindowSetShowing
+		local origGetSh  = WindowGetShowing
+		local origGetTxt = TextEditBoxGetText
+		local origOrigCalls, focusAssigned, mockFocused = 0, 0, false
+		local mockText = L""
+
+		ChatWindow = {
+			OnEnterChatText = function()
+				origOrigCalls = origOrigCalls + 1
+				mockText = L""
+			end,
+			Windows = {},
+		}
+		DoesWindowNameExist = function(_) return true end
+		WindowHasFocus      = function(_) return mockFocused end
+		WindowAssignFocus   = function(_, b) if b then focusAssigned = focusAssigned + 1 end end
+		WindowSetShowing    = function(_, _) end
+		WindowGetShowing    = function(_) return true end
+		TextEditBoxGetText  = function(_) return mockText end
+
+		CC.InstallLegacyChatEnterGuard()
+		-- 6a. Empty input delegates to original OnEnterChatText (1st char / normal Enter)
+		mockText = L""
+		mockFocused = false
+		ChatWindow.OnEnterChatText()
+		Check(origOrigCalls == 1, "BUG602_EmptyInput_DelegatesToOrig")
+
+		-- 6b. Non-empty input (2nd char / Enter submit under LegacyChat=ON) keeps text & restores focus without calling orig
+		mockText = L"a"
+		mockFocused = false
+		ChatWindow.OnEnterChatText()
+		Check(origOrigCalls == 1 and mockText == L"a" and focusAssigned == 1, "BUG602_NonEmptyInput_PreservesTextAndRestoresFocus")
+
+		-- 6c. Already focused skips orig
+		mockText = L""
+		mockFocused = true
+		ChatWindow.OnEnterChatText()
+		Check(origOrigCalls == 1, "BUG602_AlreadyFocused_SkipsOrig")
+
+		ChatWindow          = origCW
+		DoesWindowNameExist = origExist
+		WindowHasFocus      = origFocus
+		WindowAssignFocus   = origAssign
+		WindowSetShowing    = origShow
+		WindowGetShowing    = origGetSh
+		TextEditBoxGetText  = origGetTxt
+	end
+
+	-- 7. BUG-603: LegacyChat=ON OnKeyEscape resets input without double-toggling MainMenu
+	do
+		local origCW       = ChatWindow
+		local origExist    = DoesWindowNameExist
+		local origAssign   = WindowAssignFocus
+		local origSysData  = SystemData
+		local origEscCalls, resetCalls, unfocusCalls = 0, 0, 0
+
+		ChatWindow = {
+			OnKeyEscape = function()
+				origEscCalls = origEscCalls + 1
+			end,
+			ResetTextBox = function()
+				resetCalls = resetCalls + 1
+			end,
+			IsGlassMode = function() return false end,
+			RefreshInputBarStyle = function() end,
+		}
+		DoesWindowNameExist = function(_) return true end
+		WindowAssignFocus   = function(_, b) if b == false then unfocusCalls = unfocusCalls + 1 end end
+
+		CC.InstallLegacyChatEnterGuard()
+		-- 7a. LegacyChat=ON skips origOnKeyEscape (no ToggleMainMenu) and resets + unfocuses cleanly
+		SystemData = { Settings = { Interface = { LegacyChat = true } } }
+		ChatWindow.OnKeyEscape()
+		Check(origEscCalls == 0 and resetCalls == 1 and unfocusCalls == 1, "BUG603_LegacyOn_NoDoubleToggle")
+
+		-- 7b. LegacyChat=OFF delegates to original OnKeyEscape
+		SystemData = { Settings = { Interface = { LegacyChat = false } } }
+		ChatWindow.OnKeyEscape()
+		Check(origEscCalls == 1, "BUG603_LegacyOff_DelegatesToOrig")
+
+		ChatWindow          = origCW
+		DoesWindowNameExist = origExist
+		WindowAssignFocus   = origAssign
+		SystemData          = origSysData
 	end
 
 	local summary = string.format("[ChatCopyOverlay SelfTest] PASS=%d FAIL=%d%s",
