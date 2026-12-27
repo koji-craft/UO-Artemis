@@ -96,6 +96,14 @@ local function FitText(str, scale, maxW)
 	return clean
 end
 
+local function SetScaledLabelBounds(lbl, wPx, hPx, relScale)
+	local sc = tonumber(relScale) or 0.72
+	if sc <= 0 then sc = 0.72 end
+	local pScale = (InterfaceCore and tonumber(InterfaceCore.scale) and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
+	WindowSetScale(lbl, pScale * sc)
+	WindowSetDimensions(lbl, math.ceil((tonumber(wPx) or 16) / sc), math.ceil((tonumber(hPx) or 18) / sc))
+end
+
 local function SafeGetUserActionType(hotbarId, itemIndex, subIndex)
 	if not UserActionGetType then return 0 end
 	local ok, val = pcall(UserActionGetType, hotbarId, itemIndex, subIndex)
@@ -358,24 +366,40 @@ function EPT.GetItemOwnership(oid, paperdollSet)
 	if Interface and Interface.BackPackItems and Interface.BackPackItems[oid] then
 		return "bag"
 	end
+	if ContainerWindow then
+		if ContainerWindow.KnownBackpackDirectChildren and ContainerWindow.KnownBackpackDirectChildren[oid] then
+			return "bag"
+		end
+		if ContainerWindow.KnownPlayerSubBagItems then
+			for _, idList in pairs(ContainerWindow.KnownPlayerSubBagItems) do
+				if type(idList) == "table" then
+					for k = 1, #idList do
+						if tonumber(idList[k]) == oid then
+							return "bag"
+						end
+					end
+				end
+			end
+		end
+	end
+	if IsInPlayerBackPack then
+		local okB, inBp = pcall(IsInPlayerBackPack, oid)
+		if okB and inBp == true then
+			return "bag"
+		end
+	end
+	if DoesPlayerHaveItem then
+		local okH, hasIt = pcall(DoesPlayerHaveItem, oid)
+		if okH and hasIt == true then
+			return "bag"
+		end
+	end
 	local item = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[oid]
 	if item then
 		local cid = tonumber(item.containerId) or 0
 		if cid > 0 and ContainerWindow and ContainerWindow.IsInPlayerBackpackHierarchy
 			and ContainerWindow.IsInPlayerBackpackHierarchy(cid) then
 			return "bag"
-		end
-		if IsInPlayerBackPack then
-			local okB, inBp = pcall(IsInPlayerBackPack, oid)
-			if okB and inBp == true then
-				return "bag"
-			end
-		end
-		if DoesPlayerHaveItem then
-			local okH, hasIt = pcall(DoesPlayerHaveItem, oid)
-			if okH and hasIt == true then
-				return "bag"
-			end
 		end
 	end
 	return "missing"
@@ -749,7 +773,7 @@ local function RenderSingleRow(idx, rowX, rowY, colW)
 	-- State glyph (● / ○ / ×)
 	local sm = STATE_META[it.state] or STATE_META.missing
 	WindowSetShowing(p .. "State", true)
-	WindowSetDimensions(p .. "State", 16, 18)
+	SetScaledLabelBounds(p .. "State", 16, 18, 0.72)
 	WindowClearAnchors(p .. "State")
 	WindowAddAnchor(p .. "State", "topleft", win, "topleft", rowX + 2, rowY + 2)
 	LabelSetText(p .. "State", W(sm.glyph))
@@ -765,7 +789,7 @@ local function RenderSingleRow(idx, rowX, rowY, colW)
 		local ox = math.floor((16 - iw) * 0.5)
 		local oy = math.floor((18 - ih) * 0.5)
 		WindowClearAnchors(p .. "Icon")
-		WindowAddAnchor(p .. "Icon", "topleft", win, "topleft", rowX + 18 + ox, rowY + 1 + oy)
+		WindowAddAnchor(p .. "Icon", "topleft", win, "topleft", rowX + 19 + ox, rowY + 1 + oy)
 	end
 
 	-- Protection badge (right 48px, carried only)
@@ -773,7 +797,7 @@ local function RenderSingleRow(idx, rowX, rowY, colW)
 	local bm = (it.state ~= "missing") and BADGE_META[it.prot] or nil
 	if bm then
 		WindowSetShowing(p .. "Badge", true)
-		WindowSetDimensions(p .. "Badge", badgeW, 18)
+		SetScaledLabelBounds(p .. "Badge", badgeW, 18, 0.68)
 		WindowClearAnchors(p .. "Badge")
 		WindowAddAnchor(p .. "Badge", "topleft", win, "topleft", rowX + colW - badgeW - 3, rowY + 2)
 		LabelSetText(p .. "Badge", W(bm.text))
@@ -783,13 +807,13 @@ local function RenderSingleRow(idx, rowX, rowY, colW)
 	end
 
 	-- Item name (truncated cleanly within remaining width)
-	local nameX = rowX + 38
-	local nameW = math.max(60, colW - 38 - (bm and (badgeW + 6) or 6))
+	local nameX = rowX + 39
+	local nameW = math.max(60, colW - 39 - (bm and (badgeW + 6) or 6))
 	WindowSetShowing(p .. "Name", true)
-	WindowSetDimensions(p .. "Name", nameW, 18)
+	SetScaledLabelBounds(p .. "Name", nameW, 18, 0.72)
 	WindowClearAnchors(p .. "Name")
 	WindowAddAnchor(p .. "Name", "topleft", win, "topleft", nameX, rowY + 2)
-	LabelSetText(p .. "Name", W(FitText(it.name, 0.72, nameW)))
+	LabelSetText(p .. "Name", W(FitText(it.name, 0.72, nameW - 2)))
 	if it.state == "missing" then
 		LabelSetTextColor(p .. "Name", 145, 155, 170)
 	elseif isUninsured then
@@ -885,7 +909,7 @@ function EPT.ShowPanel(opts)
 			local state = EPT.GetItemOwnership(oid, pdSet)
 			local live = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[oid]
 			local nameStr = ""
-			if state ~= "missing" and live then
+			if live then
 				EPT.RememberItem(oid, live)
 				if live.name and live.name ~= L"" and live.name ~= "" then
 					nameStr = SanitizeOneLine(S(live.name))
@@ -924,7 +948,7 @@ function EPT.ShowPanel(opts)
 	local rowsPerCol = (count > 0) and math.ceil(count / cols) or 1
 	local padX       = 10
 	local colGap     = 10
-	local colW       = (cols == 2) and 294 or 318
+	local colW       = (cols == 2) and 294 or 344
 	local panelW     = padX * 2 + colW * cols + (cols - 1) * colGap
 
 	local y = 28 -- Header height
@@ -932,19 +956,19 @@ function EPT.ShowPanel(opts)
 
 	-- Header layout
 	local titleDisplay = string.format("%s (%d/%d)", titleBase, count, EPT.MAX_ITEMS)
-	local warnW = 54
-	local sumW  = 86
+	local warnW = 58
+	local sumW  = 108
 	local titleW = math.max(110, panelW - padX * 2 - sumW - warnW - 8)
-	WindowSetDimensions(win .. "TitleLbl", titleW, 20)
+	SetScaledLabelBounds(win .. "TitleLbl", titleW, 20, 0.78)
 	WindowClearAnchors(win .. "TitleLbl")
 	WindowAddAnchor(win .. "TitleLbl", "topleft", win, "topleft", padX, 5)
-	LabelSetText(win .. "TitleLbl", W(FitText(titleDisplay, 0.78, titleW)))
+	LabelSetText(win .. "TitleLbl", W(FitText(titleDisplay, 0.78, titleW - 2)))
 
-	WindowSetDimensions(win .. "SumLbl", sumW, 18)
+	SetScaledLabelBounds(win .. "SumLbl", sumW, 18, 0.70)
 	WindowClearAnchors(win .. "SumLbl")
 	WindowAddAnchor(win .. "SumLbl", "topleft", win, "topleft", panelW - padX - warnW - sumW - 4, 6)
 
-	WindowSetDimensions(win .. "WarnLbl", warnW, 18)
+	SetScaledLabelBounds(win .. "WarnLbl", warnW, 18, 0.70)
 	WindowClearAnchors(win .. "WarnLbl")
 	WindowAddAnchor(win .. "WarnLbl", "topleft", win, "topleft", panelW - padX - warnW, 6)
 
@@ -958,17 +982,17 @@ function EPT.ShowPanel(opts)
 		local line1 = arcaneLines[1] or ""
 		local line2 = arcaneLines[2] or ""
 		WindowSetShowing(win .. "ArcaneLbl1", true)
-		WindowSetDimensions(win .. "ArcaneLbl1", panelW - padX * 2, 16)
+		SetScaledLabelBounds(win .. "ArcaneLbl1", panelW - padX * 2, 16, 0.66)
 		WindowClearAnchors(win .. "ArcaneLbl1")
 		WindowAddAnchor(win .. "ArcaneLbl1", "topleft", win, "topleft", padX, y)
-		LabelSetText(win .. "ArcaneLbl1", W(FitText(line1, 0.66, panelW - padX * 2)))
+		LabelSetText(win .. "ArcaneLbl1", W(FitText(line1, 0.66, panelW - padX * 2 - 2)))
 		y = y + 17
 		if line2 ~= "" then
 			WindowSetShowing(win .. "ArcaneLbl2", true)
-			WindowSetDimensions(win .. "ArcaneLbl2", panelW - padX * 2, 16)
+			SetScaledLabelBounds(win .. "ArcaneLbl2", panelW - padX * 2, 16, 0.66)
 			WindowClearAnchors(win .. "ArcaneLbl2")
 			WindowAddAnchor(win .. "ArcaneLbl2", "topleft", win, "topleft", padX, y)
-			LabelSetText(win .. "ArcaneLbl2", W(FitText(line2, 0.66, panelW - padX * 2)))
+			LabelSetText(win .. "ArcaneLbl2", W(FitText(line2, 0.66, panelW - padX * 2 - 2)))
 			y = y + 17
 		else
 			WindowSetShowing(win .. "ArcaneLbl2", false)
@@ -988,7 +1012,7 @@ function EPT.ShowPanel(opts)
 	EPT._layout = { padX = padX, colW = colW, colGap = colGap, rowsPerCol = rowsPerCol, gridTopY = y }
 	if count == 0 then
 		WindowSetShowing(win .. "EmptyLbl", true)
-		WindowSetDimensions(win .. "EmptyLbl", panelW - padX * 2, 20)
+		SetScaledLabelBounds(win .. "EmptyLbl", panelW - padX * 2, 20, 0.72)
 		WindowClearAnchors(win .. "EmptyLbl")
 		WindowAddAnchor(win .. "EmptyLbl", "topleft", win, "topleft", padX, y + 2)
 		LabelSetText(win .. "EmptyLbl", W(IsEnglish() and "No items registered" or "登録されている装備はありません"))
@@ -1024,17 +1048,17 @@ function EPT.ShowPanel(opts)
 	local legend = IsEnglish()
 		and "●Worn ○Bag ×Missing | [INS]Insured [BLS]Blessed [!NO]Uninsured [CUR]Cursed"
 		or  "●装備 ○鞄 ×未所持 | [INS]保険 [BLS]ブレス [!NO]無保険 [CUR]呪い"
-	WindowSetDimensions(win .. "FooterLbl", footW, 16)
+	SetScaledLabelBounds(win .. "FooterLbl", footW, 16, 0.62)
 	WindowClearAnchors(win .. "FooterLbl")
 	WindowAddAnchor(win .. "FooterLbl", "topleft", win, "topleft", padX, y)
-	LabelSetText(win .. "FooterLbl", W(FitText(legend, 0.62, footW)))
+	LabelSetText(win .. "FooterLbl", W(FitText(legend, 0.62, footW - 2)))
 
 	if hasBind then
 		WindowSetShowing(win .. "BindLbl", true)
-		WindowSetDimensions(win .. "BindLbl", bindW, 16)
+		SetScaledLabelBounds(win .. "BindLbl", bindW, 16, 0.62)
 		WindowClearAnchors(win .. "BindLbl")
 		WindowAddAnchor(win .. "BindLbl", "topleft", win, "topleft", panelW - padX - bindW, y)
-		LabelSetText(win .. "BindLbl", W(FitText(bindingStr, 0.62, bindW)))
+		LabelSetText(win .. "BindLbl", W(FitText(bindingStr, 0.62, bindW - 2)))
 	else
 		WindowSetShowing(win .. "BindLbl", false)
 	end
@@ -1099,13 +1123,13 @@ function EPT.OnObjectInfoUpdated()
 
 	local state = EPT.GetItemOwnership(oid)
 	local live = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[oid]
-	if state ~= "missing" and live then
+	if live then
 		EPT.RememberItem(oid, live)
 		if live.name and live.name ~= L"" and live.name ~= "" then
 			it.name = SanitizeOneLine(S(live.name))
 		end
 		it.state = state
-		if it.prot == "" then
+		if state ~= "missing" and it.prot == "" then
 			it.prot = EPT.GetItemProtectionCode(oid, true)
 		end
 		local lay = EPT._layout
@@ -1317,6 +1341,14 @@ function EPT.RunSelfTest()
 		AcquireTempObjectInfo(OID_MISSING)
 		EPT.ReleaseAllAcquired()
 		assertCheck(regCount == unregCount and regCount == 2 and next(EPT.AcquiredProps) == nil and next(EPT.AcquiredObjInfo) == nil, "CASE8_ZERO_LEAK_RELEASE")
+
+		-- 4. Sub-bag detection even when ObjectInfo is nil
+		local origIsInBp = IsInPlayerBackPack
+		local OID_SUBBAG_UNLOADED = 9005935
+		IsInPlayerBackPack = function(id) return id == OID_SUBBAG_UNLOADED end
+		local subSt = EPT.GetItemOwnership(OID_SUBBAG_UNLOADED, pdSet)
+		IsInPlayerBackPack = origIsInBp
+		assertCheck(subSt == "bag", "CASE9_SUBBAG_WITHOUT_OBJECTINFO")
 	end)
 
 	EPT.ItemCache        = origCache
