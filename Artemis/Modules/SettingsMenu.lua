@@ -1335,8 +1335,8 @@ SM.RegisterSkill({
 	enTitle       = "Detecting Hidden (DH)",
 	headerTitle   = "探知 (Detecting Hidden) — 『円』大半球＆薄透過タイル (Ghost Veil)",
 	enHeaderTitle = "Detecting Hidden (DH) - En Dome & Ghost Veil Tiles",
-	tooltip       = "探知(DH)スキル使用時の『円』大半球アニメ＆薄透過すりガラスタイル（Ghost Veil）のON/OFF・不透明度調整・一括消去を設定します。",
-	enTooltip     = "Configure Detecting Hidden (DH) expanding En aura dome, Ghost Veil translucent tiles, opacity (15-100%), and batch clear.",
+	tooltip       = "探知(DH)スキル使用時の『円』大半球アニメ＆薄透過すりガラスタイル（Ghost Veil）のON/OFF・不透明度・自動消滅時間(30〜600秒)・一括消去を設定します。",
+	enTooltip     = "Configure Detecting Hidden (DH) expanding En aura dome, Ghost Veil translucent tiles, opacity (15-100%), auto-expire TTL (30-600s), and batch clear.",
 }, function()
 	local FE = Artemis and (Artemis.FieldEffect or Artemis.FieldEffects)
 	local S  = (FE and FE.Settings) or {}
@@ -1353,7 +1353,7 @@ SM.RegisterSkill({
 			key       = "FESkillDetectHidden",
 			label     = "探知(DH) 『円』大半球＆薄透過タイル (Ghost Veil)",
 			shortDesc = "発動時に『円』オーラ半球が広がり、見やすい薄透過すりガラスタイル(7×7)を固定表示",
-			desc      = "探知（Detecting Hidden）スキル使用時に、クリック（ターゲット）地点を中心に3D『円』オーラ半球が展開し、霧散と同時に周囲3ブロック（7×7・内側シアン薄透過／外周ゴールド細枠／中心シアンリング）へ地形や敵を遮らない薄透過すりガラスタイル（Ghost Veil）を静的固定表示します。マークは180秒で自動消去（残り10秒フェードアウト・再探知で延長／手動全消去も可）されます。",
+			desc      = "探知（Detecting Hidden）スキル使用時に、クリック（ターゲット）地点を中心に3D『円』オーラ半球が展開し、霧散と同時に周囲3ブロック（7×7・内側シアン薄透過／外周ゴールド細枠／中心シアンリング）へ地形や敵を遮らない薄透過すりガラスタイル（Ghost Veil）を静的固定表示します。マークは設定時間（既定180秒・30〜600秒で変更可）で自動消去（残り10秒フェードアウト・再探知で延長／手動全消去も可）されます。",
 			type      = "boolean",
 			getValue  = function() return S.detectHiddenEnabled ~= false end,
 			setValue  = function(val)
@@ -1393,6 +1393,36 @@ SM.RegisterSkill({
 			end,
 			formatChoice    = function(c)
 				return string.format("%d%%", math.floor((tonumber(c) or 0.50) * 100 + 0.5))
+			end,
+		},
+		{
+			key             = "FESkillDetectHiddenTtl",
+			label           = "探知(DH) 格子の自動消滅時間",
+			shortDesc       = "地面に残る探知(DH)タイルが自動消去されるまでの時間（30〜600秒・既定180秒）",
+			desc            = "探知(DH)で地面に表示される薄透過すりガラスタイル（Ghost Veil）が自然消滅するまでの秒数を設定します（30秒／60秒／120秒／180秒／300秒／600秒・既定180秒）。消滅の残り10秒前から滑らかにフェードアウトし、同じ場所を再探知すると期限が延長されます。設定変更は現在表示中のタイルにも即反映されます（消し忘れ防止のため無制限は設けていません）。",
+			type            = "number",
+			choices         = { 30, 60, 120, 180, 300, 600 },
+			choiceBtnWidth  = 50,
+			choiceBtnGap    = 4,
+			choiceFontScale = 0.76,
+			getValue        = function()
+				if FE and FE.GetDetectHiddenMarkTtlSec then
+					return FE.GetDetectHiddenMarkTtlSec()
+				end
+				return tonumber(S.dhMarkTtlSec) or 180
+			end,
+			setValue        = function(val)
+				if FE and FE.ApplyDetectHiddenMarkTtl then
+					FE.ApplyDetectHiddenMarkTtl(val)
+				else
+					S.dhMarkTtlSec = tonumber(val) or 180
+				end
+				saveFE()
+			end,
+			formatChoice    = function(c)
+				local n = math.floor((tonumber(c) or 180) + 0.5)
+				local isEn = (Artemis and Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
+				return isEn and string.format("%ds", n) or string.format("%d秒", n)
 			end,
 		},
 		{
@@ -5748,7 +5778,7 @@ function SM.GetOptionsForCategory(catId)
 					key       = "FESkillDetectHidden",
 					label     = "① 探知(DH) 『円』大半球＆薄透過タイル (Ghost Veil)",
 					shortDesc = "発動時に『円』オーラ半球が広がり、見やすい薄透過すりガラスタイル(7×7)を固定表示",
-					desc      = "探知（Detecting Hidden）スキル使用時に、クリック（ターゲット）地点を中心に3D『円』オーラ半球が展開し、霧散と同時に周囲3ブロック（7×7・内側シアン薄透過／外周ゴールド細枠／中心シアンリング）へ地形や敵を遮らない薄透過すりガラスタイル（Ghost Veil）を静的固定表示します。マークは180秒で自動消去（残り10秒フェードアウト・再探知で延長／手動全消去も可）されます。",
+					desc      = "探知（Detecting Hidden）スキル使用時に、クリック（ターゲット）地点を中心に3D『円』オーラ半球が展開し、霧散と同時に周囲3ブロック（7×7・内側シアン薄透過／外周ゴールド細枠／中心シアンリング）へ地形や敵を遮らない薄透過すりガラスタイル（Ghost Veil）を静的固定表示します。マークは設定時間（既定180秒・30〜600秒で変更可）で自動消去（残り10秒フェードアウト・再探知で延長／手動全消去も可）されます。",
 					type      = "boolean",
 					getValue  = function()
 						return S.detectHiddenEnabled ~= false
@@ -5793,8 +5823,38 @@ function SM.GetOptionsForCategory(catId)
 					end,
 				},
 				{
+					key             = "FESkillDetectHiddenTtl",
+					label           = "③ 探知(DH) 格子の自動消滅時間",
+					shortDesc       = "地面に残る探知(DH)タイルが自動消去されるまでの時間（30〜600秒・既定180秒）",
+					desc            = "探知(DH)で地面に表示される薄透過すりガラスタイル（Ghost Veil）が自然消滅するまでの秒数を設定します（30秒／60秒／120秒／180秒／300秒／600秒・既定180秒）。消滅の残り10秒前から滑らかにフェードアウトし、同じ場所を再探知すると期限が延長されます。設定変更は現在表示中のタイルにも即反映されます（消し忘れ防止のため無制限は設けていません）。",
+					type            = "number",
+					choices         = { 30, 60, 120, 180, 300, 600 },
+					choiceBtnWidth  = 50,
+					choiceBtnGap    = 4,
+					choiceFontScale = 0.76,
+					getValue        = function()
+						if FE and FE.GetDetectHiddenMarkTtlSec then
+							return FE.GetDetectHiddenMarkTtlSec()
+						end
+						return tonumber(S.dhMarkTtlSec) or 180
+					end,
+					setValue        = function(val)
+						if FE and FE.ApplyDetectHiddenMarkTtl then
+							FE.ApplyDetectHiddenMarkTtl(val)
+						else
+							S.dhMarkTtlSec = tonumber(val) or 180
+						end
+						saveAndRefreshFE()
+					end,
+					formatChoice    = function(c)
+						local n = math.floor((tonumber(c) or 180) + 0.5)
+						local isEn = (Artemis and Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
+						return isEn and string.format("%ds", n) or string.format("%d秒", n)
+					end,
+				},
+				{
 					key             = "FESkillDetectHiddenClear",
-					label           = string.format("③ 現在の探知(DH) 格子数: %d 個（画面内 %d / %d 回）", totalCnt, visCnt, castCnt),
+					label           = string.format("④ 現在の探知(DH) 格子数: %d 個（画面内 %d / %d 回）", totalCnt, visCnt, castCnt),
 					shortDesc       = "ホットバーの探知スキル右クリックからも一括消去できます",
 					desc            = "現在フィールドに保持・表示している探知(DH)薄透過タイルマークの数です。右のボタン（またはホットバーに設置した探知スキルの右クリックメニュー）からすべてのタイルマークを一括消去できます。",
 					type            = "action",

@@ -10295,6 +10295,14 @@ Loc.ExactMap = {
 	["未記録 (0x%08X)"] = "Unknown (0x%08X)",
 	["%s:在庫0/装着%dch"] = "%s:0/Worn %dch",
 	["%s:在庫なし"] = "%s:No Stock",
+	-- BUG-598: Detecting Hidden (DH) Ghost Veil Auto-Expire TTL Setting
+	["探知(DH)スキル使用時の『円』大半球アニメ＆薄透過すりガラスタイル（Ghost Veil）のON/OFF・不透明度・自動消滅時間(30〜600秒)・一括消去を設定します。"] = "Configure Detecting Hidden (DH) expanding En aura dome, Ghost Veil translucent tiles, opacity (15-100%), auto-expire TTL (30-600s), and batch clear.",
+	["探知（Detecting Hidden）スキル使用時に、クリック（ターゲット）地点を中心に3D『円』オーラ半球が展開し、霧散と同時に周囲3ブロック（7×7・内側シアン薄透過／外周ゴールド細枠／中心シアンリング）へ地形や敵を遮らない薄透過すりガラスタイル（Ghost Veil）を静的固定表示します。マークは設定時間（既定180秒・30〜600秒で変更可）で自動消去（残り10秒フェードアウト・再探知で延長／手動全消去も可）されます。"] = "When using Detecting Hidden, expands a 3D En aura dome around the targeted tile and leaves Ghost Veil translucent tiles (7x7: cyan inner veil, subtle gold outer rim, cyan center ring) without obscuring terrain or enemies. Marks auto-expire after the configured duration (default 180s, 30-600s) with a 10s fadeout (refreshed on re-detect; manual clear also available).",
+	["探知(DH) 格子の自動消滅時間"] = "Detecting Hidden (DH) Tile Auto-Expire TTL",
+	["③ 探知(DH) 格子の自動消滅時間"] = "3. Detecting Hidden (DH) Tile Auto-Expire TTL",
+	["地面に残る探知(DH)タイルが自動消去されるまでの時間（30〜600秒・既定180秒）"] = "Duration before DH ground tiles auto-expire (30-600s, default 180s)",
+	["探知(DH)で地面に表示される薄透過すりガラスタイル（Ghost Veil）が自然消滅するまでの秒数を設定します（30秒／60秒／120秒／180秒／300秒／600秒・既定180秒）。消滅の残り10秒前から滑らかにフェードアウトし、同じ場所を再探知すると期限が延長されます。設定変更は現在表示中のタイルにも即反映されます（消し忘れ防止のため無制限は設けていません）。"] = "Set how many seconds Detecting Hidden (DH) Ghost Veil ground tiles remain before auto-expiring (30s / 60s / 120s / 180s / 300s / 600s; default 180s). Tiles smoothly fade out over the final 10s and refresh when re-detected. Changes apply immediately to active tiles (no unlimited option to prevent forgotten marks).",
+	["%d秒"] = "%ds",
 }
 
 Loc.PatternRules = {
@@ -10621,6 +10629,7 @@ Loc.PatternRules = {
 	{ "^現在 (%d+) / (%d+) 項目に割り当てあり（ホットバー・マクロは保護）$", "Bound: %1 / %2 actions (Hotbars & Macros protected)" },
 	{ "^【(.+)】（(.+)）$", "[%1] (%2)" },
 	{ "^③ 現在の探知%(DH%) 格子数: (%d+) 個（画面内 (%d+) / (%d+) 回）$", "3. Current DH Grid Marks: %1 (%2 visible / %3 casts)" },
+	{ "^④ 現在の探知%(DH%) 格子数: (%d+) 個（画面内 (%d+) / (%d+) 回）$", "4. Current DH Grid Marks: %1 (%2 visible / %3 casts)" },
 	{ "^ページ (%d+) / (%d+) を表示$", "Show Page %1 / %2" },
 	{ "^ページ (%d+) / (%d+)  （(%d+)〜(%d+) / 全(%d+)項目・ホイール切替）$", "Page %1 / %2  (%3-%4 / %5 items - Wheel)" },
 	{ "^ページ 1 / 1  （全(%d+)項目）$", "Page 1 / 1  (%1 items)" },

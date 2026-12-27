@@ -119,6 +119,7 @@ FE.DH_MAX_DOT_POOL     = 400
 FE.DH_MAX_MARKS        = 1600
 FE.DH_RIPPLE_DURATION  = 0.72
 FE.DH_MARK_TTL_SEC     = 180.0
+FE.DH_MARK_TTL_CHOICES = { 30, 60, 120, 180, 300, 600 }
 FE.DH_MARK_FADE_SEC    = 10.0
 FE.DH_EVENT_WIN        = "ArtemisFieldDHEventListener"
 FE.DH_MAX_CLICK_RANGE  = 16
@@ -382,6 +383,7 @@ FE.DefaultSettings = {
 	-- Skill Effects: Detecting Hidden (DH) [Core Default ON] & Optional Custom Magic VFX [BUG-344 Default OFF Opt-in]
 	detectHiddenEnabled      = true,          -- 探知(DH) 『円』大半球＋薄透過すりガラスタイル(Ghost Veil)表示
 	dhTileOpacity            = 0.50,          -- BUG-230: 探知(DH) 薄透過タイルの濃さ（不透明度: 0.15〜1.00）
+	dhMarkTtlSec             = 180,           -- BUG-598: 探知(DH) 薄透過タイルの自動消滅時間（秒: 30/60/120/180/300/600・無制限なし）
 	dhChestSpotlightEnabled  = true,          -- BUG-301: 探知(DH) 後に Ctrl+Shift で検知した暗い宝箱の複数同時ゴールドスポットライト演出
 	mageryCastCircleEnabled  = false,         -- 魔法詠唱 3D 魔法陣エフェクト (EB / FS / EX・PC対象・既定 OFF オプトイン)
 	mageryZoltraakEnabled    = false,         -- EB/FS/EX ターゲット待機中(圧縮臨界コア)＆発動(ゾルトラーク/波動砲)演出 (既定 OFF)
@@ -753,6 +755,7 @@ function FE.LoadSettings()
 	FE.Settings.areaAlpha        = Clamp(FE.Settings.areaAlpha, 0.20, 1.00)
 	FE.Settings.areaDuration     = Clamp(FE.Settings.areaDuration, 0.35, 1.00)
 	FE.Settings.dhTileOpacity    = Clamp(tonumber(FE.Settings.dhTileOpacity) or 0.50, 0.15, 1.00)
+	FE.Settings.dhMarkTtlSec     = FE.NormalizeDetectHiddenMarkTtl(FE.Settings.dhMarkTtlSec)
 	-- BUG-301: Persist via dedicated Artemis_FE_DHChestSpotlight key (default true)
 	if Interface.LoadBoolean then
 		FE.Settings.dhChestSpotlightEnabled = Interface.LoadBoolean("Artemis_FE_DHChestSpotlight", FE.Settings.dhChestSpotlightEnabled ~= false)
@@ -779,6 +782,92 @@ function FE.SaveSettings()
 		Interface.SaveBoolean("Artemis_FE_DHChestSpotlight", FE.Settings.dhChestSpotlightEnabled ~= false)
 	end
 	FE.SyncViewportGuideBridge()
+end
+
+-- BUG-598: Detecting Hidden (DH) Ghost Veil auto-expire TTL (30..600s, no unlimited)
+function FE.NormalizeDetectHiddenMarkTtl(val)
+	local cur = tonumber(val)
+	if not cur or cur <= 0 then
+		return 180
+	end
+	local choices = FE.DH_MARK_TTL_CHOICES or { 30, 60, 120, 180, 300, 600 }
+	local best = choices[4] or 180
+	local bestDiff = 1e9
+	for i = 1, #choices do
+		local c = choices[i]
+		local d = math.abs(cur - c)
+		if d < bestDiff then
+			bestDiff = d
+			best = c
+		end
+	end
+	return best
+end
+
+function FE.GetDetectHiddenMarkTtlSec()
+	return FE.NormalizeDetectHiddenMarkTtl(FE.Settings and FE.Settings.dhMarkTtlSec)
+end
+
+function FE.ApplyDetectHiddenMarkTtl(newTtl)
+	local ttl = FE.NormalizeDetectHiddenMarkTtl(newTtl)
+	if FE.Settings then
+		FE.Settings.dhMarkTtlSec = ttl
+	end
+	local dh = FE.DH
+	if dh and dh.markList and dh.headIdx and dh.tailIdx and (dh.markCount or 0) > 0 then
+		local now = (FE.State and FE.State.clock) or 0
+		for idx = dh.headIdx, dh.tailIdx do
+			local entry = dh.markList[idx]
+			if entry then
+				-- Keep markList[headIdx..tailIdx] strictly sorted by expireAt (= createdAt + ttl)
+				entry.expireAt = (tonumber(entry.createdAt) or now) + ttl
+			end
+		end
+	end
+	return ttl
+end
+
+function FE.RunBug598SelfTest()
+	local res = { passed = 0, failed = 0, checks = {} }
+	local function chk(cond, name)
+		if cond then
+			res.passed = res.passed + 1
+			res.checks[#res.checks + 1] = { name = name, ok = true }
+		else
+			res.failed = res.failed + 1
+			res.checks[#res.checks + 1] = { name = name, ok = false }
+		end
+	end
+	chk(FE.NormalizeDetectHiddenMarkTtl(nil) == 180, "CASE1_DEFAULT_180")
+	chk(FE.NormalizeDetectHiddenMarkTtl(0) == 180, "CASE2_ZERO_NO_UNLIMITED")
+	chk(FE.NormalizeDetectHiddenMarkTtl(15) == 30, "CASE3_CLAMP_MIN_30")
+	chk(FE.NormalizeDetectHiddenMarkTtl(9999) == 600, "CASE4_CLAMP_MAX_600")
+	chk(FE.NormalizeDetectHiddenMarkTtl(110) == 120, "CASE5_NEAREST_120")
+
+	local origTtl = FE.Settings and FE.Settings.dhMarkTtlSec
+	local origDH  = FE.DH
+	local okRun, errRun = pcall(function()
+		FE.DH = {
+			headIdx   = 1,
+			tailIdx   = 3,
+			markCount = 2,
+			marks     = {},
+			markList  = {
+				[1] = { createdAt = 100, expireAt = 700 },
+				[2] = nil,
+				[3] = { createdAt = 150, expireAt = 750 },
+			},
+		}
+		local applied = FE.ApplyDetectHiddenMarkTtl(30)
+		chk(applied == 30 and FE.GetDetectHiddenMarkTtlSec() == 30, "CASE6_APPLY_30")
+		chk(FE.DH.markList[1].expireAt == 130 and FE.DH.markList[3].expireAt == 180, "CASE7_LIVE_RECALC_AND_MONOTONIC")
+	end)
+	FE.DH = origDH
+	if FE.Settings then FE.Settings.dhMarkTtlSec = origTtl end
+	if not okRun then
+		chk(false, "RUNTIME_ERROR: " .. tostring(errRun))
+	end
+	return res
 end
 
 ----------------------------------------------------------------
@@ -2966,7 +3055,8 @@ function FE.TriggerDetectHidden(cx, cy, facet)
 	dh.headIdx = dh.headIdx or 1
 	dh.tailIdx = dh.tailIdx or (dh.markCount or 0)
 	local now = FE.State.clock or 0
-	local exp = now + (FE.DH_MARK_TTL_SEC or 180.0)
+	local ttl = (FE.GetDetectHiddenMarkTtlSec and FE.GetDetectHiddenMarkTtlSec()) or FE.DH_MARK_TTL_SEC or 180.0
+	local exp = now + ttl
 	local nextCastSeq = (dh.castCount or 0) + 1
 	local maxMarks = FE.DH_MAX_MARKS or 1600
 	local r = FE.DH_RADIUS_TILES or 4
