@@ -10303,6 +10303,11 @@ Loc.ExactMap = {
 	["地面に残る探知(DH)タイルが自動消去されるまでの時間（30〜600秒・既定180秒）"] = "Duration before DH ground tiles auto-expire (30-600s, default 180s)",
 	["探知(DH)で地面に表示される薄透過すりガラスタイル（Ghost Veil）が自然消滅するまでの秒数を設定します（30秒／60秒／120秒／180秒／300秒／600秒・既定180秒）。消滅の残り10秒前から滑らかにフェードアウトし、同じ場所を再探知すると期限が延長されます。設定変更は現在表示中のタイルにも即反映されます（消し忘れ防止のため無制限は設けていません）。"] = "Set how many seconds Detecting Hidden (DH) Ghost Veil ground tiles remain before auto-expiring (30s / 60s / 120s / 180s / 300s / 600s; default 180s). Tiles smoothly fade out over the final 10s and refresh when re-detected. Changes apply immediately to active tiles (no unlimited option to prevent forgotten marks).",
 	["%d秒"] = "%ds",
+	-- BUG-600: Official LegacyChat (Direct Typing without Enter) Setting
+	["レガシーチャット（Enter なしで直接発言）"] = "Legacy Chat (Type Without Enter)",
+	["ON時はEnterを押さず文字キー入力で即チャット開始（2D/CC風・初期値: OFF）"] = "Start typing into chat immediately without pressing Enter (2D/CC style; default: OFF)",
+	["ONにすると、クラシック(2D)クライアントと同様に Enter キーを押さなくても文字キーを打ち始めるだけで自動的にチャット入力欄（SAY等）へフォーカスが移り、そのまま発言できます。OFF（SA標準）では Enter キーまたは / キーで発言開始します。※ONにした場合、単体文字キー（W/A/S/D等）のシステムキー割り当てと競合することがあるため、必要に応じて『UO → キー割り当て』から『クラシック既定』へ切り替えてください。"] = "When ON, typing any letter immediately focuses the chat input (SAY) without pressing Enter, just like Classic (2D) Client. When OFF (SA default), press Enter or / to begin chatting. Note: single-letter system keybindings (such as W/A/S/D) may conflict; if so, switch to 'Classic Defaults' under UO > Keybindings.",
+	["レガシーチャットをONにしました。単体文字キー（W/A/S/D等）の割り当てと競合する場合は『UO → キー割り当て』から『クラシック既定』へ変更してください。"] = "Legacy Chat enabled. If single-letter keybindings (e.g. W/A/S/D) conflict with typing, switch to 'Classic Defaults' under UO > Keybindings.",
 }
 
 Loc.PatternRules = {

@@ -4872,6 +4872,50 @@ function SM.GetOptionsForCategory(catId)
 			end,
 		})
 
+		-- BUG-600: Official UOSA LegacyChat toggle (type directly into chat without pressing Enter)
+		table.insert(list, {
+			key       = "LegacyChat",
+			label     = "レガシーチャット（Enter なしで直接発言）",
+			shortDesc = "ON時はEnterを押さず文字キー入力で即チャット開始（2D/CC風・初期値: OFF）",
+			desc      = "ONにすると、クラシック(2D)クライアントと同様に Enter キーを押さなくても文字キーを打ち始めるだけで自動的にチャット入力欄（SAY等）へフォーカスが移り、そのまま発言できます。OFF（SA標準）では Enter キーまたは / キーで発言開始します。※ONにした場合、単体文字キー（W/A/S/D等）のシステムキー割り当てと競合することがあるため、必要に応じて『UO → キー割り当て』から『クラシック既定』へ切り替えてください。",
+			type      = "boolean",
+			getValue  = function()
+				return (SystemData and SystemData.Settings and SystemData.Settings.Interface and SystemData.Settings.Interface.LegacyChat == true)
+			end,
+			setValue  = function(val)
+				local want = (val == true)
+				local prev = (SystemData and SystemData.Settings and SystemData.Settings.Interface and SystemData.Settings.Interface.LegacyChat == true)
+				if SystemData and SystemData.Settings and SystemData.Settings.Interface then
+					SystemData.Settings.Interface.LegacyChat = want
+				end
+				ApplyEngineSettingsChange()
+				if want and not prev then
+					local hasSingleLetterBind = false
+					local kb = SystemData and SystemData.Settings and SystemData.Settings.Keybindings
+					if type(kb) == "table" and type(SettingsWindow.Keybindings) == "table" then
+						for idx = 1, #SettingsWindow.Keybindings do
+							local entry = SettingsWindow.Keybindings[idx]
+							local v = entry and entry.type and kb[entry.type]
+							if v and v ~= L"" then
+								local s = (Artemis and Artemis.S and Artemis.S(v)) or (WStringToString and WStringToString(v)) or ""
+								if string.match(s, "^[A-Za-z]$") then
+									hasSingleLetterBind = true
+									break
+								end
+							end
+						end
+					end
+					if hasSingleLetterBind then
+						NotifyKeybindSystem(
+							IsSettingsEn()
+								and "Legacy Chat enabled. If single-letter keybindings (e.g. W/A/S/D) conflict with typing, switch to 'Classic Defaults' under UO > Keybindings."
+								or "レガシーチャットをONにしました。単体文字キー（W/A/S/D等）の割り当てと競合する場合は『UO → キー割り当て』から『クラシック既定』へ変更してください。"
+						)
+					end
+				end
+			end,
+		})
+
 		-- BUG-066: Relocated Reconnect & Idle Warning Preview from retired SessionAgent tab
 		local SL = Artemis.SmartLogout
 		table.insert(list, {

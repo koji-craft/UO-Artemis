@@ -4219,6 +4219,7 @@ function ContainerWindow.UpdateContents(id, forceUpdate)
         end
     end
 
+    local isBulkBurst = false
     if batchNewIds and #batchNewIds > 0 then
         local burst = ContainerWindow.RecentNewBurst[id]
         if not burst then
@@ -4242,6 +4243,7 @@ function ContainerWindow.UpdateContents(id, forceUpdate)
         end
 
         if #batchNewIds >= 5 or #entries >= 5 or now < (burst.suppressUntil or 0) then
+            isBulkBurst = true
             for k = 1, #entries do
                 local prevOid = entries[k] and entries[k].id
                 if prevOid then
@@ -4256,12 +4258,12 @@ function ContainerWindow.UpdateContents(id, forceUpdate)
         end
     end
 
-    -- [BUG-492] Rare Item Discovery Alert classification (Case 1: New Dropped Bag / Case 2: Backpack Direct Drop / Case 3: World Chest / Ignored: Bank, Secure, Vendor)
+    -- [BUG-492 / BUG-601] Rare Item Discovery Alert classification (Case 1: New Dropped Bag / Case 2: Backpack Direct Drop / Case 3: World Chest / Ignored: Bank, Secure, Vendor)
     local rda = Artemis and Artemis.RareDropAlert
     if rda then
         local rdaIsRootBp = ContainerWindow.IsPlayerPrimaryBackpack(id)
         if rdaIsRootBp then
-            if isFirstSeed then
+            if isFirstSeed or isWithinInitialOpenWindow or isBulkBurst then
                 pcall(rda.SeedOwnedItems, contents, numItems)
             elseif batchNewIds and #batchNewIds > 0 then
                 pcall(rda.OnBackpackNewItems, id, batchNewIds)
@@ -9203,6 +9205,10 @@ function Artemis.ContainerManager.OnFastTick()
                 end
                 if ContainerWindow._ResurrectWasDead == true then
                     ContainerWindow._ResurrectWasDead = false
+                    -- [BUG-601] Suppress false RareDropAlert when insured gear returns to backpack upon resurrection
+                    if Artemis and Artemis.RareDropAlert and Artemis.RareDropAlert.NotifyResurrection then
+                        pcall(Artemis.RareDropAlert.NotifyResurrection, 5.0)
+                    end
                     if ContainerWindow._BpWasOpenBeforeDeath == true and not ContainerWindow._BpClosedByUserThisSession then
                         ContainerWindow._BpWasOpenBeforeDeath = false
                         local freshBpId = ResolvePlayerBackpackId(pid, true)
@@ -9232,6 +9238,10 @@ function Artemis.ContainerManager.OnFastTick()
             elseif ContainerWindow._ResurrectHasSeenAlive and (engineDead or (maxHp > 0 and curHp <= 0)) then
                 if not ContainerWindow._ResurrectWasDead then
                     ContainerWindow._ResurrectWasDead = true
+                    -- [BUG-601] Pre-seed equipped items & start suppression window on death transition
+                    if Artemis and Artemis.RareDropAlert and Artemis.RareDropAlert.NotifyResurrection then
+                        pcall(Artemis.RareDropAlert.NotifyResurrection, 5.0)
+                    end
                     local bpId = ResolvePlayerBackpackId(pid, false)
                     local bpWin = (bpId > 0) and ("ContainerWindow_" .. bpId) or nil
                     local bpOpenNow = (bpWin ~= nil and DoesWindowNameExist(bpWin) and WindowGetShowing(bpWin)) == true

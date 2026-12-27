@@ -34,6 +34,7 @@ RDA.TTL_TICK          = "RareDropHighlightTtlTick"
 RDA.SWEEP_TICK        = "RareDropPeriodicSweepTick"
 RDA.VIGNETTE_DURATION = 10.0
 RDA.SLOT_TTL_SEC      = 30.0
+RDA.LOGIN_GRACE_SEC   = 6.0
 RDA.UI_ROWS           = 8
 RDA.SEEN_GEN_LIMIT    = 2048
 
@@ -586,6 +587,119 @@ function RDA.NotifyTradeOrShopActivity(sourceTag, durationSec)
 	end
 end
 
+-- BUG-601: Mark an owned item (e.g. equipped on Paperdoll) so unequip/resurrect never false-alerts
+function RDA.MarkOwnedItem(oid)
+	oid = tonumber(oid) or 0
+	if oid <= 0 then return end
+	RDA.SeenAlertedIds[oid] = true
+	RDA.PendingEval[oid] = nil
+end
+
+function RDA.SeedEquippedItems(playerId)
+	local pid = tonumber(playerId)
+		or (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId))
+		or 0
+	if pid <= 0 then return end
+	local pd = WindowData and WindowData.Paperdoll and WindowData.Paperdoll[pid]
+	if type(pd) ~= "table" then return end
+	local maxSlots = tonumber(pd.numSlots) or 24
+	for s = 1, maxSlots do
+		local ent = pd[s]
+		local sid = ent and tonumber(ent.slotId) or 0
+		if sid > 0 then
+			RDA.SeenAlertedIds[sid] = true
+			RDA.PendingEval[sid] = nil
+		end
+	end
+end
+
+function RDA.NotifyResurrection(durationSec)
+	local dur = tonumber(durationSec) or 5.0
+	RDA.NotifyTradeOrShopActivity("resurrect", dur)
+	RDA.SeedEquippedItems()
+end
+
+-- BUG-601: Freshly dropped loot/chest items in UO are NEVER pre-insured.
+-- Exclude Insured items unconditionally (TID 1061682 / 1076228 or "insured"/"保険").
+-- Note: Blessed items are NOT excluded because event/reward drops can arrive pre-blessed.
+-- Returns: isInsured (bool), hasKnownOpl (bool)
+function RDA.IsItemInsured(oid, livePropData)
+	oid = tonumber(oid) or 0
+	if oid <= 0 then return false, false end
+
+	local hasKnownOpl = false
+	local protMeta = nil
+	if ContainerWindow then
+		if ContainerWindow.GetProtectMeta then
+			local okM, pm = pcall(ContainerWindow.GetProtectMeta, oid)
+			if okM and type(pm) == "table" then protMeta = pm end
+		end
+		if (not protMeta) and ContainerWindow.ProtectCache and type(ContainerWindow.ProtectCache[oid]) == "table" then
+			protMeta = ContainerWindow.ProtectCache[oid]
+		end
+	end
+	if protMeta then
+		hasKnownOpl = true
+		if protMeta.isInsured == true then
+			return true, true
+		end
+	end
+
+	local propSources = {}
+	if type(livePropData) == "table" then
+		propSources[#propSources + 1] = livePropData
+		hasKnownOpl = true
+	end
+	local winProp = WindowData and WindowData.ItemProperties and WindowData.ItemProperties[oid]
+	if type(winProp) == "table" and winProp ~= livePropData then
+		propSources[#propSources + 1] = winProp
+	end
+	local cacheProp = ItemProperties and ItemProperties.CachedObjectProps and ItemProperties.CachedObjectProps[oid]
+	if type(cacheProp) == "table" and cacheProp ~= livePropData and cacheProp ~= winProp then
+		propSources[#propSources + 1] = cacheProp
+	end
+
+	for i = 1, #propSources do
+		local pd = propSources[i]
+		if type(pd.PropertiesTids) == "table" and #pd.PropertiesTids > 0 then
+			hasKnownOpl = true
+			for k = 1, #pd.PropertiesTids do
+				local tid = tonumber(pd.PropertiesTids[k]) or 0
+				if tid == 1061682 or tid == 1076228 then
+					return true, true
+				end
+			end
+		end
+		if type(pd.PropertiesList) == "table" and #pd.PropertiesList > 0 then
+			if #pd.PropertiesList >= 2 then
+				hasKnownOpl = true
+			end
+			for k = 1, #pd.PropertiesList do
+				local ln = S(pd.PropertiesList[k])
+				if ln ~= "" then
+					local low = string.lower(ln)
+					if string.find(low, "insured", 1, true) ~= nil
+						or string.find(ln, "保険", 1, true) ~= nil
+					then
+						return true, true
+					end
+				end
+			end
+		end
+		if ContainerWindow and ContainerWindow.ExtractProtectionFlags then
+			local okF, fl = pcall(ContainerWindow.ExtractProtectionFlags, pd)
+			if okF and type(fl) == "table" then
+				hasKnownOpl = true
+				if fl.isInsured == true then
+					return true, true
+				end
+			end
+		end
+	end
+
+	return false, hasKnownOpl
+end
+
 function RDA.MarkIgnoredSource(oid)
 	oid = tonumber(oid) or 0
 	if oid > 0 then
@@ -634,6 +748,7 @@ function RDA.IsSelfMoved(oid)
 end
 
 function RDA.SeedOwnedItems(contents, numItems)
+	RDA.SeedEquippedItems()
 	if type(contents) ~= "table" then return end
 	local n = math.max(tonumber(numItems) or 0, #contents)
 	for i = 1, n do
@@ -641,6 +756,7 @@ function RDA.SeedOwnedItems(contents, numItems)
 		local oid = ent and tonumber(ent.objectId) or 0
 		if oid > 0 then
 			RDA.SeenAlertedIds[oid] = true
+			RDA.PendingEval[oid] = nil
 		end
 	end
 end
@@ -750,6 +866,14 @@ function RDA.EvaluateContainerItem(containerId, oid, sourceTag, livePropData)
 		end
 	end
 
+	-- BUG-601: Never alert on Insured items (existing player gear returned on resurrect/relog/unequip)
+	local isInsured, hasKnownOpl = RDA.IsItemInsured(oid, livePropData)
+	if isInsured then
+		RDA.SeenAlertedIds[oid] = true
+		RDA.PendingEval[oid] = nil
+		return false
+	end
+
 	local rawName, oplLines = ReadCachedOplLines(oid)
 	if livePropData and type(livePropData.PropertiesList) == "table" and #livePropData.PropertiesList > 0 then
 		oplLines = livePropData.PropertiesList
@@ -759,6 +883,18 @@ function RDA.EvaluateContainerItem(containerId, oid, sourceTag, livePropData)
 	end
 	local matched, matchedName, needsOpl = RDA.MatchItem(rawName, oplLines)
 	if matched then
+		-- BUG-601: For Case 2 (direct backpack arrival), verify OPL once before alerting
+		-- so insured gear whose name matches (e.g. Enchantress' Cameo) cannot fire before OPL loads
+		if sourceTag == "backpack" and (not hasKnownOpl) and (livePropData == nil) then
+			local now = NowTime()
+			if not RDA.PendingEval[oid] then
+				RDA.PendingEval[oid] = { cid = containerId, source = sourceTag, addedAt = now }
+				if Artemis and Artemis.ContainerFilter and Artemis.ContainerFilter.RequestItemOpl then
+					pcall(Artemis.ContainerFilter.RequestItemOpl, oid, containerId)
+				end
+			end
+			return false
+		end
 		TriggerDiscovery(containerId, oid, matchedName, sourceTag)
 		return true
 	end
@@ -782,12 +918,27 @@ function RDA.OnBackpackNewItems(bpId, newIds)
 	bpId = tonumber(bpId) or 0
 	if bpId <= 0 then return end
 
+	-- BUG-601: Login grace window (6.0s) — seed delayed backpack sync items without alerting or recording as NewDroppedBags
+	local sinceLogin = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+	if sinceLogin < (RDA.LOGIN_GRACE_SEC or 6.0) then
+		for i = 1, #newIds do
+			local oid = tonumber(newIds[i]) or 0
+			if oid > 0 then
+				RDA.SeenAlertedIds[oid] = true
+				RDA.PendingEval[oid] = nil
+			end
+		end
+		return
+	end
+
 	local now = NowTime()
 	if now < (RDA.SuppressBackpackUntil or 0) then
 		for i = 1, #newIds do
 			local oid = tonumber(newIds[i]) or 0
 			if oid > 0 then
 				MarkIgnoredSource(oid)
+				RDA.SeenAlertedIds[oid] = true
+				RDA.PendingEval[oid] = nil
 			end
 		end
 		return
@@ -863,6 +1014,103 @@ function RDA.OnItemOplReady(containerId, oid, livePropData)
 		return
 	end
 	RDA.EvaluateContainerItem(cid, oid, pend.source, livePropData)
+end
+
+-- BUG-601 Regression Self-Test (Insured guard / Blessed allowed / Case 2 OPL wait / Login grace / Resurrect / Owned seed)
+function RDA.RunBug601SelfTest()
+	local res = { passed = 0, failed = 0, checks = {} }
+	local function chk(cond, name)
+		if cond then
+			res.passed = res.passed + 1
+			res.checks[#res.checks + 1] = { name = name, ok = true }
+		else
+			res.failed = res.failed + 1
+			res.checks[#res.checks + 1] = { name = name, ok = false }
+		end
+	end
+
+	local origEnabled   = RDA.Enabled
+	local origVig       = RDA.VignetteEnabled
+	local origSlot      = RDA.SlotColorEnabled
+	local origSeen      = RDA.SeenAlertedIds
+	local origPend      = RDA.PendingEval
+	local origSupp      = RDA.SuppressBackpackUntil
+	local origWinData   = WindowData
+	local origInterface = Interface
+
+	local okRun, errRun = pcall(function()
+		RDA.Enabled               = true
+		RDA.VignetteEnabled       = false
+		RDA.SlotColorEnabled      = false
+		RDA.SeenAlertedIds        = {}
+		RDA.PendingEval           = {}
+		RDA.SuppressBackpackUntil = 0
+		Interface = { TimeSinceLogin = 120.0 }
+
+		local OID_INSURED  = 9006011
+		local OID_BLESSED  = 9006012
+		local OID_WAIT     = 9006013
+		local OID_OWNED    = 9006014
+		local OID_LOGIN    = 9006015
+		local OID_RESURR   = 9006016
+
+		WindowData = {
+			ObjectInfo = {
+				[OID_INSURED] = { name = W("Enchantress' Cameo") },
+				[OID_BLESSED] = { name = W("Enchantress' Cameo") },
+				[OID_WAIT]    = { name = W("Enchantress' Cameo") },
+				[OID_OWNED]   = { name = W("Enchantress' Cameo") },
+			},
+			ItemProperties = {
+				[OID_INSURED] = { PropertiesTids = { 1042971, 1061682 }, PropertiesList = { W("Enchantress' Cameo"), W("Insured") } },
+				[OID_BLESSED] = { PropertiesTids = { 1042971, 1038021 }, PropertiesList = { W("Enchantress' Cameo"), W("Blessed") } },
+			},
+		}
+
+		-- 1. Insured item MUST NOT alert and MUST be recorded in SeenAlertedIds
+		local firedIns = RDA.EvaluateContainerItem(100, OID_INSURED, "backpack")
+		chk(firedIns == false and RDA.SeenAlertedIds[OID_INSURED] == true, "CASE1_INSURED_EXCLUDED")
+
+		-- 2. Blessed-only item MUST still alert
+		local firedBls = RDA.EvaluateContainerItem(100, OID_BLESSED, "backpack")
+		chk(firedBls == true, "CASE2_BLESSED_STILL_ALERTS")
+
+		-- 3. Case 2 without OPL waits in PendingEval, then blocks when Insured OPL arrives
+		local firedWait = RDA.EvaluateContainerItem(100, OID_WAIT, "backpack")
+		chk(firedWait == false and RDA.PendingEval[OID_WAIT] ~= nil, "CASE3A_WAIT_FOR_OPL")
+		RDA.OnItemOplReady(100, OID_WAIT, { PropertiesTids = { 1061682 }, PropertiesList = { W("Enchantress' Cameo"), W("保険") } })
+		chk(RDA.SeenAlertedIds[OID_WAIT] == true and RDA.PendingEval[OID_WAIT] == nil, "CASE3B_BLOCKED_ON_INSURED_OPL")
+
+		-- 4. MarkOwnedItem blocks subsequent backpack return
+		RDA.MarkOwnedItem(OID_OWNED)
+		local firedOwned = RDA.EvaluateContainerItem(100, OID_OWNED, "backpack")
+		chk(firedOwned == false, "CASE4_OWNED_EQUIP_BLOCKED")
+
+		-- 5. Login grace (< 6.0s) seeds SeenAlertedIds without alerting
+		Interface = { TimeSinceLogin = 2.0 }
+		RDA.OnBackpackNewItems(100, { OID_LOGIN })
+		chk(RDA.SeenAlertedIds[OID_LOGIN] == true and RDA.PendingEval[OID_LOGIN] == nil, "CASE5_LOGIN_GRACE_SEEDS")
+
+		-- 6. NotifyResurrection suppresses backpack alerts and marks SeenAlertedIds
+		Interface = { TimeSinceLogin = 120.0 }
+		RDA.NotifyResurrection(5.0)
+		RDA.OnBackpackNewItems(100, { OID_RESURR })
+		chk(RDA.SeenAlertedIds[OID_RESURR] == true and RDA.PendingEval[OID_RESURR] == nil, "CASE6_RESURRECT_SUPPRESS_SEEDS")
+	end)
+
+	RDA.Enabled               = origEnabled
+	RDA.VignetteEnabled       = origVig
+	RDA.SlotColorEnabled      = origSlot
+	RDA.SeenAlertedIds        = origSeen
+	RDA.PendingEval           = origPend
+	RDA.SuppressBackpackUntil = origSupp
+	WindowData                = origWinData
+	Interface                 = origInterface
+
+	if not okRun then
+		chk(false, "RUNTIME_ERROR: " .. tostring(errRun))
+	end
+	return res
 end
 
 ----------------------------------------------------------------

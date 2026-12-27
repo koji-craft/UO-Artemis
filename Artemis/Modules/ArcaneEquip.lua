@@ -965,6 +965,16 @@ function AEQ.PrepareRunner(macroId)
 	local mIdx = AEQ.ResolveRunnerMacroIndex(macroId)
 	if mIdx <= 0 then return end
 
+	-- [BUG-601] Suppress false RareDropAlert when swapped-off gear returns to backpack
+	if Artemis and Artemis.RareDropAlert then
+		if Artemis.RareDropAlert.SeedEquippedItems then
+			pcall(Artemis.RareDropAlert.SeedEquippedItems)
+		end
+		if Artemis.RareDropAlert.NotifyTradeOrShopActivity then
+			pcall(Artemis.RareDropAlert.NotifyTradeOrShopActivity, "equip_swap", 3.0)
+		end
+	end
+
 	local barId = StaticMacroBarId()
 	local meta = AEQ.LoadMeta(macroId)
 	local extraTypeMap = BuildExtraTypeToKindMap(meta)

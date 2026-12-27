@@ -1645,6 +1645,11 @@ function PaperdollWindow.UpdatePaperdoll(windowName, paperdollId)
                     end
                     local prevId = PaperdollWindow.RegisteredSlotObjects[paperdollId][index]
                     PaperdollWindow.RegisteredSlotObjects[paperdollId][index] = itemId
+                    -- [BUG-601] Pre-seed self equipped items into RareDropAlert so unequip/resurrect never false-alerts
+                    local selfPid = WindowData and WindowData.PlayerStatus and WindowData.PlayerStatus.PlayerId
+                    if selfPid and paperdollId == selfPid and Artemis and Artemis.RareDropAlert and Artemis.RareDropAlert.MarkOwnedItem then
+                        Artemis.RareDropAlert.MarkOwnedItem(itemId)
+                    end
                     if prevId and prevId ~= itemId and prevId ~= 0 and (not ContainerWindow or not ContainerWindow.CanUnregisterObjectInfo or ContainerWindow.CanUnregisterObjectInfo(prevId, nil)) then
                         pcall(UnregisterWindowData, WindowData.ObjectInfo.Type, prevId)
                     end
