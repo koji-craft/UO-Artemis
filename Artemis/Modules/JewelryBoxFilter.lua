@@ -1477,6 +1477,7 @@ local function CreateSlotNode(parent, idx)
 			end
 			JBF.DetachLiveGumpImages()
 			if GenericGumpOnClicked then
+				if GenericGump and GenericGump.NoteProgrammaticClick then GenericGump.NoteProgrammaticClick() end
 				pcall(GenericGumpOnClicked, sd.widgetId or g.winId, sd.widgetWin)
 			end
 		end,
@@ -1684,6 +1685,7 @@ local function OnClickCategoryTab(catKey)
 	JBF._SelectedCat = catKey
 	ProbeLog("CLICK_CAT", string.format("cat=%s win=%s id=%s exists=%s", tostring(catKey), tostring(b.winName), tostring(b.widgetId or g.winId), tostring(DoesWindowNameExist(b.winName))))
 	if GenericGumpOnClicked then
+		if GenericGump and GenericGump.NoteProgrammaticClick then GenericGump.NoteProgrammaticClick() end
 		pcall(GenericGumpOnClicked, b.widgetId or g.winId, b.winName)
 	end
 	JBF.RefreshCustomWindow()
@@ -1696,6 +1698,7 @@ local function OnClickAddJewelry()
 		return
 	end
 	if GenericGumpOnClicked then
+		if GenericGump and GenericGump.NoteProgrammaticClick then GenericGump.NoteProgrammaticClick() end
 		pcall(GenericGumpOnClicked, g.addBtnId or g.winId, g.addBtnWin)
 	end
 end
@@ -1733,10 +1736,12 @@ local function ClickPageButton(g, direction)
 	-- OnFastTick detaches old images automatically as soon as the new page gump arrives.
 	if direction == "next" and g.nextBtnWin and DoesWindowNameExist(g.nextBtnWin) then
 		ProbeLog("CLICK_PAGE", string.format("dir=next curPage=%d/%d win=%s id=%s", g.curPage or 0, g.totalPages or 0, tostring(g.nextBtnWin), tostring(g.nextBtnId or g.winId)))
+		if GenericGump and GenericGump.NoteProgrammaticClick then GenericGump.NoteProgrammaticClick() end
 		pcall(GenericGumpOnClicked, g.nextBtnId or g.winId, g.nextBtnWin)
 		return true
 	elseif direction == "prev" and g.prevBtnWin and DoesWindowNameExist(g.prevBtnWin) then
 		ProbeLog("CLICK_PAGE", string.format("dir=prev curPage=%d/%d win=%s id=%s", g.curPage or 0, g.totalPages or 0, tostring(g.prevBtnWin), tostring(g.prevBtnId or g.winId)))
+		if GenericGump and GenericGump.NoteProgrammaticClick then GenericGump.NoteProgrammaticClick() end
 		pcall(GenericGumpOnClicked, g.prevBtnId or g.winId, g.prevBtnWin)
 		return true
 	end

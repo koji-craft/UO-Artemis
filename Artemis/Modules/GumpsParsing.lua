@@ -21,6 +21,9 @@ GumpsParsing.ToShow = GumpsParsing.ToShow or {}
 -- so Artemis never mutates, hides, or runs multi-module label scans against them (matches Default UI 1:1).
 GumpsParsing.PassthroughGumpIds = GumpsParsing.PassthroughGumpIds or {}
 GumpsParsing._RecentGumpLifecycle = GumpsParsing._RecentGumpLifecycle or {}
+-- BUG-609: Dynamically discovered managed custom-ID gumps (e.g. EA non-498 Runic Atlas) are
+-- permanently shielded from PassthroughGumpIds false positives.
+GumpsParsing.KnownManagedGumpIds = GumpsParsing.KnownManagedGumpIds or {}
 
 GumpsParsing.SOSTids = {1153537, 1153538, 1153539, 1153540, 1153541, 1153542, 1153543, 1153544, 1153545, 1153546, 1153547, 1153548, 1153549, 1153550, 1153584, 1153585, 1153586}
 
@@ -99,9 +102,51 @@ GumpsParsing.GumpMaps = {
 -- GumpsParsing Functions
 ----------------------------------------------------------------
 
-function GumpsParsing.NoteGumpLifecycle(gumpID, windowName, kind)
-	if not gumpID or (GumpsParsing.GumpMaps and GumpsParsing.GumpMaps[gumpID]) then
+function GumpsParsing.MarkManagedGump(gumpID, kind)
+	local numId = tonumber(gumpID)
+	if not numId or numId == 0 then
 		return
+	end
+	GumpsParsing.KnownManagedGumpIds[numId] = kind or "Managed"
+	if GumpsParsing.PassthroughGumpIds then
+		GumpsParsing.PassthroughGumpIds[numId] = nil
+	end
+	if GumpsParsing._RecentGumpLifecycle then
+		GumpsParsing._RecentGumpLifecycle[numId] = nil
+	end
+end
+
+local function CountGumpButtons(gumpID, windowName)
+	local btnCount = 0
+	if windowName and windowName ~= "" and GenericGump and GenericGump.ButtonsByWindow and type(GenericGump.ButtonsByWindow[windowName]) == "table" then
+		btnCount = #GenericGump.ButtonsByWindow[windowName]
+	end
+	if btnCount == 0 and GumpData and GumpData.Gumps and GumpData.Gumps[gumpID] and type(GumpData.Gumps[gumpID].Buttons) == "table" then
+		for _ in pairs(GumpData.Gumps[gumpID].Buttons) do
+			btnCount = btnCount + 1
+		end
+	end
+	return btnCount
+end
+
+function GumpsParsing.NoteGumpLifecycle(gumpID, windowName, kind)
+	if not gumpID then
+		return
+	end
+	if (GumpsParsing.GumpMaps and GumpsParsing.GumpMaps[gumpID])
+		or (GumpsParsing.KnownManagedGumpIds and GumpsParsing.KnownManagedGumpIds[gumpID])
+	then
+		return
+	end
+	if kind == "arrive" and windowName and windowName ~= ""
+		and Artemis and Artemis.RunebookManager and Artemis.RunebookManager.IsRunicAtlasWindow
+	then
+		local gData = GumpData and GumpData.Gumps and GumpData.Gumps[gumpID]
+		local okA, isAtlas = pcall(Artemis.RunebookManager.IsRunicAtlasWindow, windowName, gumpID, gData)
+		if okA and isAtlas == true then
+			GumpsParsing.MarkManagedGump(gumpID, "RunicAtlas")
+			return
+		end
 	end
 	local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
 	local rec = GumpsParsing._RecentGumpLifecycle[gumpID]
@@ -110,13 +155,15 @@ function GumpsParsing.NoteGumpLifecycle(gumpID, windowName, kind)
 		return
 	end
 	if kind == "arrive" and windowName and windowName ~= "" and windowName ~= rec.lastWin then
-		-- BUG-594: Only count server-pushed refreshes (no user gump click in the last 1.5s)
-		-- so rapid user page-flips in Jewelry Box / Davies' Locker / Crafting never trigger passthrough.
+		-- BUG-609: Never auto-passthrough interactive gumps (>2 buttons such as Runic Atlas / Jewelry Box / Davies' Locker).
+		-- Only pure display-only 1Hz server HUD gumps (btnCount <= 2) with 3+ consecutive unclicked 0.4s..2.5s refreshes qualify.
+		local btnCount = CountGumpButtons(gumpID, windowName)
 		local lastClick = (GenericGump and tonumber(GenericGump._LastClickAt)) or -999
-		local isUserDriven = ((now - lastClick) <= 1.5)
-		if (not isUserDriven) and (now - (rec.lastAt or 0)) <= 3.5 then
+		local isUserDriven = ((now - lastClick) <= 2.0)
+		local dt = now - (rec.lastAt or 0)
+		if btnCount <= 2 and (not isUserDriven) and dt >= 0.4 and dt <= 2.5 then
 			rec.rapidCount = (rec.rapidCount or 0) + 1
-			if rec.rapidCount >= 2 then
+			if rec.rapidCount >= 3 then
 				GumpsParsing.PassthroughGumpIds[gumpID] = true
 				if GenericGump and GenericGump.ProbeLog then
 					GenericGump.ProbeLog("PASSTHROUGH_1HZ", gumpID, windowName, "rapidCount=" .. tostring(rec.rapidCount))
@@ -169,7 +216,9 @@ end
 
 function GumpsParsing.IsPassthroughGump(gumpID, data)
 	if not gumpID then return false end
-	if GumpsParsing.GumpMaps and GumpsParsing.GumpMaps[gumpID] then
+	if (GumpsParsing.GumpMaps and GumpsParsing.GumpMaps[gumpID])
+		or (GumpsParsing.KnownManagedGumpIds and GumpsParsing.KnownManagedGumpIds[gumpID])
+	then
 		return false
 	end
 	if GumpsParsing.PassthroughGumpIds and GumpsParsing.PassthroughGumpIds[gumpID] then
@@ -507,6 +556,7 @@ function GumpsParsing.MainParsingCheck(timePassed)
 				if GenericGump and GenericGump.ProbeLog then GenericGump.ProbeLog("ATLAS_POST", gumpID, rawWin, "atlas=" .. tostring(isAtlas)) end
 			end
 			if isAtlas then
+				GumpsParsing.MarkManagedGump(gumpID, "RunicAtlas")
 				GumpsParsing.ToShow[gumpID] = 0
 				if Artemis.RunebookManager.StageRawAtlasOffscreen then
 					Artemis.RunebookManager.StageRawAtlasOffscreen(rawWin)
@@ -592,7 +642,9 @@ function GumpsParsing.PressButton(gumpID, buttonID)
 	if not GumpData or not GumpData.Gumps[gumpID] or not GumpData.Gumps[gumpID].windowName then
 		return
 	end
-	if GenericGump then
+	if GenericGump and GenericGump.NoteProgrammaticClick then
+		GenericGump.NoteProgrammaticClick()
+	elseif GenericGump then
 		GenericGump._LastClickAt = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
 	end
 	local gumpId = WindowGetId(GumpData.Gumps[gumpID].windowName)

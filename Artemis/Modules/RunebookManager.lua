@@ -823,6 +823,11 @@ local function PressRawGumpButton(rawWin, btnWin)
 		end
 	end
 	if gumpId and gumpId ~= 0 then
+		if GenericGump and GenericGump.NoteProgrammaticClick then
+			GenericGump.NoteProgrammaticClick()
+		elseif GenericGump then
+			GenericGump._LastClickAt = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+		end
 		pcall(GenericGumpOnClicked, gumpId, btnWin)
 		return true
 	end
@@ -2755,8 +2760,15 @@ local function IsRunicAtlasWindow(topWin, gumpID, gumpData)
 	if numGumpId == 498 then
 		return true
 	end
-	if GenericGump and GenericGump.GumpsList and tonumber(GenericGump.GumpsList[topWin]) == 498 then
+	-- BUG-609: O(1) recognition for previously verified EA custom-ID Runic Atlas (works even on Frame 0)
+	if numGumpId ~= 0 and GumpsParsing and GumpsParsing.KnownManagedGumpIds and GumpsParsing.KnownManagedGumpIds[numGumpId] == "RunicAtlas" then
 		return true
+	end
+	if GenericGump and GenericGump.GumpsList then
+		local listedId = tonumber(GenericGump.GumpsList[topWin]) or 0
+		if listedId == 498 or (listedId ~= 0 and GumpsParsing and GumpsParsing.KnownManagedGumpIds and GumpsParsing.KnownManagedGumpIds[listedId] == "RunicAtlas") then
+			return true
+		end
 	end
 
 	-- Custom-shard non-498 Runic Atlas fallback: require >=18 buttons (16 rune gems + management/spell buttons)
@@ -2814,9 +2826,13 @@ local function IsRunicAtlasWindow(topWin, gumpID, gumpData)
 
 	if matchScore >= 3 then
 		RB._NonAtlasCache[topWin] = nil
+		if numGumpId ~= 0 and GumpsParsing and GumpsParsing.MarkManagedGump then
+			GumpsParsing.MarkManagedGump(numGumpId, "RunicAtlas")
+		end
 		return true
 	end
-	if hasAnyLabelText or lblCount > 0 then
+	-- BUG-609: Only negative-cache once at least one label string has actually populated (never poison on Frame 0)
+	if hasAnyLabelText then
 		-- Lazy purge of closed windows from negative cache
 		for k, _ in pairs(RB._NonAtlasCache) do
 			if not DoesWindowNameExist(k) then
@@ -2977,6 +2993,13 @@ function RB.OnRunicAtlasUpdated(gumpID, gumpData, explicitRawWin)
 	end
 	if not rawWin or rawWin == "" or not DoesWindowNameExist(rawWin) then
 		return
+	end
+	local regGid = tonumber(gumpID)
+		or (GenericGump and GenericGump.GumpsList and tonumber(GenericGump.GumpsList[rawWin]))
+		or (WindowGetId and tonumber(WindowGetId(rawWin)))
+		or 0
+	if regGid ~= 0 and GumpsParsing and GumpsParsing.MarkManagedGump then
+		GumpsParsing.MarkManagedGump(regGid, "RunicAtlas")
 	end
 
 	-- [BUG-091] Stage rawWin off-screen (-5000, -5000) with alpha=0 BEFORE Show so UOSA C++ computes relative child positions invisibly

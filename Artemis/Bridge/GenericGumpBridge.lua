@@ -811,9 +811,10 @@ function GenericGump.Shutdown()
 				GumpsParsing.ToShow[gumpID] = nil
 				GumpData.Gumps[gumpID] = nil
 			else
-				-- BUG-594: Restrict PendingRefreshedGumps restoration strictly to managed GumpMaps gumps (never restore stale gData for 1Hz VvV/unknown gumps!)
-				local isManagedRefresh = (GumpsParsing.GumpMaps and GumpsParsing.GumpMaps[gumpID] ~= nil)
-					and not (GumpsParsing.PassthroughGumpIds and GumpsParsing.PassthroughGumpIds[gumpID])
+				-- BUG-609: Restore PendingRefreshedGumps handoff for all non-passthrough gumps
+				-- (including EA custom-ID Runic Atlas, Jewelry Box, Davies' Locker, etc.)
+				-- while still excluding 1Hz VvV passthrough gumps.
+				local isManagedRefresh = not (GumpsParsing.PassthroughGumpIds and GumpsParsing.PassthroughGumpIds[gumpID])
 				if isManagedRefresh then
 					local newWin = gData.windowName
 					if not newWin or newWin == "" or newWin == windowName then
@@ -898,10 +899,16 @@ function GenericGump.Shutdown()
 	GenericGump.ProbeLog("SHUTDOWN_POST", gumpID or 0, windowName, "")
 end
 
+-- BUG-609: Record programmatic GenericGumpOnClicked invocations (e.g. RunebookManager / JewelryBoxFilter)
+-- so server responses are recognized as user/UI-driven refreshes rather than unsolicited 1Hz pushes.
+function GenericGump.NoteProgrammaticClick()
+	GenericGump._LastClickAt = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+end
+
 function GenericGump.OnClicked()
 	local windowName = SystemData.ActiveWindow and SystemData.ActiveWindow.name
 	if not windowName then return end
-	GenericGump._LastClickAt = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+	GenericGump.NoteProgrammaticClick()
 	if Artemis and Artemis.VeteranReward and Artemis.VeteranReward.InterceptButtonClick then
 		local ok, handled = pcall(Artemis.VeteranReward.InterceptButtonClick, windowName)
 		if ok and handled then
@@ -1007,18 +1014,32 @@ function GenericGump.RunBug594SelfTest()
 		end
 	end
 
-	local origExist   = DoesWindowNameExist
-	local origKnownL  = GenericGump.KnownLabelWindows
-	local origPass    = GumpsParsing and GumpsParsing.PassthroughGumpIds
-	local origRecent  = GumpsParsing and GumpsParsing._RecentGumpLifecycle
-	local origClickAt = GenericGump._LastClickAt
+	local origExist    = DoesWindowNameExist
+	local origLblGet   = LabelGetText
+	local origKnownL   = GenericGump.KnownLabelWindows
+	local origBtnsByW  = GenericGump.ButtonsByWindow
+	local origLblsByW  = GenericGump.LabelsByWindow
+	local origPass     = GumpsParsing and GumpsParsing.PassthroughGumpIds
+	local origRecent   = GumpsParsing and GumpsParsing._RecentGumpLifecycle
+	local origManaged  = GumpsParsing and GumpsParsing.KnownManagedGumpIds
+	local origClickAt  = GenericGump._LastClickAt
+	local origTime     = Interface and Interface.TimeSinceLogin
+	local origNonAtlas = Artemis and Artemis.RunebookManager and Artemis.RunebookManager._NonAtlasCache
 
 	local okRun, runErr = pcall(function()
 		-- 1. Parent GenericGumpN is strictly rejected by ResolveSafeLabelWindow
 		DoesWindowNameExist = function(n)
 			return n == "GenericGump42" or n == "GenericGump42Label1" or n == "GenericGump42Item1ChildLabel"
+				or n == "GenericGump909" or n == "GenericGump909Label1" or n == "GenericGump909Label2" or n == "GenericGump909Label3"
+				or n == "GenericGump801" or n == "GenericGump802" or n == "GenericGump803" or n == "GenericGump804"
+				or n == "GenericGump701" or n == "GenericGump702" or n == "GenericGump703" or n == "GenericGump704"
 		end
-		GenericGump.KnownLabelWindows = { ["GenericGump42Label1"] = true }
+		GenericGump.KnownLabelWindows = {
+			["GenericGump42Label1"]  = true,
+			["GenericGump909Label1"] = true,
+			["GenericGump909Label2"] = true,
+			["GenericGump909Label3"] = true,
+		}
 		assertCheck(GenericGump.IsParentGumpWindow("GenericGump42") == true, "CASE1_PARENT_WIN_DETECTED")
 		assertCheck(GenericGump.ResolveSafeLabelWindow("GenericGump42") == nil, "CASE2_PARENT_WIN_REJECTED")
 		assertCheck(GenericGump.ResolveSafeLabelWindow("GenericGump42Label1") == "GenericGump42Label1", "CASE3_KNOWN_LABEL_ALLOWED")
@@ -1028,25 +1049,103 @@ function GenericGump.RunBug594SelfTest()
 		assertCheck(GenericGump.SafeReplaceTokens(nil, { L"x" }) == nil, "CASE5_SAFE_REPLACE_NIL_TID")
 		assertCheck(GenericGump.SafeReplaceTokens(0, "bad") == nil, "CASE6_SAFE_REPLACE_ZERO_TID")
 
-		-- 3. VvV signature & server-pushed 1Hz passthrough (never blocks managed GumpMaps or user-clicked page flips)
+		-- 3. VvV signature & server-pushed 1Hz passthrough (never blocks managed GumpMaps or interactive gumps)
 		if GumpsParsing then
 			GumpsParsing.PassthroughGumpIds   = {}
 			GumpsParsing._RecentGumpLifecycle = {}
+			GumpsParsing.KnownManagedGumpIds  = {}
 			GenericGump._LastClickAt          = -999
 			local vvvData = { windowName = "GenericGump99", Labels = { [1] = { text = L"Fight for the Altar!" } } }
 			assertCheck(GumpsParsing.IsPassthroughGump(777594, vvvData) == true, "CASE7_VVV_SIG_PASSTHROUGH")
 			assertCheck(GumpsParsing.IsPassthroughGump(498, vvvData) == false, "CASE8_MANAGED_GUMPMAP_NEVER_PASSTHROUGH")
 			assertCheck(GenericGump.DEBUG_CRASH_PROBE == false, "CASE9_PROBE_DEFAULT_OFF")
 			assertCheck(type(GenericGump.PROBE_FILE_PATH) == "string" and GenericGump.PROBE_FILE_PATH == "logs/artemis_gump_probe.txt", "CASE10_PROBE_PATH_PLAIN_STRING")
+
+			-- 4. BUG-609 regression cases
+			Interface = Interface or {}
+			local fake20Btns = {}
+			for i = 1, 20 do fake20Btns[i] = "Btn" .. tostring(i) end
+			GenericGump.ButtonsByWindow = {
+				["GenericGump801"] = fake20Btns,
+				["GenericGump802"] = fake20Btns,
+				["GenericGump803"] = fake20Btns,
+				["GenericGump804"] = fake20Btns,
+				["GenericGump909"] = fake20Btns,
+			}
+			GenericGump.LabelsByWindow = {
+				["GenericGump909"] = {
+					{ windowName = "GenericGump909Label1" },
+					{ windowName = "GenericGump909Label2" },
+					{ windowName = "GenericGump909Label3" },
+				},
+			}
+			-- Case 11: Interactive custom-ID Runic Atlas (>2 buttons) never flagged passthrough across 4 consecutive 1s updates
+			Interface.TimeSinceLogin = 100.0
+			GumpsParsing.NoteGumpLifecycle(888498, "GenericGump801", "arrive")
+			Interface.TimeSinceLogin = 101.0
+			GumpsParsing.NoteGumpLifecycle(888498, "GenericGump802", "arrive")
+			Interface.TimeSinceLogin = 102.0
+			GumpsParsing.NoteGumpLifecycle(888498, "GenericGump803", "arrive")
+			Interface.TimeSinceLogin = 103.0
+			GumpsParsing.NoteGumpLifecycle(888498, "GenericGump804", "arrive")
+			assertCheck(not GumpsParsing.PassthroughGumpIds[888498], "CASE11_BUG609_CUSTOM_ATLAS_NEVER_PASSTHROUGH")
+
+			-- Case 12: MarkManagedGump shields custom ID from IsPassthroughGump & enables O(1) IsRunicAtlasWindow
+			GumpsParsing.PassthroughGumpIds[888498] = true
+			GumpsParsing.MarkManagedGump(888498, "RunicAtlas")
+			local managedShieldOk = (GumpsParsing.IsPassthroughGump(888498, vvvData) == false)
+				and (not GumpsParsing.PassthroughGumpIds[888498])
+			if Artemis and Artemis.RunebookManager and Artemis.RunebookManager.IsRunicAtlasWindow then
+				managedShieldOk = managedShieldOk and (Artemis.RunebookManager.IsRunicAtlasWindow("GenericGump42", 888498, nil) == true)
+			end
+			assertCheck(managedShieldOk, "CASE12_BUG609_KNOWN_MANAGED_PROTECTED")
+
+			-- Case 13: Frame-0 empty labels (lblCount > 0, hasAnyLabelText == false) never poison _NonAtlasCache
+			if Artemis and Artemis.RunebookManager and Artemis.RunebookManager.IsRunicAtlasWindow then
+				Artemis.RunebookManager._NonAtlasCache = {}
+				LabelGetText = function() return L"" end
+				local f0Res = Artemis.RunebookManager.IsRunicAtlasWindow("GenericGump909", 888499, {})
+				local f0Clean = (f0Res == false) and (Artemis.RunebookManager._NonAtlasCache["GenericGump909"] == nil)
+				LabelGetText = function(w)
+					if w == "GenericGump909Label1" then return L"Rename Book"
+					elseif w == "GenericGump909Label2" then return L"Drop Rune"
+					elseif w == "GenericGump909Label3" then return L"Recall (Spell)" end
+					return L""
+				end
+				local f1Res = Artemis.RunebookManager.IsRunicAtlasWindow("GenericGump909", 888499, {})
+				assertCheck(f0Clean and (f1Res == true) and (GumpsParsing.KnownManagedGumpIds[888499] == "RunicAtlas"), "CASE13_BUG609_FRAME0_NO_NONATLAS_POISON")
+			else
+				assertCheck(true, "CASE13_BUG609_FRAME0_NO_NONATLAS_POISON")
+			end
+
+			-- Case 14: Unclicked 1Hz low-button VvV HUD gump (<=2 buttons) still triggers passthrough after 3 refreshes
+			GenericGump._LastClickAt = -999
+			Interface.TimeSinceLogin = 200.0
+			GumpsParsing.NoteGumpLifecycle(777595, "GenericGump701", "arrive")
+			Interface.TimeSinceLogin = 201.0
+			GumpsParsing.NoteGumpLifecycle(777595, "GenericGump702", "arrive")
+			Interface.TimeSinceLogin = 202.0
+			GumpsParsing.NoteGumpLifecycle(777595, "GenericGump703", "arrive")
+			Interface.TimeSinceLogin = 203.0
+			GumpsParsing.NoteGumpLifecycle(777595, "GenericGump704", "arrive")
+			assertCheck(GumpsParsing.PassthroughGumpIds[777595] == true, "CASE14_BUG609_VVV_LOW_BTN_STILL_PASSTHROUGH")
 		end
 	end)
 
 	DoesWindowNameExist           = origExist
+	LabelGetText                  = origLblGet
 	GenericGump.KnownLabelWindows = origKnownL
+	GenericGump.ButtonsByWindow   = origBtnsByW
+	GenericGump.LabelsByWindow    = origLblsByW
 	GenericGump._LastClickAt      = origClickAt
+	if Interface then Interface.TimeSinceLogin = origTime end
+	if Artemis and Artemis.RunebookManager then
+		Artemis.RunebookManager._NonAtlasCache = origNonAtlas
+	end
 	if GumpsParsing then
 		GumpsParsing.PassthroughGumpIds   = origPass
 		GumpsParsing._RecentGumpLifecycle = origRecent
+		GumpsParsing.KnownManagedGumpIds  = origManaged
 	end
 
 	if not okRun then
