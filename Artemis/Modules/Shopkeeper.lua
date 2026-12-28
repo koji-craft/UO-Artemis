@@ -29,6 +29,13 @@ Shopkeeper = {}
 Shopkeeper.OpenWindows    = {} -- [winName] = state table
 Shopkeeper.ActiveMerchant = nil
 
+-- BUG-606: Hoist layout constants to top of module so ApplyWindowChrome & RenderItemRows share lexical scope
+local VISIBLE_ROWS     = 8
+local ROW_PITCH        = 46
+local SCROLL_TRACK_Y   = 96
+local SCROLL_TRACK_H   = 320
+local ROW_BTN_SUFFIXES = { "BtnZero", "BtnM10", "BtnM1", "BtnQty", "BtnP1", "BtnP10", "BtnMax" }
+
 local function W(str)
 	if type(str) == "wstring" then return str end
 	if Artemis and Artemis.W then
@@ -830,12 +837,6 @@ function Shopkeeper.RefreshMerchantData(win)
 
 	Shopkeeper.RenderItemRows(win)
 end
-
-local VISIBLE_ROWS = 8
-local ROW_PITCH    = 46
-local SCROLL_TRACK_Y = 96
-local SCROLL_TRACK_H = 320
-local ROW_BTN_SUFFIXES = { "BtnZero", "BtnM10", "BtnM1", "BtnQty", "BtnP1", "BtnP10", "BtnMax" }
 
 function Shopkeeper.UpdateScrollbarVisuals(win, st)
 	if not st or not DoesWindowNameExist(win) then return end
