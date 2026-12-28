@@ -769,6 +769,130 @@ local function GetScrollEnum(go, name, fallback)
 	return fallback
 end
 
+-- BUG-613: Official UOSA mouseScrollUpAction / mouseScrollDownAction behaviors (14 standard / 7 legacy targeting)
+SM.SCROLL_WHEEL_BEHAVIORS = {
+	-- Common 7 (SA Standard & Legacy Targeting)
+	{ enumName = "MOUSESCROLL_ZOOM_IN_CAMERA",        fallback = 1,  legacy = true,  ja = "カメラズームイン",       en = "Zoom In Camera" },
+	{ enumName = "MOUSESCROLL_ZOOM_OUT_CAMERA",       fallback = 2,  legacy = true,  ja = "カメラズームアウト",     en = "Zoom Out Camera" },
+	{ enumName = "MOUSESCROLL_CURSOR_TARGET_LAST",    fallback = 9,  legacy = true,  ja = "ラストターゲット",       en = "Cursor Target Last" },
+	{ enumName = "MOUSESCROLL_CURSOR_TARGET_SELF",    fallback = 10, legacy = true,  ja = "自身をターゲット",       en = "Cursor Target Self" },
+	{ enumName = "MOUSESCROLL_CYCLE_CURSOR_TARGET",   fallback = 12, legacy = true,  ja = "カーソルターゲット切替", en = "Cycle Cursor Target" },
+	{ enumName = "MOUSESCROLL_CLEAR_TARGET_QUEUE",    fallback = 13, legacy = true,  ja = "ターゲットキュー消去",   en = "Clear Target Queue" },
+	{ enumName = "MOUSESCROLL_NONE",                  fallback = 14, legacy = true,  ja = "なし（視点固定）",       en = "None (Lock Camera)" },
+	-- SA Standard Targeting only (+7)
+	{ enumName = "MOUSESCROLL_TARGET_NEXT_FRIENDLY",  fallback = 3,  legacy = false, ja = "次の味方をターゲット",   en = "Target Next Friendly" },
+	{ enumName = "MOUSESCROLL_TARGET_LAST_FRIENDLY",  fallback = 4,  legacy = false, ja = "前の味方をターゲット",   en = "Target Last Friendly" },
+	{ enumName = "MOUSESCROLL_TARGET_NEXT_ENEMY",     fallback = 5,  legacy = false, ja = "次の敵をターゲット",     en = "Target Next Enemy" },
+	{ enumName = "MOUSESCROLL_TARGET_LAST_ENEMY",     fallback = 6,  legacy = false, ja = "前の敵をターゲット",     en = "Target Last Enemy" },
+	{ enumName = "MOUSESCROLL_TARGET_NEXT_ANY",       fallback = 7,  legacy = false, ja = "次の対象をターゲット",   en = "Target Next Any" },
+	{ enumName = "MOUSESCROLL_TARGET_LAST_ANY",       fallback = 8,  legacy = false, ja = "前の対象をターゲット",   en = "Target Last Any" },
+	{ enumName = "MOUSESCROLL_CURSOR_TARGET_CURRENT", fallback = 11, legacy = false, ja = "現在ターゲット指定",     en = "Cursor Target Current" },
+}
+
+function SM.GetAvailableScrollWheelBehaviors()
+	local go = SystemData and SystemData.Settings and SystemData.Settings.GameOptions
+	local isLegacy = (go and go.legacyTargeting == true)
+	local out = {}
+	for i = 1, #SM.SCROLL_WHEEL_BEHAVIORS do
+		local b = SM.SCROLL_WHEEL_BEHAVIORS[i]
+		if (not isLegacy) or b.legacy then
+			out[#out + 1] = {
+				enumVal  = GetScrollEnum(go, b.enumName, b.fallback),
+				enumName = b.enumName,
+				ja       = b.ja,
+				en       = b.en,
+			}
+		end
+	end
+	return out
+end
+
+function SM.GetScrollWheelBehaviorLabel(enumVal)
+	local go = SystemData and SystemData.Settings and SystemData.Settings.GameOptions
+	local val = tonumber(enumVal)
+	local enMode = (Artemis and Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
+	for i = 1, #SM.SCROLL_WHEEL_BEHAVIORS do
+		local b = SM.SCROLL_WHEEL_BEHAVIORS[i]
+		if GetScrollEnum(go, b.enumName, b.fallback) == val then
+			return enMode and b.en or b.ja
+		end
+	end
+	return enMode and ("Custom (" .. tostring(enumVal or "-") .. ")") or ("カスタム (" .. tostring(enumVal or "-") .. ")")
+end
+
+function SM.IsMouseWheelZoomEnabled()
+	local go = SystemData and SystemData.Settings and SystemData.Settings.GameOptions
+	if not go then return true end
+	local msZoomIn  = GetScrollEnum(go, "MOUSESCROLL_ZOOM_IN_CAMERA", 1)
+	local msZoomOut = GetScrollEnum(go, "MOUSESCROLL_ZOOM_OUT_CAMERA", 2)
+	local up   = go.mouseScrollUpAction
+	local down = go.mouseScrollDownAction
+	return (up == msZoomIn or up == msZoomOut or down == msZoomIn or down == msZoomOut)
+end
+
+function SM.GetMouseWheelDirectionAction(dir)
+	local go = SystemData and SystemData.Settings and SystemData.Settings.GameOptions
+	local msNone = GetScrollEnum(go, "MOUSESCROLL_NONE", 14)
+	if not go then return msNone end
+	if dir == "up" then
+		return (go.mouseScrollUpAction ~= nil) and go.mouseScrollUpAction or msNone
+	end
+	return (go.mouseScrollDownAction ~= nil) and go.mouseScrollDownAction or msNone
+end
+
+function SM.SetMouseWheelDirectionAction(dir, enumVal)
+	local go = SystemData and SystemData.Settings and SystemData.Settings.GameOptions
+	if not go or enumVal == nil then return end
+	local val = tonumber(enumVal)
+	if not val then return end
+
+	local changed = false
+	if dir == "up" then
+		changed = (go.mouseScrollUpAction ~= val)
+		go.mouseScrollUpAction = val
+	else
+		changed = (go.mouseScrollDownAction ~= val)
+		go.mouseScrollDownAction = val
+	end
+
+	if Interface and Interface.SaveString then
+		Interface.SaveString("Artemis_MouseWheelMode", "custom")
+	end
+	if changed then
+		ApplyEngineSettingsChange()
+	end
+	if Artemis and Artemis.ControlBar and Artemis.ControlBar.RefreshViewportPanelUI then
+		Artemis.ControlBar.RefreshViewportPanelUI()
+	end
+	if SM.RefreshUI then
+		SM.RefreshUI()
+	end
+end
+
+function SM.OpenMouseWheelActionMenu(dir)
+	if not ContextMenu or not ContextMenu.CleanUp or not ContextMenu.CreateLuaContextMenuItemWithString then
+		return
+	end
+	local curVal = SM.GetMouseWheelDirectionAction(dir)
+	local items  = SM.GetAvailableScrollWheelBehaviors()
+	local enMode = (Artemis and Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
+
+	ContextMenu.CleanUp()
+	for i = 1, #items do
+		local it    = items[i]
+		local isCur = (tonumber(curVal) == tonumber(it.enumVal))
+		local lbl   = (isCur and "✓ " or "   ") .. (enMode and it.en or it.ja)
+		ContextMenu.CreateLuaContextMenuItemWithString(Artemis.W(lbl), 0, "mw_act_" .. tostring(dir), it.enumVal, isCur)
+	end
+	local targetDir = (dir == "up") and "up" or "down"
+	ContextMenu.ActivateLuaContextMenu(function(_, param)
+		local picked = tonumber(param)
+		if picked then
+			SM.SetMouseWheelDirectionAction(targetDir, picked)
+		end
+	end)
+end
+
 function SM.GetMouseWheelMode()
 	local go = SystemData and SystemData.Settings and SystemData.Settings.GameOptions
 	if not go then
@@ -783,6 +907,8 @@ function SM.GetMouseWheelMode()
 	local msLastFrd  = GetScrollEnum(go, "MOUSESCROLL_TARGET_LAST_FRIENDLY", 4)
 	local msNextEnm  = GetScrollEnum(go, "MOUSESCROLL_TARGET_NEXT_ENEMY", 5)
 	local msLastEnm  = GetScrollEnum(go, "MOUSESCROLL_TARGET_LAST_ENEMY", 6)
+	local msLastTgt  = GetScrollEnum(go, "MOUSESCROLL_CURSOR_TARGET_LAST", 9)
+	local msSelfTgt  = GetScrollEnum(go, "MOUSESCROLL_CURSOR_TARGET_SELF", 10)
 	local msNone     = GetScrollEnum(go, "MOUSESCROLL_NONE", 14)
 
 	if up == msNone and down == msNone then
@@ -790,6 +916,9 @@ function SM.GetMouseWheelMode()
 	end
 	if (up == msZoomIn and down == msZoomOut) or (up == msZoomOut and down == msZoomIn) then
 		return "zoom"
+	end
+	if up == msSelfTgt and down == msLastTgt then
+		return "selflast"
 	end
 	if (up == msLastEnm and down == msNextEnm) or (up == msNextEnm and down == msLastEnm) then
 		return "enemy"
@@ -810,6 +939,8 @@ function SM.SetMouseWheelMode(mode, skipSave)
 	local msLastFrd = GetScrollEnum(go, "MOUSESCROLL_TARGET_LAST_FRIENDLY", 4)
 	local msNextEnm = GetScrollEnum(go, "MOUSESCROLL_TARGET_NEXT_ENEMY", 5)
 	local msLastEnm = GetScrollEnum(go, "MOUSESCROLL_TARGET_LAST_ENEMY", 6)
+	local msLastTgt = GetScrollEnum(go, "MOUSESCROLL_CURSOR_TARGET_LAST", 9)
+	local msSelfTgt = GetScrollEnum(go, "MOUSESCROLL_CURSOR_TARGET_SELF", 10)
 	local msNone    = GetScrollEnum(go, "MOUSESCROLL_NONE", 14)
 
 	local nextUp   = go.mouseScrollUpAction
@@ -820,6 +951,9 @@ function SM.SetMouseWheelMode(mode, skipSave)
 	elseif mode == "zoom" then
 		nextUp   = msZoomIn
 		nextDown = msZoomOut
+	elseif mode == "selflast" then
+		nextUp   = msSelfTgt
+		nextDown = msLastTgt
 	elseif mode == "enemy" then
 		nextUp   = msLastEnm
 		nextDown = msNextEnm
@@ -847,26 +981,28 @@ end
 
 function SM.MakeMouseWheelOption(numStr)
 	return {
-		key             = "MouseWheelMode",
-		label           = numStr .. " マウスホイール動作（視点ロック）",
-		shortDesc       = "誤ホイールでのカメラ拡縮・頭上ズレ防止",
-		desc            = "フィールド上でのマウスホイール回転動作を切り替えます。『視点固定』を選ぶとホイール回転によるカメラのズームイン・アウトが無効になり、最大ズームアウト等に合わせた視点と頭上HPバー・名前の位置ズレを完全に防げます。",
-		type            = "choice",
-		choices         = { "lock", "zoom", "enemy", "friend" },
-		choiceBtnWidth  = 78,
-		choiceBtnGap    = 4,
-		choiceFontScale = 0.78,
-		getValue       = function()
+		key               = "MouseWheelMode",
+		keepTogetherGroup = "mouse_wheel",
+		label             = numStr .. " マウスホイール動作（視点ロック）",
+		shortDesc         = "誤ホイールでのカメラ拡縮・頭上ズレ防止",
+		desc              = "フィールド上でのマウスホイール回転動作を一括切替します。『視点固定』でカメラ倍率と頭上HUDのズレを防ぎ、『自/ラス』で元CC定番の自身/ラストターゲットを即適用できます。\n※ 下の『マウスホイール上／下（個別設定）』からUO公式14種（レガシー時7種）を自由に組み合わせ可能です。なお、UOクライアント（UOSA）の仕様上、任意のマクロ・魔法・スキル等はホイールへ割り当てできません。",
+		type              = "choice",
+		choices           = { "lock", "zoom", "selflast", "enemy", "friend" },
+		choiceBtnWidth    = 60,
+		choiceBtnGap      = 3,
+		choiceFontScale   = 0.76,
+		getValue          = function()
 			return SM.GetMouseWheelMode()
 		end,
-		setValue       = function(val)
+		setValue          = function(val)
 			SM.SetMouseWheelMode(tostring(val or "lock"), false)
 		end,
-		formatChoice   = function(c)
-			if c == "lock"   then return "視点固定" end
-			if c == "zoom"   then return "カメラ拡縮" end
-			if c == "enemy"  then return "敵タゲ送り" end
-			if c == "friend" then return "味方タゲ" end
+		formatChoice      = function(c)
+			if c == "lock"     then return "視点固定" end
+			if c == "zoom"     then return "ズーム" end
+			if c == "selflast" then return "自/ラス" end
+			if c == "enemy"    then return "敵タゲ" end
+			if c == "friend"   then return "味方タゲ" end
 			return tostring(c)
 		end,
 		formatChoiceTooltip = function(c)
@@ -874,12 +1010,43 @@ function SM.MakeMouseWheelOption(numStr)
 				return "【視点固定（推奨）】\nフィールドでのマウスホイール回転を無効化し、カメラ倍率（ズーム状態）と頭上HPバー・名前の位置を完全に固定します。"
 			elseif c == "zoom" then
 				return "【カメラ拡縮（標準）】\nマウスホイール上下でフィールドカメラをズームイン・ズームアウトします。好みの引き具合に調整したあと『視点固定』に切り替える使い方がおすすめです。"
+			elseif c == "selflast" then
+				return "【自/ラス（元CC定番）】\nカメラズームを固定したまま、ホイール上で『自身をターゲット』、ホイール下で『ラストターゲット』を実行します。"
 			elseif c == "enemy" then
 				return "【敵タゲ送り】\nカメラズームを固定したまま、マウスホイール上下で次・前の敵対ターゲットを切り替えます。"
 			elseif c == "friend" then
 				return "【味方タゲ送り】\nカメラズームを固定したまま、マウスホイール上下で次・前の味方ターゲットを切り替えます。"
 			end
 			return ""
+		end,
+	}
+end
+
+-- BUG-613 / BUG-614: Individual official mouseScrollUpAction / mouseScrollDownAction dropdown selector
+function SM.MakeMouseWheelDirectionOption(dir)
+	local isUp     = (dir == "up")
+	local go       = SystemData and SystemData.Settings and SystemData.Settings.GameOptions
+	local isLegacy = (go and go.legacyTargeting == true)
+	local msNone   = GetScrollEnum(go, "MOUSESCROLL_NONE", 14)
+	local curVal   = SM.GetMouseWheelDirectionAction(isUp and "up" or "down")
+	local curLbl   = SM.GetScrollWheelBehaviorLabel(curVal)
+	return {
+		key               = isUp and "MouseWheelUpAction" or "MouseWheelDownAction",
+		keepTogetherGroup = "mouse_wheel",
+		label             = isUp and "マウスホイール上（個別設定）" or "マウスホイール下（個別設定）",
+		shortDesc         = isLegacy
+			and "公式7種から選択（任意マクロ・魔法等は仕様上不可）"
+			or  "公式14種から選択（任意マクロ・魔法等は仕様上不可）",
+		desc              = isUp
+			and "3Dフィールド上でマウスホイールを上に回したときの動作を、UOクライアント公式の14種類（レガシーターゲット時は7種類）から個別に設定します。元CC定番の「自身をターゲット／ラストターゲット」にも対応しています。\n※ UOクライアント（UOSA）の仕様上、一覧以外の任意アクション（魔法・スキル・マクロ・ホットバー等）をマウスホイールへ割り当てることはできません。"
+			or  "3Dフィールド上でマウスホイールを下に回したときの動作を、UOクライアント公式の14種類（レガシーターゲット時は7種類）から個別に設定します。元CC定番の「自身をターゲット／ラストターゲット」にも対応しています。\n※ UOクライアント（UOSA）の仕様上、一覧以外の任意アクション（魔法・スキル・マクロ・ホットバー等）をマウスホイールへ割り当てることはできません。",
+		type              = "action",
+		actionText        = curLbl .. " ▼",
+		actionBtnWidth    = 176,
+		actionFontScale   = 0.76,
+		actionStyle       = (curVal == msNone) and "default" or "primary",
+		onAction          = function()
+			SM.OpenMouseWheelActionMenu(isUp and "up" or "down")
 		end,
 	}
 end
@@ -899,7 +1066,8 @@ function SM.InitSafetySettingsAndEvents()
 	end
 	if go and Interface and Interface.LoadString then
 		local savedWheel = Interface.LoadString("Artemis_MouseWheelMode", "")
-		if savedWheel == "lock" or savedWheel == "zoom" or savedWheel == "enemy" or savedWheel == "friend" then
+		-- BUG-613: Preserve engine UserSettings.xml when savedWheel is "custom" or empty
+		if savedWheel == "lock" or savedWheel == "zoom" or savedWheel == "selflast" or savedWheel == "enemy" or savedWheel == "friend" then
 			SM.SetMouseWheelMode(savedWheel, true)
 		end
 	end
@@ -4785,6 +4953,8 @@ function SM.GetOptionsForCategory(catId)
 			end,
 		})
 		table.insert(list, SM.MakeMouseWheelOption("⑦"))
+		table.insert(list, SM.MakeMouseWheelDirectionOption("up"))
+		table.insert(list, SM.MakeMouseWheelDirectionOption("down"))
 		table.insert(list, {
 			key       = "AlwaysAttack",
 			label     = "⑧ 戦闘モード中の自動攻撃 (Always Attack)",
@@ -7388,20 +7558,43 @@ function SM.GetPageKey(cat)
 	return tostring(cat.id)
 end
 
+local function CalcOptionCardHeight(opt)
+	local isTwoRowChoices = (type(opt.choices) == "table" and #opt.choices > 0 and (tonumber(opt.choiceRows) or 1) >= 2)
+	local descLines  = math.max(1, tonumber(opt.descLines) or 1)
+	local extraDescH = (descLines > 1) and ((descLines - 1) * 26) or 0
+	return isTwoRowChoices and (104 + extraDescH) or (48 + extraDescH)
+end
+
 function SM.BuildOptionPages(options, startY, maxBottomY)
 	local pages = {}
 	local curPageList = {}
 	local curPageStartIdx = 1
 	local curY = startY
+	local rowGap = 6
+	local list = options or {}
+	local total = #list
 
-	for idx, opt in ipairs(options or {}) do
-		local isTwoRowChoices = (type(opt.choices) == "table" and #opt.choices > 0 and (tonumber(opt.choiceRows) or 1) >= 2)
-		local descLines  = math.max(1, tonumber(opt.descLines) or 1)
-		local extraDescH = (descLines > 1) and ((descLines - 1) * 26) or 0
-		local cardH      = isTwoRowChoices and (104 + extraDescH) or (48 + extraDescH)
-		local rowGap     = 6
+	for idx = 1, total do
+		local opt     = list[idx]
+		local cardH   = CalcOptionCardHeight(opt)
+		local neededH = cardH
 
-		if #curPageList > 0 and (curY + cardH > maxBottomY) then
+		-- BUG-614: Keep contiguous items with the same keepTogetherGroup on the same page
+		local grp = opt and opt.keepTogetherGroup
+		if grp and grp ~= "" then
+			local prevOpt = (idx > 1) and list[idx - 1] or nil
+			if not (prevOpt and prevOpt.keepTogetherGroup == grp) then
+				local grpH = cardH
+				local j = idx + 1
+				while j <= total and list[j] and list[j].keepTogetherGroup == grp do
+					grpH = grpH + rowGap + CalcOptionCardHeight(list[j])
+					j = j + 1
+				end
+				neededH = grpH
+			end
+		end
+
+		if #curPageList > 0 and (curY + neededH > maxBottomY) then
 			table.insert(pages, {
 				items    = curPageList,
 				startIdx = curPageStartIdx,
@@ -7420,7 +7613,7 @@ function SM.BuildOptionPages(options, startY, maxBottomY)
 		table.insert(pages, {
 			items    = curPageList,
 			startIdx = (#curPageList > 0) and curPageStartIdx or 0,
-			endIdx   = (#curPageList > 0) and #(options or {}) or 0,
+			endIdx   = (#curPageList > 0) and total or 0,
 		})
 	end
 
@@ -9311,6 +9504,115 @@ function SM.EnsureWindowBuilt()
 
 	SM.ApplyScale(true, true)
 	SM.RefreshUI()
+end
+
+-- BUG-613 Regression Self-Test (14/7 scroll behaviors, custom persistence protection, selflast preset sync)
+function SM.RunBug613SelfTest()
+	local res = { passed = 0, failed = 0, checks = {} }
+	local function chk(cond, name)
+		if cond then
+			res.passed = res.passed + 1
+			res.checks[#res.checks + 1] = { name = name, ok = true }
+		else
+			res.failed = res.failed + 1
+			res.checks[#res.checks + 1] = { name = name, ok = false }
+		end
+	end
+
+	local go = SystemData and SystemData.Settings and SystemData.Settings.GameOptions
+	if not go then
+		chk(false, "GAME_OPTIONS_AVAILABLE")
+		return res
+	end
+
+	local origUp      = go.mouseScrollUpAction
+	local origDown    = go.mouseScrollDownAction
+	local origLegacy  = go.legacyTargeting
+	local origSaveStr = Interface and Interface.SaveString
+	local origLoadStr = Interface and Interface.LoadString
+	local origLoadB   = Interface and Interface.LoadBoolean
+	local origRefresh = SM.RefreshUI
+
+	local savedMap = {}
+	local okRun, errRun = pcall(function()
+		SM.RefreshUI = function() end
+		if Interface then
+			Interface.SaveString = function(k, v) savedMap[k] = v end
+			Interface.LoadString = function(k, def) return (savedMap[k] ~= nil) and savedMap[k] or def end
+			Interface.LoadBoolean = function(_, def) return def end
+		end
+
+		local msSelf  = GetScrollEnum(go, "MOUSESCROLL_CURSOR_TARGET_SELF", 10)
+		local msLast  = GetScrollEnum(go, "MOUSESCROLL_CURSOR_TARGET_LAST", 9)
+		local msNone  = GetScrollEnum(go, "MOUSESCROLL_NONE", 14)
+		local msClear = GetScrollEnum(go, "MOUSESCROLL_CLEAR_TARGET_QUEUE", 13)
+		local msZIn   = GetScrollEnum(go, "MOUSESCROLL_ZOOM_IN_CAMERA", 1)
+		local msZOut  = GetScrollEnum(go, "MOUSESCROLL_ZOOM_OUT_CAMERA", 2)
+
+		-- Case 1: Individual up=SELF, down=LAST sets engine fields, saves "custom", and GetMouseWheelMode() == "selflast"
+		SM.SetMouseWheelDirectionAction("up", msSelf)
+		SM.SetMouseWheelDirectionAction("down", msLast)
+		chk(go.mouseScrollUpAction == msSelf and go.mouseScrollDownAction == msLast
+			and savedMap["Artemis_MouseWheelMode"] == "custom"
+			and SM.GetMouseWheelMode() == "selflast", "CASE1_BUG613_INDIVIDUAL_SELF_LAST")
+
+		-- Case 2: Custom combination (up=NONE, down=CLEAR_TARGET_QUEUE) preserved across InitSafetySettingsAndEvents
+		SM.SetMouseWheelDirectionAction("up", msNone)
+		SM.SetMouseWheelDirectionAction("down", msClear)
+		SM.InitSafetySettingsAndEvents()
+		chk(go.mouseScrollUpAction == msNone and go.mouseScrollDownAction == msClear
+			and SM.GetMouseWheelMode() == "other" and not SM.IsMouseWheelZoomEnabled(), "CASE2_BUG613_CUSTOM_PRESERVED_ON_INIT")
+
+		-- Case 3: Available behaviors count = 14 when legacyTargeting==false, 7 when legacyTargeting==true
+		go.legacyTargeting = false
+		local cntStd = #SM.GetAvailableScrollWheelBehaviors()
+		go.legacyTargeting = true
+		local cntLeg = #SM.GetAvailableScrollWheelBehaviors()
+		chk(cntStd == 14 and cntLeg == 7, "CASE3_BUG613_BEHAVIOR_COUNT_14_AND_7")
+
+		-- Case 4: SetMouseWheelMode("lock" / "zoom" / "selflast") syncs up/down accurately
+		SM.SetMouseWheelMode("lock", true)
+		local okLock = (go.mouseScrollUpAction == msNone and go.mouseScrollDownAction == msNone)
+		SM.SetMouseWheelMode("zoom", true)
+		local okZoom = (go.mouseScrollUpAction == msZIn and go.mouseScrollDownAction == msZOut and SM.IsMouseWheelZoomEnabled())
+		SM.SetMouseWheelMode("selflast", true)
+		local okSL = (go.mouseScrollUpAction == msSelf and go.mouseScrollDownAction == msLast and not SM.IsMouseWheelZoomEnabled())
+		chk(okLock and okZoom and okSL, "CASE4_BUG613_PRESET_SYNC")
+
+		-- Case 5 (BUG-614): 3 mouse_wheel rows stay together on the same page & no "定番プリセット" text & crisp button labels
+		local optMw   = SM.MakeMouseWheelOption("⑦")
+		local optUp   = SM.MakeMouseWheelDirectionOption("up")
+		local optDown = SM.MakeMouseWheelDirectionOption("down")
+		local mockOpts = {}
+		for k = 1, 6 do mockOpts[k] = { key = "Dummy" .. tostring(k), type = "boolean" } end
+		mockOpts[7] = optMw
+		mockOpts[8] = optUp
+		mockOpts[9] = optDown
+		local pg = SM.BuildOptionPages(mockOpts, 80, 508)
+		local samePageOk = (#pg == 2 and #pg[1].items == 6 and #pg[2].items == 3
+			and pg[2].items[1].key == "MouseWheelMode"
+			and pg[2].items[2].key == "MouseWheelUpAction"
+			and pg[2].items[3].key == "MouseWheelDownAction")
+		local noPresetWord = (string.find(optMw.shortDesc or "", "定番プリセット", 1, true) == nil)
+			and (string.find(optMw.desc or "", "定番プリセット", 1, true) == nil)
+		local shortBtnOk = (optMw.formatChoice("zoom") == "ズーム") and (optMw.formatChoice("enemy") == "敵タゲ")
+		chk(samePageOk and noPresetWord and shortBtnOk, "CASE5_BUG614_KEEP_TOGETHER_AND_LABELS")
+	end)
+
+	go.mouseScrollUpAction   = origUp
+	go.mouseScrollDownAction = origDown
+	go.legacyTargeting       = origLegacy
+	SM.RefreshUI             = origRefresh
+	if Interface then
+		Interface.SaveString  = origSaveStr
+		Interface.LoadString  = origLoadStr
+		Interface.LoadBoolean = origLoadB
+	end
+	if not okRun then
+		res.failed = res.failed + 1
+		res.checks[#res.checks + 1] = { name = "RUNTIME_ERROR: " .. tostring(errRun), ok = false }
+	end
+	return res
 end
 
 SettingsWindow.Initialize           = SM.Initialize

@@ -58,6 +58,146 @@ ContainerWindow.GHOUL_SKIN_BACKPACK = 30562
 
 ContainerWindow.PlayerBackpack = 0
 ContainerWindow.PlayerBank     = 0
+ContainerWindow.BankOpenedWindowUntil = ContainerWindow.BankOpenedWindowUntil or 0
+
+-- [BUG-612] Always query live EQPOS_BANK dynamically so first-time bank open never stays stuck at 0
+function ContainerWindow.ResolvePlayerBankId()
+    local bankId = 0
+    if WindowData and WindowData.PlayerEquipmentSlot and EquipmentData and EquipmentData.EQPOS_BANK then
+        local slot = WindowData.PlayerEquipmentSlot[EquipmentData.EQPOS_BANK]
+        if slot and tonumber(slot.objectId) and tonumber(slot.objectId) > 0 then
+            bankId = tonumber(slot.objectId)
+            ContainerWindow.PlayerBank = bankId
+            return bankId
+        end
+    end
+    return tonumber(ContainerWindow.PlayerBank) or 0
+end
+
+-- [BUG-612] Auxiliary bank-open signal (OpenBankbox 120 or "Bank container has"/"銀行の貸金庫には" chat line)
+function ContainerWindow.NotifyBankOpenedSignal(durationSec)
+    local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+    local dur = tonumber(durationSec) or 2.5
+    local untilT = now + dur
+    if untilT > (ContainerWindow.BankOpenedWindowUntil or 0) then
+        ContainerWindow.BankOpenedWindowUntil = untilT
+    end
+end
+
+-- [BUG-612] Unified dynamic player Bank Box detector (EQPOS_BANK + player-owned layer-29 container + bank-open signal)
+function ContainerWindow.IsPlayerBankContainer(id)
+    local numId = tonumber(id) or 0
+    if numId <= 0 then return false end
+
+    local bankId = ContainerWindow.ResolvePlayerBankId()
+    if bankId > 0 and numId == bankId then
+        return true
+    end
+
+    if ContainerWindow.IsPlayerPrimaryBackpack and ContainerWindow.IsPlayerPrimaryBackpack(numId) then
+        return false
+    end
+    local openInfo = ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[numId]
+    local cData    = WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[numId]
+    local isCorpse = (openInfo and openInfo.isCorpse == true) or (cData and cData.isCorpse == true)
+    if isCorpse then
+        return false
+    end
+
+    local gumpId   = (openInfo and tonumber(openInfo.gumpID)) or (cData and tonumber(cData.gumpNum)) or 0
+    local playerId = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
+    local objInfo  = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[numId]
+
+    -- Fallback 1: Container directly attached to PlayerId (Layer 29 equipment-slot container such as Bank Box)
+    if playerId > 0 and objInfo and tonumber(objInfo.containerId) == playerId then
+        if bankId == 0 and gumpId == 74 then
+            ContainerWindow.PlayerBank = numId
+        end
+        return true
+    end
+
+    -- Fallback 2: Root Metal Chest (gumpID==74) opened within 2.5s of OpenBankbox(120) or bank system message
+    local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+    if bankId == 0 and gumpId == 74 and now <= (ContainerWindow.BankOpenedWindowUntil or 0) then
+        local parentId = 0
+        if objInfo and tonumber(objInfo.containerId) and tonumber(objInfo.containerId) > 0 then
+            parentId = tonumber(objInfo.containerId)
+        elseif ContainerWindow.ParentContainerMap and tonumber(ContainerWindow.ParentContainerMap[numId]) then
+            parentId = tonumber(ContainerWindow.ParentContainerMap[numId]) or 0
+        end
+        if parentId == 0 or parentId == playerId then
+            ContainerWindow.PlayerBank = numId
+            return true
+        end
+    end
+
+    return false
+end
+
+-- [BUG-612] Returns true if id is the player's Bank Box OR any nested sub-container inside it (up to 6 levels)
+function ContainerWindow.IsInPlayerBankHierarchy(id)
+    local numId = tonumber(id) or 0
+    if numId <= 0 then return false end
+    if ContainerWindow.IsPlayerBankContainer(numId) then
+        return true
+    end
+    local cur = numId
+    for _ = 1, 6 do
+        local pId = ContainerWindow.ResolveParentContainerId and ContainerWindow.ResolveParentContainerId(cur) or 0
+        if not pId or pId == 0 or pId == cur then
+            break
+        end
+        if ContainerWindow.IsPlayerBankContainer(pId) then
+            return true
+        end
+        cur = pId
+    end
+    return false
+end
+
+-- [BUG-612] Live EQPOS_BANK equipment slot listener: syncs PlayerBank immediately & clears stale world-chest watch
+function ContainerWindow.OnPlayerEquipmentSlotUpdate()
+    if not (WindowData and WindowData.PlayerEquipmentSlot and EquipmentData and EquipmentData.EQPOS_BANK) then
+        return
+    end
+    local updSlot = WindowData.UpdateInstanceId
+    if updSlot ~= nil and updSlot ~= EquipmentData.EQPOS_BANK then
+        return
+    end
+    local bankSlot = WindowData.PlayerEquipmentSlot[EquipmentData.EQPOS_BANK]
+    local bankId = (bankSlot and tonumber(bankSlot.objectId)) or 0
+    if bankId <= 0 then return end
+
+    local prevBank = tonumber(ContainerWindow.PlayerBank) or 0
+    ContainerWindow.PlayerBank = bankId
+
+    if ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[bankId] then
+        if ContainerWindow.PendingProtOplWatch then
+            ContainerWindow.PendingProtOplWatch[bankId] = nil
+        end
+        if ContainerWindow.ConfirmedWorldChests then
+            ContainerWindow.ConfirmedWorldChests[bankId] = nil
+        end
+        if prevBank ~= bankId then
+            if ContainerWindow.UpdateContainerTitle then
+                pcall(ContainerWindow.UpdateContainerTitle, bankId)
+            end
+            if ContainerWindow.UpdateHeaderControls then
+                pcall(ContainerWindow.UpdateHeaderControls, bankId)
+            end
+        end
+        local rda = Artemis and Artemis.RareDropAlert
+        if rda then
+            local cData = WindowData.ContainerWindow and WindowData.ContainerWindow[bankId]
+            if rda.MarkIgnoredContainerItems and cData and cData.ContainedItems then
+                pcall(rda.MarkIgnoredContainerItems, bankId, cData.ContainedItems, cData.numItems)
+            end
+            if rda.ClearHighlightsForContainer then
+                pcall(rda.ClearHighlightsForContainer, bankId)
+            end
+        end
+    end
+end
 ContainerWindow.EnableWorldChestRightClickLoot = true
 ContainerWindow.Cascade        = { Movement = { x = 0, y = 0 } }
 
@@ -938,9 +1078,9 @@ function ContainerWindow.Initialize()
         pcall(ObjectHandleWindow.MarkCorpseOpened, id)
     end
 
-    -- BUG-029 / BUG-345 / BUG-465: Pre-register live OPL for non-corpse, non-bank containers (including backpack &
+    -- BUG-029 / BUG-345 / BUG-465 / BUG-612: Pre-register live OPL for non-corpse, non-bank containers (including backpack &
     -- sub-bags so recursive total item counts stay synced via ItemProperties.Event) and release on close.
-    if not isCorpse and id ~= ContainerWindow.PlayerBank then
+    if not isCorpse and not ContainerWindow.IsInPlayerBankHierarchy(id) then
         local inBpHierarchy = ContainerWindow.IsInPlayerBackpackHierarchy and ContainerWindow.IsInPlayerBackpackHierarchy(id) == true
         if WindowData and WindowData.ItemProperties and RegisterWindowData then
             if not WindowData.ItemProperties[id] then
@@ -950,7 +1090,7 @@ function ContainerWindow.Initialize()
             end
             if not inBpHierarchy then
                 local pId = ContainerWindow.ResolveParentContainerId and ContainerWindow.ResolveParentContainerId(id) or 0
-                if pId > 0 and pId ~= id and pId ~= ContainerWindow.PlayerBank and not ContainerWindow.IsInPlayerBackpackHierarchy(pId) then
+                if pId > 0 and pId ~= id and not ContainerWindow.IsInPlayerBankHierarchy(pId) and not ContainerWindow.IsInPlayerBackpackHierarchy(pId) then
                     if not WindowData.ItemProperties[pId] then
                         pcall(RegisterWindowData, WindowData.ItemProperties.Type, pId)
                     end
@@ -1057,7 +1197,7 @@ end
 function ContainerWindow.ResolveParentContainerId(id)
     local numId = tonumber(id)
     if not numId or numId == 0 then return 0 end
-    if numId == ContainerWindow.PlayerBackpack or numId == ContainerWindow.PlayerBank then
+    if numId == ContainerWindow.PlayerBackpack or ContainerWindow.IsPlayerBankContainer(numId) then
         return 0
     end
 
@@ -1329,7 +1469,7 @@ function ContainerWindow.IsTransientWorldContainer(id, openInfo)
     if ContainerWindow.IsPlayerPrimaryBackpack and ContainerWindow.IsPlayerPrimaryBackpack(numId) then
         return false
     end
-    if ContainerWindow.PlayerBank and ContainerWindow.PlayerBank ~= 0 and numId == ContainerWindow.PlayerBank then
+    if ContainerWindow.IsInPlayerBankHierarchy and ContainerWindow.IsInPlayerBankHierarchy(numId) then
         return false
     end
     if ContainerWindow.IsInPlayerBackpackHierarchy and ContainerWindow.IsInPlayerBackpackHierarchy(numId) then
@@ -1841,7 +1981,7 @@ function ContainerWindow.UpdateContainerTitle(id, winW, winScale)
     local cData    = WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[id]
     local isRoot   = ContainerWindow.IsPlayerPrimaryBackpack and ContainerWindow.IsPlayerPrimaryBackpack(id) == true
     local isCorpse = (openInfo and openInfo.isCorpse == true) or (cData and cData.isCorpse == true)
-    local isBank   = (ContainerWindow.PlayerBank ~= nil and id == ContainerWindow.PlayerBank)
+    local isBank   = ContainerWindow.IsPlayerBankContainer(id)
 
     local rawName = (cData and cData.containerName and cData.containerName ~= L"" and cData.containerName ~= "")
         and Artemis.S(cData.containerName) or (isRoot and "バックパック" or "Container")
@@ -2010,7 +2150,7 @@ function ContainerWindow.UpdateHeaderControls(id, winW)
 
     -- Row 2 Left: 3D Icon Action Bar: [Loot (ルート)] -> [AgentOrg (整理)] -> [AgentRestock (補充)] -> [FilterCfgBtn (抽出)]
     local isRootBp  = ContainerWindow.IsPlayerPrimaryBackpack(id)
-    local isBank    = (id == ContainerWindow.PlayerBank)
+    local isBank    = ContainerWindow.IsPlayerBankContainer(id)
     local cDataHdr  = WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[id]
     local isCorpse  = ((cDataHdr and cDataHdr.isCorpse == true) or (ContainerWindow.OpenContainers[id] and ContainerWindow.OpenContainers[id].isCorpse == true))
     local gateBusy  = (Artemis and Artemis.ActionGate and Artemis.ActionGate.IsBusy and Artemis.ActionGate.IsBusy()) == true
@@ -2330,7 +2470,7 @@ function ContainerWindow.ResolveContainerMaxItems(id)
     local numId = tonumber(id)
     if not numId or numId <= 0 then return nil end
     if ContainerWindow.IsPlayerPrimaryBackpack(numId) then return nil end
-    if ContainerWindow.PlayerBank and numId == ContainerWindow.PlayerBank then return nil end
+    if ContainerWindow.IsPlayerBankContainer(numId) then return nil end
 
     local info  = ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[numId]
     local cData = WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[numId]
@@ -2396,7 +2536,7 @@ function ContainerWindow.GetCompactSmallLimit(id)
     local numId = tonumber(id)
     if not numId or numId <= 0 then return nil end
     if ContainerWindow.IsPlayerPrimaryBackpack(numId) then return nil end
-    if ContainerWindow.PlayerBank and numId == ContainerWindow.PlayerBank then return nil end
+    if ContainerWindow.IsPlayerBankContainer(numId) then return nil end
 
     local info  = ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[numId]
     local cData = WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[numId]
@@ -4269,7 +4409,7 @@ function ContainerWindow.UpdateContents(id, forceUpdate)
                 pcall(rda.OnBackpackNewItems, id, batchNewIds)
             end
         else
-            local rdaIsBank = (id == ContainerWindow.PlayerBank)
+            local rdaIsBank = ContainerWindow.IsPlayerBankContainer(id) or ContainerWindow.IsInPlayerBankHierarchy(id)
             local rdaIsCorpse = ((data and data.isCorpse == true) or (info and info.isCorpse == true))
             local rdaIsVendor = (not rdaIsBank) and (not rdaIsCorpse)
                 and (ContainerWindow.IsVendorOrMobileContainer and ContainerWindow.IsVendorOrMobileContainer(id, data) == true)
@@ -4753,16 +4893,20 @@ ContainerWindow.PendingBookTitleReprobes     = ContainerWindow.PendingBookTitleR
 ContainerWindow._ProtectMarkTopRight         = ContainerWindow._ProtectMarkTopRight         or {}
 ContainerWindow.ChargeQueueList              = ContainerWindow.ChargeQueueList              or {}
 ContainerWindow.ChargeQueueHead              = ContainerWindow.ChargeQueueHead              or 1
+ContainerWindow.BookTitlePriorityQueue       = ContainerWindow.BookTitlePriorityQueue       or {}
+ContainerWindow.BookTitlePriorityHead        = ContainerWindow.BookTitlePriorityHead        or 1
+ContainerWindow._PostLoginBookTitleSwept     = ContainerWindow._PostLoginBookTitleSwept     or false
 ContainerWindow.ChargeQueued                 = ContainerWindow.ChargeQueued                 or {}
 ContainerWindow.ChargeInFlight               = ContainerWindow.ChargeInFlight               or {}
 ContainerWindow.ChargeInFlightCount          = ContainerWindow.ChargeInFlightCount          or 0
 ContainerWindow.PendingChargeReprobes        = ContainerWindow.PendingChargeReprobes        or {}
 ContainerWindow._HadSilentChargeProbes       = ContainerWindow._HadSilentChargeProbes       or false
 
-local CHARGE_OPL_MAX_INFLIGHT = 8
-local CHARGE_OPL_BUDGET       = 4
-local CHARGE_OPL_TIMEOUT_SEC  = 3.0
-local CHARGE_OPL_MAX_RETRIES  = 1
+local CHARGE_OPL_MAX_INFLIGHT    = 8
+local CHARGE_OPL_BUDGET          = 4
+local CHARGE_OPL_TIMEOUT_SEC     = 3.0
+local CHARGE_OPL_MAX_RETRIES     = 1
+local BOOK_TITLE_OPL_MAX_RETRIES = 4
 local CHARGE_CACHE_MAX        = 1024
 local CHARGE_CACHE_TARGET     = 768
 local PROTECT_CACHE_MAX       = 512
@@ -5282,7 +5426,13 @@ function ContainerWindow.ExtractBookTitleFromProps(props)
         end
     end
 
-    -- Confirmed untitled book: negative-cache so we never re-probe OPL in a loop
+    -- [BUG-611] Never permanently negative-cache 1-line stub OPLs (e.g. only "Runebook" / "Runic Atlas"
+    -- before Blessed / Weight / Charges / Runes lines arrive during login OPL burst).
+    if #list < 2 then
+        return nil
+    end
+
+    -- Confirmed untitled book (2+ OPL lines present with no custom title): negative-cache so we never re-probe in a loop
     return {
         titleW = false,
         at     = (Interface and tonumber(Interface.TimeSinceLogin)) or 0,
@@ -5617,6 +5767,7 @@ function ContainerWindow.EnqueueChargeOpl(oid, containerId, allowClosed, retries
     if not oid or oid == 0 or not containerId or containerId == 0 then return end
     local wantProtect   = (forProtect == true)
     local wantBookTitle = (forBookTitle == true)
+    local numRetries    = tonumber(retries) or 0
     if ContainerWindow.ChargeInFlight[oid] then
         if wantProtect then
             ContainerWindow.ChargeInFlight[oid].forProtect = true
@@ -5631,7 +5782,20 @@ function ContainerWindow.EnqueueChargeOpl(oid, containerId, allowClosed, retries
             ContainerWindow.ChargeQueued[oid].forProtect = true
         end
         if wantBookTitle then
+            local wasPrioritized = (ContainerWindow.ChargeQueued[oid].forBookTitle == true)
             ContainerWindow.ChargeQueued[oid].forBookTitle = true
+            -- [BUG-611] Promote already-queued normal item to book-title priority queue when flagged forBookTitle
+            if not wasPrioritized then
+                ContainerWindow.BookTitlePriorityQueue = ContainerWindow.BookTitlePriorityQueue or {}
+                ContainerWindow.BookTitlePriorityQueue[#ContainerWindow.BookTitlePriorityQueue + 1] = {
+                    oid          = oid,
+                    containerId  = containerId,
+                    allowClosed  = (allowClosed == true) or (ContainerWindow.ChargeQueued[oid].allowClosed == true),
+                    retries      = numRetries,
+                    forProtect   = (ContainerWindow.ChargeQueued[oid].forProtect == true),
+                    forBookTitle = true,
+                }
+            end
         end
         return
     end
@@ -5645,14 +5809,21 @@ function ContainerWindow.EnqueueChargeOpl(oid, containerId, allowClosed, retries
         forProtect   = wantProtect,
         forBookTitle = wantBookTitle,
     }
-    ContainerWindow.ChargeQueueList[#ContainerWindow.ChargeQueueList + 1] = {
+    local entry = {
         oid          = oid,
         containerId  = containerId,
         allowClosed  = allow,
-        retries      = tonumber(retries) or 0,
+        retries      = numRetries,
         forProtect   = wantProtect,
         forBookTitle = wantBookTitle,
     }
+    if wantBookTitle then
+        -- [BUG-611] Prioritize Runebook / Runic Atlas title probes ahead of bulk backpack items during login burst
+        ContainerWindow.BookTitlePriorityQueue = ContainerWindow.BookTitlePriorityQueue or {}
+        ContainerWindow.BookTitlePriorityQueue[#ContainerWindow.BookTitlePriorityQueue + 1] = entry
+    else
+        ContainerWindow.ChargeQueueList[#ContainerWindow.ChargeQueueList + 1] = entry
+    end
 end
 
 function ContainerWindow.QueueSilentSubBagChargeProbes(containerId)
@@ -5794,8 +5965,9 @@ function ContainerWindow.OnItemOplArrived(oid, liveData)
         end
     end
 
-    -- [BUG-555] Update Runebook / Runic Atlas title cache & detect title delta
+    -- [BUG-555 / BUG-611] Update Runebook / Runic Atlas title cache & guard against early release on stub/tids-only OPL
     local bookTitleChanged = false
+    local bookTitlePending = false
     if (inFlightReq and inFlightReq.forBookTitle)
         or (ContainerWindow.IsBookTitleTargetItem and ContainerWindow.IsBookTitleTargetItem(itemObj))
     then
@@ -5810,6 +5982,10 @@ function ContainerWindow.OnItemOplArrived(oid, liveData)
             elseif prevBook.titleW ~= newBook.titleW then
                 bookTitleChanged = true
             end
+        elseif inFlightReq and inFlightReq.forBookTitle
+            and (not ContainerWindow.BookTitleCache or ContainerWindow.BookTitleCache[oid] == nil)
+        then
+            bookTitlePending = true
         end
     end
 
@@ -5840,7 +6016,7 @@ function ContainerWindow.OnItemOplArrived(oid, liveData)
                 }
             end
         end
-        if inFlightReq then
+        if inFlightReq and not bookTitlePending then
             SafeReleaseChargeInFlight(oid)
         end
         if isPlayerOwned
@@ -5859,7 +6035,9 @@ function ContainerWindow.OnItemOplArrived(oid, liveData)
             end
         end
     elseif inFlightReq then
-        SafeReleaseChargeInFlight(oid)
+        if not bookTitlePending then
+            SafeReleaseChargeInFlight(oid)
+        end
         if (protectChanged or bookTitleChanged) and targetCid and ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[targetCid]
             and ContainerWindow.RegisteredItems and ContainerWindow.RegisteredItems[targetCid]
             and ContainerWindow.RegisteredItems[targetCid][oid]
@@ -5874,10 +6052,55 @@ function ContainerWindow.OnItemOplArrived(oid, liveData)
     end
 end
 
+-- [BUG-611] One-shot post-login safety net: re-queue any still-unresolved book titles in open containers
+-- once the initial login OPL burst settles (0.00ms no-op once completed).
+function ContainerWindow.SweepUnresolvedBookTitlesOnce(now)
+    if ContainerWindow._PostLoginBookTitleSwept then return 0 end
+    if (tonumber(now) or 0) < 5.5 then return 0 end
+    local pid = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
+    if pid <= 0 then return 0 end
+    if not ContainerWindow.OpenContainers or next(ContainerWindow.OpenContainers) == nil then
+        if (tonumber(now) or 0) >= 12.0 then
+            ContainerWindow._PostLoginBookTitleSwept = true
+        end
+        return 0
+    end
+    ContainerWindow._PostLoginBookTitleSwept = true
+    if not ContainerWindow.GetGridOption or not ContainerWindow.GetGridOption("GridBookTitles") then
+        return 0
+    end
+    local swept = 0
+    for cid, _ in pairs(ContainerWindow.OpenContainers) do
+        local cData = WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[cid]
+        if cData and type(cData.ContainedItems) == "table" then
+            local n = tonumber(cData.numItems) or #cData.ContainedItems or 0
+            for i = 1, n do
+                local ent = cData.ContainedItems[i]
+                local oid = ent and tonumber(ent.objectId) or 0
+                if oid > 0
+                    and (not ContainerWindow.BookTitleCache or ContainerWindow.BookTitleCache[oid] == nil)
+                    and not (ContainerWindow.ChargeInFlight and ContainerWindow.ChargeInFlight[oid])
+                    and not (ContainerWindow.ChargeQueued and ContainerWindow.ChargeQueued[oid])
+                then
+                    local itemObj = (WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[oid]) or ent
+                    if ContainerWindow.IsBookTitleTargetItem and ContainerWindow.IsBookTitleTargetItem(itemObj) then
+                        ContainerWindow.EnqueueChargeOpl(oid, cid, false, 1, false, true)
+                        swept = swept + 1
+                    end
+                end
+            end
+        end
+    end
+    return swept
+end
+
 function ContainerWindow.StepChargeOplQueue(now)
-    local qLen = #ContainerWindow.ChargeQueueList
+    local qLen  = #ContainerWindow.ChargeQueueList
+    local pqLen = #(ContainerWindow.BookTitlePriorityQueue or {})
+    local pqHead = ContainerWindow.BookTitlePriorityHead or 1
     if (ContainerWindow.ChargeInFlightCount or 0) == 0
         and (ContainerWindow.ChargeQueueHead or 1) > qLen
+        and pqHead > pqLen
         and next(ContainerWindow.PendingChargeReprobes) == nil
         and next(ContainerWindow.PendingBookTitleReprobes) == nil
     then
@@ -5935,14 +6158,17 @@ function ContainerWindow.StepChargeOplQueue(now)
                 local pData = WindowData and WindowData.ItemProperties and WindowData.ItemProperties[oid]
                 if pData and ((pData.PropertiesTids and #pData.PropertiesTids > 0) or (pData.PropertiesList and #pData.PropertiesList > 0)) then
                     ContainerWindow.OnItemOplArrived(oid, pData)
-                elseif (now - (req.startedAt or now)) >= CHARGE_OPL_TIMEOUT_SEC then
+                end
+                -- [BUG-611] Check timeout independently (not elseif) so stub/tids-only forBookTitle probes still time out and retry!
+                if ContainerWindow.ChargeInFlight[oid] and (now - (req.startedAt or now)) >= CHARGE_OPL_TIMEOUT_SEC then
                     local rCid       = req.containerId
                     local rAllow     = (req.allowClosed == true)
                     local rRetries   = tonumber(req.retries) or 0
                     local rProtect   = (req.forProtect == true)
                     local rBookTitle = (req.forBookTitle == true)
+                    local maxRetries = rBookTitle and BOOK_TITLE_OPL_MAX_RETRIES or CHARGE_OPL_MAX_RETRIES
                     SafeReleaseChargeInFlight(oid)
-                    if rRetries < CHARGE_OPL_MAX_RETRIES and rCid then
+                    if rRetries < maxRetries and rCid then
                         ContainerWindow.EnqueueChargeOpl(oid, rCid, rAllow, rRetries + 1, rProtect, rBookTitle)
                     end
                 end
@@ -5951,15 +6177,27 @@ function ContainerWindow.StepChargeOplQueue(now)
     end
 
     -- 3. Dispatch up to CHARGE_OPL_BUDGET queued probes while keeping in-flight <= CHARGE_OPL_MAX_INFLIGHT
+    -- [BUG-611] Always drain BookTitlePriorityQueue ahead of normal ChargeQueueList
     local dispatched = 0
     local metaTbl = ContainerWindow.KnownSubBagItemMeta or {}
     while dispatched < CHARGE_OPL_BUDGET
         and (ContainerWindow.ChargeInFlightCount or 0) < CHARGE_OPL_MAX_INFLIGHT
-        and ContainerWindow.ChargeQueueHead <= #ContainerWindow.ChargeQueueList
+        and (
+            (ContainerWindow.BookTitlePriorityHead or 1) <= #(ContainerWindow.BookTitlePriorityQueue or {})
+            or ContainerWindow.ChargeQueueHead <= #ContainerWindow.ChargeQueueList
+        )
     do
-        local entry = ContainerWindow.ChargeQueueList[ContainerWindow.ChargeQueueHead]
-        ContainerWindow.ChargeQueueList[ContainerWindow.ChargeQueueHead] = nil
-        ContainerWindow.ChargeQueueHead = ContainerWindow.ChargeQueueHead + 1
+        local entry = nil
+        if (ContainerWindow.BookTitlePriorityHead or 1) <= #(ContainerWindow.BookTitlePriorityQueue or {}) then
+            local pIdx = ContainerWindow.BookTitlePriorityHead or 1
+            entry = ContainerWindow.BookTitlePriorityQueue[pIdx]
+            ContainerWindow.BookTitlePriorityQueue[pIdx] = nil
+            ContainerWindow.BookTitlePriorityHead = pIdx + 1
+        else
+            entry = ContainerWindow.ChargeQueueList[ContainerWindow.ChargeQueueHead]
+            ContainerWindow.ChargeQueueList[ContainerWindow.ChargeQueueHead] = nil
+            ContainerWindow.ChargeQueueHead = ContainerWindow.ChargeQueueHead + 1
+        end
         if entry and entry.oid and entry.containerId then
             local oid = entry.oid
             local cid = entry.containerId
@@ -5983,22 +6221,49 @@ function ContainerWindow.StepChargeOplQueue(now)
                     local liveData = (WindowData and WindowData.ItemProperties and WindowData.ItemProperties[oid])
                         or ((needProtect or needBookTitle) and ItemProperties and ItemProperties.CachedObjectProps and ItemProperties.CachedObjectProps[oid])
                         or nil
-                    if liveData and ((liveData.PropertiesTids and #liveData.PropertiesTids > 0) or (liveData.PropertiesList and #liveData.PropertiesList > 0)) then
+                    local liveBookReady = (not needBookTitle)
+                        or (liveData ~= nil and ContainerWindow.ExtractBookTitleFromProps and ContainerWindow.ExtractBookTitleFromProps(liveData) ~= nil)
+                    if liveData and liveBookReady and ((liveData.PropertiesTids and #liveData.PropertiesTids > 0) or (liveData.PropertiesList and #liveData.PropertiesList > 0)) then
                         ContainerWindow.OnItemOplArrived(oid, liveData)
                     elseif WindowData and WindowData.ItemProperties and RegisterWindowData then
-                        local alreadyReg = (WindowData.ItemProperties[oid] ~= nil)
+                        local entryRetries   = tonumber(entry.retries) or 0
+                        local existingProps  = WindowData.ItemProperties[oid]
+                        local alreadyReg     = (existingProps ~= nil)
+                        local registeredByUs = false
                         if not alreadyReg then
                             pcall(RegisterWindowData, WindowData.ItemProperties.Type, oid)
                             if ItemProperties and ItemProperties.BridgeOwnedProps then
                                 ItemProperties.BridgeOwnedProps[oid] = true
                             end
+                            registeredByUs = true
+                        elseif needBookTitle then
+                            -- [BUG-611] Empty or 1-line stub shell already exists in WindowData.ItemProperties[oid]:
+                            -- safely bounce Unregister -> Register (only if not hovered/pinned) so C++ re-requests 0xD6 OPL.
+                            local curList = existingProps.PropertiesList
+                            local isEmptyShell = (type(curList) ~= "table" or #curList == 0)
+                            local isStubShell  = (type(curList) ~= "table" or #curList < 2)
+                            if isEmptyShell or (entryRetries > 0 and isStubShell) then
+                                local isHovered = (WindowData.ItemProperties.CurrentHover == oid)
+                                local isPinned  = (ItemProperties and ItemProperties.IsPinnedObjectProps and ItemProperties.IsPinnedObjectProps(oid))
+                                    or (ItemProperties and ItemProperties.PendingRegisteredProps and ItemProperties.PendingRegisteredProps[oid] ~= nil)
+                                if not isHovered and not isPinned then
+                                    if UnregisterWindowData then
+                                        pcall(UnregisterWindowData, WindowData.ItemProperties.Type, oid)
+                                    end
+                                    pcall(RegisterWindowData, WindowData.ItemProperties.Type, oid)
+                                    if ItemProperties and ItemProperties.BridgeOwnedProps then
+                                        ItemProperties.BridgeOwnedProps[oid] = true
+                                    end
+                                    registeredByUs = true
+                                end
+                            end
                         end
                         ContainerWindow.ChargeInFlight[oid] = {
                             containerId    = cid,
                             startedAt      = now,
-                            registeredByUs = (not alreadyReg),
+                            registeredByUs = registeredByUs,
                             allowClosed    = allowClosed,
-                            retries        = tonumber(entry.retries) or 0,
+                            retries        = entryRetries,
                             forProtect     = wantProtect,
                             forBookTitle   = wantBookTitle,
                         }
@@ -6010,6 +6275,10 @@ function ContainerWindow.StepChargeOplQueue(now)
         end
     end
 
+    if (ContainerWindow.BookTitlePriorityHead or 1) > #(ContainerWindow.BookTitlePriorityQueue or {}) then
+        ContainerWindow.BookTitlePriorityQueue = {}
+        ContainerWindow.BookTitlePriorityHead  = 1
+    end
     if ContainerWindow.ChargeQueueHead > #ContainerWindow.ChargeQueueList then
         ContainerWindow.ChargeQueueList = {}
         ContainerWindow.ChargeQueueHead = 1
@@ -6017,6 +6286,7 @@ function ContainerWindow.StepChargeOplQueue(now)
     if ContainerWindow._HadSilentChargeProbes
         and (ContainerWindow.ChargeInFlightCount or 0) == 0
         and (ContainerWindow.ChargeQueueHead or 1) > #ContainerWindow.ChargeQueueList
+        and (ContainerWindow.BookTitlePriorityHead or 1) > #(ContainerWindow.BookTitlePriorityQueue or {})
     then
         ContainerWindow._HadSilentChargeProbes = false
         if HotbarSystem and HotbarSystem.RefreshAllQuantitySlots then
@@ -7588,6 +7858,12 @@ function ContainerWindow.IsContainerSecuredOrProtected(id)
         end
     end
 
+    -- [BUG-612] Player Bank Box & nested bank containers are always protected (Metal Chest OPL has no "Bank" text)
+    if ContainerWindow.IsPlayerBankContainer(numId) or ContainerWindow.IsInPlayerBankHierarchy(numId) then
+        ClearConfirmedWorldChestWithDiag(numId, "prot_bank")
+        return true, true, false
+    end
+
     local selfProt, selfHasOpl, selfNest, selfHit = ContainerWindow.CheckSingleContainerOplProtection(numId)
     if selfProt then
         ClearConfirmedWorldChestWithDiag(numId, "prot_self:" .. tostring(selfHit or "opl"))
@@ -7602,7 +7878,7 @@ function ContainerWindow.IsContainerSecuredOrProtected(id)
         if not pId or pId == 0 or pId == cur then
             break
         end
-        if pId == ContainerWindow.PlayerBank then
+        if ContainerWindow.IsPlayerBankContainer(pId) then
             ClearConfirmedWorldChestWithDiag(numId, "prot_parent_bank:" .. tostring(pId))
             return true, true, false
         end
@@ -7751,7 +8027,7 @@ function ContainerWindow.IsVendorOrMobileContainer(containerId, cData)
     if ContainerWindow.IsInPlayerBackpackHierarchy and ContainerWindow.IsInPlayerBackpackHierarchy(numId) then
         return false
     end
-    if ContainerWindow.PlayerBank and ContainerWindow.PlayerBank ~= 0 and numId == ContainerWindow.PlayerBank then
+    if ContainerWindow.IsInPlayerBankHierarchy and ContainerWindow.IsInPlayerBankHierarchy(numId) then
         return false
     end
     local cd = cData or (WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[numId])
@@ -7768,7 +8044,7 @@ function ContainerWindow.IsVendorOrMobileContainer(containerId, cData)
     -- [BUG-404] Passive zero-packet check: detect whether container or ancestor is PlayerBank or a House Secure/Lockdown container
     local function IsHouseSecureOrBankCached(cid)
         if not cid or cid <= 0 then return false end
-        if ContainerWindow.PlayerBank and ContainerWindow.PlayerBank ~= 0 and cid == ContainerWindow.PlayerBank then
+        if ContainerWindow.IsPlayerBankContainer(cid) then
             return true
         end
         local tids, propList
@@ -7913,7 +8189,7 @@ function ContainerWindow.IsEligibleForRightClickLoot(containerId, cData)
     if numId <= 0 then return false end
     if ContainerWindow.ArtLocks and ContainerWindow.ArtLocks[numId] then return false end
     if ContainerWindow.IsInPlayerBackpackHierarchy(numId) then return false end
-    if numId == ContainerWindow.PlayerBank then return false end
+    if ContainerWindow.IsInPlayerBankHierarchy(numId) then return false end
 
     local isCorpse = (cData and cData.isCorpse == true)
         or (ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[numId] and ContainerWindow.OpenContainers[numId].isCorpse == true)
@@ -9124,6 +9400,10 @@ function Artemis.ContainerManager.OnFastTick()
     if ContainerWindow.StepChargeOplQueue then
         ContainerWindow.StepChargeOplQueue(now)
     end
+    -- BUG-611: One-shot post-login sweep for any still-unresolved book titles in open containers (0.00ms once done)
+    if ContainerWindow.SweepUnresolvedBookTitlesOnce then
+        ContainerWindow.SweepUnresolvedBookTitlesOnce(now)
+    end
 
     -- [BUG-388] Debounced crash-safe persist (1.0s debounce, >=3.0s after login, connected only)
     if ContainerWindow._FlushBpOpenStateAt and now >= ContainerWindow._FlushBpOpenStateAt then
@@ -9423,8 +9703,7 @@ function Artemis.ContainerManager.OnFastTick()
                 ContainerWindow.PendingProtOplWatch[cid] = nil
             elseif now >= (req.nextCheckAt or 0) then
                 req.attempts = (req.attempts or 0) + 1
-                local isProt, hasOpl, isDragNest = ContainerWindow.IsContainerSecuredOrProtected(cid)
-                if isProt then
+                if ContainerWindow.IsPlayerBankContainer(cid) or ContainerWindow.IsInPlayerBankHierarchy(cid) then
                     ContainerWindow.PendingProtOplWatch[cid] = nil
                     if Artemis and Artemis.RareDropAlert and Artemis.RareDropAlert.MarkIgnoredContainerItems then
                         local cDataR = WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[cid]
@@ -9432,21 +9711,32 @@ function Artemis.ContainerManager.OnFastTick()
                             pcall(Artemis.RareDropAlert.MarkIgnoredContainerItems, cid, cDataR.ContainedItems, cDataR.numItems)
                         end
                     end
-                elseif hasOpl or isDragNest then
-                    ContainerWindow.PendingProtOplWatch[cid] = nil
-                    if Artemis and Artemis.RareDropAlert and Artemis.RareDropAlert.OnWorldLootContainerItems then
-                        local cDataR = WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[cid]
-                        if cDataR and cDataR.ContainedItems then
-                            pcall(Artemis.RareDropAlert.OnWorldLootContainerItems, cid, cDataR.ContainedItems, cDataR.numItems)
-                        end
-                    end
-                    if ContainerWindow.RefreshContainerFilterVisuals then
-                        pcall(ContainerWindow.RefreshContainerFilterVisuals, cid)
-                    end
-                elseif req.attempts >= 18 then
-                    ContainerWindow.PendingProtOplWatch[cid] = nil
                 else
-                    req.nextCheckAt = now + 0.18
+                    local isProt, hasOpl, isDragNest = ContainerWindow.IsContainerSecuredOrProtected(cid)
+                    if isProt then
+                        ContainerWindow.PendingProtOplWatch[cid] = nil
+                        if Artemis and Artemis.RareDropAlert and Artemis.RareDropAlert.MarkIgnoredContainerItems then
+                            local cDataR = WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[cid]
+                            if cDataR and cDataR.ContainedItems then
+                                pcall(Artemis.RareDropAlert.MarkIgnoredContainerItems, cid, cDataR.ContainedItems, cDataR.numItems)
+                            end
+                        end
+                    elseif hasOpl or isDragNest then
+                        ContainerWindow.PendingProtOplWatch[cid] = nil
+                        if Artemis and Artemis.RareDropAlert and Artemis.RareDropAlert.OnWorldLootContainerItems then
+                            local cDataR = WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[cid]
+                            if cDataR and cDataR.ContainedItems then
+                                pcall(Artemis.RareDropAlert.OnWorldLootContainerItems, cid, cDataR.ContainedItems, cDataR.numItems)
+                            end
+                        end
+                        if ContainerWindow.RefreshContainerFilterVisuals then
+                            pcall(ContainerWindow.RefreshContainerFilterVisuals, cid)
+                        end
+                    elseif req.attempts >= 18 then
+                        ContainerWindow.PendingProtOplWatch[cid] = nil
+                    else
+                        req.nextCheckAt = now + 0.18
+                    end
                 end
             end
         end
@@ -9734,9 +10024,17 @@ function Artemis.ContainerManager.Initialize()
 
     if WindowData and WindowData.PlayerEquipmentSlot and EquipmentData then
         RegisterWindowData(WindowData.PlayerEquipmentSlot.Type, EquipmentData.EQPOS_BACKPACK)
+        if EquipmentData.EQPOS_BANK then
+            RegisterWindowData(WindowData.PlayerEquipmentSlot.Type, EquipmentData.EQPOS_BANK)
+        end
         local bp = WindowData.PlayerEquipmentSlot[EquipmentData.EQPOS_BACKPACK]
         if bp and bp.objectId and bp.objectId ~= 0 then
             ContainerWindow.PlayerBackpack = bp.objectId
+        end
+        ContainerWindow.ResolvePlayerBankId()
+        if WindowData.PlayerEquipmentSlot.Event and WindowRegisterEventHandler and not ContainerWindow._BankSlotEventRegistered then
+            ContainerWindow._BankSlotEventRegistered = true
+            pcall(WindowRegisterEventHandler, "Root", WindowData.PlayerEquipmentSlot.Event, "ContainerWindow.OnPlayerEquipmentSlotUpdate")
         end
     end
 
@@ -9845,6 +10143,71 @@ function ContainerWindow.RunBookTitleSelfTest()
         PropertiesList = { L"Runebook", jpMixW },
     })
     check(pMix and pMix.titleW == jpMixExpW, "Mixed ASCII+JP truncated cleanly at 5 units without breaking UTF-8")
+
+    -- 7. [BUG-611] 1-line stub OPLs must return nil (never permanent titleW=false negative cache)
+    local jpRunebookW = wstring.char(0x30EB, 0x30FC, 0x30F3, 0x30D6, 0x30C3, 0x30AF)
+    local jpBlessedW  = wstring.char(0x30D6, 0x30EC, 0x30B9, 0x5C5E, 0x6027)
+    local jpWeightW   = wstring.char(0x91CD, 0x91CF, 0x3A, 0x20, 0x31, 0x20, 0x30B9, 0x30C8, 0x30FC, 0x30F3)
+    local pStubEn1 = ContainerWindow.ExtractBookTitleFromProps({ PropertiesTids = { 1041267 }, PropertiesList = { L"Runebook" } })
+    local pStubEn2 = ContainerWindow.ExtractBookTitleFromProps({ PropertiesTids = { 1156443 }, PropertiesList = { L"Runic Atlas" } })
+    local pStubJp  = ContainerWindow.ExtractBookTitleFromProps({ PropertiesTids = { 1041267 }, PropertiesList = { jpRunebookW } })
+    check(pStubEn1 == nil and pStubEn2 == nil and pStubJp == nil, "BUG611 CaseA: 1-line stub OPL returns nil (not negative-cached)")
+
+    local pUntitledJp = ContainerWindow.ExtractBookTitleFromProps({
+        PropertiesTids = { 1041267, 1038021, 1072788 },
+        PropertiesList = { jpRunebookW, jpBlessedW, jpWeightW },
+    })
+    check(pUntitledJp ~= nil and pUntitledJp.titleW == false, "BUG611 CaseA2: 3-line untitled JP book negative-cached as false")
+
+    -- 8. [BUG-611] OnItemOplArrived must NOT prematurely release ChargeInFlight for forBookTitle on tids-only / 1-line stub
+    local mockOid = 99961101
+    local mockCid = 99961100
+    local origInFlight   = ContainerWindow.ChargeInFlight[mockOid]
+    local origInCount    = ContainerWindow.ChargeInFlightCount
+    local origBookEntry  = ContainerWindow.BookTitleCache[mockOid]
+    local origChgEntry   = ContainerWindow.ChargeCache[mockOid]
+    local origPriQ       = ContainerWindow.BookTitlePriorityQueue
+    local origPriHead    = ContainerWindow.BookTitlePriorityHead
+    local origQueued     = ContainerWindow.ChargeQueued[mockOid]
+    local ok611, err611 = pcall(function()
+        ContainerWindow.SetBookTitleCacheEntry(mockOid, nil)
+        ContainerWindow.ChargeInFlight[mockOid] = {
+            containerId    = mockCid,
+            startedAt      = 0,
+            registeredByUs = false,
+            allowClosed    = false,
+            retries        = 0,
+            forProtect     = false,
+            forBookTitle   = true,
+        }
+        ContainerWindow.ChargeInFlightCount = (ContainerWindow.ChargeInFlightCount or 0) + 1
+        -- Tids-only arrival: must NOT release ChargeInFlight[mockOid]
+        ContainerWindow.OnItemOplArrived(mockOid, { PropertiesTids = { 1041267 }, PropertiesList = {} })
+        check(ContainerWindow.ChargeInFlight[mockOid] ~= nil and ContainerWindow.BookTitleCache[mockOid] == nil, "BUG611 CaseB1: tids-only keeps forBookTitle in-flight")
+        -- 1-line stub arrival: must NOT release ChargeInFlight[mockOid]
+        ContainerWindow.OnItemOplArrived(mockOid, { PropertiesTids = { 1041267 }, PropertiesList = { L"Runebook" } })
+        check(ContainerWindow.ChargeInFlight[mockOid] ~= nil and ContainerWindow.BookTitleCache[mockOid] == nil, "BUG611 CaseB2: 1-line stub keeps forBookTitle in-flight")
+        -- Full OPL arrival: resolves title and releases ChargeInFlight[mockOid]
+        ContainerWindow.OnItemOplArrived(mockOid, { PropertiesTids = { 1041267, 1038021, 1042971 }, PropertiesList = { L"Runebook", L"Blessed", L"BANK" } })
+        check(ContainerWindow.ChargeInFlight[mockOid] == nil and ContainerWindow.BookTitleCache[mockOid] and ContainerWindow.BookTitleCache[mockOid].titleW == L"BANK", "BUG611 CaseB3: full OPL resolves title & releases probe")
+
+        -- Priority queue placement check
+        ContainerWindow.BookTitlePriorityQueue = {}
+        ContainerWindow.BookTitlePriorityHead  = 1
+        ContainerWindow.ChargeQueued[mockOid]  = nil
+        ContainerWindow.EnqueueChargeOpl(mockOid, mockCid, false, 0, false, true)
+        check(#ContainerWindow.BookTitlePriorityQueue == 1 and ContainerWindow.BookTitlePriorityQueue[1].oid == mockOid, "BUG611 CaseC: forBookTitle enqueued in priority queue")
+    end)
+    ContainerWindow.ChargeInFlight[mockOid] = origInFlight
+    ContainerWindow.ChargeInFlightCount     = origInCount
+    ContainerWindow.SetBookTitleCacheEntry(mockOid, origBookEntry)
+    ContainerWindow.SetChargeCacheEntry(mockOid, origChgEntry)
+    ContainerWindow.BookTitlePriorityQueue  = origPriQ
+    ContainerWindow.BookTitlePriorityHead   = origPriHead
+    ContainerWindow.ChargeQueued[mockOid]   = origQueued
+    if not ok611 then
+        failures[#failures + 1] = "BUG611 runtime error: " .. tostring(err611)
+    end
 
     return (#failures == 0), failures
 end

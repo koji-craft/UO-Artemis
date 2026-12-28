@@ -767,7 +767,12 @@ function CF.ShouldFilterContainer(containerId)
 	end
 	if not CF.Enabled then return false end
 
-	-- Bank is always excluded unless explicitly overridden
+	-- Bank & nested bank sub-containers are always excluded unless explicitly overridden (BUG-612)
+	if ContainerWindow and ((ContainerWindow.IsPlayerBankContainer and ContainerWindow.IsPlayerBankContainer(containerId))
+		or (ContainerWindow.IsInPlayerBankHierarchy and ContainerWindow.IsInPlayerBankHierarchy(containerId)))
+	then
+		return false
+	end
 	if WindowData and WindowData.PlayerEquipmentSlot and EquipmentData and EquipmentData.EQPOS_BANK then
 		local bankSlot = WindowData.PlayerEquipmentSlot[EquipmentData.EQPOS_BANK]
 		if bankSlot and bankSlot.objectId == containerId then return false end
@@ -822,7 +827,10 @@ function CF.IsLootContainerForHint(containerId)
 	if ContainerWindow and ContainerWindow.IsInPlayerBackpackHierarchy and ContainerWindow.IsInPlayerBackpackHierarchy(containerId) then
 		return false
 	end
-	if ContainerWindow and ContainerWindow.PlayerBank and ContainerWindow.PlayerBank == containerId then
+	if ContainerWindow and ((ContainerWindow.IsPlayerBankContainer and ContainerWindow.IsPlayerBankContainer(containerId))
+		or (ContainerWindow.IsInPlayerBankHierarchy and ContainerWindow.IsInPlayerBankHierarchy(containerId))
+		or (ContainerWindow.PlayerBank and ContainerWindow.PlayerBank == containerId))
+	then
 		return false
 	end
 	if DoesPlayerHaveItem and DoesPlayerHaveItem(containerId) == true then
@@ -1326,6 +1334,9 @@ function CF.ProcessOplQueue()
 				end
 				inFlightCount = inFlightCount + 1
 			else
+				if Artemis and Artemis.RareDropAlert and Artemis.RareDropAlert.OnItemOplReady then
+					pcall(Artemis.RareDropAlert.OnItemOplReady, cid, oid, nil, true)
+				end
 				CF.OplQueueMap[oid] = nil
 				SafeUnregisterFilterOpl(oid)
 				StoreFallbackParsedItem(oid, now)

@@ -1086,6 +1086,28 @@ function CC.CollapseHolidayGiftEntries(entries)
 	return changed
 end
 
+-- BUG-612: Notify ContainerWindow when a newly arrived chat line signals bank box opening
+local function ScanNewEntriesForBankSignal(entries, emitSignal)
+	if type(entries) ~= "table" or #entries == 0 then return end
+	for i = #entries, 1, -1 do
+		local entry = entries[i]
+		if not entry or entry._artemisBankSigChecked then
+			break
+		end
+		entry._artemisBankSigChecked = true
+		if emitSignal and entry.text and entry.text ~= L"" and ContainerWindow and ContainerWindow.NotifyBankOpenedSignal then
+			local s = (Artemis and Artemis.S and Artemis.S(entry.text)) or (WStringToString and WStringToString(entry.text)) or ""
+			if s ~= "" then
+				if string.find(s, "Bank container has ", 1, true) ~= nil
+					or string.find(s, "銀行の貸金庫には", 1, true) ~= nil
+				then
+					ContainerWindow.NotifyBankOpenedSignal(2.5)
+				end
+			end
+		end
+	end
+end
+
 function CC.InstallChatUtf8RepairHook()
 	if not ChatWindow or type(ChatWindow.SyncLogEntries) ~= "function" or ChatWindow._ArtemisUtf8RepairWrapped then
 		return
@@ -1105,6 +1127,7 @@ function CC.InstallChatUtf8RepairHook()
 		if CC.RepairChatLogEntries(ChatWindow.LogEntries) then
 			changed = true
 		end
+		ScanNewEntriesForBankSignal(ChatWindow.LogEntries, true)
 		if CC.CollapseHolidayGiftEntries(ChatWindow.LogEntries) then
 			changed = true
 		end
@@ -1112,6 +1135,7 @@ function CC.InstallChatUtf8RepairHook()
 	end
 	-- Repair mojibake & collapse holiday gift bursts already in ChatWindow.LogEntries (e.g. after /reloadui)
 	local initChanged = CC.RepairChatLogEntries(ChatWindow.LogEntries)
+	ScanNewEntriesForBankSignal(ChatWindow.LogEntries, false)
 	if CC.CollapseHolidayGiftEntries(ChatWindow.LogEntries) then
 		initChanged = true
 	end

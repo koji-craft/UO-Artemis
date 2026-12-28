@@ -2918,6 +2918,8 @@ function ItemProperties.UpdateItemPropertiesData(fromHoverEvent)
         return
     end
     if WindowData.ItemProperties.CurrentHover == 0 then
+        ItemProperties._IsWorldHoverTooltip = false
+        ItemProperties._LastWorldHoverId    = 0
         ResetCustomColorFlags()
         if DoesWindowNameExist("ItemProperties") then
             WindowSetShowing("ItemProperties", false)
@@ -2936,8 +2938,18 @@ function ItemProperties.UpdateItemPropertiesData(fromHoverEvent)
         worldItem._hoverId = nil
         worldItem._rawItemId = nil
         ItemProperties.CurrentItemData = worldItem
+        -- BUG-610: Explicitly mark live 3D scene world hover & sync WorldObject=true
+        -- so OverheadText never drops back to a neighboring NPC when SetActiveItem cleared WorldObject earlier.
+        ItemProperties._IsWorldHoverTooltip = true
+        ItemProperties._LastWorldHoverId    = tonumber(id) or 0
+        WindowData.ItemProperties.WorldObject = true
     else
         curItem.itemType = curType
+        if curItem == ItemProperties._WorldHoverItemData and (tonumber(id) or 0) > 0 then
+            ItemProperties._IsWorldHoverTooltip = true
+            ItemProperties._LastWorldHoverId    = tonumber(id) or 0
+            WindowData.ItemProperties.WorldObject = true
+        end
     end
 
     local labelText = ItemProperties._LabelTextBuf
@@ -3745,6 +3757,8 @@ function ItemProperties.SetActiveItem(itemData)
             hoverId = 990000 + (tonumber(itemData.actionType) or 1)
         end
         itemData._hoverId = hoverId
+        ItemProperties._IsWorldHoverTooltip    = false
+        ItemProperties._LastWorldHoverId       = 0
         WindowData.ItemProperties.WorldObject  = false
         WindowData.ItemProperties.CurrentHover = hoverId
         WindowData.ItemProperties.CurrentType  = itemData.itemType or WindowData.ItemProperties.TYPE_NONE
@@ -3755,6 +3769,8 @@ function ItemProperties.SetActiveItem(itemData)
         end
     else
         itemData._hoverId = hoverId
+        ItemProperties._IsWorldHoverTooltip = false
+        ItemProperties._LastWorldHoverId    = 0
     end
     ItemProperties.CurrentItemData = itemData
     if WindowData and WindowData.ItemProperties and (
@@ -3776,6 +3792,8 @@ function ItemProperties.ClearMouseOverItem()
     if Artemis and Artemis.EquipPreviewTooltip and Artemis.EquipPreviewTooltip.Hide then
         Artemis.EquipPreviewTooltip.Hide()
     end
+    ItemProperties._IsWorldHoverTooltip = false
+    ItemProperties._LastWorldHoverId    = 0
     if WindowData and WindowData.ItemProperties then
         WindowData.ItemProperties.WorldObject  = false
         WindowData.ItemProperties.CurrentHover = 0

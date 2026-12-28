@@ -9,7 +9,7 @@
 
 Artemis = Artemis or {}
 Artemis.Version     = "1.0.0"
-Artemis.Build       = "2026.12.28.2313"
+Artemis.Build       = "2026.12.29.0804"
 Artemis.VersionFull = "v" .. Artemis.Version .. " (Build " .. Artemis.Build .. ")"
 Interface = Interface or {}
 Interface.DebugMode = false

@@ -230,6 +230,9 @@ function ContextMenu.RequestContextAction(ownerId, actionId)
 		WindowData.ContextMenu.objectId = ownerId
 		WindowData.ContextMenu.returnCode = actionId
 	end
+	if tonumber(actionId) == 120 and ContainerWindow and ContainerWindow.NotifyBankOpenedSignal then
+		ContainerWindow.NotifyBankOpenedSignal(2.5)
+	end
 	BroadcastEvent(SystemData.Events.CONTEXT_MENU_SELECTED)
 end
 
@@ -359,6 +362,9 @@ function ContextMenu.ExecuteMenuItem(returnCode, param)
 			if returnCode == 919 and Interface and Interface.RenamePet then
 				Interface.RenamePet(objId)
 			elseif WindowData and WindowData.ContextMenu then
+				if tonumber(returnCode) == 120 and ContainerWindow and ContainerWindow.NotifyBankOpenedSignal then
+					ContainerWindow.NotifyBankOpenedSignal(2.5)
+				end
 				WindowData.ContextMenu.returnCode = returnCode
 				BroadcastEvent(SystemData.Events.CONTEXT_MENU_SELECTED)
 			end
@@ -1051,6 +1057,9 @@ function ContextMenu.MenuItemLButtonUp()
 					or string.find(lowTxt, "release", 1, true) then
 					pcall(PetWindow.OnPetReleaseRequested, tonumber(objId))
 				end
+			end
+			if tonumber(retCode) == 120 and ContainerWindow and ContainerWindow.NotifyBankOpenedSignal then
+				ContainerWindow.NotifyBankOpenedSignal(2.5)
 			end
 			WindowData.ContextMenu.returnCode = retCode
 			BroadcastEvent(SystemData.Events.CONTEXT_MENU_SELECTED)

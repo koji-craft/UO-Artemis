@@ -849,11 +849,33 @@ local function TriggerDiscovery(containerId, oid, matchedName, sourceTag)
 	end
 end
 
-function RDA.EvaluateContainerItem(containerId, oid, sourceTag, livePropData)
+local function IsBankContainerOrHierarchy(containerId)
+	if not containerId or containerId <= 0 or not ContainerWindow then
+		return false
+	end
+	if ContainerWindow.IsPlayerBankContainer and ContainerWindow.IsPlayerBankContainer(containerId) == true then
+		return true
+	end
+	if ContainerWindow.IsInPlayerBankHierarchy and ContainerWindow.IsInPlayerBankHierarchy(containerId) == true then
+		return true
+	end
+	if ContainerWindow.PlayerBank and ContainerWindow.PlayerBank ~= 0 and containerId == ContainerWindow.PlayerBank then
+		return true
+	end
+	return false
+end
+
+function RDA.EvaluateContainerItem(containerId, oid, sourceTag, livePropData, oplResolved)
 	if not RDA.Enabled then return false end
 	containerId = tonumber(containerId) or 0
 	oid = tonumber(oid) or 0
 	if containerId <= 0 or oid <= 0 then return false end
+
+	-- BUG-612: Final safety barrier — never alert on items inside player's Bank Box or nested bank containers
+	if IsBankContainerOrHierarchy(containerId) then
+		RDA.MarkIgnoredSource(oid)
+		return false
+	end
 
 	if RDA.SeenAlertedIds[oid] or HasIgnoredSource(oid) then
 		RDA.PendingEval[oid] = nil
@@ -866,7 +888,7 @@ function RDA.EvaluateContainerItem(containerId, oid, sourceTag, livePropData)
 		end
 	end
 
-	-- BUG-601: Never alert on Insured items (existing player gear returned on resurrect/relog/unequip)
+	-- BUG-601: Never alert on Insured items (existing player gear returned on resurrect/relog/unequip or stored in bank/secure)
 	local isInsured, hasKnownOpl = RDA.IsItemInsured(oid, livePropData)
 	if isInsured then
 		RDA.SeenAlertedIds[oid] = true
@@ -883,9 +905,21 @@ function RDA.EvaluateContainerItem(containerId, oid, sourceTag, livePropData)
 	end
 	local matched, matchedName, needsOpl = RDA.MatchItem(rawName, oplLines)
 	if matched then
-		-- BUG-601: For Case 2 (direct backpack arrival), verify OPL once before alerting
-		-- so insured gear whose name matches (e.g. Enchantress' Cameo) cannot fire before OPL loads
-		if sourceTag == "backpack" and (not hasKnownOpl) and (livePropData == nil) then
+		-- BUG-601 / BUG-612: Verify OPL once before alerting in non-corpse containers (backpack / newbag / non-corpse world)
+		-- so insured gear whose name matches (e.g. Fortune Armor / Enchantress' Cameo) cannot fire before OPL loads.
+		-- Corpses (isCorpse == true) keep zero-delay immediate triggering.
+		local isCorpse = false
+		if sourceTag == "world" then
+			local cData    = WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[containerId]
+			local openInfo = ContainerWindow and ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[containerId]
+			isCorpse = (cData and cData.isCorpse == true) or (openInfo and openInfo.isCorpse == true)
+		end
+		local needInsuredVerify = (not isCorpse)
+			and (sourceTag == "backpack" or sourceTag == "newbag" or sourceTag == "world")
+			and (not hasKnownOpl)
+			and (livePropData == nil)
+			and (oplResolved ~= true)
+		if needInsuredVerify then
 			local now = NowTime()
 			if not RDA.PendingEval[oid] then
 				RDA.PendingEval[oid] = { cid = containerId, source = sourceTag, addedAt = now }
@@ -988,6 +1022,11 @@ end
 function RDA.OnWorldLootContainerItems(containerId, contents, numItems)
 	containerId = tonumber(containerId) or 0
 	if containerId <= 0 or type(contents) ~= "table" then return end
+	-- BUG-612: If containerId is the player's Bank Box or nested bank bag, ignore all items so withdrawal never alerts
+	if IsBankContainerOrHierarchy(containerId) then
+		RDA.MarkIgnoredContainerItems(containerId, contents, numItems)
+		return
+	end
 	local n = math.max(tonumber(numItems) or 0, #contents)
 	for i = 1, n do
 		local ent = contents[i]
@@ -1003,7 +1042,7 @@ function RDA.OnWorldLootContainerItems(containerId, contents, numItems)
 end
 
 -- Callback from ContainerFilter OPL queue / NotifyLiveOplArrived
-function RDA.OnItemOplReady(containerId, oid, livePropData)
+function RDA.OnItemOplReady(containerId, oid, livePropData, oplResolved)
 	oid = tonumber(oid) or 0
 	if oid <= 0 then return end
 	local pend = RDA.PendingEval[oid]
@@ -1013,7 +1052,7 @@ function RDA.OnItemOplReady(containerId, oid, livePropData)
 	if (NowTime() - (pend.addedAt or 0)) > 15.0 then
 		return
 	end
-	RDA.EvaluateContainerItem(cid, oid, pend.source, livePropData)
+	RDA.EvaluateContainerItem(cid, oid, pend.source, livePropData, oplResolved == true)
 end
 
 -- BUG-601 Regression Self-Test (Insured guard / Blessed allowed / Case 2 OPL wait / Login grace / Resurrect / Owned seed)
@@ -1988,6 +2027,170 @@ function RDA.RefreshHubPage()
 		end
 	end
 	LabelSetText(page .. "LblStatus", W(statusStr))
+end
+
+-- BUG-612 Regression Self-Test (Dynamic EQPOS_BANK / Bank sub-bag / Signal Metal Chest / Non-corpse OPL wait / Corpse instant / World chest genuine)
+function RDA.RunBug612SelfTest()
+	local res = { passed = 0, failed = 0, checks = {} }
+	local function chk(cond, name)
+		if cond then
+			res.passed = res.passed + 1
+			res.checks[#res.checks + 1] = { name = name, ok = true }
+		else
+			res.failed = res.failed + 1
+			res.checks[#res.checks + 1] = { name = name, ok = false }
+		end
+	end
+
+	local origEnabled    = RDA.Enabled
+	local origVig        = RDA.VignetteEnabled
+	local origSlot       = RDA.SlotColorEnabled
+	local origSeen       = RDA.SeenAlertedIds
+	local origPend       = RDA.PendingEval
+	local origIgn        = RDA.IgnoredSourceIds
+	local origIgnPrev    = RDA._IgnoredSourcePrev
+	local origIgnCnt     = RDA._IgnoredSourceCount
+	local origWL         = RDA.WorldLootSeenIds
+	local origWLPrev     = RDA._WorldLootSeenPrev
+	local origWLCnt      = RDA._WorldLootSeenCount
+	local origWinData    = WindowData
+	local origInterface  = Interface
+	local origPlayerBank = ContainerWindow and ContainerWindow.PlayerBank
+	local origBankUntil  = ContainerWindow and ContainerWindow.BankOpenedWindowUntil
+	local origOpenConts  = ContainerWindow and ContainerWindow.OpenContainers
+	local origParentMap  = ContainerWindow and ContainerWindow.ParentContainerMap
+
+	local okRun, errRun = pcall(function()
+		RDA.Enabled              = true
+		RDA.VignetteEnabled      = false
+		RDA.SlotColorEnabled     = false
+		RDA.SeenAlertedIds       = {}
+		RDA.PendingEval          = {}
+		RDA.IgnoredSourceIds     = {}
+		RDA._IgnoredSourcePrev   = {}
+		RDA._IgnoredSourceCount  = 0
+		RDA.WorldLootSeenIds     = {}
+		RDA._WorldLootSeenPrev   = {}
+		RDA._WorldLootSeenCount  = 0
+		Interface = { TimeSinceLogin = 200.0 }
+
+		local BANK_ID    = 8806121
+		local SUBBAG_ID  = 8806122
+		local SIGBANK_ID = 8806123
+		local CHEST_ID   = 8806124
+		local CORPSE_ID  = 8806125
+		local OID_FORT1  = 9906121
+		local OID_SUB    = 9906122
+		local OID_SIG    = 9906123
+		local OID_INS_W  = 9906124
+		local OID_CORPSE = 9906125
+		local OID_GEN_W  = 9906126
+
+		WindowData = {
+			PlayerStatus = { PlayerId = 7706120 },
+			PlayerEquipmentSlot = {
+				[29] = { objectId = BANK_ID },
+			},
+			ObjectInfo = {
+				[OID_FORT1]  = { name = W("Armor of Fortune") },
+				[OID_SUB]    = { name = W("Armor of Fortune") },
+				[OID_SIG]    = { name = W("Armor of Fortune") },
+				[OID_INS_W]  = { name = W("Armor of Fortune") },
+				[OID_CORPSE] = { name = W("Armor of Fortune") },
+				[OID_GEN_W]  = { name = W("Armor of Fortune") },
+				[SUBBAG_ID]  = { containerId = BANK_ID },
+				[SIGBANK_ID] = { containerId = 0 },
+				[CHEST_ID]   = { containerId = 0 },
+			},
+			ContainerWindow = {
+				[BANK_ID]    = { gumpNum = 74, isCorpse = false },
+				[SUBBAG_ID]  = { gumpNum = 60, isCorpse = false },
+				[SIGBANK_ID] = { gumpNum = 74, isCorpse = false },
+				[CHEST_ID]   = { gumpNum = 74, isCorpse = false },
+				[CORPSE_ID]  = { gumpNum = 9,  isCorpse = true },
+			},
+			ItemProperties = {},
+		}
+		if ContainerWindow then
+			ContainerWindow.OpenContainers     = {
+				[BANK_ID]    = { gumpID = 74, isCorpse = false },
+				[SUBBAG_ID]  = { gumpID = 60, isCorpse = false },
+				[SIGBANK_ID] = { gumpID = 74, isCorpse = false },
+				[CHEST_ID]   = { gumpID = 74, isCorpse = false },
+				[CORPSE_ID]  = { gumpID = 9,  isCorpse = true },
+			}
+			ContainerWindow.ParentContainerMap = { [SUBBAG_ID] = BANK_ID }
+
+			-- Case 1: PlayerBank == 0 but EQPOS_BANK has BANK_ID -> blocked & IgnoredSourceIds seeded
+			ContainerWindow.PlayerBank = 0
+			RDA.OnWorldLootContainerItems(BANK_ID, { { objectId = OID_FORT1 } }, 1)
+			chk(ContainerWindow.PlayerBank == BANK_ID and not RDA.SeenAlertedIds[OID_FORT1] and HasIgnoredSource(OID_FORT1), "CASE1_BUG612_EQPOS_BANK_DYNAMIC_BLOCK")
+
+			-- Case 2: Nested sub-bag inside PlayerBank -> blocked by IsInPlayerBankHierarchy
+			RDA.OnWorldLootContainerItems(SUBBAG_ID, { { objectId = OID_SUB } }, 1)
+			chk(not RDA.SeenAlertedIds[OID_SUB] and HasIgnoredSource(OID_SUB), "CASE2_BUG612_BANK_SUBBAG_BLOCK")
+
+			-- Case 3: EQPOS_BANK == 0 + NotifyBankOpenedSignal + gumpID==74 Metal Chest -> recognized as bank & blocked
+			WindowData.PlayerEquipmentSlot[29] = { objectId = 0 }
+			ContainerWindow.PlayerBank = 0
+			ContainerWindow.NotifyBankOpenedSignal(2.5)
+			RDA.OnWorldLootContainerItems(SIGBANK_ID, { { objectId = OID_SIG } }, 1)
+			chk(ContainerWindow.PlayerBank == SIGBANK_ID and not RDA.SeenAlertedIds[OID_SIG] and HasIgnoredSource(OID_SIG), "CASE3_BUG612_BANK_SIGNAL_METAL_CHEST_BLOCK")
+
+			-- Reset bank state for world-chest / corpse tests
+			ContainerWindow.PlayerBank = BANK_ID
+			ContainerWindow.BankOpenedWindowUntil = 0
+			WindowData.PlayerEquipmentSlot[29] = { objectId = BANK_ID }
+		end
+
+		-- Case 4: Non-corpse world container with OPL-pending insured Armor of Fortune -> waits in PendingEval, then blocked on Insured OPL
+		local c4Pre = RDA.EvaluateContainerItem(CHEST_ID, OID_INS_W, "world")
+		local c4Waited = (c4Pre == false) and (RDA.PendingEval[OID_INS_W] ~= nil) and (not RDA.SeenAlertedIds[OID_INS_W])
+		RDA.OnItemOplReady(CHEST_ID, OID_INS_W, {
+			PropertiesTids = { 1061682 },
+			PropertiesList = { W("Armor of Fortune"), W("Insured") },
+		}, true)
+		chk(c4Waited and RDA.PendingEval[OID_INS_W] == nil and not RDA.ActiveSlotHighlights[OID_INS_W], "CASE4_BUG612_WORLD_INSURED_OPL_WAIT_AND_BLOCK")
+
+		-- Case 5: Corpse with uninsured Armor of Fortune -> fires immediately with zero OPL delay
+		local c5Fired = RDA.EvaluateContainerItem(CORPSE_ID, OID_CORPSE, "world")
+		chk(c5Fired == true and RDA.SeenAlertedIds[OID_CORPSE] == true, "CASE5_BUG612_CORPSE_ZERO_DELAY_FIRE")
+
+		-- Case 6: Genuine non-corpse world chest with uninsured Armor of Fortune -> waits, then fires once OPL confirms uninsured
+		local c6Pre = RDA.EvaluateContainerItem(CHEST_ID, OID_GEN_W, "world")
+		local c6Waited = (c6Pre == false) and (RDA.PendingEval[OID_GEN_W] ~= nil)
+		RDA.OnItemOplReady(CHEST_ID, OID_GEN_W, {
+			PropertiesTids = { 1042971 },
+			PropertiesList = { W("Armor of Fortune"), W("Luck 200") },
+		}, true)
+		chk(c6Waited and RDA.SeenAlertedIds[OID_GEN_W] == true, "CASE6_BUG612_WORLD_CHEST_UNINSURED_FIRES_AFTER_OPL")
+	end)
+
+	RDA.Enabled              = origEnabled
+	RDA.VignetteEnabled      = origVig
+	RDA.SlotColorEnabled     = origSlot
+	RDA.SeenAlertedIds       = origSeen
+	RDA.PendingEval          = origPend
+	RDA.IgnoredSourceIds     = origIgn
+	RDA._IgnoredSourcePrev   = origIgnPrev
+	RDA._IgnoredSourceCount  = origIgnCnt
+	RDA.WorldLootSeenIds     = origWL
+	RDA._WorldLootSeenPrev   = origWLPrev
+	RDA._WorldLootSeenCount  = origWLCnt
+	WindowData               = origWinData
+	Interface                = origInterface
+	if ContainerWindow then
+		ContainerWindow.PlayerBank            = origPlayerBank
+		ContainerWindow.BankOpenedWindowUntil = origBankUntil
+		ContainerWindow.OpenContainers        = origOpenConts
+		ContainerWindow.ParentContainerMap    = origParentMap
+	end
+
+	if not okRun then
+		res.failed = res.failed + 1
+		res.checks[#res.checks + 1] = { name = "RUNTIME_ERROR: " .. tostring(errRun), ok = false }
+	end
+	return res
 end
 
 ----------------------------------------------------------------

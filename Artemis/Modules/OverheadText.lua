@@ -4466,7 +4466,28 @@ end
 ----------------------------------------------------------------
 -- 7. Mouse Interactions on Overhead Mobile Name
 ----------------------------------------------------------------
--- [BUG-469] Resolve click target for overhead name label: prioritize any 3D world object (mobile OR 3D item
+-- [BUG-610] Detect whether UOSA's 3D scene picker is actively focusing a 3D world object
+-- (even when a prior UI SetActiveItem wrote WorldObject=false and C++ only updated CurrentHover).
+local function IsActiveWorldHover(ip)
+	if not ip then return false end
+	if ip.WorldObject == true or ip.WorldObject == 1 then
+		return true
+	end
+	if ItemProperties then
+		if ItemProperties._IsWorldHoverTooltip == true then
+			return true
+		end
+		if ItemProperties._WorldHoverItemData ~= nil and ItemProperties.CurrentItemData == ItemProperties._WorldHoverItemData then
+			return true
+		end
+		if ItemProperties.GetCurrentWindow and ItemProperties.GetCurrentWindow() == nil then
+			return true
+		end
+	end
+	return false
+end
+
+-- [BUG-469 / BUG-610] Resolve click target for overhead name label: prioritize any 3D world object (mobile OR 3D item
 -- such as City Stone / Chest / Door / Moongate) focused behind the label before falling back to labelId.
 local function ResolveNameEventTarget()
 	local this = SystemData and SystemData.ActiveWindow and SystemData.ActiveWindow.name
@@ -4480,10 +4501,10 @@ local function ResolveNameEventTarget()
 	end
 
 	-- Priority 1: If UOSA's C++ 3D scene picker (0x00524ab6 -> 0x004c5bf0) is actively
-	-- focusing a 3D world object (mobile OR 3D item) behind this background-layer name label (WorldObject == true),
+	-- focusing a 3D world object (mobile OR 3D item) behind this background-layer name label,
 	-- and it is not the player themselves, prioritize that 3D world object!
 	local ip = WindowData and WindowData.ItemProperties
-	if ip and (ip.WorldObject == true or ip.WorldObject == 1) then
+	if IsActiveWorldHover(ip) then
 		local worldHover = tonumber(ip.CurrentHover) or 0
 		local playerId   = GetPlayerId()
 		if worldHover > 0 and worldHover ~= labelId and worldHover ~= playerId then
@@ -4552,6 +4573,16 @@ function OverheadText.NameOnMouseOver()
 	end
 	if mobileId <= 0 then return end
 
+	-- [BUG-610] Preserve active 3D world object hover (e.g. City Stone / Chest behind neighboring NPC name label)
+	local ip = WindowData and WindowData.ItemProperties
+	if IsActiveWorldHover(ip) then
+		local worldHover = tonumber(ip.CurrentHover) or 0
+		local playerId   = GetPlayerId()
+		if worldHover > 0 and worldHover ~= mobileId and worldHover ~= playerId then
+			return
+		end
+	end
+
 	ItemProperties.SetActiveItem({
 		windowName = this,
 		itemId     = mobileId,
@@ -4561,7 +4592,10 @@ function OverheadText.NameOnMouseOver()
 end
 
 function OverheadText.NameOnMouseOverEnd()
-	if ItemProperties and ItemProperties.ClearMouseOverItem then
+	-- [BUG-610] Do not wipe an active 3D world object tooltip (e.g. City Stone) when leaving an adjacent NPC label
+	local ip = WindowData and WindowData.ItemProperties
+	local preserveWorld = IsActiveWorldHover(ip) and (tonumber(ip and ip.CurrentHover) or 0) > 0
+	if (not preserveWorld) and ItemProperties and ItemProperties.ClearMouseOverItem then
 		ItemProperties.ClearMouseOverItem()
 	end
 	OverheadText.mouseOverId = 0
@@ -4971,4 +5005,140 @@ function OverheadText.RunSelfTestSuite()
 	if Debug and Debug.Print then Debug.Print(msg) end
 	if Artemis and Artemis.Log then pcall(Artemis.Log, msg) end
 	return failCnt == 0, passCnt, failCnt, fails
+end
+
+----------------------------------------------------------------
+-- [BUG-610] Regression Self-Test: 3D World Item Hover Priority Behind Overhead NPC Label
+----------------------------------------------------------------
+function OverheadText.RunBug610SelfTest()
+	local results = { passed = 0, failed = 0, checks = {} }
+	local function assertCheck(cond, name)
+		if cond then
+			results.passed = results.passed + 1
+			results.checks[#results.checks + 1] = { name = name, ok = true }
+		else
+			results.failed = results.failed + 1
+			results.checks[#results.checks + 1] = { name = name, ok = false }
+		end
+	end
+
+	local origClickable  = OverheadText.clickableNames
+	local origMouseOver  = OverheadText.mouseOverId
+	local origActiveWin  = SystemData and SystemData.ActiveWindow
+	local origDragItem   = SystemData and SystemData.DragItem
+	local origWinGetId   = WindowGetId
+	local origWinGetPar  = WindowGetParent
+	local origIsMobile   = IsMobile
+	local origSingleClk  = HandleSingleLeftClkTarget
+	local origUseItem    = UserActionUseItem
+	local origIP         = WindowData and WindowData.ItemProperties
+	local origCursor     = WindowData and WindowData.Cursor
+	local origCurItem    = ItemProperties and ItemProperties.CurrentItemData
+	local origIsWorldTip = ItemProperties and ItemProperties._IsWorldHoverTooltip
+	local origLastWorld  = ItemProperties and ItemProperties._LastWorldHoverId
+	local origSetActive  = ItemProperties and ItemProperties.SetActiveItem
+	local origClearHover = ItemProperties and ItemProperties.ClearMouseOverItem
+	local origHBM        = HealthBarManager
+
+	local okRun, runErr = pcall(function()
+		local npcId       = 100101
+		local cityStoneId = 200202
+		OverheadText.clickableNames = true
+		SystemData = SystemData or {}
+		SystemData.ActiveWindow = { name = "OverheadNameSlot_MockNPC" }
+		SystemData.DragItem = { DragType = 0, TYPE_NONE = 0, TYPE_ITEM = 1 }
+		WindowData = WindowData or {}
+		WindowData.Cursor = { target = false }
+		WindowData.ItemProperties = {
+			WorldObject  = false,
+			CurrentHover = cityStoneId,
+			CurrentType  = 1,
+			TYPE_ITEM    = 1,
+			TYPE_NONE    = 0,
+		}
+		WindowGetId = function(w)
+			if w == "OverheadNameSlot_MockNPC" then return npcId end
+			return 0
+		end
+		WindowGetParent = function() return "" end
+		IsMobile = function(id) return id == npcId end
+
+		local leftClickedId = 0
+		local usedItemId    = 0
+		local setActiveCalls = 0
+		local clearHoverCalls = 0
+		HandleSingleLeftClkTarget = function(id) leftClickedId = id end
+		UserActionUseItem = function(id) usedItemId = id end
+		HealthBarManager = nil
+
+		if ItemProperties then
+			ItemProperties._WorldHoverItemData  = ItemProperties._WorldHoverItemData or { itemId = 0, itemType = 0 }
+			ItemProperties._WorldHoverItemData.itemId = cityStoneId
+			ItemProperties.CurrentItemData      = ItemProperties._WorldHoverItemData
+			ItemProperties._IsWorldHoverTooltip = false -- Simulate WorldObject=false & flag unset, only _WorldHoverItemData active
+			ItemProperties.SetActiveItem = function() setActiveCalls = setActiveCalls + 1 end
+			ItemProperties.ClearMouseOverItem = function() clearHoverCalls = clearHoverCalls + 1 end
+		end
+
+		-- Case 1: WorldObject == false but _WorldHoverItemData active -> ResolveNameEventTarget returns CityStone (isWorldItem=true)
+		local resolvedId, _, isWorldItem = ResolveNameEventTarget()
+		assertCheck(resolvedId == cityStoneId and isWorldItem == true, "CASE1_BUG610_RESOLVES_CITY_STONE_WHEN_WORLDOBJ_FALSE")
+
+		-- Case 2: NameOnLClick does NOT select neighboring NPC into Target HUD
+		OverheadText.NameOnLClick()
+		assertCheck(leftClickedId == 0, "CASE2_BUG610_LCLICK_NO_NPC_FALLBACK")
+
+		-- Case 3: NameOnDblClick opens City Stone (not neighboring NPC)
+		OverheadText.NameOnDblClick()
+		assertCheck(usedItemId == cityStoneId, "CASE3_BUG610_DBLCLICK_USES_CITY_STONE")
+
+		-- Case 4: NameOnMouseOver does NOT overwrite active 3D City Stone hover with neighboring NPC
+		OverheadText.NameOnMouseOver()
+		assertCheck(setActiveCalls == 0, "CASE4_BUG610_MOUSEOVER_PRESERVES_3D_HOVER")
+
+		-- Case 5: NameOnMouseOverEnd does NOT wipe active 3D City Stone hover tooltip
+		OverheadText.NameOnMouseOverEnd()
+		assertCheck(clearHoverCalls == 0, "CASE5_BUG610_MOUSEOVEREND_PRESERVES_3D_TOOLTIP")
+
+		-- Case 6: Pure NPC label hover (no 3D item behind) still selects NPC & sets tooltip normally
+		WindowData.ItemProperties.CurrentHover = 0
+		if ItemProperties then
+			ItemProperties.CurrentItemData = { windowName = "OverheadNameSlot_MockNPC", itemId = npcId }
+			ItemProperties._IsWorldHoverTooltip = false
+		end
+		local npcResolvedId, _, npcIsWorldItem = ResolveNameEventTarget()
+		OverheadText.NameOnMouseOver()
+		OverheadText.NameOnLClick()
+		assertCheck(npcResolvedId == npcId and npcIsWorldItem == false and setActiveCalls == 1 and leftClickedId == npcId, "CASE6_BUG610_PURE_NPC_LABEL_STILL_WORKS")
+	end)
+
+	OverheadText.clickableNames = origClickable
+	OverheadText.mouseOverId    = origMouseOver
+	if SystemData then
+		SystemData.ActiveWindow = origActiveWin
+		SystemData.DragItem     = origDragItem
+	end
+	WindowGetId               = origWinGetId
+	WindowGetParent           = origWinGetPar
+	IsMobile                  = origIsMobile
+	HandleSingleLeftClkTarget = origSingleClk
+	UserActionUseItem         = origUseItem
+	HealthBarManager          = origHBM
+	if WindowData then
+		WindowData.ItemProperties = origIP
+		WindowData.Cursor         = origCursor
+	end
+	if ItemProperties then
+		ItemProperties.CurrentItemData      = origCurItem
+		ItemProperties._IsWorldHoverTooltip = origIsWorldTip
+		ItemProperties._LastWorldHoverId    = origLastWorld
+		ItemProperties.SetActiveItem        = origSetActive
+		ItemProperties.ClearMouseOverItem   = origClearHover
+	end
+
+	if not okRun then
+		results.failed = results.failed + 1
+		results.checks[#results.checks + 1] = { name = "RUNTIME_ERROR: " .. tostring(runErr), ok = false }
+	end
+	return results
 end

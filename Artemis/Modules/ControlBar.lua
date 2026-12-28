@@ -3695,11 +3695,16 @@ function Bar.RefreshViewportPanelUI()
 
 	if DoesWindowNameExist(pWin .. "BtnWheelLock") then
 		local SM = Artemis and Artemis.SettingsMenu
-		local wMode = (SM and SM.GetMouseWheelMode and SM.GetMouseWheelMode()) or "zoom"
+		local wMode  = (SM and SM.GetMouseWheelMode and SM.GetMouseWheelMode()) or "zoom"
+		local isZoom = (SM and SM.IsMouseWheelZoomEnabled and SM.IsMouseWheelZoomEnabled()) == true
 		if wMode == "lock" then
 			UI.SetButtonStyle(pWin .. "BtnWheelLock", "success", "ホイール視点固定: ON (固定中)")
+		elseif wMode == "selflast" then
+			UI.SetButtonStyle(pWin .. "BtnWheelLock", "primary", "ホイール視点固定: ON (自/ラス)")
 		elseif wMode == "enemy" or wMode == "friend" then
 			UI.SetButtonStyle(pWin .. "BtnWheelLock", "primary", "ホイール視点固定: ON (タゲ送り)")
+		elseif not isZoom then
+			UI.SetButtonStyle(pWin .. "BtnWheelLock", "primary", "ホイール視点固定: ON (カスタム)")
 		else
 			UI.SetButtonStyle(pWin .. "BtnWheelLock", "default", "ホイール視点固定: OFF (拡縮可)")
 		end
