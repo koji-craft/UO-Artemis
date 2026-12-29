@@ -4,7 +4,23 @@
 
 Login = {}
 Login.FavoriteShards = {}
+-- BUG-619: Legacy read-only migration thresholds (NEVER written to UserSettings.xml anymore)
 Login.FAV_MAGIC_OFFSET = 1000
+Login.FAV_SHARDS_FILE          = "logs/ArtemisFavShards.dat"
+Login.FAV_SHARDS_FILE_FALLBACK = "UserInterface/Artemis/artemis_fav_shards.dat"
+Login.DEFAULT_ATLAS_PLAYER_ICON = 22
+Login.DEFAULT_RADAR_WAYPOINT_DEFS = {
+    [4]  = { icon = 23, toggle = true  },
+    [5]  = { icon = 32, toggle = true  },
+    [6]  = { icon = 14, toggle = true  },
+    [7]  = { icon = 2,  toggle = false },
+    [8]  = { icon = 2,  toggle = false },
+    [9]  = { icon = 5,  toggle = false },
+    [10] = { icon = 11, toggle = false },
+    [11] = { icon = 29, toggle = true  },
+    [12] = { icon = 17, toggle = true  },
+    [13] = { icon = 26, toggle = false },
+}
 
 -- BUG-364: Pre-Game Login Screen EN Localization (self-contained before Core/UTF8.lua loads)
 Login.ExactMap = {
@@ -602,7 +618,7 @@ function Login.Initialize()
     
     local  verMajor, verMinor, verSub, verBuild = GetBuildVersion()
     if DoesWindowNameExist("LoginBuildArtemisVersion") then
-        LabelSetText("LoginBuildArtemisVersion", L"Artemis v1.0.0 (Build 2026.12.29.0804)")
+        LabelSetText("LoginBuildArtemisVersion", L"Artemis v1.0.0 (Build 2026.12.30.0612)")
         LabelSetTextColor("LoginBuildArtemisVersion", 96, 196, 255)
     end
     LabelSetText("LoginBuildVersion", L"UOSA Client Build: " .. verMajor .. L"." .. verMinor .. L"." .. verSub .. L"." .. verBuild)
@@ -1023,56 +1039,184 @@ end
 --------- SERVER SELECT STAGE BEGIN -------------
 
 ----------------------------------------------------------------
--- Favorite Shards Persistence & Helpers (via UserSettings.xml)
+-- Favorite Shards Persistence (.dat) & Legacy Waypoint Self-Heal (BUG-619)
 ----------------------------------------------------------------
-function Login.LoadFavoriteShards()
-    if WindowData and WindowData.WaypointDisplay and WindowData.WaypointDisplay.Type then
-        pcall(UnregisterWindowData, WindowData.WaypointDisplay.Type, 0)
-        pcall(RegisterWindowData, WindowData.WaypointDisplay.Type, 0)
-        if WindowData.WaypointDisplay.displayTypes and WindowData.WaypointDisplay.displayTypes.RADAR then
-            local radar = WindowData.WaypointDisplay.displayTypes.RADAR
-            local loadedAny = false
-            local loadedTable = {}
-            for chunkIdx = 1, 10 do
-                local wtype = 3 + chunkIdx -- types 4..13 (covers shardNum 0..199)
-                if radar[wtype] and type(radar[wtype].displayIndex) == "number" and radar[wtype].displayIndex >= Login.FAV_MAGIC_OFFSET then
-                    loadedAny = true
-                    local mask = math.floor(radar[wtype].displayIndex - Login.FAV_MAGIC_OFFSET)
-                    local baseShardId = (chunkIdx - 1) * 20
-                    for bit = 0, 19 do
-                        if (mask % 2) == 1 then
-                            loadedTable[baseShardId + bit] = true
+function Login.ReadFavShardsFromFile(filePath)
+    if not filePath or filePath == "" then return false, nil end
+    if not (TextLogCreate and TextLogLoadFromFile and TextLogGetNumEntries and TextLogGetEntry and TextLogDestroy) then
+        return false, nil
+    end
+    local logName = "ArtemisFavShardsLoader"
+    pcall(TextLogDestroy, logName)
+    pcall(TextLogCreate, logName, 64)
+    if TextLogSetEnabled then pcall(TextLogSetEnabled, logName, true) end
+    pcall(TextLogLoadFromFile, logName, filePath)
+    local okNum, count = pcall(TextLogGetNumEntries, logName)
+    local foundRecord = false
+    local loadedTable = {}
+    if okNum and type(count) == "number" and count > 0 then
+        for i = 0, count - 1 do
+            local okEntry, _, _, textW = pcall(TextLogGetEntry, logName, i)
+            if okEntry and textW and textW ~= L"" then
+                local rawLine = WStringToString(textW)
+                local markerPos = string.find(rawLine, "FAV|", 1, true)
+                if markerPos then
+                    foundRecord = true
+                    loadedTable = {}
+                    local payload = string.sub(rawLine, markerPos + 4)
+                    payload = string.gsub(payload, "[\r\n%s]+$", "")
+                    if payload ~= "" and payload ~= "NONE" then
+                        for idStr in string.gmatch(payload, "(%d+)") do
+                            local sid = tonumber(idStr)
+                            if sid and sid >= 0 then
+                                loadedTable[sid] = true
+                            end
                         end
-                        mask = math.floor(mask / 2)
                     end
                 end
             end
-            if loadedAny then
-                Login.FavoriteShards = loadedTable
+        end
+    end
+    pcall(TextLogDestroy, logName)
+    return foundRecord, loadedTable
+end
+
+function Login.WriteFavShardsToFile(filePath, lineStr)
+    if not filePath or filePath == "" then return false end
+    if not (TextLogCreate and TextLogSetIncrementalSaving and TextLogAddEntry and TextLogDestroy) then
+        return false
+    end
+    local logName = "ArtemisFavShardsSaver"
+    pcall(TextLogDestroy, logName)
+    pcall(TextLogCreate, logName, 64)
+    if TextLogSetShowTimestamp then pcall(TextLogSetShowTimestamp, logName, false) end
+    if TextLogSetShowLogName then pcall(TextLogSetShowLogName, logName, false) end
+    if TextLogSetShowFilterName then pcall(TextLogSetShowFilterName, logName, false) end
+    if TextLogSetEnabled then pcall(TextLogSetEnabled, logName, true) end
+    if TextLogClear then pcall(TextLogClear, logName) end
+    pcall(TextLogSetIncrementalSaving, logName, true, filePath)
+    pcall(TextLogAddEntry, logName, 1, StringToWString(lineStr))
+    pcall(TextLogDestroy, logName)
+    return true
+end
+
+-- BUG-619: Repair any legacy Artemis-contaminated WaypointDisplay entries (>= 2000 on ATLAS[14], >= 1000 on RADAR[4..13]).
+-- Never touches normal/custom values (< 1000 / < 2000) and never calls UserSettingsChanged() on the Login screen.
+function Login.HealContaminatedWaypoints(healAtlas, healRadar)
+    if not (WindowData and WindowData.WaypointDisplay) then
+        return 0
+    end
+    local doRegister = (WindowData.WaypointDisplay.Type ~= nil and RegisterWindowData ~= nil and UnregisterWindowData ~= nil)
+    if doRegister then
+        pcall(UnregisterWindowData, WindowData.WaypointDisplay.Type, 0)
+        pcall(RegisterWindowData, WindowData.WaypointDisplay.Type, 0)
+    end
+    local healed = 0
+    local dt = WindowData.WaypointDisplay.displayTypes
+    if type(dt) == "table" and UOSetWaypointTypeDisplayInfo then
+        if healAtlas ~= false and type(dt.ATLAS) == "table" then
+            local a14 = dt.ATLAS[14]
+            if a14 and type(a14.displayIndex) == "number" and a14.displayIndex >= (Login.STREAMER_MAGIC_OFFSET or 2000) then
+                pcall(UOSetWaypointTypeDisplayInfo, 14, "ATLAS", Login.DEFAULT_ATLAS_PLAYER_ICON or 22, true)
+                healed = healed + 1
             end
         end
+        if healRadar ~= false and type(dt.RADAR) == "table" then
+            local radar = dt.RADAR
+            local favOffset = Login.FAV_MAGIC_OFFSET or 1000
+            for wtype = 4, 13 do
+                local entry = radar[wtype]
+                if entry and type(entry.displayIndex) == "number" and entry.displayIndex >= favOffset then
+                    local def = Login.DEFAULT_RADAR_WAYPOINT_DEFS and Login.DEFAULT_RADAR_WAYPOINT_DEFS[wtype]
+                    if def then
+                        pcall(UOSetWaypointTypeDisplayInfo, wtype, "RADAR", def.icon, def.toggle)
+                        healed = healed + 1
+                    end
+                end
+            end
+        end
+    end
+    if doRegister then
         pcall(UnregisterWindowData, WindowData.WaypointDisplay.Type, 0)
+    end
+    return healed
+end
+
+function Login.LoadFavoriteShards()
+    -- 1. Load from dedicated .dat store (primary -> fallback)
+    local loadedFromFile, loadedTable = Login.ReadFavShardsFromFile(Login.FAV_SHARDS_FILE)
+    if not loadedFromFile then
+        loadedFromFile, loadedTable = Login.ReadFavShardsFromFile(Login.FAV_SHARDS_FILE_FALLBACK)
+    end
+    if loadedFromFile and type(loadedTable) == "table" then
+        Login.FavoriteShards = loadedTable
+    end
+
+    -- 2. Inspect legacy RADAR[4..13] WaypointDisplay: one-time migrate if .dat absent, and ALWAYS Self-Heal >= 1000
+    if WindowData and WindowData.WaypointDisplay then
+        local doRegister = (WindowData.WaypointDisplay.Type ~= nil and RegisterWindowData ~= nil and UnregisterWindowData ~= nil)
+        if doRegister then
+            pcall(UnregisterWindowData, WindowData.WaypointDisplay.Type, 0)
+            pcall(RegisterWindowData, WindowData.WaypointDisplay.Type, 0)
+        end
+        local radar = WindowData.WaypointDisplay.displayTypes and WindowData.WaypointDisplay.displayTypes.RADAR
+        if type(radar) == "table" then
+            local foundLegacy = false
+            local legacyTable = {}
+            local favOffset = Login.FAV_MAGIC_OFFSET or 1000
+            for chunkIdx = 1, 10 do
+                local wtype = 3 + chunkIdx -- types 4..13 (covers shardNum 0..199)
+                if radar[wtype] and type(radar[wtype].displayIndex) == "number" and radar[wtype].displayIndex >= favOffset then
+                    foundLegacy = true
+                    if not loadedFromFile then
+                        local mask = math.floor(radar[wtype].displayIndex - favOffset)
+                        local baseShardId = (chunkIdx - 1) * 20
+                        for bit = 0, 19 do
+                            if (mask % 2) == 1 then
+                                legacyTable[baseShardId + bit] = true
+                            end
+                            mask = math.floor(mask / 2)
+                        end
+                    end
+                    local def = Login.DEFAULT_RADAR_WAYPOINT_DEFS and Login.DEFAULT_RADAR_WAYPOINT_DEFS[wtype]
+                    if def and UOSetWaypointTypeDisplayInfo then
+                        pcall(UOSetWaypointTypeDisplayInfo, wtype, "RADAR", def.icon, def.toggle)
+                    end
+                end
+            end
+            if foundLegacy and not loadedFromFile then
+                Login.FavoriteShards = legacyTable
+                Login.SaveFavoriteShards()
+            end
+        end
+        if doRegister then
+            pcall(UnregisterWindowData, WindowData.WaypointDisplay.Type, 0)
+        end
     end
 end
 
 function Login.SaveFavoriteShards()
-    if not UOSetWaypointTypeDisplayInfo then return end
-    for chunkIdx = 1, 10 do
-        local wtype = 3 + chunkIdx -- types 4..13 (covers shardNum 0..199)
-        local baseShardId = (chunkIdx - 1) * 20
-        local mask = 0
-        local bitVal = 1
-        for bit = 0, 19 do
-            if Login.FavoriteShards[baseShardId + bit] == true then
-                mask = mask + bitVal
+    -- BUG-619: Persist exclusively to dedicated .dat files; NEVER write to UserSettings.xml Waypoints.
+    local ids = {}
+    if type(Login.FavoriteShards) == "table" then
+        for sid, enabled in pairs(Login.FavoriteShards) do
+            if enabled == true and type(sid) == "number" and sid >= 0 then
+                ids[#ids + 1] = math.floor(sid)
             end
-            bitVal = bitVal * 2
         end
-        pcall(UOSetWaypointTypeDisplayInfo, wtype, "RADAR", Login.FAV_MAGIC_OFFSET + mask, true)
     end
-    -- NOTE: Never call UserSettingsChanged() on the Login screen!
-    -- UOSA.exe automatically calls SaveUserSettings (0x004936d0) on character selection (0x006151bd),
-    -- whereas UserSettingsChanged() (0x0052f70b) calls SaveCharacterSettings (0x00494270) and wipes character.xml!
+    table.sort(ids)
+    local payload = "NONE"
+    if #ids > 0 then
+        local parts = {}
+        for i = 1, #ids do
+            parts[i] = tostring(ids[i])
+        end
+        payload = table.concat(parts, ",")
+    end
+    local lineStr = "FAV|" .. payload
+    Login.WriteFavShardsToFile(Login.FAV_SHARDS_FILE, lineStr)
+    Login.WriteFavShardsToFile(Login.FAV_SHARDS_FILE_FALLBACK, lineStr)
 end
 
 function Login.IsFavoriteShard(serverId)
@@ -2517,25 +2661,8 @@ end
 function Login.LoadStreamerData()
     Login.InitEmptyStreamerTable()
 
-    -- 1. Load fallback state from UserSettings.xml Waypoint (type 14 ATLAS)
-    if WindowData and WindowData.WaypointDisplay and WindowData.WaypointDisplay.Type then
-        pcall(UnregisterWindowData, WindowData.WaypointDisplay.Type, 0)
-        pcall(RegisterWindowData, WindowData.WaypointDisplay.Type, 0)
-        if WindowData.WaypointDisplay.displayTypes and WindowData.WaypointDisplay.displayTypes.ATLAS then
-            local atlas = WindowData.WaypointDisplay.displayTypes.ATLAS
-            if atlas[14] and type(atlas[14].displayIndex) == "number" and atlas[14].displayIndex >= Login.STREAMER_MAGIC_OFFSET then
-                local val = math.floor(atlas[14].displayIndex - Login.STREAMER_MAGIC_OFFSET)
-                Login.StreamerMode = ((val % 2) == 1)
-                local slot = math.floor(val / 2)
-                if slot >= 1 and slot <= Login.MAX_STREAMER_ACCOUNTS then
-                    Login.StreamerActiveAcctSlot = slot
-                end
-            end
-        end
-        pcall(UnregisterWindowData, WindowData.WaypointDisplay.Type, 0)
-    end
-
-    -- 2. Load encrypted account & character records from logs/StreamerLogin.dat
+    -- 1. Load encrypted account & character records from logs/StreamerLogin.dat first
+    local loadedStateFromDat = false
     if TextLogCreate and TextLogLoadFromFile and TextLogGetNumEntries and TextLogGetEntry and TextLogDestroy then
         local logName = "StreamerCfgLoader"
         pcall(TextLogDestroy, logName)
@@ -2560,6 +2687,7 @@ function Login.LoadStreamerData()
                         if recType == "RESET" then
                             Login.InitEmptyStreamerTable()
                         elseif recType == "STATE" then
+                            loadedStateFromDat = true
                             Login.StreamerMode = (tonumber(fields[2]) == 1)
                             local actSlot = tonumber(fields[3]) or 1
                             if actSlot >= 1 and actSlot <= Login.MAX_STREAMER_ACCOUNTS then
@@ -2607,6 +2735,35 @@ function Login.LoadStreamerData()
         pcall(TextLogDestroy, logName)
     end
 
+    -- 2. BUG-619: One-time migration from legacy UserSettings.xml ATLAS[14] >= 2000 (if .dat lacked STATE)
+    --    and ALWAYS Self-Heal contaminated ATLAS[14] back to official default (22, true).
+    if WindowData and WindowData.WaypointDisplay then
+        local doRegister = (WindowData.WaypointDisplay.Type ~= nil and RegisterWindowData ~= nil and UnregisterWindowData ~= nil)
+        if doRegister then
+            pcall(UnregisterWindowData, WindowData.WaypointDisplay.Type, 0)
+            pcall(RegisterWindowData, WindowData.WaypointDisplay.Type, 0)
+        end
+        local atlas = WindowData.WaypointDisplay.displayTypes and WindowData.WaypointDisplay.displayTypes.ATLAS
+        if type(atlas) == "table" and atlas[14] and type(atlas[14].displayIndex) == "number"
+           and atlas[14].displayIndex >= (Login.STREAMER_MAGIC_OFFSET or 2000) then
+            local val = math.floor(atlas[14].displayIndex - (Login.STREAMER_MAGIC_OFFSET or 2000))
+            if not loadedStateFromDat then
+                Login.StreamerMode = ((val % 2) == 1)
+                local slot = math.floor(val / 2)
+                if slot >= 1 and slot <= Login.MAX_STREAMER_ACCOUNTS then
+                    Login.StreamerActiveAcctSlot = slot
+                end
+                Login.SaveStreamerData()
+            end
+            if UOSetWaypointTypeDisplayInfo then
+                pcall(UOSetWaypointTypeDisplayInfo, 14, "ATLAS", Login.DEFAULT_ATLAS_PLAYER_ICON or 22, true)
+            end
+        end
+        if doRegister then
+            pcall(UnregisterWindowData, WindowData.WaypointDisplay.Type, 0)
+        end
+    end
+
     -- 3. Auto-merge any unlinked offline aliases into shards that already have recorded real characters
     for s = 1, Login.MAX_STREAMER_ACCOUNTS do
         local acct = Login.StreamerAccounts[s]
@@ -2628,12 +2785,8 @@ function Login.LoadStreamerData()
 end
 
 function Login.SaveStreamerData()
-    -- 1. Save mode & active slot into UserSettings.xml Waypoint (type 14 ATLAS)
-    if UOSetWaypointTypeDisplayInfo then
-        local modeBit = Login.StreamerMode and 1 or 0
-        local val = Login.STREAMER_MAGIC_OFFSET + (Login.StreamerActiveAcctSlot * 2) + modeBit
-        pcall(UOSetWaypointTypeDisplayInfo, 14, "ATLAS", val, true)
-    end
+    -- BUG-619: Never write StreamerMode into UserSettings.xml Waypoints (ATLAS[14]);
+    -- logs/StreamerLogin.dat (+ SmartRelogin artemis_streamer.dat mirror) is the sole persistent store.
     -- Mask lastUserName in UserSettings.xml when StreamerMode is active (use ASCII preset so WStringToString never corrupts Japanese)
     if Login.StreamerMode and UserData and UserData.Settings and UserData.Settings.Login then
         pcall(function()
@@ -2644,7 +2797,7 @@ function Login.SaveStreamerData()
     -- Calling UserSettingsChanged() while in LoginState invokes SaveCharacterSettings (0x00494270)
     -- with empty post-logout Hotbars/Macros/WindowSettings/UIVariables and wipes character.xml!
 
-    -- 2. Save encrypted records into logs/StreamerLogin.dat
+    -- Save encrypted records into logs/StreamerLogin.dat
     if TextLogCreate and TextLogSetIncrementalSaving and TextLogAddEntry and TextLogDestroy then
         local logName = "StreamerCfgSaver"
         pcall(TextLogDestroy, logName)
@@ -3605,5 +3758,105 @@ function Login.RunBug568ServerSelectDedupSelfTest()
         res.checks[#res.checks + 1] = { name = "RUNTIME_ERROR: " .. tostring(runErr), ok = false }
     end
     return res
+end
+
+-- BUG-619: Regression Self-Test for Waypoint Self-Heal & .dat FavoriteShards migration
+function Login.RunBug619SelfTest()
+    local failures = {}
+    local function check(cond, msg)
+        if not cond then
+            failures[#failures + 1] = msg
+        end
+    end
+
+    local origWP      = WindowData and WindowData.WaypointDisplay
+    local origSetWp   = UOSetWaypointTypeDisplayInfo
+    local origReg     = RegisterWindowData
+    local origUnreg   = UnregisterWindowData
+    local origReadFav = Login.ReadFavShardsFromFile
+    local origWriteFav = Login.WriteFavShardsToFile
+    local origFav     = Login.FavoriteShards
+    local origMode    = Login.StreamerMode
+    local origSlot    = Login.StreamerActiveAcctSlot
+
+    local calls = {}
+    local writtenFavLines = {}
+
+    local okRun, runErr = pcall(function()
+        WindowData = WindowData or {}
+        RegisterWindowData = nil
+        UnregisterWindowData = nil
+        UOSetWaypointTypeDisplayInfo = function(wtype, mode, icon, toggle)
+            calls[#calls + 1] = { wtype = wtype, mode = mode, icon = icon, toggle = toggle }
+        end
+        Login.ReadFavShardsFromFile = function() return false, nil end
+        Login.WriteFavShardsToFile = function(path, lineStr)
+            writtenFavLines[#writtenFavLines + 1] = { path = path, line = lineStr }
+            return true
+        end
+
+        -- Case 1: Contaminated ATLAS[14] = 2001 heals to (14, "ATLAS", 22, true)
+        calls = {}
+        WindowData.WaypointDisplay = {
+            displayTypes = {
+                ATLAS = { [14] = { displayIndex = 2001 } },
+                RADAR = {},
+            },
+        }
+        local h1 = Login.HealContaminatedWaypoints(true, true)
+        check(h1 == 1 and #calls == 1 and calls[1].wtype == 14 and calls[1].mode == "ATLAS" and calls[1].icon == 22 and calls[1].toggle == true,
+            "Case 1: ATLAS[14]=2001 healed to (22, true)")
+
+        -- Case 2: Contaminated RADAR[4] = 1001 (shard 0) migrates to .dat and heals to (4, "RADAR", 23, true)
+        calls = {}
+        writtenFavLines = {}
+        Login.FavoriteShards = {}
+        WindowData.WaypointDisplay = {
+            displayTypes = {
+                ATLAS = { [14] = { displayIndex = 22 } },
+                RADAR = { [4] = { displayIndex = 1001 } },
+            },
+        }
+        Login.LoadFavoriteShards()
+        check(Login.FavoriteShards[0] == true, "Case 2a: Shard 0 migrated from RADAR[4]=1001")
+        check(#writtenFavLines >= 1 and writtenFavLines[1].line == "FAV|0", "Case 2b: Migrated shard persisted as FAV|0")
+        check(#calls == 1 and calls[1].wtype == 4 and calls[1].mode == "RADAR" and calls[1].icon == 23 and calls[1].toggle == true,
+            "Case 2c: RADAR[4]=1001 healed to (23, true)")
+
+        -- Case 3: Normal/custom values (< 1000 / < 2000) are NEVER touched
+        calls = {}
+        WindowData.WaypointDisplay = {
+            displayTypes = {
+                ATLAS = { [14] = { displayIndex = 35 } },
+                RADAR = { [4] = { displayIndex = 23 }, [5] = { displayIndex = 32 } },
+            },
+        }
+        local h3 = Login.HealContaminatedWaypoints(true, true)
+        check(h3 == 0 and #calls == 0, "Case 3: Normal/custom waypoint icons untouched")
+
+        -- Case 4: SaveFavoriteShards & SaveStreamerData NEVER call UOSetWaypointTypeDisplayInfo with >= 1000
+        calls = {}
+        Login.FavoriteShards = { [16] = true, [20] = true }
+        Login.SaveFavoriteShards()
+        Login.StreamerMode = true
+        Login.StreamerActiveAcctSlot = 2
+        Login.SaveStreamerData()
+        check(#calls == 0, "Case 4: SaveFavoriteShards and SaveStreamerData never write Waypoints")
+    end)
+
+    if WindowData then WindowData.WaypointDisplay = origWP end
+    UOSetWaypointTypeDisplayInfo = origSetWp
+    RegisterWindowData = origReg
+    UnregisterWindowData = origUnreg
+    Login.ReadFavShardsFromFile = origReadFav
+    Login.WriteFavShardsToFile = origWriteFav
+    Login.FavoriteShards = origFav
+    Login.StreamerMode = origMode
+    Login.StreamerActiveAcctSlot = origSlot
+
+    if not okRun then
+        failures[#failures + 1] = "RUNTIME_ERROR: " .. tostring(runErr)
+    end
+    return (#failures == 0), failures
 end
 

@@ -448,12 +448,10 @@ function SR.ExtractCleanSlmLines(rawLines)
 end
 
 function SR.SyncStreamerWaypointFlag()
-	if UOSetWaypointTypeDisplayInfo and Login and Login.STREAMER_MAGIC_OFFSET then
-		local slot = tonumber(Login.StreamerActiveAcctSlot) or 1
-		if slot < 1 then slot = 1 end
-		local modeBit = (Login.StreamerMode == true) and 1 or 0
-		local val = Login.STREAMER_MAGIC_OFFSET + (slot * 2) + modeBit
-		pcall(UOSetWaypointTypeDisplayInfo, 14, "ATLAS", val, true)
+	-- BUG-619: Never write 2000+ into UserSettings.xml Waypoints (ATLAS[14]);
+	-- instead self-heal any legacy contaminated ATLAS[14] back to official default (22, true).
+	if Login and Login.HealContaminatedWaypoints then
+		pcall(Login.HealContaminatedWaypoints, true, false)
 	end
 end
 

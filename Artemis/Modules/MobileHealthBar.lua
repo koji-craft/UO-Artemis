@@ -2073,17 +2073,26 @@ function MobileHealthBar.OnBarContextMenuSelection(returnCode, param)
 end
 
 function MobileHealthBar.OnBarMouseOver(mobileId, wnd)
-	if not MobileHealthBar.windowDisabled[mobileId] and ItemProperties and ItemProperties.SetActiveItem then
+	if not MobileHealthBar.windowDisabled[mobileId] then
 		MobileHealthBar.mouseOverId = mobileId
-		ItemProperties.SetActiveItem({
-			windowName = wnd,
-			itemId     = mobileId,
-			itemType   = WindowData.ItemProperties.TYPE_ITEM,
-		})
+		if Artemis and Artemis.HoverTarget and Artemis.HoverTarget.SetUiHoverMobile then
+			Artemis.HoverTarget.SetUiHoverMobile(mobileId)
+		end
+		if ItemProperties and ItemProperties.SetActiveItem then
+			ItemProperties.SetActiveItem({
+				windowName = wnd,
+				itemId     = mobileId,
+				itemType   = WindowData.ItemProperties.TYPE_ITEM,
+			})
+		end
 	end
 end
 
 function MobileHealthBar.OnMouseOverEnd()
+	local prevMob = MobileHealthBar.mouseOverId
+	if Artemis and Artemis.HoverTarget and Artemis.HoverTarget.ClearUiHoverMobile then
+		Artemis.HoverTarget.ClearUiHoverMobile(prevMob)
+	end
 	if ItemProperties and ItemProperties.ClearMouseOverItem then
 		ItemProperties.ClearMouseOverItem()
 	end

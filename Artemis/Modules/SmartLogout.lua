@@ -2205,6 +2205,68 @@ SL.StreamerActiveCharSlot = 0
 SL.StreamerAccts          = {}
 SL.StreamerChars          = {}
 SL._CachedPlayerAliasByRaw = {}
+SL._InGameReady           = false
+
+-- BUG-619: Official Default UI Waypoint Display defaults for Self-Heal of legacy Artemis contamination
+SL.DEFAULT_ATLAS_PLAYER_ICON = 22
+SL.DEFAULT_RADAR_WAYPOINT_DEFS = {
+	[4]  = { icon = 23, toggle = true  },
+	[5]  = { icon = 32, toggle = true  },
+	[6]  = { icon = 14, toggle = true  },
+	[7]  = { icon = 2,  toggle = false },
+	[8]  = { icon = 2,  toggle = false },
+	[9]  = { icon = 5,  toggle = false },
+	[10] = { icon = 11, toggle = false },
+	[11] = { icon = 29, toggle = true  },
+	[12] = { icon = 17, toggle = true  },
+	[13] = { icon = 26, toggle = false },
+}
+
+-- BUG-619: Detect and restore legacy contaminated WaypointDisplay values (ATLAS[14] >= 2000, RADAR[4..13] >= 1000).
+-- Never modifies normal/custom values (< 1000 / < 2000). Flushes via UserSettingsChanged() only when repaired in-game.
+function SL.HealContaminatedWaypoints(skipFlush)
+	if not (WindowData and WindowData.WaypointDisplay and UOSetWaypointTypeDisplayInfo) then
+		return 0
+	end
+	local registeredByUs = false
+	if WindowData.WaypointDisplay.displayTypes == nil and WindowData.WaypointDisplay.Type ~= nil and RegisterWindowData then
+		pcall(RegisterWindowData, WindowData.WaypointDisplay.Type, 0)
+		registeredByUs = true
+	end
+
+	local healed = 0
+	local dt = WindowData.WaypointDisplay.displayTypes
+	if type(dt) == "table" then
+		if type(dt.ATLAS) == "table" then
+			local a14 = dt.ATLAS[14]
+			if a14 and type(a14.displayIndex) == "number" and a14.displayIndex >= 2000 then
+				pcall(UOSetWaypointTypeDisplayInfo, 14, "ATLAS", SL.DEFAULT_ATLAS_PLAYER_ICON, true)
+				healed = healed + 1
+			end
+		end
+		if type(dt.RADAR) == "table" then
+			for wtype = 4, 13 do
+				local entry = dt.RADAR[wtype]
+				if entry and type(entry.displayIndex) == "number" and entry.displayIndex >= 1000 then
+					local def = SL.DEFAULT_RADAR_WAYPOINT_DEFS[wtype]
+					if def then
+						pcall(UOSetWaypointTypeDisplayInfo, wtype, "RADAR", def.icon, def.toggle)
+						healed = healed + 1
+					end
+				end
+			end
+		end
+	end
+
+	if registeredByUs and UnregisterWindowData and WindowData.WaypointDisplay.Type ~= nil then
+		pcall(UnregisterWindowData, WindowData.WaypointDisplay.Type, 0)
+	end
+
+	if healed > 0 and skipFlush ~= true and UserSettingsChanged then
+		pcall(UserSettingsChanged)
+	end
+	return healed
+end
 
 function SL.SyncStreamerWaypointFromDisk(curKey)
 	local lines = SL.ReadRawLinesFromStore("ArtemisIGSlm", SL.STREAMER_FILE, SL.STREAMER_FILE_FALLBACK)
@@ -2273,10 +2335,8 @@ function SL.SyncStreamerWaypointFromDisk(curKey)
 	SL.StreamerEditShard      = editShard
 	SL.StreamerActiveCharSlot = activeCharSlot
 
-	if foundState and UOSetWaypointTypeDisplayInfo then
-		local val = 2000 + (activeSlot * 2) + (isStreamerOn and 1 or 0)
-		pcall(UOSetWaypointTypeDisplayInfo, 14, "ATLAS", val, true)
-	end
+	-- BUG-619: Never write 2000+ into UserSettings.xml Waypoints; instead Self-Heal any legacy contaminated entries.
+	pcall(SL.HealContaminatedWaypoints, not SL._InGameReady)
 end
 
 function SL.WStringKey(wstr)
@@ -2561,6 +2621,7 @@ function SL.Initialize()
 			if Artemis.Scheduler and Artemis.Scheduler.Unregister then
 				pcall(Artemis.Scheduler.Unregister, "SmartLogoutDeferredInit")
 			end
+			SL._InGameReady = true
 			pcall(SL.SyncStreamerWaypointFromDisk, curKey)
 			pcall(SL.RefreshInGameStreamerNameDisplays)
 			if curKey ~= "" and entries and entries[curKey] then
@@ -2577,6 +2638,7 @@ function SL.Initialize()
 		end)
 		Artemis.Scheduler.Register("SmartLogoutTick", "fast", SL.OnTick)
 	else
+		SL._InGameReady = true
 		pcall(SL.SyncStreamerWaypointFromDisk, curKey)
 		pcall(SL.RefreshInGameStreamerNameDisplays)
 		if curKey ~= "" and entries[curKey] then
@@ -2618,4 +2680,80 @@ function SL.Shutdown()
 	if not SL.IsExitingGame and not SL._PendingLogoutCommitted and SL.OwnSession then
 		pcall(SL.PersistOwnSessionTarget, "NONE")
 	end
+end
+
+-- BUG-619: Regression Self-Test for In-Game Waypoint Self-Heal & zero >=1000 writes
+function SL.RunBug619SelfTest()
+	local failures = {}
+	local function check(cond, msg)
+		if not cond then
+			failures[#failures + 1] = msg
+		end
+	end
+
+	local origWP    = WindowData and WindowData.WaypointDisplay
+	local origSetWp = UOSetWaypointTypeDisplayInfo
+	local origFlush = UserSettingsChanged
+	local origRead  = SL.ReadRawLinesFromStore
+
+	local calls = {}
+	local flushCount = 0
+
+	local okRun, runErr = pcall(function()
+		WindowData = WindowData or {}
+		UOSetWaypointTypeDisplayInfo = function(wtype, mode, icon, toggle)
+			calls[#calls + 1] = { wtype = wtype, mode = mode, icon = icon, toggle = toggle }
+		end
+		UserSettingsChanged = function()
+			flushCount = flushCount + 1
+		end
+		SL.ReadRawLinesFromStore = function()
+			return { "SLM|STATE|1|2|16|1" }
+		end
+
+		-- Case 1: ATLAS[14]=2001 & RADAR[4]=1001 repaired and flushed once
+		calls = {}
+		flushCount = 0
+		WindowData.WaypointDisplay = {
+			displayTypes = {
+				ATLAS = { [14] = { displayIndex = 2001 } },
+				RADAR = { [4] = { displayIndex = 1001 }, [5] = { displayIndex = 32 } },
+			},
+		}
+		local h1 = SL.HealContaminatedWaypoints(false)
+		check(h1 == 2 and #calls == 2 and flushCount == 1, "Case 1a: Healed 2 contaminated entries and flushed once")
+		check(calls[1].wtype == 14 and calls[1].mode == "ATLAS" and calls[1].icon == 22 and calls[1].toggle == true,
+			"Case 1b: ATLAS[14] restored to (22, true)")
+		check(calls[2].wtype == 4 and calls[2].mode == "RADAR" and calls[2].icon == 23 and calls[2].toggle == true,
+			"Case 1c: RADAR[4] restored to (23, true)")
+
+		-- Case 2: Clean / custom values (< 1000 / < 2000) untouched and no flush
+		calls = {}
+		flushCount = 0
+		WindowData.WaypointDisplay = {
+			displayTypes = {
+				ATLAS = { [14] = { displayIndex = 35 } },
+				RADAR = { [4] = { displayIndex = 23 }, [13] = { displayIndex = 26 } },
+			},
+		}
+		local h2 = SL.HealContaminatedWaypoints(false)
+		check(h2 == 0 and #calls == 0 and flushCount == 0, "Case 2: Normal/custom values untouched")
+
+		-- Case 3: SyncStreamerWaypointFromDisk never writes >= 1000
+		calls = {}
+		SL.SyncStreamerWaypointFromDisk("Account 2")
+		for i = 1, #calls do
+			check((tonumber(calls[i].icon) or 0) < 1000, "Case 3: SyncStreamerWaypointFromDisk never writes >= 1000")
+		end
+	end)
+
+	if WindowData then WindowData.WaypointDisplay = origWP end
+	UOSetWaypointTypeDisplayInfo = origSetWp
+	UserSettingsChanged = origFlush
+	SL.ReadRawLinesFromStore = origRead
+
+	if not okRun then
+		failures[#failures + 1] = "RUNTIME_ERROR: " .. tostring(runErr)
+	end
+	return (#failures == 0), failures
 end

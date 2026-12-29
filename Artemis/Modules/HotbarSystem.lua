@@ -3474,7 +3474,13 @@ function HotbarSystem.UpdateTargetTypeIndicator(element, hotbarId, itemIndex, su
 	end
 
 	local tintColor = HotbarSystem.TargetTypeTintColors[TT_NONE]
-	if HotbarSystem.HasTargetTypeSupport(hotbarId, itemIndex, subIndex)
+	-- BUG-617: Show target-type indicator (Red = Current Target / Green = Cursor) on 5767/5768 Ninja runner slots
+	local ninjaAid = HotbarSystem.GetNinjaRunnerActionId and HotbarSystem.GetNinjaRunnerActionId(hotbarId, itemIndex, subIndex) or nil
+	if ninjaAid == 5767 or ninjaAid == 5768 then
+		local nMode = (HotbarSystem.GetNinjaRunnerTargetMode and HotbarSystem.GetNinjaRunnerTargetMode(hotbarId, itemIndex, subIndex)) or "current"
+		local nTT = (nMode == "cursor") and TT_CURSOR or TT_CURRENT
+		tintColor = HotbarSystem.TargetTypeTintColors[nTT] or tintColor
+	elseif HotbarSystem.HasTargetTypeSupport(hotbarId, itemIndex, subIndex)
 		and SystemData.Settings.GameOptions.legacyTargeting == false
 		and not notarget then
 		local targetType = HotbarSystem.GetEffectiveTargetType(hotbarId, itemIndex, subIndex)
@@ -4829,6 +4835,9 @@ end
 
 -- BUG-409: Distance-aware Fukiya / Ninja Belt (Shuriken) auto-targeting & smart fallback
 local function FindChargedNinjaWeapon(kind)
+	if HotbarSystem._TestNinjaHooks and type(HotbarSystem._TestNinjaHooks.findWeapon) == "function" then
+		return HotbarSystem._TestNinjaHooks.findWeapon(kind)
+	end
 	local objType = (kind == "fukiya") and 10154 or 10128
 	local bestOid, bestObj, bestInfo = HotbarSystem.FindBestMatchingObjectInBackpack(nil, 0, objType, -1, 0, nil)
 	if not bestOid or bestOid <= 0 then
@@ -4842,6 +4851,9 @@ local function FindChargedNinjaWeapon(kind)
 end
 
 local function GetNinjaCurrentTargetInfo()
+	if HotbarSystem._TestNinjaHooks and type(HotbarSystem._TestNinjaHooks.getTarget) == "function" then
+		return HotbarSystem._TestNinjaHooks.getTarget()
+	end
 	local ct = WindowData and WindowData.CurrentTarget
 	if not ct then return 0, false, nil end
 	local tid = tonumber(ct.TargetId) or 0
@@ -4916,7 +4928,7 @@ local function FireNinjaWeapon(useId, tgtId)
 	return true
 end
 
--- [BUG-489] Runner Macro definitions for Actions 5766 / 5767 / 5768.
+-- [BUG-489 / BUG-617] Runner Macro definitions for Actions 5766 / 5767 / 5768.
 -- Note: Action 5768 uses "ShurikenBelt_Auto" (NOT "NinjaBelt_Auto", which is owned by NinjaBeltCrafter).
 HotbarSystem.NINJA_RUNNER_DEFS = {
 	[5766] = {
@@ -4927,32 +4939,50 @@ HotbarSystem.NINJA_RUNNER_DEFS = {
 		maxDist    = 4,
 		speech     = "script HotbarSystem.UseNinjaByDistance(4)",
 		titleJa    = "吹き矢 / 手裏剣 距離自動切替 (現在タゲ)",
-		bodyJa     = "現在ターゲットとの距離が4マス以下なら毒吹き矢、5マス以上または未ターゲット時は毒手裏剣ベルトを自動選択して発射します（重複射程・残弾ゼロ時は自動フォールバック）。",
+		bodyJa     = "現在ターゲットとの距離が4マス以下なら毒吹き矢、5マス以上または未ターゲット時は毒手裏剣ベルトを自動選択して発射します（重複射程・残弾ゼロ時は自動フォールバック。カーソル表示は毒吹き矢5767／毒手裏剣ベルト5768の右クリックから切替可能）。",
 	},
 	[5767] = {
-		actionId   = 5767,
-		runnerName = L"Fukiya_Auto",
-		iconId     = 890088,
-		mode       = "fukiya",
-		speech     = "script HotbarSystem.UseFukiyaTarget(true)",
-		titleJa    = "毒吹き矢を使用 (現在タゲ)",
-		bodyJa     = "バックパック1〜2階層の残チャージ最少の吹き矢を自動選択し、現在のターゲットへ発射します（残弾0・3〜5マス時は手裏剣へフォールバック）。",
+		actionId      = 5767,
+		runnerName    = L"Fukiya_Auto",
+		iconId        = 890088,
+		mode          = "fukiya",
+		speech        = "script HotbarSystem.UseFukiyaTarget(true)",
+		titleJa       = "毒吹き矢を使用 (現在タゲ)",
+		bodyJa        = "バックパック1〜2階層の残チャージ最少の吹き矢を自動選択し、現在のターゲットへ発射します（残弾0・3〜5マス時は手裏剣へフォールバック）。右クリックで「カーソル表示」へ切替可能。",
+		titleJaCursor = "毒吹き矢を使用 (カーソル)",
+		bodyJaCursor  = "バックパック1〜2階層の残チャージ最少の吹き矢を自動選択し、ターゲットカーソルを表示します（有効射程: 0〜5マス／手裏剣への自動切替なし）。右クリックで「現在のターゲット」へ切替可能。",
 	},
 	[5768] = {
-		actionId   = 5768,
-		runnerName = L"ShurikenBelt_Auto",
-		iconId     = 890085,
-		mode       = "belt",
-		speech     = "script HotbarSystem.UseNinjaBeltTarget(true)",
-		titleJa    = "毒手裏剣ベルトを使用 (現在タゲ)",
-		bodyJa     = "腰装備優先・バッグ1〜2階層の残弾あり忍者ベルトを自動選択し、現在のターゲットへ手裏剣を投擲します（未ターゲット時は手動カーソル起動）。",
+		actionId      = 5768,
+		runnerName    = L"ShurikenBelt_Auto",
+		iconId        = 890085,
+		mode          = "belt",
+		speech        = "script HotbarSystem.UseNinjaBeltTarget(true)",
+		titleJa       = "毒手裏剣ベルトを使用 (現在タゲ)",
+		bodyJa        = "腰装備優先・バッグ1〜2階層の残弾あり忍者ベルトを自動選択し、現在のターゲットへ手裏剣を投擲します（未ターゲット時は手動カーソル起動）。右クリックで「カーソル表示」へ切替可能。",
+		titleJaCursor = "毒手裏剣ベルトを使用 (カーソル)",
+		bodyJaCursor  = "腰装備優先・バッグ1〜2階層の残弾あり忍者ベルトを自動選択し、ターゲットカーソルを表示します（有効射程: 3〜10マス／吹き矢への自動切替なし）。右クリックで「現在のターゲット」へ切替可能。",
 	},
 }
 
-local function ResolveNinjaFukiya(allowFallback, dryRun)
+local function ResolveNinjaFukiya(allowFallback, dryRun, targetMode)
+	local fkId = FindChargedNinjaWeapon("fukiya")
+	-- BUG-617: Explicit Cursor mode skips current-target / range / shuriken-fallback checks and opens TARGETTYPE_CURSOR directly
+	if targetMode == "cursor" then
+		if fkId > 0 then
+			return fkId, 0
+		end
+		if dryRun ~= true then
+			NinjaChatWarn(
+				"[吹き矢] 残弾のある吹き矢がありません。",
+				"[Fukiya] No loaded Fukiya found."
+			)
+		end
+		return 0, 0
+	end
+
 	local fb = (allowFallback ~= false)
 	local tgtId, exists, dist = GetNinjaCurrentTargetInfo()
-	local fkId = FindChargedNinjaWeapon("fukiya")
 
 	if tgtId > 0 and exists then
 		if dist ~= nil and dist > 10 then
@@ -5002,10 +5032,24 @@ local function ResolveNinjaFukiya(allowFallback, dryRun)
 	return 0, 0
 end
 
-local function ResolveNinjaBelt(allowFallback, dryRun)
+local function ResolveNinjaBelt(allowFallback, dryRun, targetMode)
+	local beltId = FindChargedNinjaWeapon("belt")
+	-- BUG-617: Explicit Cursor mode skips current-target / range / fukiya-fallback checks and opens TARGETTYPE_CURSOR directly
+	if targetMode == "cursor" then
+		if beltId > 0 then
+			return beltId, 0
+		end
+		if dryRun ~= true then
+			NinjaChatWarn(
+				"[手裏剣] 残弾のある忍者ベルトがありません。",
+				"[Shuriken] No loaded Ninja Belt found."
+			)
+		end
+		return 0, 0
+	end
+
 	local fb = (allowFallback ~= false)
 	local tgtId, exists, dist = GetNinjaCurrentTargetInfo()
-	local beltId = FindChargedNinjaWeapon("belt")
 
 	if tgtId > 0 and exists then
 		if dist ~= nil and dist > 10 then
@@ -5051,21 +5095,22 @@ local function ResolveNinjaBelt(allowFallback, dryRun)
 	return 0, 0
 end
 
--- [BUG-489] Pure resolver for native TYPE_USE_ITEM emission (never calls Lua UserActionUseItem).
+-- [BUG-489 / BUG-617] Pure resolver for native TYPE_USE_ITEM emission (never calls Lua UserActionUseItem).
 -- Returns: useId (0 if unavailable / out of range), tgtId (0 if manual cursor)
-function HotbarSystem.ResolveNinjaNativeUse(actionId, fukiyaMaxDist, dryRun)
+function HotbarSystem.ResolveNinjaNativeUse(actionId, fukiyaMaxDist, dryRun, targetMode)
 	actionId = tonumber(actionId) or 5766
+	local mode = (targetMode == "cursor" and (actionId == 5767 or actionId == 5768)) and "cursor" or "current"
 	if actionId == 5767 then
-		return ResolveNinjaFukiya(true, dryRun)
+		return ResolveNinjaFukiya(mode ~= "cursor", dryRun, mode)
 	elseif actionId == 5768 then
-		return ResolveNinjaBelt(true, dryRun)
+		return ResolveNinjaBelt(mode ~= "cursor", dryRun, mode)
 	end
 	local maxD = tonumber(fukiyaMaxDist) or 4
 	local tgtId, exists, dist = GetNinjaCurrentTargetInfo()
 	if tgtId > 0 and exists and dist ~= nil and dist <= maxD then
-		return ResolveNinjaFukiya(true, dryRun)
+		return ResolveNinjaFukiya(true, dryRun, "current")
 	end
-	return ResolveNinjaBelt(true, dryRun)
+	return ResolveNinjaBelt(true, dryRun, "current")
 end
 
 -- [BUG-489] Emits C++ native TYPE_USE_ITEM(useId) into a macro slot (bypasses Lua [+0x5c2] input guard).
@@ -5128,16 +5173,18 @@ function HotbarSystem.EmitNinjaNativeMacroStep(barId, mIdx, fallbackSubIdx, useI
 	return true
 end
 
-function HotbarSystem.UseFukiyaTarget(allowFallback)
-	local useId, tgtId = ResolveNinjaFukiya(allowFallback, false)
+function HotbarSystem.UseFukiyaTarget(allowFallback, targetMode)
+	local mode = (targetMode == "cursor") and "cursor" or "current"
+	local useId, tgtId = ResolveNinjaFukiya(allowFallback, false, mode)
 	if useId > 0 then
 		return FireNinjaWeapon(useId, tgtId)
 	end
 	return false
 end
 
-function HotbarSystem.UseNinjaBeltTarget(allowFallback)
-	local useId, tgtId = ResolveNinjaBelt(allowFallback, false)
+function HotbarSystem.UseNinjaBeltTarget(allowFallback, targetMode)
+	local mode = (targetMode == "cursor") and "cursor" or "current"
+	local useId, tgtId = ResolveNinjaBelt(allowFallback, false, mode)
 	if useId > 0 then
 		return FireNinjaWeapon(useId, tgtId)
 	end
@@ -5623,10 +5670,43 @@ end
 -- Bypasses UOSA.exe UserActionUseItem (0x00541a30) C++ input guard [+0x5c2] != 0
 -- so hotkeys (e.g. Left Control+A) and macros fire Fukiya / Ninja Belt reliably.
 ----------------------------------------------------------------
+-- [BUG-617] Parse / format Step 1 speech command for Ninja runner macros (supports optional 3rd arg "cursor")
+function HotbarSystem.ParseNinjaRunnerStep1(step1)
+	if type(step1) ~= "string" or step1 == "" then
+		return nil, "current"
+	end
+	local mAid, rest = string.match(step1, "HotbarSystem%.PrepareNinjaRunner%(%s*%d+%s*,%s*(%d+)(.-)%)")
+	local aid = mAid and tonumber(mAid) or nil
+	if not aid or not HotbarSystem.NINJA_RUNNER_DEFS[aid] then
+		return nil, "current"
+	end
+	local mode = "current"
+	if (aid == 5767 or aid == 5768) and rest and string.find(rest, "cursor", 1, true) ~= nil then
+		mode = "cursor"
+	end
+	return aid, mode
+end
+
+function HotbarSystem.FormatNinjaRunnerStep1(macroId, actionId, targetMode)
+	macroId  = tonumber(macroId) or 0
+	actionId = tonumber(actionId) or 5766
+	if (actionId == 5767 or actionId == 5768) and targetMode == "cursor" then
+		return string.format('script HotbarSystem.PrepareNinjaRunner(%d,%d,"cursor")', macroId, actionId)
+	end
+	return string.format("script HotbarSystem.PrepareNinjaRunner(%d,%d)", macroId, actionId)
+end
+
 function HotbarSystem.GetNinjaRunnerActionIdByMacroIndex(macroIndex)
 	macroIndex = tonumber(macroIndex) or 0
 	if macroIndex <= 0 then return nil end
 	local barId = (SystemData and SystemData.MacroSystem and SystemData.MacroSystem.STATIC_MACRO_ID) or 1000
+	local step1 = ReadWwaSpeechStr(barId, macroIndex, 1)
+	if step1 ~= "" then
+		local aid = HotbarSystem.ParseNinjaRunnerStep1(step1)
+		if aid then
+			return aid
+		end
+	end
 	local nameW = UserActionMacroGetName and UserActionMacroGetName(barId, macroIndex)
 	if nameW and nameW ~= L"" then
 		for aid, def in pairs(HotbarSystem.NINJA_RUNNER_DEFS) do
@@ -5635,17 +5715,43 @@ function HotbarSystem.GetNinjaRunnerActionIdByMacroIndex(macroIndex)
 			end
 		end
 	end
+	return nil
+end
+
+function HotbarSystem.GetNinjaRunnerTargetModeByMacroIndex(macroIndex)
+	macroIndex = tonumber(macroIndex) or 0
+	if macroIndex <= 0 then return "current" end
+	local barId = (SystemData and SystemData.MacroSystem and SystemData.MacroSystem.STATIC_MACRO_ID) or 1000
 	local step1 = ReadWwaSpeechStr(barId, macroIndex, 1)
-	if step1 ~= "" then
-		local mAid = string.match(step1, "HotbarSystem%.PrepareNinjaRunner%(%s*%d+%s*,%s*(%d+)%s*%)")
-		if mAid then
-			local aid = tonumber(mAid)
-			if aid and HotbarSystem.NINJA_RUNNER_DEFS[aid] then
-				return aid
-			end
+	local aid, mode = HotbarSystem.ParseNinjaRunnerStep1(step1)
+	if aid == 5767 or aid == 5768 then
+		return mode
+	end
+	return "current"
+end
+
+function HotbarSystem.GetNinjaRunnerTargetMode(hotbarId, itemIndex, subIndex)
+	hotbarId  = tonumber(hotbarId) or 0
+	itemIndex = tonumber(itemIndex) or 0
+	subIndex  = tonumber(subIndex) or 0
+	if hotbarId <= 0 or itemIndex <= 0 then return "current" end
+	local staticMacroId = (SystemData and SystemData.MacroSystem and SystemData.MacroSystem.STATIC_MACRO_ID) or 1000
+	if hotbarId == staticMacroId and subIndex == 0 then
+		return HotbarSystem.GetNinjaRunnerTargetModeByMacroIndex(itemIndex)
+	end
+	if not SystemData or not SystemData.UserAction or not UserActionGetType or not UserActionGetId then
+		return "current"
+	end
+	local okT, aType = pcall(UserActionGetType, hotbarId, itemIndex, subIndex)
+	if okT and aType == SystemData.UserAction.TYPE_MACRO_REFERENCE then
+		local okI, mId = pcall(UserActionGetId, hotbarId, itemIndex, subIndex)
+		mId = okI and tonumber(mId) or 0
+		if mId > 0 and MacroSystemGetMacroIndexById then
+			local mIdx = tonumber(MacroSystemGetMacroIndexById(mId)) or 0
+			return HotbarSystem.GetNinjaRunnerTargetModeByMacroIndex(mIdx)
 		end
 	end
-	return nil
+	return "current"
 end
 
 function HotbarSystem.IsNinjaRunnerMacroIndex(macroIndex)
@@ -5680,7 +5786,7 @@ function HotbarSystem.IsNinjaRunnerSlot(hotbarId, itemIndex, subIndex)
 	return HotbarSystem.GetNinjaRunnerActionId(hotbarId, itemIndex, subIndex) ~= nil
 end
 
-function HotbarSystem.PrepareNinjaRunner(macroId, actionId)
+function HotbarSystem.PrepareNinjaRunner(macroId, actionId, targetMode)
 	macroId  = tonumber(macroId) or 0
 	actionId = tonumber(actionId) or 5766
 	local def = HotbarSystem.NINJA_RUNNER_DEFS[actionId]
@@ -5701,7 +5807,8 @@ function HotbarSystem.PrepareNinjaRunner(macroId, actionId)
 		end
 	end
 
-	local useId, tgtId = HotbarSystem.ResolveNinjaNativeUse(actionId, def.maxDist or 4, false)
+	local mode = (targetMode == "cursor" and (actionId == 5767 or actionId == 5768)) and "cursor" or "current"
+	local useId, tgtId = HotbarSystem.ResolveNinjaNativeUse(actionId, def.maxDist or 4, false, mode)
 	if useId and useId > 0 then
 		HotbarSystem.EmitNinjaNativeMacroStep(barId, mIdx, 2, useId, tgtId, def.iconId, false)
 	elseif UserActionMacroAddNewAction then
@@ -5715,7 +5822,7 @@ function HotbarSystem.PrepareNinjaRunner(macroId, actionId)
 	HotbarSystem.IsPopulatingNinjaMacro = false
 end
 
-function HotbarSystem.PopulateNinjaRunnerMacro(macroIndex, actionId)
+function HotbarSystem.PopulateNinjaRunnerMacro(macroIndex, actionId, targetMode)
 	macroIndex = tonumber(macroIndex) or 0
 	actionId   = tonumber(actionId) or 5766
 	local def  = HotbarSystem.NINJA_RUNNER_DEFS[actionId]
@@ -5738,7 +5845,7 @@ function HotbarSystem.PopulateNinjaRunnerMacro(macroIndex, actionId)
 	-- Step 1: Resolve loaded Fukiya/Ninja Belt synchronously and rewrite Step 2 before C++ executes it
 	pcall(UserActionMacroAddNewAction, barId, macroIndex, SystemData.UserAction.TYPE_SPEECH_USER_COMMAND, actionId, 0)
 	if UserActionSpeechSetText then
-		pcall(UserActionSpeechSetText, barId, macroIndex, 1, StringToWString(string.format("script HotbarSystem.PrepareNinjaRunner(%d,%d)", macroId, actionId)))
+		pcall(UserActionSpeechSetText, barId, macroIndex, 1, StringToWString(HotbarSystem.FormatNinjaRunnerStep1(macroId, actionId, targetMode)))
 	end
 	-- Step 2: Safe placeholder so C++ always sees numActions >= 2
 	pcall(UserActionMacroAddNewAction, barId, macroIndex, SystemData.UserAction.TYPE_DELAY, 0, 0)
@@ -5798,7 +5905,7 @@ function HotbarSystem.CleanupOrphanedNinjaRunnerMacros()
 	end
 end
 
-function HotbarSystem.EnsureNinjaRunnerOnSlot(hotbarId, itemIndex, actionId)
+function HotbarSystem.EnsureNinjaRunnerOnSlot(hotbarId, itemIndex, actionId, targetModeOverride)
 	hotbarId  = tonumber(hotbarId) or 0
 	itemIndex = tonumber(itemIndex) or 0
 	actionId  = tonumber(actionId) or 5766
@@ -5822,6 +5929,7 @@ function HotbarSystem.EnsureNinjaRunnerOnSlot(hotbarId, itemIndex, actionId)
 
 	local barId = (SystemData.MacroSystem and SystemData.MacroSystem.STATIC_MACRO_ID) or 1000
 	local reuseIdx = 0
+	local preservedMode = "current"
 	if UserActionGetType and UserActionGetId then
 		local okT, curType = pcall(UserActionGetType, hotbarId, itemIndex, 0)
 		local okI, curId   = pcall(UserActionGetId, hotbarId, itemIndex, 0)
@@ -5829,6 +5937,7 @@ function HotbarSystem.EnsureNinjaRunnerOnSlot(hotbarId, itemIndex, actionId)
 		if okT and curType == SystemData.UserAction.TYPE_MACRO_REFERENCE and curId > 0 and MacroSystemGetMacroIndexById then
 			local candIdx = tonumber(MacroSystemGetMacroIndexById(curId)) or 0
 			if candIdx > 0 and HotbarSystem.GetNinjaRunnerActionIdByMacroIndex(candIdx) == actionId then
+				preservedMode = HotbarSystem.GetNinjaRunnerTargetModeByMacroIndex(candIdx)
 				local shared = false
 				if HotbarHasItem then
 					for _, hbId in ipairs(CollectActiveHotbarIdsForWwa()) do
@@ -5852,6 +5961,13 @@ function HotbarSystem.EnsureNinjaRunnerOnSlot(hotbarId, itemIndex, actionId)
 		end
 	end
 
+	local effectiveMode = (targetModeOverride == "cursor" or targetModeOverride == "current")
+		and targetModeOverride
+		or preservedMode
+	if actionId ~= 5767 and actionId ~= 5768 then
+		effectiveMode = "current"
+	end
+
 	local mIdx = reuseIdx
 	if mIdx <= 0 then
 		mIdx = tonumber(MacroSystemAddMacroItem()) or 0
@@ -5861,7 +5977,7 @@ function HotbarSystem.EnsureNinjaRunnerOnSlot(hotbarId, itemIndex, actionId)
 		end
 	end
 
-	local macroId = HotbarSystem.PopulateNinjaRunnerMacro(mIdx, actionId)
+	local macroId = HotbarSystem.PopulateNinjaRunnerMacro(mIdx, actionId, effectiveMode)
 	if not macroId or macroId <= 0 then return false end
 
 	if reuseIdx <= 0 then
@@ -5887,9 +6003,69 @@ function HotbarSystem.EnsureNinjaRunnerOnSlot(hotbarId, itemIndex, actionId)
 		if HotbarSystem.SetHotbarIcon then
 			pcall(HotbarSystem.SetHotbarIcon, element, def.iconId)
 		end
+		if HotbarSystem.UpdateTargetTypeIndicator then
+			pcall(HotbarSystem.UpdateTargetTypeIndicator, element, hotbarId, itemIndex, 0)
+		end
 	end
 
 	HotbarSystem.CleanupOrphanedNinjaRunnerMacros()
+	return true
+end
+
+-- [BUG-617] Per-slot "current" <-> "cursor" target mode setter for Actions 5767 & 5768.
+-- Automatically isolates shared runner macros into a dedicated copy so multiple identical slots remain independent.
+function HotbarSystem.SetNinjaRunnerTargetMode(hotbarId, itemIndex, mode)
+	hotbarId  = tonumber(hotbarId) or 0
+	itemIndex = tonumber(itemIndex) or 0
+	if hotbarId <= 0 or itemIndex <= 0 then return false end
+	local aid = HotbarSystem.GetNinjaRunnerActionId(hotbarId, itemIndex, 0)
+	if aid ~= 5767 and aid ~= 5768 then
+		return false
+	end
+	local normMode = (mode == "cursor") and "cursor" or "current"
+
+	local barId = (SystemData and SystemData.MacroSystem and SystemData.MacroSystem.STATIC_MACRO_ID) or 1000
+	local isShared = false
+	local curMacroId = 0
+	local curMacroIdx = 0
+	if UserActionGetType and UserActionGetId and MacroSystemGetMacroIndexById and SystemData and SystemData.UserAction then
+		local okT, aType = pcall(UserActionGetType, hotbarId, itemIndex, 0)
+		local okI, mId   = pcall(UserActionGetId, hotbarId, itemIndex, 0)
+		curMacroId = (okT and aType == SystemData.UserAction.TYPE_MACRO_REFERENCE and okI) and (tonumber(mId) or 0) or 0
+		if curMacroId > 0 then
+			curMacroIdx = tonumber(MacroSystemGetMacroIndexById(curMacroId)) or 0
+			if HotbarHasItem then
+				for _, hbId in ipairs(CollectActiveHotbarIdsForWwa()) do
+					for s = 1, 12 do
+						if not (hbId == hotbarId and s == itemIndex) and HotbarHasItem(hbId, s) then
+							local ok2, t2 = pcall(UserActionGetType, hbId, s, 0)
+							local ok3, i2 = pcall(UserActionGetId, hbId, s, 0)
+							if ok2 and t2 == SystemData.UserAction.TYPE_MACRO_REFERENCE and ok3 and (tonumber(i2) or 0) == curMacroId then
+								isShared = true
+								break
+							end
+						end
+					end
+					if isShared then break end
+				end
+			end
+		end
+	end
+
+	if isShared or curMacroIdx <= 0 or curMacroId <= 0 then
+		if not HotbarSystem.EnsureNinjaRunnerOnSlot(hotbarId, itemIndex, aid, normMode) then
+			return false
+		end
+	elseif UserActionSpeechSetText then
+		HotbarSystem.IsPopulatingNinjaMacro = true
+		pcall(UserActionSpeechSetText, barId, curMacroIdx, 1, StringToWString(HotbarSystem.FormatNinjaRunnerStep1(curMacroId, aid, normMode)))
+		HotbarSystem.IsPopulatingNinjaMacro = false
+	end
+
+	local element = "Hotbar" .. tostring(hotbarId) .. "Button" .. tostring(itemIndex)
+	if HotbarSystem.UpdateTargetTypeIndicator and DoesWindowNameExist and DoesWindowNameExist(element) then
+		pcall(HotbarSystem.UpdateTargetTypeIndicator, element, hotbarId, itemIndex, 0)
+	end
 	return true
 end
 
@@ -5937,10 +6113,16 @@ function HotbarSystem.ShowNinjaRunnerTooltip(windowName, slotWin, hotbarId, item
 	if not def then
 		return false
 	end
-	local aData = ActionsWindow and ActionsWindow.ActionData and ActionsWindow.ActionData[aid]
 	local W = (Artemis and Artemis.W) or StringToWString
-	local titleW = (aData and aData.nameString) or W(def.titleJa)
-	local bodyW  = (aData and aData.detailString) or W(def.bodyJa)
+	local mode = (HotbarSystem.GetNinjaRunnerTargetMode and HotbarSystem.GetNinjaRunnerTargetMode(hotbarId, itemIndex, 0)) or "current"
+	local titleW, bodyW
+	if (aid == 5767 or aid == 5768) and mode == "cursor" and def.titleJaCursor and def.bodyJaCursor then
+		titleW = W(def.titleJaCursor)
+		bodyW  = W(def.bodyJaCursor)
+	else
+		titleW = W(def.titleJa)
+		bodyW  = W(def.bodyJa)
+	end
 	if ItemProperties and ItemProperties.SetActiveItem then
 		ItemProperties.SetActiveItem({
 			windowName = windowName or slotWin or "ActionsWindow",
@@ -7068,4 +7250,74 @@ function HotbarSystem.SetActionOnHotbar(actionType, actionId, actionIcon, hotbar
 			end
 		end
 	end
+end
+
+-- [BUG-617] Regression Self-Test (4 Cases: 5767/5768 cursor vs current resolution + Step 1 roundtrip parsing)
+function HotbarSystem.RunBug617SelfTest()
+	local failures = {}
+	local function check(cond, msg)
+		if not cond then
+			failures[#failures + 1] = msg
+		end
+	end
+
+	local prevHooks = HotbarSystem._TestNinjaHooks
+	local mockFukiyaId = 100001
+	local mockBeltId   = 100002
+	local mockTgtId    = 200001
+	local mockDist     = 8
+
+	HotbarSystem._TestNinjaHooks = {
+		findWeapon = function(kind)
+			if kind == "fukiya" then return mockFukiyaId end
+			return mockBeltId
+		end,
+		getTarget = function()
+			return mockTgtId, true, mockDist
+		end,
+	}
+
+	-- Case 1: 5767 "cursor" returns loaded Fukiya + tgtId=0 even when current target is far (dist=8 > 5)
+	mockDist = 8
+	local u1, t1 = HotbarSystem.ResolveNinjaNativeUse(5767, 4, true, "cursor")
+	check(u1 == mockFukiyaId and t1 == 0, "Case 1: 5767 cursor returns fukiya and tgtId=0 regardless of far target")
+
+	-- Case 2: 5768 "cursor" returns loaded Belt + tgtId=0 even when current target is close (dist=1 < 3)
+	mockDist = 1
+	local u2, t2 = HotbarSystem.ResolveNinjaNativeUse(5768, 4, true, "cursor")
+	check(u2 == mockBeltId and t2 == 0, "Case 2: 5768 cursor returns belt and tgtId=0 regardless of close target")
+
+	-- Case 3: 5767/5768 "current" preserves existing auto-target + fallback behavior
+	mockDist = 4
+	local u3a, t3a = HotbarSystem.ResolveNinjaNativeUse(5767, 4, true, "current")
+	check(u3a == mockFukiyaId and t3a == mockTgtId, "Case 3a: 5767 current at dist=4 fires fukiya at target")
+	mockDist = 7
+	local u3b, t3b = HotbarSystem.ResolveNinjaNativeUse(5767, 4, true, "current")
+	check(u3b == mockBeltId and t3b == mockTgtId, "Case 3b: 5767 current at dist=7 falls back to belt at target")
+	mockDist = 6
+	local u3c, t3c = HotbarSystem.ResolveNinjaNativeUse(5768, 4, true, "current")
+	check(u3c == mockBeltId and t3c == mockTgtId, "Case 3c: 5768 current at dist=6 fires belt at target")
+	mockDist = 2
+	local u3d, t3d = HotbarSystem.ResolveNinjaNativeUse(5768, 4, true, "current")
+	check(u3d == mockFukiyaId and t3d == mockTgtId, "Case 3d: 5768 current at dist=2 falls back to fukiya at target")
+
+	-- Case 4: Step 1 format <-> ParseNinjaRunnerStep1 roundtrip (5767/5768 cursor & current; 5766 always current)
+	local s4a = HotbarSystem.FormatNinjaRunnerStep1(42, 5767, "cursor")
+	local a4a, m4a = HotbarSystem.ParseNinjaRunnerStep1(s4a)
+	check(a4a == 5767 and m4a == "cursor", "Case 4a: 5767 cursor Step 1 roundtrip")
+
+	local s4b = HotbarSystem.FormatNinjaRunnerStep1(43, 5768, "cursor")
+	local a4b, m4b = HotbarSystem.ParseNinjaRunnerStep1(s4b)
+	check(a4b == 5768 and m4b == "cursor", "Case 4b: 5768 cursor Step 1 roundtrip")
+
+	local s4c = HotbarSystem.FormatNinjaRunnerStep1(44, 5767, "current")
+	local a4c, m4c = HotbarSystem.ParseNinjaRunnerStep1(s4c)
+	check(a4c == 5767 and m4c == "current", "Case 4c: 5767 current Step 1 roundtrip")
+
+	local s4d = HotbarSystem.FormatNinjaRunnerStep1(45, 5766, "cursor")
+	local a4d, m4d = HotbarSystem.ParseNinjaRunnerStep1(s4d)
+	check(a4d == 5766 and m4d == "current", "Case 4d: 5766 ignores cursor and stays current")
+
+	HotbarSystem._TestNinjaHooks = prevHooks
+	return (#failures == 0), failures
 end

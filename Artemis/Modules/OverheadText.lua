@@ -4589,9 +4589,16 @@ function OverheadText.NameOnMouseOver()
 		itemType   = WindowData.ItemProperties.TYPE_ITEM,
 	})
 	OverheadText.mouseOverId = mobileId
+	if Artemis and Artemis.HoverTarget and Artemis.HoverTarget.SetUiHoverMobile then
+		Artemis.HoverTarget.SetUiHoverMobile(mobileId)
+	end
 end
 
 function OverheadText.NameOnMouseOverEnd()
+	local prevMob = OverheadText.mouseOverId
+	if Artemis and Artemis.HoverTarget and Artemis.HoverTarget.ClearUiHoverMobile then
+		Artemis.HoverTarget.ClearUiHoverMobile(prevMob)
+	end
 	-- [BUG-610] Do not wipe an active 3D world object tooltip (e.g. City Stone) when leaving an adjacent NPC label
 	local ip = WindowData and WindowData.ItemProperties
 	local preserveWorld = IsActiveWorldHover(ip) and (tonumber(ip and ip.CurrentHover) or 0) > 0

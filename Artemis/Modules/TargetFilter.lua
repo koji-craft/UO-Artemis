@@ -894,6 +894,16 @@ local function IsPcFameOrGuildName(lowName)
 		or (string.find(lowName, "^the%s+great%s+") ~= nil)
 		or (string.find(lowName, "^the%s+eminent%s+") ~= nil)
 		or (string.find(lowName, "^the%s+renowned%s+") ~= nil)
+		or (string.find(lowName, "^the%s+trustworthy%s+") ~= nil)
+		or (string.find(lowName, "^the%s+estimable%s+") ~= nil)
+		or (string.find(lowName, "^the%s+honest%s+") ~= nil)
+		or (string.find(lowName, "^the%s+commendable%s+") ~= nil)
+		or (string.find(lowName, "^the%s+fair%s+") ~= nil)
+		or (string.find(lowName, "^the%s+kind%s+") ~= nil)
+		or (string.find(lowName, "^the%s+respectable%s+") ~= nil)
+		or (string.find(lowName, "^the%s+proper%s+") ~= nil)
+		or (string.find(lowName, "^the%s+admirable%s+") ~= nil)
+		or (string.find(lowName, "^the%s+good%s+") ~= nil)
 		or (string.find(lowName, "^the%s+wicked%s+") ~= nil)
 		or (string.find(lowName, "^the%s+vile%s+") ~= nil)
 		or (string.find(lowName, "^the%s+sinister%s+") ~= nil)
@@ -903,7 +913,7 @@ local function IsPcFameOrGuildName(lowName)
 		or (string.find(lowName, "^the%s+malicious%s+") ~= nil)
 end
 
-function TF.GetMobileClassification(mobileId, rawNameStr, noto)
+function TF.GetMobileClassification(mobileId, rawNameStr, noto, opts)
 	-- Normalize arguments if a caller passes (mobileId, noto, nameData/rawNameStr)
 	if type(rawNameStr) == "number" and (type(noto) == "table" or type(noto) == "string" or type(noto) == "wstring" or noto == nil) then
 		local tmpNoto = rawNameStr
@@ -919,12 +929,19 @@ function TF.GetMobileClassification(mobileId, rawNameStr, noto)
 		noto = tmpNoto
 	end
 
-	local propMeta = (WindowData and WindowData.ItemProperties and WindowData.ItemProperties[mobileId])
-		or (ItemProperties and ItemProperties.CachedObjectProps and ItemProperties.CachedObjectProps[mobileId] and ItemProperties.CachedObjectProps[mobileId].data)
-	local hasOpl   = (propMeta ~= nil and propMeta.PropertiesTids ~= nil)
+	local explicitProps  = (type(opts) == "table" and opts.props) or nil
+	local skipLiveChecks = (type(opts) == "table" and opts.skipLiveChecks == true)
+
+	local propMeta = explicitProps
+	if not propMeta and not skipLiveChecks then
+		propMeta = (WindowData and WindowData.ItemProperties and WindowData.ItemProperties[mobileId])
+			or (ItemProperties and ItemProperties.CachedObjectProps and ItemProperties.CachedObjectProps[mobileId]
+				and (ItemProperties.CachedObjectProps[mobileId].data or ItemProperties.CachedObjectProps[mobileId]))
+	end
+	local hasOpl = (propMeta ~= nil and (propMeta.PropertiesTids ~= nil or propMeta.PropertiesList ~= nil))
 
 	local now = TF.Now()
-	if now - TF.LastCacheSweepAt > 15.0 then
+	if not skipLiveChecks and now - TF.LastCacheSweepAt > 15.0 then
 		TF.LastCacheSweepAt = now
 		for id, entry in pairs(TF.MobileClassCache) do
 			if now > entry.expiresAt then
@@ -933,9 +950,11 @@ function TF.GetMobileClassification(mobileId, rawNameStr, noto)
 		end
 	end
 
-	local cached = TF.MobileClassCache[mobileId]
-	if cached and cached.noto == noto and cached.rawNameStr == rawNameStr and cached.hasOpl == hasOpl and now <= cached.expiresAt then
-		return cached
+	if not explicitProps and not skipLiveChecks then
+		local cached = TF.MobileClassCache[mobileId]
+		if cached and cached.noto == noto and cached.rawNameStr == rawNameStr and cached.hasOpl == hasOpl and now <= cached.expiresAt then
+			return cached
+		end
 	end
 
 	local isSummon     = false
@@ -961,29 +980,30 @@ function TF.GetMobileClassification(mobileId, rawNameStr, noto)
 	-- include Race (so statusData.Race is 0 until their paperdoll is opened).
 
 	-- Check ObjectInfo for Player Vendor / NPC Shopkeeper if registered
-	local objInfo = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[mobileId]
-	if objInfo and (objInfo.sellContainerId ~= nil or (objInfo.shopName ~= nil and objInfo.shopName ~= L"")) then
-		if isNonHostileTownNoto then
-			isTownNpc = true
-		end
-		isCreature = true
-	end
-
-	-- Cross-check OverheadText's settled group cache when available
-	if OverheadText and OverheadText.GroupFinal and OverheadText.GroupFinal[mobileId] and OverheadText.GroupCache then
-		if OverheadText.GroupCache[mobileId] == "npc" then
+	if not skipLiveChecks then
+		local objInfo = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[mobileId]
+		if objInfo and (objInfo.sellContainerId ~= nil or (objInfo.shopName ~= nil and objInfo.shopName ~= L"")) then
+			if isNonHostileTownNoto then
+				isTownNpc = true
+			end
 			isCreature = true
+		end
+
+		-- Cross-check OverheadText's settled group cache when available
+		if OverheadText and OverheadText.GroupFinal and OverheadText.GroupFinal[mobileId] and OverheadText.GroupCache then
+			if OverheadText.GroupCache[mobileId] == "npc" then
+				isCreature = true
+			end
 		end
 	end
 
 	local lowerRaw = string.lower(rawNameStr or "")
 	lowerRaw = string.gsub(lowerRaw, "^%s*(.-)%s*$", "%1")
 
-	local isRecentlyReleased = (PetWindow and PetWindow.IsReleasedBlacklisted and PetWindow.IsReleasedBlacklisted(mobileId) == true) or false
+	local isRecentlyReleased = (not skipLiveChecks) and ((PetWindow and PetWindow.IsReleasedBlacklisted and PetWindow.IsReleasedBlacklisted(mobileId) == true) or false) or false
 
 	-- 1. [BUG-092] Read ALREADY-populated OPL TIDs ONLY (NEVER call RegisterWindowData(ItemProperties) synchronously here!)
-	local propData = (WindowData and WindowData.ItemProperties and WindowData.ItemProperties[mobileId])
-		or (ItemProperties and ItemProperties.CachedObjectProps and ItemProperties.CachedObjectProps[mobileId] and (ItemProperties.CachedObjectProps[mobileId].data or ItemProperties.CachedObjectProps[mobileId]))
+	local propData = propMeta
 	local firstPropTid = nil
 	local props = propData and propData.PropertiesTids
 	if type(props) == "table" and #props > 0 then
@@ -1054,9 +1074,11 @@ function TF.GetMobileClassification(mobileId, rawNameStr, noto)
 						isParagon = true
 					end
 					if isHostileNoto then
-						-- BUG-307: OPL line 1 full-name check for hostile dungeon NPCs whose MobileName may be 1-word truncated
-						-- (e.g. "Xarot" with OPL line 1 "Xarot The Black Alchemist"); exclude PC fame titles & [Guild] tags
-						if (not IsPcFameOrGuildName(opl1Low)) and string.find(opl1Low, " the ", 1, true) ~= nil then
+						-- BUG-307 / BUG-615: OPL line 1 full-name check for hostile dungeon NPCs whose MobileName may be 1-word truncated
+						-- (e.g. "Xarot" -> "Xarot The Black Alchemist", "Draelin" -> "Draelin The Mage", "Ylthallynon, The Inquisitor");
+						-- exclude PC fame titles & [Guild] tags
+						if (not IsPcFameOrGuildName(opl1Low))
+							and (string.find(opl1Low, " the ", 1, true) ~= nil or string.find(opl1Low, ", the ", 1, true) ~= nil) then
 							isCreature = true
 						end
 					end
@@ -1175,7 +1197,7 @@ function TF.GetMobileClassification(mobileId, rawNameStr, noto)
 		end
 	end
 
-	-- BUG-529: Non-hostile Blue (2) / Invulnerable (8) generic Town NPC detection must NOT be blocked by `isCreature`
+	-- BUG-529 / BUG-615: Non-hostile Blue (2) / Invulnerable (8) generic Town NPC detection must NOT be blocked by `isCreature`
 	-- (OverheadText "npc" or non-PC OPL TID already sets isCreature=true on town NPCs such as "Klog The Minister Of Trade").
 	if not isTownNpc and isNonHostileTownNoto and not isControlled and not isSummon and not isFriend then
 		local function MatchesGenericTownNpc(nameLow)
@@ -1183,6 +1205,7 @@ function TF.GetMobileClassification(mobileId, rawNameStr, noto)
 				return false
 			end
 			return (string.find(nameLow, " the ", 1, true) ~= nil)
+				or (string.find(nameLow, ", the ", 1, true) ~= nil)
 				or (string.find(nameLow, "mannequin", 1, true) ~= nil)
 				or (string.find(nameLow, "steward", 1, true) ~= nil)
 				or (string.find(nameLow, "barkeep", 1, true) ~= nil)
@@ -1197,7 +1220,8 @@ function TF.GetMobileClassification(mobileId, rawNameStr, noto)
 	end
 
 	if not isTownNpc and not isCreature then
-		if string.find(lowerRaw, " the ", 1, true)
+		if ((not IsPcFameOrGuildName(lowerRaw)) and (string.find(lowerRaw, " the ", 1, true) or string.find(lowerRaw, ", the ", 1, true)))
+			or (opl1Low ~= "" and (not IsPcFameOrGuildName(opl1Low)) and (string.find(opl1Low, " the ", 1, true) or string.find(opl1Low, ", the ", 1, true)))
 			or string.find(lowerRaw, "mannequin", 1, true)
 			or string.find(lowerRaw, "steward", 1, true)
 			or string.find(lowerRaw, "barkeep", 1, true)
@@ -1277,7 +1301,8 @@ function TF.GetMobileClassification(mobileId, rawNameStr, noto)
 		end
 	end
 
-	if string.find(lowerRaw, "^a ") or string.find(lowerRaw, "^an ") or string.find(lowerRaw, "^the ") then
+	if string.find(lowerRaw, "^a ") or string.find(lowerRaw, "^an ")
+		or (string.find(lowerRaw, "^the ") and not IsPcFameOrGuildName(lowerRaw)) then
 		isCreature = true
 	elseif not isCreature and TF.IsInMonsterDictionary(lowerRaw, cleanLookup) then
 		isCreature = true
@@ -1301,7 +1326,9 @@ function TF.GetMobileClassification(mobileId, rawNameStr, noto)
 		isHumanoid   = isHumanoid,
 		isParagon    = isParagon,
 	}
-	TF.MobileClassCache[mobileId] = entry
+	if not skipLiveChecks then
+		TF.MobileClassCache[mobileId] = entry
+	end
 	return entry
 end
 
@@ -1496,6 +1523,132 @@ function TF.IsMobileTrulyDead(mobileId, statusData)
 
 	-- 4. Remaining cases (PC ghost) -> truly dead
 	return true
+end
+
+----------------------------------------------------------------
+-- 4c. BUG-615: Unified Player Character (PC) Classification Helper
+-- Single source of truth shared by TargetFilter.Evaluate & PlayerSpotter.
+-- opts = { props = <ItemProperties table>, facet = <number>, skipLiveChecks = <bool> }
+-- Returns: isPcAllowed (boolean), reason (string), cls (table|nil)
+----------------------------------------------------------------
+function TF.IsPlayerCharacter(mobileId, rawNameStr, noto, opts)
+	opts = opts or {}
+	mobileId = tonumber(mobileId) or 0
+	if mobileId <= 0 then
+		return false, "invalid_id", nil
+	end
+	noto = tonumber(noto) or 0
+
+	if type(rawNameStr) == "wstring" then
+		rawNameStr = S(rawNameStr)
+	elseif type(rawNameStr) ~= "string" then
+		rawNameStr = ""
+	end
+	rawNameStr = string.gsub(rawNameStr, "^%s*(.-)%s*$", "%1")
+
+	-- Own pet / Invulnerable notoriety are never other PCs
+	if not opts.skipLiveChecks and TF.IsOwnPet and TF.IsOwnPet(mobileId) then
+		return false, "own_pet", nil
+	end
+	if noto == 8 or (NameColor and NameColor.Notoriety and noto == NameColor.Notoriety.INVULNERABLE) then
+		return false, "invul_noto", nil
+	end
+
+	-- Resolve OPL (prefer explicit opts.props; otherwise already-populated live/cached OPL, 0 extra packets)
+	local propData = opts.props
+	if not propData and not opts.skipLiveChecks then
+		propData = (WindowData and WindowData.ItemProperties and WindowData.ItemProperties[mobileId])
+			or (ItemProperties and ItemProperties.CachedObjectProps and ItemProperties.CachedObjectProps[mobileId]
+				and (ItemProperties.CachedObjectProps[mobileId].data or ItemProperties.CachedObjectProps[mobileId]))
+			or nil
+	end
+
+	local oplLine1 = ""
+	if propData and type(propData.PropertiesList) == "table" and propData.PropertiesList[1] then
+		oplLine1 = string.gsub(S(propData.PropertiesList[1]), "^%s*(.-)%s*$", "%1")
+	end
+
+	local effectiveName = (oplLine1 ~= "" and oplLine1) or rawNameStr
+	local lowerRaw  = string.lower(rawNameStr)
+	local lowerOpl1 = string.lower(oplLine1)
+
+	-- 1. Core classification via TF.GetMobileClassification (with explicit OPL props when supplied)
+	local clsOpts = nil
+	if propData or opts.skipLiveChecks then
+		clsOpts = { props = propData, skipLiveChecks = opts.skipLiveChecks }
+	end
+	local cls = TF.GetMobileClassification(mobileId, effectiveName, noto, clsOpts)
+	if cls and (cls.isSummon or cls.isControlled or cls.isFriend
+		or cls.isTownNpc or cls.isQuestGiver or cls.isGuard
+		or cls.isInvulProp or cls.isCreature or cls.isAnimal
+		or cls.isHumanoid or cls.isParagon)
+	then
+		return false, "classified_non_pc", cls
+	end
+
+	-- 2. Non-ASCII character in rawNameStr or oplLine1 -> NPC / localized creature (UO PC names are strictly ASCII)
+	if (rawNameStr ~= "" and string.find(rawNameStr, "[\128-\255]") ~= nil)
+		or (oplLine1 ~= "" and string.find(oplLine1, "[\128-\255]") ~= nil)
+	then
+		return false, "non_ascii_name", cls
+	end
+
+	-- 3. NPC profession / dungeon title pattern (" the " or ", the ") without PC fame/guild marker
+	local function HasNpcTheTitle(nameLow)
+		if nameLow == "" or IsPcFameOrGuildName(nameLow) then
+			return false
+		end
+		return (string.find(nameLow, " the ", 1, true) ~= nil)
+			or (string.find(nameLow, ", the ", 1, true) ~= nil)
+	end
+	if HasNpcTheTitle(lowerRaw) or HasNpcTheTitle(lowerOpl1) then
+		return false, "npc_the_title", cls
+	end
+
+	-- 4. Town NPC suffix check on rawNameStr / oplLine1 (excluding PC fame/guild names)
+	if TF.TownNpcSuffixes then
+		local function HasTownNpcSuffix(nameLow)
+			if nameLow == "" or IsPcFameOrGuildName(nameLow) then
+				return false
+			end
+			for i = 1, #TF.TownNpcSuffixes do
+				if string.find(nameLow, TF.TownNpcSuffixes[i], 1, true) ~= nil then
+					return true
+				end
+			end
+			return false
+		end
+		if HasTownNpcSuffix(lowerRaw) or HasTownNpcSuffix(lowerOpl1) then
+			return false, "npc_suffix", cls
+		end
+	end
+
+	-- 5. Non-Felucca (facet ~= 0) Red (7) or CanAttack Grey (4) can never be a Player Character
+	local facet = opts.facet
+	if facet == nil then
+		facet = (WindowData and WindowData.PlayerLocation and tonumber(WindowData.PlayerLocation.facet)) or 0
+	else
+		facet = tonumber(facet) or 0
+	end
+	if facet ~= 0 and (noto == 7 or noto == 4) then
+		return false, "non_felucca_red_or_canattack", cls
+	end
+
+	-- 6. Across ALL facets (including Felucca): Hostile (7=Red, 5=Criminal, 4=CanAttack) multi-word name
+	-- without PC fame/guild marker (Lord/Lady/[Guild]) is an NPC/Monster
+	if noto == 7 or noto == 5 or noto == 4 then
+		local function IsHostileMultiWordNpc(nameLow)
+			if nameLow == "" or IsPcFameOrGuildName(nameLow) then
+				return false
+			end
+			return string.find(nameLow, "%s") ~= nil
+		end
+		if IsHostileMultiWordNpc(lowerRaw) or IsHostileMultiWordNpc(lowerOpl1) then
+			return false, "hostile_multiword_npc", cls
+		end
+	end
+
+	return true, "possible_pc", cls
 end
 
 ----------------------------------------------------------------

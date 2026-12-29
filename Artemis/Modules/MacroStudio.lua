@@ -4037,7 +4037,7 @@ function MS.BuildIconCatalogs()
 	end
 
 	-- 5. All MacroPickerIcons + Artemis custom icons (filtered so zero blank cells!)
-	local customMacroIcons = { MS.PT_FOCUS_MACRO_ICON_ID, 890076, 890077, MS.COND_ICON_ID, MS.NINJA_RANGE_MACRO_ICON_ID, 890088, 890085, 890089, 890090, 890091, 890092, 890093, 890095, 890096, 890097, 890098 }
+	local customMacroIcons = { MS.PT_FOCUS_MACRO_ICON_ID, 890076, 890077, MS.COND_ICON_ID, MS.NINJA_RANGE_MACRO_ICON_ID, 890088, 890085, 890089, 890090, 890091, 890092, 890093, 890095, 890096, 890097, 890098, 890099, 890100 }
 	for i = 1, #customMacroIcons do
 		local cid = customMacroIcons[i]
 		if IsValidIcon(cid) then

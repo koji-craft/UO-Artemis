@@ -5086,6 +5086,111 @@ function SM.GetOptionsForCategory(catId)
 			end,
 		})
 
+		-- BUG-616: Mouse Hover Target (Pinco-style, 3-row group kept together on same page)
+		local HT = Artemis and Artemis.HoverTarget
+		table.insert(list, {
+			key               = "HoverTargetMode",
+			keepTogetherGroup = "hover_target",
+			label             = "マウスホバーターゲット（Pinco 風）",
+			shortDesc         = "カーソルを合わせるだけでタゲ切替（既定OFF・Action 5214で切替可）",
+			desc              = "マウスカーソルを 3D フィールド上のキャラクターやターゲットドック・HPバーへ合わせるだけで自動ターゲット切替を行います（既定 OFF・キャラ個別保存）。ホットバーへ Action 5214（マウスホバーターゲット切替）を配置すれば、1 クリックで直前の有効モードと OFF を切り替えられます。",
+			type              = "choice",
+			choices           = { "off", "shift", "always" },
+			choiceBtnWidth    = 84,
+			choiceBtnGap      = 4,
+			choiceFontScale   = 0.76,
+			getValue          = function()
+				return (HT and HT.GetMode and HT.GetMode()) or "off"
+			end,
+			setValue          = function(val)
+				if HT and HT.SetSetting then
+					HT.SetSetting("Mode", val)
+				end
+			end,
+			formatChoice      = function(c)
+				if c == "shift"  then return "Shift+ホバー" end
+				if c == "always" then return "常にホバー" end
+				return "OFF"
+			end,
+			formatChoiceTooltip = function(c)
+				if c == "off" then
+					return "【OFF（既定）】\nマウスホバーターゲットを無効化します（スケジューラ未登録・常駐負荷ゼロ）。"
+				elseif c == "shift" then
+					return "【Shift+ホバー（誤爆ゼロ・推奨）】\nShift キーを押しながら 3D キャラクターやターゲットドック・HPバーへカーソルを撫でた時だけ自動でターゲット切替を行います。Shift を離している間は一切反応しないため普段の操作を邪魔しません。"
+				elseif c == "always" then
+					return "【常にホバー】\nShift キーなしでカーソルを乗せた対象へ自動ターゲット切替を行います。\n※ 街中や荷物整理時はホットバーの Action 5214 で 1 クリック OFF にする運用がおすすめです。"
+				end
+				return ""
+			end,
+		})
+		table.insert(list, {
+			key               = "HoverTargetActionMode",
+			keepTogetherGroup = "hover_target",
+			label             = "ホバーターゲットの動作モード",
+			shortDesc         = "魔法ターゲットカーソル表示中にホバーでそのまま発動するか選択",
+			desc              = "魔法やスキルを詠唱してターゲットカーソルが出ている状態（プレキャスト中）に、マウスホバーでそのまま対象へ発動するか、現在ターゲット切替のみに留めるかを選択します。",
+			type              = "choice",
+			choices           = { "switch_only", "switch_and_cast" },
+			choiceBtnWidth    = 116,
+			choiceBtnGap      = 6,
+			choiceFontScale   = 0.76,
+			getValue          = function()
+				return (HT and HT.GetActionMode and HT.GetActionMode()) or "switch_only"
+			end,
+			setValue          = function(val)
+				if HT and HT.SetSetting then
+					HT.SetSetting("ActionMode", val)
+				end
+			end,
+			formatChoice      = function(c)
+				if c == "switch_and_cast" then return "プレキャスト解放" end
+				return "タゲ切替のみ"
+			end,
+			formatChoiceTooltip = function(c)
+				if c == "switch_only" then
+					return "【タゲ切替のみ（既定・安全）】\nターゲットカーソルが出ていない時の現在ターゲット切替のみを行います。魔法プレキャスト中は反応しないため、意図しない相手への暴発を完全に防ぎます。"
+				elseif c == "switch_and_cast" then
+					return "【プレキャスト解放（Pinco 互換）】\n魔法を詠唱してターゲットカーソルが出ている状態で、当てたい相手へカーソルが触れた瞬間にそのまま魔法を発動します（連続誤爆防止ガード付き）。"
+				end
+				return ""
+			end,
+		})
+		table.insert(list, {
+			key               = "HoverTargetScope",
+			keepTogetherGroup = "hover_target",
+			label             = "ホバーターゲットの対象範囲",
+			shortDesc         = "ホバー反応する対象を制限（自キャラ・死亡・無敵NPCは常時除外）",
+			desc              = "マウスホバーで反応する対象の範囲を絞り込みます（自キャラ・死亡済み・無敵NPC［黄］・ドラッグ中・文字入力中は全設定で常時除外）。\n・【全て】：敵対対象（赤・灰・橙）と味方対象（青・緑・PT・ペット）のどちらも対象。\n・【敵対のみ】：攻撃可グレー／犯罪者グレー／敵対ギルド(橙)／赤ネーム(PK・赤モブ)のみ対象。青・緑・PT・自ペット・他プレイヤーのペット・街NPC/ガードは除外。\n・【味方のみ】：PTメンバー／自ペット(召喚含む)／青ネーム(PC・ペット)／ギルド・同盟(緑)のみ対象。赤・灰・橙の敵対対象と街NPC/ガード/ベンダーは除外。",
+			type              = "choice",
+			choices           = { "all", "hostile", "friendly" },
+			choiceBtnWidth    = 84,
+			choiceBtnGap      = 4,
+			choiceFontScale   = 0.76,
+			getValue          = function()
+				return (HT and HT.GetTargetScope and HT.GetTargetScope()) or "all"
+			end,
+			setValue          = function(val)
+				if HT and HT.SetSetting then
+					HT.SetSetting("TargetScope", val)
+				end
+			end,
+			formatChoice      = function(c)
+				if c == "hostile"  then return "敵対のみ" end
+				if c == "friendly" then return "味方のみ" end
+				return "全て"
+			end,
+			formatChoiceTooltip = function(c)
+				if c == "all" then
+					return "【全て（既定）】\n敵対対象（赤・灰・橙）と味方対象（青・緑・PTメンバー・ペット）の両方に反応します。\n※ 自キャラ本人・死亡済み対象・無敵NPC（黄）は常に除外されます。"
+				elseif c == "hostile" then
+					return "【敵対のみ（攻撃・狩り・対人向け）】\n■ 対象：赤ネーム（PK・赤モブ）／敵対ギルド（橙）／攻撃可グレー（一般モブ・野生動物）／犯罪者グレー\n■ 除外：青ネーム／ギルド・同盟（緑）／PTメンバー／自ペット・自召喚／他プレイヤーのテイム・親愛化ペット／街NPC・ガード・クエストギバー／無敵NPC（黄）／死亡済み／自キャラ"
+				elseif c == "friendly" then
+					return "【味方のみ（ヒーラー・テイマー・支援向け）】\n■ 対象：PTメンバー／自分のペット（親愛化・召喚含む）／青ネームのPC・ペット／ギルド・同盟（緑）\n■ 除外：赤ネーム／攻撃可・犯罪者グレー／敵対ギルド（橙）／街NPC・ガード・ベンダー・クエストギバー／無敵NPC（黄）／死亡済み／自キャラ"
+				end
+				return ""
+			end,
+		})
+
 		-- BUG-066: Relocated Reconnect & Idle Warning Preview from retired SessionAgent tab
 		local SL = Artemis.SmartLogout
 		table.insert(list, {

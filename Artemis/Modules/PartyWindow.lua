@@ -3126,18 +3126,26 @@ function PartyHealthBar.OnMouseOver()
 	if barWin and DoesWindowNameExist(barWin .. "HoverOverlay") then
 		WindowSetAlpha(barWin .. "HoverOverlay", 0.14)
 	end
-	if mid > 0 and ItemProperties and ItemProperties.SetActiveItem then
-		local itemData = {
-			windowName = barWin or SystemData.ActiveWindow.name,
-			itemId     = mid,
-			itemType   = WindowData.ItemProperties.TYPE_ITEM,
-		}
-		ItemProperties.SetActiveItem(itemData)
+	if mid > 0 then
+		if Artemis and Artemis.HoverTarget and Artemis.HoverTarget.SetUiHoverMobile then
+			Artemis.HoverTarget.SetUiHoverMobile(mid)
+		end
+		if ItemProperties and ItemProperties.SetActiveItem then
+			local itemData = {
+				windowName = barWin or SystemData.ActiveWindow.name,
+				itemId     = mid,
+				itemType   = WindowData.ItemProperties.TYPE_ITEM,
+			}
+			ItemProperties.SetActiveItem(itemData)
+		end
 	end
 end
 
 function PartyHealthBar.OnMouseOverEnd()
-	local _, barWin = ResolveBarMobileFromActive()
+	local mid, barWin = ResolveBarMobileFromActive()
+	if Artemis and Artemis.HoverTarget and Artemis.HoverTarget.ClearUiHoverMobile then
+		Artemis.HoverTarget.ClearUiHoverMobile(mid)
+	end
 	if barWin and DoesWindowNameExist(barWin .. "HoverOverlay") then
 		WindowSetAlpha(barWin .. "HoverOverlay", 0.0)
 	end

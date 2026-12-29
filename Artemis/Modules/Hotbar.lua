@@ -2236,6 +2236,19 @@ function Hotbar.ItemRButtonUp()
 		if Artemis and Artemis.FieldEffect and Artemis.FieldEffect.AppendSlotContextMenu then
 			Artemis.FieldEffect.AppendSlotContextMenu(actionType, actionId, param)
 		end
+		-- BUG-617: Per-slot Current Target <-> Cursor toggle for Poison Fukiya (5767) & Poison Shuriken Belt (5768)
+		local ninjaAid = HotbarSystem and HotbarSystem.GetNinjaRunnerActionId and HotbarSystem.GetNinjaRunnerActionId(hotbarId, slot, 0) or nil
+		if ninjaAid == 5767 or ninjaAid == 5768 then
+			local curNinjaMode = (HotbarSystem.GetNinjaRunnerTargetMode and HotbarSystem.GetNinjaRunnerTargetMode(hotbarId, slot, 0)) or "current"
+			ContextMenu.CreateLuaContextMenuItemWithString(
+				W("ターゲット設定: 現在のターゲット"),
+				0, "artemis_ninja_tgt_current", param, (curNinjaMode == "current")
+			)
+			ContextMenu.CreateLuaContextMenuItemWithString(
+				W("ターゲット設定: カーソル"),
+				0, "artemis_ninja_tgt_cursor", param, (curNinjaMode == "cursor")
+			)
+		end
 	end
 
 	-- 1. Slot-specific UserAction options first (Clear Item / Target Type / Macro Repeat / Edit)
@@ -2331,7 +2344,13 @@ function Hotbar.ContextMenuCallback(returnCode, param)
 	if type(returnCode) == "string" and param and param.HotbarId then
 		local hid = param.HotbarId
 		local HM = Artemis and Artemis.HotbarManager
-		if returnCode == "artemis_hb_convert_belt_bandage_self" or returnCode == "artemis_hb_convert_belt_bandage_target" then
+		if returnCode == "artemis_ninja_tgt_current" or returnCode == "artemis_ninja_tgt_cursor" then
+			local targetMode = (returnCode == "artemis_ninja_tgt_cursor") and "cursor" or "current"
+			if HotbarSystem and HotbarSystem.SetNinjaRunnerTargetMode then
+				HotbarSystem.SetNinjaRunnerTargetMode(hid, param.ItemIndex, targetMode)
+			end
+			return
+		elseif returnCode == "artemis_hb_convert_belt_bandage_self" or returnCode == "artemis_hb_convert_belt_bandage_target" then
 			local slotIdx = param.ItemIndex
 			local targetActId = (returnCode == "artemis_hb_convert_belt_bandage_self") and 5760 or 5761
 			local targetIconId = (targetActId == 5760) and 793 or 794

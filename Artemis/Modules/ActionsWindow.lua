@@ -167,7 +167,7 @@ ActionsWindow.CATEGORIES = {
 		short = "ターゲット",
 		desc  = "スマート照準(Filter対応)・現在タゲ解除・PT目標コール/アシスト・登録対象呼出",
 		priorityIds = {
-			5702, 5202, 5201, 5212, 5213, 81, 5200, 5209, 5211, 5204, 5205, 5203, 5208,
+			5702, 5202, 5201, 5212, 5213, 5214, 81, 5200, 5209, 5211, 5204, 5205, 5203, 5208,
 			5778, 5779,
 			5747, 5748,
 			17, 19, 20, 21, 90, 5700, 66, 55, 56, 11, 5206, 5207, 70, 75,
@@ -581,6 +581,7 @@ local ACTION_LOCALIZATION_OVERRIDES = {
 	[5211] = { name = "All Kill ＋ 近い敵タゲ (Filter)", detail = "「all kill」を発言し、条件に一致する最も近い敵へ自動でターゲットカーソルを当てます。", kw = "all kill near target pet attack オールキル 近い敵 ペット攻撃", clearTid = true },
 	[5212] = { name = "近い宝箱・オブジェクトをターゲット", detail = "モバイルや死体を除外し、近くの宝箱・コンテナを最優先でターゲットします（Ctrl+Shift / 固定ハンドルで周囲を認識）。", kw = "near nearest object chest container box target 近い 宝箱 チェスト コンテナ 箱 オブジェクト 非モバイル ターゲット 罠解除 開錠", clearTid = true },
 	[5213] = { name = "次の宝箱・オブジェクトをターゲット", detail = "周囲の宝箱・地上オブジェクト（モバイル・死体除外）を近い順に切り替えてターゲットします。", kw = "next cycle object chest container box target 次の 宝箱 チェスト コンテナ 箱 オブジェクト 順送り 非モバイル ターゲット", clearTid = true },
+	[5214] = { name = "マウスホバーターゲット切替 (Shift/常時/OFF)", detail = "マウスホバーターゲット（Pinco風）のON/OFFを1クリックで切り替えます。詳細な動作モード（Shift+ホバー／常にホバー・プレキャスト解放・対象フィルター）は『ユーザー設定 → UO → 操作・安全・再接続』から設定できます。", kw = "hover mouseover shift target pinco ホバー マウスオーバー シフト ターゲット 切替", clearTid = true },
 	[81]   = { name = "最も近いオブジェクトをターゲット (UO標準)", detail = "UO標準機能で周囲の最も近いオブジェクトをターゲットします（Ctrl+Shift不要ですが死体や床アイテムも対象になります）。", kw = "target nearest object chest item 近い オブジェクト 宝箱 アイテム 標準", clearTid = true },
 	[70]   = { name = "次のオブジェクトをターゲット (UO標準)", detail = "UO標準機能で周囲のオブジェクトを次の対象へ順送りターゲットします。", kw = "target next object chest item 次の オブジェクト 宝箱 アイテム 標準", clearTid = true },
 	[75]   = { name = "前のオブジェクトをターゲット (UO標準)", detail = "UO標準機能で周囲のオブジェクトを前の対象へ逆送りターゲットします。", kw = "target previous object chest item 前の オブジェクト 宝箱 アイテム 標準", clearTid = true },
@@ -867,15 +868,25 @@ function ActionsWindow.ApplyArtemisActionEnhancements()
 	EnsureActionInGroup(16, 83, false)
 	EnsureActionInGroup(16, 3, false)
 
-	-- 4. Ensure consolidated SmartTarget & Party Focus actions are in Group 6 in exact order
-	local targetActionOrder = { 5702, 5202, 5201, 5212, 5213, 5200, 5209, 5211, 5204, 5205, 5203, 5208, 5778, 5779 }
+	-- 4. Ensure consolidated SmartTarget, HoverTarget & Party Focus actions are in Group 6 in exact order
+	local speechCmdType = (SystemData and SystemData.UserAction and SystemData.UserAction.TYPE_SPEECH_USER_COMMAND) or 56
+	-- BUG-616: Mouse Hover Target Toggle Action (ID 5214, Group 6: Targeting, Icon 890100)
+	ActionsWindow.ActionData[5214] = {
+		type           = speechCmdType,
+		inActionWindow = true,
+		iconId         = 890100,
+		nameString     = W("マウスホバーターゲット切替 (Shift/常時/OFF)"),
+		detailString   = W("マウスホバーターゲット（Pinco風）のON/OFFを1クリックで切り替えます。詳細な動作モード（Shift+ホバー／常にホバー・プレキャスト解放・対象フィルター）は『ユーザー設定 → UO → 操作・安全・再接続』から設定できます。"),
+		callback       = L"script Artemis.HoverTarget.ToggleAction()",
+		searchKeywords = "hover mouseover shift target pinco ホバー マウスオーバー シフト ターゲット 切替",
+	}
+	local targetActionOrder = { 5702, 5202, 5201, 5212, 5213, 5214, 5200, 5209, 5211, 5204, 5205, 5203, 5208, 5778, 5779 }
 	for i = #targetActionOrder, 1, -1 do
 		EnsureActionInGroup(6, targetActionOrder[i], true)
 	end
 	EnsureActionInGroup(16, 5780, false)
 
 	-- 5. Enhance ObjectHandle shortcut actions in Group 15
-	local speechCmdType = (SystemData and SystemData.UserAction and SystemData.UserAction.TYPE_SPEECH_USER_COMMAND) or 56
 	if ActionsWindow.ActionData[5743] then
 		ActionsWindow.ActionData[5743].nameTid      = nil
 		ActionsWindow.ActionData[5743].nameString   = W("オブジェクトハンドル設定メニュー")
@@ -941,8 +952,8 @@ function ActionsWindow.ApplyArtemisActionEnhancements()
 		type           = speechCmdType,
 		inActionWindow = true,
 		iconId         = 890088,
-		nameString     = W("毒吹き矢を使用 (現在タゲ)"),
-		detailString   = W("バックパック1〜2階層の残チャージ最少の吹き矢を自動選択し、現在のターゲットへ発射します（残弾0・3〜5マス時は手裏剣へフォールバック）。"),
+		nameString     = W("毒吹き矢を使用"),
+		detailString   = W("バックパック1〜2階層の残チャージ最少の吹き矢を自動選択して発射します（現在タゲ時は残弾0・3〜5マスで手裏剣へフォールバック）。ホットバー配置後、右クリックで「現在のターゲット」と「カーソル表示」を切り替えられます。"),
 		callback       = L"script HotbarSystem.UseFukiyaTarget(true)",
 		searchKeywords = "fukiya dart poison ninja blowgun 吹き矢 毒吹き矢 矢 忍具 発射",
 	}
@@ -950,8 +961,8 @@ function ActionsWindow.ApplyArtemisActionEnhancements()
 		type           = speechCmdType,
 		inActionWindow = true,
 		iconId         = 890085,
-		nameString     = W("毒手裏剣ベルトを使用 (現在タゲ)"),
-		detailString   = W("腰装備優先・バッグ1〜2階層の残弾あり忍者ベルトを自動選択し、現在のターゲットへ手裏剣を投擲します（未ターゲット時は手動カーソル起動）。"),
+		nameString     = W("毒手裏剣ベルトを使用"),
+		detailString   = W("腰装備優先・バッグ1〜2階層の残弾あり忍者ベルトを自動選択して手裏剣を投擲します。ホットバー配置後、右クリックで「現在のターゲット」と「カーソル表示」を切り替えられます。"),
 		callback       = L"script HotbarSystem.UseNinjaBeltTarget(true)",
 		searchKeywords = "shuriken ninja belt poison throw 手裏剣 毒手裏剣 忍者 ベルト 投擲 忍具",
 	}

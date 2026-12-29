@@ -1181,7 +1181,8 @@ function MapCommon.UpdateWaypoints(displayMode)
             local pIcon = 100022
             if WindowData.WaypointDisplay and WindowData.WaypointDisplay.displayTypes and WindowData.WaypointDisplay.displayTypes.ATLAS and WindowData.WaypointDisplay.displayTypes.ATLAS[MapCommon.WaypointPlayerType] then
                 local cand = tonumber(WindowData.WaypointDisplay.displayTypes.ATLAS[MapCommon.WaypointPlayerType].iconId)
-                if cand and cand > 0 then
+                -- BUG-619: Reject legacy contaminated iconIds (>= 101000) and fall back to default player marker 100022
+                if cand and cand > 0 and cand < 101000 then
                     pIcon = cand
                 end
             end
@@ -1264,7 +1265,8 @@ function MapCommon.UpdateWaypoints(displayMode)
                 local iconId = tonumber(parsed.icon)
                 if (not iconId or iconId <= 0) and WindowData.WaypointDisplay and WindowData.WaypointDisplay.displayTypes and WindowData.WaypointDisplay.displayTypes.ATLAS and WindowData.WaypointDisplay.displayTypes.ATLAS[wtype] then
                     local dispIcon = tonumber(WindowData.WaypointDisplay.displayTypes.ATLAS[wtype].iconId)
-                    if dispIcon and dispIcon > 0 then
+                    -- BUG-619: Reject legacy contaminated iconIds (>= 101000)
+                    if dispIcon and dispIcon > 0 and dispIcon < 101000 then
                         iconId = dispIcon
                     end
                 end

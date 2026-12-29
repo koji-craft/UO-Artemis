@@ -604,7 +604,7 @@ local function HasPetOrNpcTagInText(textUtf8, patterns)
 	return false
 end
 
-local function CheckOplForPlayer(props)
+local function CheckOplForPlayer(props, mobId, noto, opts)
 	if not props then
 		return nil -- OPL not ready
 	end
@@ -636,7 +636,12 @@ local function CheckOplForPlayer(props)
 		end
 	end
 
-	-- [BUG-561] Inspect PropertiesList text (catches renamed pets/bonded/tamed/summoned & vendors/stewards/mannequins)
+	local skipTF = (type(opts) == "table" and opts.skipTargetFilter == true)
+	local TF = (not skipTF) and Artemis and Artemis.TargetFilter or nil
+	local line1Utf8 = ""
+
+	-- [BUG-561 / BUG-615] Inspect PropertiesList text (catches renamed pets/bonded/tamed/summoned,
+	-- vendors/stewards/mannequins, and human NPC profession titles like "Draelin The Mage" / "Ylthallynon, The Inquisitor" / "Denby The Noble")
 	if list then
 		local isPlayerFormatTid = (firstTid == 1050045 or firstTid == 1050044)
 		for i = 1, #list do
@@ -646,15 +651,27 @@ local function CheckOplForPlayer(props)
 					return false
 				end
 				if i == 1 then
+					line1Utf8 = lineStr
 					local low1 = string.lower(lineStr)
 					local hasPcMarker = string.find(lineStr, "%[[^%]]+%]") ~= nil
 						or string.find(low1, "^lord%s+") ~= nil
 						or string.find(low1, "^lady%s+") ~= nil
 					if not hasPcMarker then
+						if string.find(low1, " the ", 1, true) ~= nil
+							or string.find(low1, ", the ", 1, true) ~= nil
+						then
+							return false
+						end
 						if not isPlayerFormatTid and (string.find(low1, "^a%s+") or string.find(low1, "^an%s+") or string.find(low1, "^the%s+")) then
 							return false
 						end
-						local TF = Artemis and Artemis.TargetFilter
+						if TF and TF.TownNpcSuffixes then
+							for j = 1, #TF.TownNpcSuffixes do
+								if string.find(low1, TF.TownNpcSuffixes[j], 1, true) ~= nil then
+									return false
+								end
+							end
+						end
 						if TF and TF.IsInMonsterDictionary then
 							local clean1 = low1:gsub("^an?%s+", ""):gsub("^the%s+", "")
 							if TF.IsInMonsterDictionary(low1, clean1) then
@@ -664,6 +681,18 @@ local function CheckOplForPlayer(props)
 					end
 				end
 			end
+		end
+	end
+
+	-- [BUG-615] Unified TargetFilter PC gate on OPL line 1 + notoriety + facet
+	if TF and TF.IsPlayerCharacter and (tonumber(mobId) or 0) > 0 then
+		local isPcAllowed = TF.IsPlayerCharacter(mobId, line1Utf8, noto, {
+			props          = props,
+			facet          = type(opts) == "table" and opts.facet or nil,
+			skipLiveChecks = type(opts) == "table" and opts.skipLiveChecks or false,
+		})
+		if not isPcAllowed then
+			return false
 		end
 	end
 
@@ -772,26 +801,45 @@ function PS.EvaluateCandidate(mobId, rawNameUtf8, noto, playerId, opts)
 		end
 	end
 
+	-- OPL verification (use existing cache / WindowData first; 0 extra packets if present)
+	local props = opts.props
+	if not props and not opts.skipLiveChecks then
+		props = (WindowData and WindowData.ItemProperties and WindowData.ItemProperties[mobId])
+			or (ItemProperties and ItemProperties.CachedObjectProps and ItemProperties.CachedObjectProps[mobId]
+				and (ItemProperties.CachedObjectProps[mobId].data or ItemProperties.CachedObjectProps[mobId]))
+			or nil
+	end
+
+	-- [BUG-615] Unified TargetFilter PC gate (non-Felucca red/grey exclusion, isHumanoid, non-ASCII,
+	-- hostile multi-word NPCs, and OPL line-1 " the " / ", the " profession titles)
 	local TF = (not opts.skipTargetFilter) and Artemis and Artemis.TargetFilter or nil
-	if TF and TF.GetMobileClassification then
+	if TF and TF.IsPlayerCharacter then
+		local isPcAllowed, _, cls = TF.IsPlayerCharacter(mobId, rawNameUtf8, noto, {
+			props          = props,
+			facet          = opts.facet,
+			skipLiveChecks = opts.skipLiveChecks,
+		})
+		if not isPcAllowed then
+			return "exclude"
+		end
+		if cls and (cls.isSummon or cls.isControlled or cls.isFriend or cls.isTownNpc
+			or cls.isQuestGiver or cls.isGuard or cls.isInvulProp
+			or cls.isCreature or cls.isAnimal or cls.isHumanoid or cls.isParagon)
+		then
+			return "exclude"
+		end
+	elseif TF and TF.GetMobileClassification then
 		local cls = TF.GetMobileClassification(mobId, rawNameUtf8, noto)
 		if cls and (cls.isSummon or cls.isControlled or cls.isFriend or cls.isTownNpc
 			or cls.isQuestGiver or cls.isGuard or cls.isInvulProp
-			or cls.isCreature or cls.isAnimal or cls.isParagon)
+			or cls.isCreature or cls.isAnimal or cls.isHumanoid or cls.isParagon)
 		then
 			return "exclude"
 		end
 	end
 
-	-- OPL verification (use existing cache / WindowData first; 0 extra packets if present)
-	local props = opts.props
-	if not props and not opts.skipLiveChecks then
-		props = (WindowData and WindowData.ItemProperties and WindowData.ItemProperties[mobId])
-			or (ItemProperties and ItemProperties.CachedObjectProps and ItemProperties.CachedObjectProps[mobId] and ItemProperties.CachedObjectProps[mobId].data)
-			or nil
-	end
 	if props then
-		local oplRes = CheckOplForPlayer(props)
+		local oplRes = CheckOplForPlayer(props, mobId, noto, opts)
 		if oplRes == false then
 			return "exclude"
 		elseif oplRes == true then
@@ -799,8 +847,18 @@ function PS.EvaluateCandidate(mobId, rawNameUtf8, noto, playerId, opts)
 		end
 	end
 
+	-- Respect previously settled OPL-negative verdict (prevents re-acceptance after ReleaseSingleOplProbe frees OPL)
+	local checked = (not opts.props) and PS.OplChecked and PS.OplChecked[mobId] or nil
+	if checked and checked.isPc == false then
+		return "exclude"
+	end
+
 	if not opts.skipLiveChecks then
-		if OverheadText and OverheadText.GroupCache and OverheadText.GroupCache[mobId] == "player" then
+		-- [BUG-615] Only trust OverheadText.GroupCache == "player" when GroupFinal is explicitly true
+		-- (tentative 1-word NPCs such as Erol/Ellis/Denby/Draelin sit in GroupCache="player" without GroupFinal)
+		if OverheadText and OverheadText.GroupFinal and OverheadText.GroupFinal[mobId] == true
+			and OverheadText.GroupCache and OverheadText.GroupCache[mobId] == "player"
+		then
 			return "pc"
 		end
 		if IsPartyMemberMob(mobId) then
@@ -811,7 +869,6 @@ function PS.EvaluateCandidate(mobId, rawNameUtf8, noto, playerId, opts)
 		return "pc"
 	end
 
-	local checked = PS.OplChecked and PS.OplChecked[mobId]
 	if checked then
 		return checked.isPc and "pc" or "exclude"
 	end
@@ -920,13 +977,30 @@ function PS.OnSlowTick()
 	end
 
 	-- 2. Reap in-flight OPL probes (ready or timed out)
+	-- [BUG-615] Run CheckOplForPlayer + TF.IsPlayerCharacter / EvaluateCandidate BEFORE ReleaseSingleOplProbe
+	-- so TargetFilter reads full OPL line 1 (e.g. "Draelin The Mage" / "Denby The Noble") before OPL is unregistered.
 	if next(PS.OplProbes) ~= nil then
 		local doneIds = {}
 		for mobId, rec in pairs(PS.OplProbes) do
 			local props = WindowData and WindowData.ItemProperties and WindowData.ItemProperties[mobId]
-			local oplRes = props and CheckOplForPlayer(props) or nil
+			local nameData = WindowData and WindowData.MobileName and WindowData.MobileName[mobId]
+			local statusData = WindowData and WindowData.MobileStatus and WindowData.MobileStatus[mobId]
+			local noto = PS.ResolveMobileNotoriety(mobId, nameData, statusData)
+			if noto <= 0 then
+				noto = tonumber(rec.noto) or 0
+			end
+			local rawName = CleanMobileNameUtf8(nameData and nameData.MobName)
+			if rawName == "" then
+				rawName = rec.rawName or ""
+			end
+			local oplRes = props and CheckOplForPlayer(props, mobId, noto) or nil
 			if oplRes ~= nil then
-				PS.OplChecked[mobId] = { isPc = (oplRes == true), at = now }
+				local isPc = false
+				if oplRes == true then
+					local verdict = PS.EvaluateCandidate(mobId, rawName, noto, playerId, { props = props })
+					isPc = (verdict == "pc")
+				end
+				PS.OplChecked[mobId] = { isPc = isPc, at = now }
 				doneIds[#doneIds + 1] = mobId
 			elseif (now - (rec.startedAt or now)) >= PS.OPL_PROBE_TIMEOUT_SEC then
 				-- Conservative timeout: do not spam unverified NPCs
@@ -971,6 +1045,8 @@ function PS.OnSlowTick()
 							PS.OplProbes[mobId] = {
 								startedAt      = now,
 								registeredByUs = (not alreadyReg),
+								rawName        = rawName,
+								noto           = noto,
 							}
 							oplBudgetLeft = oplBudgetLeft - 1
 						end
@@ -1184,6 +1260,61 @@ function PS.RunSelfTestSuite()
 	check(PS.ResolveMobileNotoriety(0, { Notoriety = 5 }, nil) == 6, "Raw noto 5 -> 6 (Orange)")
 	check(PS.ResolveMobileNotoriety(0, { Notoriety = 6 }, nil) == 7, "Raw noto 6 -> 7 (Red)")
 	check(PS.ResolveMobileNotoriety(0, { Notoriety = 7 }, nil) == 8, "Raw noto 7 -> 8 (Invul)")
+
+	-- 4d. [BUG-615] Regression tests: TargetFilter unification (non-Felucca red NPC, OPL profession titles, GroupFinal guard, Felucca real PK)
+	-- Case A: Non-Felucca (Trammel=1 / Ilshenar=2) Red 1-word NPC "Draelin" (even without OPL) -> exclude
+	check(PS.EvaluateCandidate(201, "Draelin", 7, 100, {
+		skipLiveChecks = true, facet = 1,
+	}) == "exclude", "BUG-615 Case A1: Trammel red Draelin excluded")
+	check(PS.EvaluateCandidate(202, "Draelin", 7, 100, {
+		skipLiveChecks = true, facet = 2,
+	}) == "exclude", "BUG-615 Case A2: Ilshenar red Draelin excluded")
+
+	-- Case B: Felucca (facet=0) Red NPC "Draelin" + OPL Line 1 "Draelin The Mage" (TID 1050045) -> exclude
+	check(PS.EvaluateCandidate(203, "Draelin", 7, 100, {
+		skipLiveChecks = true, facet = 0,
+		props = { PropertiesTids = { 1050045 }, PropertiesList = { L"Draelin The Mage" } },
+	}) == "exclude", "BUG-615 Case B: Felucca red Draelin The Mage excluded")
+
+	-- Case C: Felucca (facet=0) Red NPC "Ylthallynon, The Inquisitor" (comma + The, TID 1050045) -> exclude
+	check(PS.EvaluateCandidate(204, "Ylthallynon", 7, 100, {
+		skipLiveChecks = true, facet = 0,
+		props = { PropertiesTids = { 1050045 }, PropertiesList = { L"Ylthallynon, The Inquisitor" } },
+	}) == "exclude", "BUG-615 Case C: Felucca red Ylthallynon, The Inquisitor excluded")
+
+	-- Case D: Blue Town NPC "Denby" + OPL Line 1 "Denby The Noble" (TID 1050045) -> exclude
+	check(PS.EvaluateCandidate(205, "Denby", 2, 100, {
+		skipLiveChecks = true, facet = 1,
+		props = { PropertiesTids = { 1050045 }, PropertiesList = { L"Denby The Noble" } },
+	}) == "exclude", "BUG-615 Case D: Blue town NPC Denby The Noble excluded")
+
+	-- Case E: OverheadText.GroupCache="player" without GroupFinal=true (tentative 1-word NPC "Erol") -> need_opl
+	if OverheadText then
+		local prevCache = OverheadText.GroupCache and OverheadText.GroupCache[206]
+		local prevFinal = OverheadText.GroupFinal and OverheadText.GroupFinal[206]
+		local prevChecked = PS.OplChecked[206]
+		OverheadText.GroupCache = OverheadText.GroupCache or {}
+		OverheadText.GroupFinal = OverheadText.GroupFinal or {}
+		OverheadText.GroupCache[206] = "player"
+		OverheadText.GroupFinal[206] = nil
+		PS.OplChecked[206] = nil
+		check(PS.EvaluateCandidate(206, "Erol", 2, 100, {
+			facet = 1,
+		}) == "need_opl", "BUG-615 Case E: Tentative GroupCache=player without GroupFinal requires OPL")
+		OverheadText.GroupCache[206] = prevCache
+		OverheadText.GroupFinal[206] = prevFinal
+		PS.OplChecked[206] = prevChecked
+	end
+
+	-- Case F: Felucca (facet=0) Real Red PK ("Killer" / "Lord Killer [PK]", OPL TID 1050045) -> pc
+	check(PS.EvaluateCandidate(207, "Killer", 7, 100, {
+		skipLiveChecks = true, facet = 0,
+		props = { PropertiesTids = { 1050045 }, PropertiesList = { L"Killer" } },
+	}) == "pc", "BUG-615 Case F1: Felucca real red PK Killer accepted")
+	check(PS.EvaluateCandidate(208, "Lord Killer [PK]", 7, 100, {
+		skipLiveChecks = true, facet = 0,
+		props = { PropertiesTids = { 1050045 }, PropertiesList = { L"Lord Killer [PK]" } },
+	}) == "pc", "BUG-615 Case F2: Felucca real red PK Lord Killer [PK] accepted")
 
 	-- 5. Cooldown suppression check
 	local savedLast = PS.LastNotifiedAt[999999]
