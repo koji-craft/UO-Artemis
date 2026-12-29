@@ -2207,7 +2207,9 @@ SL.StreamerChars          = {}
 SL._CachedPlayerAliasByRaw = {}
 SL._InGameReady           = false
 
--- BUG-619: Official Default UI Waypoint Display defaults for Self-Heal of legacy Artemis contamination
+-- BUG-619 / BUG-620: Official Default UI Waypoint Display defaults for Self-Heal of legacy Artemis contamination
+SL.FAV_SHARDS_FILE          = "logs/ArtemisFavShards.dat"
+SL.FAV_SHARDS_FILE_FALLBACK = "UserInterface/Artemis/artemis_fav_shards.dat"
 SL.DEFAULT_ATLAS_PLAYER_ICON = 22
 SL.DEFAULT_RADAR_WAYPOINT_DEFS = {
 	[4]  = { icon = 23, toggle = true  },
@@ -2222,8 +2224,61 @@ SL.DEFAULT_RADAR_WAYPOINT_DEFS = {
 	[13] = { icon = 26, toggle = false },
 }
 
--- BUG-619: Detect and restore legacy contaminated WaypointDisplay values (ATLAS[14] >= 2000, RADAR[4..13] >= 1000).
--- Never modifies normal/custom values (< 1000 / < 2000). Flushes via UserSettingsChanged() only when repaired in-game.
+-- BUG-620: UOSA C++ stores XML icon = displayIndex - 1 (displayIndex = xml_icon + 1).
+function SL.ResolveWaypointDisplayOffset(dt)
+	if type(dt) == "table" and type(dt.RADAR) == "table" and dt.RADAR[14] and type(dt.RADAR[14].displayIndex) == "number" then
+		local r14 = dt.RADAR[14].displayIndex
+		if r14 == 23 then return 1 end
+		if r14 == 22 then return 0 end
+	end
+	return 1
+end
+
+function SL.CountSavedFavShardsInFile(filePath)
+	if not filePath or filePath == "" then return 0 end
+	local lines = SL.ReadRawLinesFromStore("ArtemisIGFavChk", filePath, nil)
+	local count = 0
+	for _, rawLine in ipairs(lines or {}) do
+		local mp = string.find(rawLine, "FAV|", 1, true)
+		if mp then
+			count = 0
+			local payload = string.gsub(string.sub(rawLine, mp + 4), "[\r\n%s]+$", "")
+			if payload ~= "" and payload ~= "NONE" then
+				local pos = 1
+				while true do
+					local sIdx, eIdx = string.find(payload, "%d+", pos)
+					if not sIdx then break end
+					count = count + 1
+					pos = eIdx + 1
+				end
+			end
+		end
+	end
+	return count
+end
+
+function SL.WriteFavShardsLineToFile(filePath, lineStr)
+	if not filePath or filePath == "" then return false end
+	if not (TextLogCreate and TextLogSetIncrementalSaving and TextLogAddEntry and TextLogDestroy) then
+		return false
+	end
+	local logName = "ArtemisIGFavMigrate"
+	pcall(TextLogDestroy, logName)
+	pcall(TextLogCreate, logName, 64)
+	if TextLogSetShowTimestamp then pcall(TextLogSetShowTimestamp, logName, false) end
+	if TextLogSetShowLogName then pcall(TextLogSetShowLogName, logName, false) end
+	if TextLogSetShowFilterName then pcall(TextLogSetShowFilterName, logName, false) end
+	if TextLogSetEnabled then pcall(TextLogSetEnabled, logName, true) end
+	if TextLogClear then pcall(TextLogClear, logName) end
+	pcall(TextLogSetIncrementalSaving, logName, true, filePath)
+	pcall(TextLogAddEntry, logName, 1, StringToWString(lineStr))
+	pcall(TextLogDestroy, logName)
+	return true
+end
+
+-- BUG-619 / BUG-620: Detect and restore legacy contaminated WaypointDisplay values (ATLAS[14] >= 2000, RADAR[4..13] >= 1000).
+-- Migrates any legacy favorite shards to .dat BEFORE clearing RADAR[4..13] so in-game reload never loses favorites.
+-- Uses displayIndex = xml_icon + offset (+1 on live UOSA) and never modifies normal/custom values (< 1000 / < 2000).
 function SL.HealContaminatedWaypoints(skipFlush)
 	if not (WindowData and WindowData.WaypointDisplay and UOSetWaypointTypeDisplayInfo) then
 		return 0
@@ -2237,22 +2292,60 @@ function SL.HealContaminatedWaypoints(skipFlush)
 	local healed = 0
 	local dt = WindowData.WaypointDisplay.displayTypes
 	if type(dt) == "table" then
+		local wpOffset = SL.ResolveWaypointDisplayOffset(dt)
 		if type(dt.ATLAS) == "table" then
 			local a14 = dt.ATLAS[14]
 			if a14 and type(a14.displayIndex) == "number" and a14.displayIndex >= 2000 then
-				pcall(UOSetWaypointTypeDisplayInfo, 14, "ATLAS", SL.DEFAULT_ATLAS_PLAYER_ICON, true)
+				pcall(UOSetWaypointTypeDisplayInfo, 14, "ATLAS", SL.DEFAULT_ATLAS_PLAYER_ICON + wpOffset, true)
 				healed = healed + 1
 			end
 		end
 		if type(dt.RADAR) == "table" then
-			for wtype = 4, 13 do
+			-- BUG-620: Extract legacy favorite shards from RADAR[4..13] BEFORE restoring official defaults
+			local legacyIds = {}
+			local legacySeen = {}
+			local contaminatedTypes = {}
+			for chunkIdx = 1, 10 do
+				local wtype = 3 + chunkIdx
 				local entry = dt.RADAR[wtype]
 				if entry and type(entry.displayIndex) == "number" and entry.displayIndex >= 1000 then
-					local def = SL.DEFAULT_RADAR_WAYPOINT_DEFS[wtype]
-					if def then
-						pcall(UOSetWaypointTypeDisplayInfo, wtype, "RADAR", def.icon, def.toggle)
-						healed = healed + 1
+					contaminatedTypes[#contaminatedTypes + 1] = wtype
+					local mask = math.floor(entry.displayIndex - 1000)
+					local baseShardId = (chunkIdx - 1) * 20
+					for bit = 0, 19 do
+						if (mask % 2) == 1 then
+							local sid = baseShardId + bit
+							if not legacySeen[sid] then
+								legacySeen[sid] = true
+								legacyIds[#legacyIds + 1] = sid
+							end
+						end
+						mask = math.floor(mask / 2)
 					end
+				end
+			end
+
+			if #legacyIds > 0 then
+				local existingPri = SL.CountSavedFavShardsInFile(SL.FAV_SHARDS_FILE)
+				local existingFb  = SL.CountSavedFavShardsInFile(SL.FAV_SHARDS_FILE_FALLBACK)
+				if existingPri == 0 and existingFb == 0 then
+					table.sort(legacyIds)
+					local parts = {}
+					for i = 1, #legacyIds do
+						parts[i] = tostring(legacyIds[i])
+					end
+					local lineStr = "FAV|" .. table.concat(parts, ",")
+					SL.WriteFavShardsLineToFile(SL.FAV_SHARDS_FILE, lineStr)
+					SL.WriteFavShardsLineToFile(SL.FAV_SHARDS_FILE_FALLBACK, lineStr)
+				end
+			end
+
+			for i = 1, #contaminatedTypes do
+				local wtype = contaminatedTypes[i]
+				local def = SL.DEFAULT_RADAR_WAYPOINT_DEFS[wtype]
+				if def then
+					pcall(UOSetWaypointTypeDisplayInfo, wtype, "RADAR", def.icon + wpOffset, def.toggle)
+					healed = healed + 1
 				end
 			end
 		end
@@ -2682,7 +2775,7 @@ function SL.Shutdown()
 	end
 end
 
--- BUG-619: Regression Self-Test for In-Game Waypoint Self-Heal & zero >=1000 writes
+-- BUG-619 / BUG-620: Regression Self-Test for In-Game Waypoint Self-Heal, pre-heal fav migration & +1 offset
 function SL.RunBug619SelfTest()
 	local failures = {}
 	local function check(cond, msg)
@@ -2691,12 +2784,15 @@ function SL.RunBug619SelfTest()
 		end
 	end
 
-	local origWP    = WindowData and WindowData.WaypointDisplay
-	local origSetWp = UOSetWaypointTypeDisplayInfo
-	local origFlush = UserSettingsChanged
-	local origRead  = SL.ReadRawLinesFromStore
+	local origWP       = WindowData and WindowData.WaypointDisplay
+	local origSetWp    = UOSetWaypointTypeDisplayInfo
+	local origFlush    = UserSettingsChanged
+	local origRead     = SL.ReadRawLinesFromStore
+	local origCountFav = SL.CountSavedFavShardsInFile
+	local origWriteFav = SL.WriteFavShardsLineToFile
 
 	local calls = {}
+	local favWrites = {}
 	local flushCount = 0
 
 	local okRun, runErr = pcall(function()
@@ -2710,22 +2806,29 @@ function SL.RunBug619SelfTest()
 		SL.ReadRawLinesFromStore = function()
 			return { "SLM|STATE|1|2|16|1" }
 		end
+		SL.CountSavedFavShardsInFile = function() return 0 end
+		SL.WriteFavShardsLineToFile = function(path, lineStr)
+			favWrites[#favWrites + 1] = { path = path, line = lineStr }
+			return true
+		end
 
-		-- Case 1: ATLAS[14]=2001 & RADAR[4]=1001 repaired and flushed once
+		-- Case 1: Live UOSA +1 offset (RADAR[14]=23): ATLAS[14]=2001 & RADAR[4]=1001 migrate fav shard 0 BEFORE healing to 23 & 24
 		calls = {}
+		favWrites = {}
 		flushCount = 0
 		WindowData.WaypointDisplay = {
 			displayTypes = {
 				ATLAS = { [14] = { displayIndex = 2001 } },
-				RADAR = { [4] = { displayIndex = 1001 }, [5] = { displayIndex = 32 } },
+				RADAR = { [4] = { displayIndex = 1001 }, [5] = { displayIndex = 33 }, [14] = { displayIndex = 23 } },
 			},
 		}
 		local h1 = SL.HealContaminatedWaypoints(false)
 		check(h1 == 2 and #calls == 2 and flushCount == 1, "Case 1a: Healed 2 contaminated entries and flushed once")
-		check(calls[1].wtype == 14 and calls[1].mode == "ATLAS" and calls[1].icon == 22 and calls[1].toggle == true,
-			"Case 1b: ATLAS[14] restored to (22, true)")
-		check(calls[2].wtype == 4 and calls[2].mode == "RADAR" and calls[2].icon == 23 and calls[2].toggle == true,
-			"Case 1c: RADAR[4] restored to (23, true)")
+		check(#favWrites >= 1 and favWrites[1].line == "FAV|0", "Case 1b: Migrated shard 0 to .dat BEFORE clearing RADAR[4]")
+		check(calls[1].wtype == 14 and calls[1].mode == "ATLAS" and calls[1].icon == 23 and calls[1].toggle == true,
+			"Case 1c: ATLAS[14] restored to displayIndex=23 (XML icon=22)")
+		check(calls[2].wtype == 4 and calls[2].mode == "RADAR" and calls[2].icon == 24 and calls[2].toggle == true,
+			"Case 1d: RADAR[4] restored to displayIndex=24 (XML icon=23)")
 
 		-- Case 2: Clean / custom values (< 1000 / < 2000) untouched and no flush
 		calls = {}
@@ -2733,7 +2836,7 @@ function SL.RunBug619SelfTest()
 		WindowData.WaypointDisplay = {
 			displayTypes = {
 				ATLAS = { [14] = { displayIndex = 35 } },
-				RADAR = { [4] = { displayIndex = 23 }, [13] = { displayIndex = 26 } },
+				RADAR = { [4] = { displayIndex = 24 }, [13] = { displayIndex = 27 }, [14] = { displayIndex = 23 } },
 			},
 		}
 		local h2 = SL.HealContaminatedWaypoints(false)
@@ -2751,6 +2854,8 @@ function SL.RunBug619SelfTest()
 	UOSetWaypointTypeDisplayInfo = origSetWp
 	UserSettingsChanged = origFlush
 	SL.ReadRawLinesFromStore = origRead
+	SL.CountSavedFavShardsInFile = origCountFav
+	SL.WriteFavShardsLineToFile = origWriteFav
 
 	if not okRun then
 		failures[#failures + 1] = "RUNTIME_ERROR: " .. tostring(runErr)
