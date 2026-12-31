@@ -42,7 +42,13 @@
 1. GitHub Releases から **`UO_Artemis_UI_Only.zip`** をダウンロードして解凍します。
 2. 解凍した `Artemis` フォルダを `<UO Enhanced Client>\UserInterface\Artemis\` へ配置します。
 3. UO 起動後の「カスタムUI選択」で `Artemis` を指定します。
-4. *(任意 / Optional)* カスタムログイン画面（`Login\`）も有効化したい場合は、`Artemis\InterfaceCore.lua`（1ファイルのみ）を `<UO本体>\Data\Interface\InterfaceCore\InterfaceCore.lua` へコピーします（元ファイルは事前バックアップ推奨。`<UO本体>\Data\Interface\Login\` 自体は書き換えません）。
+4. *(任意 / Optional)* カスタムログイン画面（`Login\`）も有効化したい場合は、`Artemis\InterfaceCore.lua`（1ファイルのみ）を `<UO本体>\Data\Interface\InterfaceCore\InterfaceCore.lua` へコピーします（元ファイルは事前バックアップ推奨。`<UO本体>\Data\Interface\Login\` 自体は書き換えません）。不要になった場合は同ファイルを `.bak` から復元または削除してください。
+
+### C. 他 UI（Pinco's UI / Default UI 等）へ戻す・併用する場合のご注意 / Switching Back & Coexistence with Other UIs
+- **ランチャー経由の安全な切替・原状回復**: `UOUILauncher.exe` から他 UI へ切り替えた際や「導入前の初期状態へ復元」を実行した際は、`UI_Profiles` の退避・復元と同時に `Data\Interface\InterfaceCore\InterfaceCore.lua` も自動で `.bak` 復元（または削除）されます。また、最新版 `InterfaceCore.lua` 自体も `Artemis` 以外の UI では公式バニラ動作へフォールバックするよう設計されています。
+- **Vulkan (DXVK) の扱い**: ランチャーは `d3d9.dll` を起動・切替時に勝手に変更せず、`dxvk.conf` も既定 OFF（明示 ON 時も既存ファイルを `.artemis.bak` へ退避）の非破壊設計です。
+- **他 UI 専用ランチャーとの併用について**: Pinco's UI 等の他 UI 専用ランチャー側が行う独自更新や描画設定の変更までは当ツール側で把握・保証できません。他 UI へ戻す際は、事前に `UOUILauncher.exe` で UI 切替（または初期復元）を行ってください。
+  - *(EN) Switching to another UI or clicking "Restore Initial Backup" in `UOUILauncher.exe` automatically swaps `UI_Profiles` and restores/removes `Data\Interface\InterfaceCore\InterfaceCore.lua`. The latest `InterfaceCore.lua` also falls back to vanilla behavior for non-Artemis UIs. Because we cannot guarantee or control modifications made by third-party UI launchers (e.g., Pinco's UI launcher auto-updates or DXVK tweaks), please switch back via `UOUILauncher.exe` before using another UI's launcher.*
 
 ---
 

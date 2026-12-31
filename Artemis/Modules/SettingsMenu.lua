@@ -4522,6 +4522,169 @@ function SM.GetOptionsForCategory(catId)
 				end
 			end,
 		})
+		local MA = Artemis and Artemis.MobileArrow
+		table.insert(list, {
+			key               = "EnableMobileArrow",
+			keepTogetherGroup = "MobileArrowGroup",
+			label             = "⑦ HPバーホバー時の頭上矢印（MobileArrow）",
+			shortDesc         = "バーへマウスを合わせると対象の頭上に悪名色の矢印を表示（既定 OFF）",
+			desc              = "【既定: OFF】個別HPバー・ペットウィンドウ・移動ターゲットドック・パーティHPバーにマウスカーソルを合わせている間、フィールド上の対象キャラクターの頭上に悪名色のアニメーション矢印を表示します（クリック不要・公式 Default UI の MobileArrow 相当）。混戦時のペットやボス位置確認に便利です。OFF にすると表示中の矢印も即座に非表示になります。",
+			type              = "boolean",
+			getValue          = function()
+				return (MA and MA.IsEnabled and MA.IsEnabled()) == true
+			end,
+			setValue          = function(val)
+				if MA and MA.SetEnabled then
+					MA.SetEnabled(val == true)
+				end
+			end,
+		})
+		table.insert(list, {
+			key               = "MobileArrowStyle",
+			keepTogetherGroup = "MobileArrowGroup",
+			label             = "⑧ 頭上矢印のスタイル（全 5 種類）",
+			shortDesc         = "公式 Default + 高視認 4 種（結晶 / V字 / 槍 / 照準）から選択",
+			desc              = "頭上矢印の見た目を 5 種類からリアルタイムに切り替えます。全スタイルとも白銀ベース＋黒枠の 32bit 無圧縮 BGRA テクスチャで、悪名色（青・緑・灰・橙・赤・黄）へ鮮やかに着色されます。",
+			type              = "choice",
+			choices           = { "default", "crystal", "chevron", "spear", "beacon" },
+			choiceBtnWidth    = 64,
+			choiceBtnGap      = 3,
+			choiceFontScale   = 0.72,
+			getValue          = function()
+				return (MA and MA.GetStyle and MA.GetStyle()) or "default"
+			end,
+			setValue          = function(val)
+				if MA and MA.SetStyle then
+					MA.SetStyle(val)
+				end
+			end,
+			formatChoice      = function(c)
+				if c == "crystal" then return "②結晶" end
+				if c == "chevron" then return "③V字" end
+				if c == "spear"   then return "④槍" end
+				if c == "beacon"  then return "⑤照準" end
+				return "①公式"
+			end,
+			formatChoiceTooltip = function(c)
+				if c == "default" then
+					return "【① Default（公式・既定）】\n公式 Default UI 準拠の 36 コマ回転矢印（2 の累乗 32bit BGRA リパック版）。細身で控えめな定番スタイル。"
+				elseif c == "crystal" then
+					return "【② クリスタル（結晶）】\n縦コンパクトな宝石カット形状で頭上文字を邪魔せず、暗所・明所ともにくっきり映えます。"
+				elseif c == "chevron" then
+					return "【③ ダブルシェブロン（V字）】\n太めの 2 段 V 字＋脈動強調で、混戦・EV・範囲魔法の中でも最速で視認できます。"
+				elseif c == "spear" then
+					return "【④ アルテミス・スピア（槍）】\n三日月クレスト＋槍先のクラシック意匠。UO の世界観に馴染みつつ高い視認性を両立します。"
+				elseif c == "beacon" then
+					return "【⑤ ビーコンピン（照準）】\n照準リング＋矢印＋ロックオンパルスで、密集したペットやボスをピンポイントで指し示します。"
+				end
+				return ""
+			end,
+		})
+		table.insert(list, {
+			key               = "MobileArrowScale",
+			keepTogetherGroup = "MobileArrowGroup",
+			label             = "⑨ 頭上矢印のサイズ倍率",
+			shortDesc         = "解像度や視認性の好みに合わせて 4 段階で拡縮",
+			desc              = "頭上矢印の表示サイズを 4 段階（小 0.28x / 標準 0.40x / 大 0.55x / 特大 0.70x）で調整します。変更すると表示中の矢印へ即座に反映されます。",
+			type              = "choice",
+			choices           = { "small", "normal", "large", "xlarge" },
+			choiceBtnWidth    = 62,
+			choiceBtnGap      = 4,
+			choiceFontScale   = 0.76,
+			getValue          = function()
+				return (MA and MA.GetScalePreset and MA.GetScalePreset()) or "normal"
+			end,
+			setValue          = function(val)
+				if MA and MA.SetScalePreset then
+					MA.SetScalePreset(val)
+				end
+			end,
+			formatChoice      = function(c)
+				if c == "small"  then return "小" end
+				if c == "large"  then return "大" end
+				if c == "xlarge" then return "特大" end
+				return "標準"
+			end,
+			formatChoiceTooltip = function(c)
+				if c == "small"  then return "小サイズ（0.28x）：頭上文字や周囲を邪魔しにくい控えめサイズ" end
+				if c == "normal" then return "標準サイズ（0.40x・既定）：公式 Default UI と同等のバランスサイズ" end
+				if c == "large"  then return "大サイズ（0.55x）：混戦や高解像度ディスプレイで見つけやすいサイズ" end
+				if c == "xlarge" then return "特大サイズ（0.70x）：ボス湧きや密集地でも瞬時に見失わない最大サイズ" end
+				return ""
+			end,
+		})
+		table.insert(list, {
+			key               = "MobileArrowHoldSec",
+			keepTogetherGroup = "MobileArrowGroup",
+			label             = "⑩ ホバー解除後の余韻ホールド時間",
+			shortDesc         = "カーソルを外した後も指定秒数だけ残像フェード表示",
+			desc              = "HP バーからマウスカーソルを離した後、頭上矢印をすぐ消さずに指定秒数（0〜3 秒・既定 1 秒）だけ保持し、後半 40% で滑らかにフェードアウトします。バーから戦場へ視線を移す際に対象を見失いにくくなります（終了後は完全 0.00ms/F）。",
+			type              = "number",
+			choices           = { 0, 1, 2, 3 },
+			choiceBtnWidth    = 56,
+			choiceBtnGap      = 4,
+			choiceFontScale   = 0.76,
+			getValue          = function()
+				return (MA and MA.GetHoldSec and MA.GetHoldSec()) or 1
+			end,
+			setValue          = function(val)
+				if MA and MA.SetHoldSec then
+					MA.SetHoldSec(tonumber(val) or 0)
+				end
+			end,
+			formatChoice      = function(c)
+				return string.format("%d秒", tonumber(c) or 0)
+			end,
+		})
+		table.insert(list, {
+			key               = "MobileArrowFarGuide",
+			keepTogetherGroup = "MobileArrowGroup",
+			label             = "⑪ 遠距離・画面外の方向ガイド（距離閾値）",
+			shortDesc         = "一定距離以上・画面外の対象のみ自キャラ周囲に方向矢印を表示",
+			desc              = "ホバー（または余韻ホールド）中の対象が指定マス数以上離れているか画面外にいる場合のみ、自キャラ周囲に 360 度方向矢印と方角・距離（例：北東 14マス）を表示します。近距離＆画面内では一切表示されないため画面を邪魔しません（PT 追跡矢印とも完全別枠で非競合）。",
+			type              = "number",
+			choices           = { 0, -1, 8, 10, 12 },
+			choiceBtnWidth    = 58,
+			choiceBtnGap      = 3,
+			choiceFontScale   = 0.72,
+			getValue          = function()
+				return (MA and MA.GetFarGuideThreshold and MA.GetFarGuideThreshold()) or 10
+			end,
+			setValue          = function(val)
+				if MA and MA.SetFarGuideThreshold then
+					MA.SetFarGuideThreshold(tonumber(val) or 0)
+				end
+			end,
+			formatChoice      = function(c)
+				local n = tonumber(c) or 0
+				if n == 0  then return "OFF" end
+				if n == -1 then return "画面外" end
+				if n == 10 then return "10マス+" end
+				return string.format("%d+", n)
+			end,
+			formatChoiceTooltip = function(c)
+				local n = tonumber(c) or 0
+				if n == 0  then return "OFF：遠距離・画面外の方向ガイドを表示しません（頭上矢印のみ）" end
+				if n == -1 then return "画面外のみ：対象が画面外に出ているときだけ自キャラ周囲に方向ガイドを表示" end
+				return string.format("%dマス以上または画面外：近距離では非表示にし、%dマス以上離れた対象や画面外の対象のみ方向ガイドを表示", n, n)
+			end,
+		})
+		table.insert(list, {
+			key               = "MobileArrowCurrentTarget",
+			keepTogetherGroup = "MobileArrowGroup",
+			label             = "⑫ 現在ターゲット中にも頭上矢印を常時表示",
+			shortDesc         = "ホバーしていない間も現在ターゲット対象の頭上へ矢印を表示（既定 OFF）",
+			desc              = "【既定: OFF】ON にすると、HP バーをホバーしていない間も現在のターゲット対象（自キャラ除外）の頭上に矢印を常時表示します。バーホバー時はホバー先が最優先され、解除後に現在ターゲットへ自動復帰します（※現在ターゲット常時表示では方向ガイドは出しません）。",
+			type              = "boolean",
+			getValue          = function()
+				return (MA and MA.IsCurrentTargetEnabled and MA.IsCurrentTargetEnabled()) == true
+			end,
+			setValue          = function(val)
+				if MA and MA.SetCurrentTargetEnabled then
+					MA.SetCurrentTargetEnabled(val == true)
+				end
+			end,
+		})
 		return list
 	end
 
@@ -5188,6 +5351,40 @@ function SM.GetOptionsForCategory(catId)
 					return "【味方のみ（ヒーラー・テイマー・支援向け）】\n■ 対象：PTメンバー／自分のペット（親愛化・召喚含む）／青ネームのPC・ペット／ギルド・同盟（緑）\n■ 除外：赤ネーム／攻撃可・犯罪者グレー／敵対ギルド（橙）／街NPC・ガード・ベンダー・クエストギバー／無敵NPC（黄）／死亡済み／自キャラ"
 				end
 				return ""
+			end,
+		})
+
+		-- BUG-621 (R-01-733): Status & Skill Auto-Lock master switches (default OFF, safety-first)
+		table.insert(list, {
+			key               = "EnableStatAutoLock",
+			keepTogetherGroup = "auto_lock",
+			label             = "ステータス自動ロック（素ステ基準・5重保護）",
+			shortDesc         = "STR/DEX/INTの素ステが目標到達時に自動ロック（既定OFF）",
+			desc              = "【既定: OFF（安全優先）】\n[Prop] ウィンドウで目標値を設定した STR / DEX / INT が、素ステ基準（現在値 − 装備補正）で目標値に到達した瞬間に自動ロック（🔒）＆目標解除します。\n・現在方向を尊重：▲上昇中は『目標以上』、▼下降中は『目標以下』到達時にロックします。\n・5重の誤発動防止ガード：ログイン直後6秒猶予・テレポ/ゾーン移動3秒凍結・ステ増減バフ/デバフ1.5秒除外・自然変化(|Δ|=1)のみ対象・0.6秒確定待ちにより、装備脱着やバフ切れでの誤ロックを防ぎます。\n※ 目標未設定のステータスには一切干渉しません。",
+			type              = "boolean",
+			getValue          = function()
+				return (SkillsWindow and SkillsWindow.IsStatAutoLockEnabled and SkillsWindow.IsStatAutoLockEnabled()) == true
+			end,
+			setValue          = function(val)
+				if SkillsWindow and SkillsWindow.SetStatAutoLockEnabled then
+					SkillsWindow.SetStatAutoLockEnabled(val == true)
+				end
+			end,
+		})
+		table.insert(list, {
+			key               = "EnableSkillAutoLock",
+			keepTogetherGroup = "auto_lock",
+			label             = "スキル自動ロック（目標到達ロック）",
+			shortDesc         = "設定した目標スキル値（リアル値）に到達したら自動ロック（既定OFF）",
+			desc              = "【既定: OFF（安全優先）】\nスキル管理またはスキルトラッカーの右クリックメニューから設定した目標値（リアル値基準）に到達した瞬間に、そのスキルを自動ロック（🔒）して目標設定を自動解除します。\n・現在方向を尊重：▲上昇中は『目標ちょうど到達』、▼下降中は『目標ちょうど到達』時にロックします。\n・ログイン/キャラ切替直後の6秒間は初期同期保護のため自動ロックをスキップします。\n⚠ 注意：超絶のスクロール（Scroll of Transcendence）・促進のスクロール（Scroll of Alacrity）・ソウルストーン等の使用自体はブロックできないため、目標を超過／下回った場合や1回で1.0%以上急変した場合は、ロック状態を変更せずチャット通知のうえ目標設定を自動解除します。",
+			type              = "boolean",
+			getValue          = function()
+				return (SkillsWindow and SkillsWindow.IsSkillAutoLockEnabled and SkillsWindow.IsSkillAutoLockEnabled()) == true
+			end,
+			setValue          = function(val)
+				if SkillsWindow and SkillsWindow.SetSkillAutoLockEnabled then
+					SkillsWindow.SetSkillAutoLockEnabled(val == true)
+				end
 			end,
 		})
 

@@ -1,0 +1,230 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Interface xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../Interface.xsd">
+	<Windows>
+		<!-- ================================================================ -->
+		<!-- BUG-623 (R-01-735): Artemis MobileArrow (5 Styles, POT BGRA DDS) -->
+		<!-- Independent from PartyWindow's ArtemisFieldOverheadArrow_1/_2    -->
+		<!-- ================================================================ -->
+		<Window name="ArtemisMobileArrowTemplate" movable="false" handleinput="false" popable="false" layer="popup" savesettings="false">
+			<Size>
+				<AbsPoint x="160" y="160" />
+			</Size>
+			<Windows>
+				<!-- Style 1: Official 36-frame spinning arrow (1024x1024, 6x6 cells of 160x160) -->
+				<AnimatedImage name="$parentAnimDefault" fps="15" texture="artemis_marrow_default" handleinput="false" popable="false">
+					<Size>
+						<AbsPoint x="160" y="160" />
+					</Size>
+					<Anchors>
+						<Anchor point="center" relativePoint="center" relativeTo="$parent">
+							<AbsPoint x="0" y="0" />
+						</Anchor>
+					</Anchors>
+					<AnimFrames>
+						<AnimFrame id="1"  x="0"   y="0"   />
+						<AnimFrame id="2"  x="160" y="0"   />
+						<AnimFrame id="3"  x="320" y="0"   />
+						<AnimFrame id="4"  x="480" y="0"   />
+						<AnimFrame id="5"  x="640" y="0"   />
+						<AnimFrame id="6"  x="800" y="0"   />
+						<AnimFrame id="7"  x="0"   y="160" />
+						<AnimFrame id="8"  x="160" y="160" />
+						<AnimFrame id="9"  x="320" y="160" />
+						<AnimFrame id="10" x="480" y="160" />
+						<AnimFrame id="11" x="640" y="160" />
+						<AnimFrame id="12" x="800" y="160" />
+						<AnimFrame id="13" x="0"   y="320" />
+						<AnimFrame id="14" x="160" y="320" />
+						<AnimFrame id="15" x="320" y="320" />
+						<AnimFrame id="16" x="480" y="320" />
+						<AnimFrame id="17" x="640" y="320" />
+						<AnimFrame id="18" x="800" y="320" />
+						<AnimFrame id="19" x="0"   y="480" />
+						<AnimFrame id="20" x="160" y="480" />
+						<AnimFrame id="21" x="320" y="480" />
+						<AnimFrame id="22" x="480" y="480" />
+						<AnimFrame id="23" x="640" y="480" />
+						<AnimFrame id="24" x="800" y="480" />
+						<AnimFrame id="25" x="0"   y="640" />
+						<AnimFrame id="26" x="160" y="640" />
+						<AnimFrame id="27" x="320" y="640" />
+						<AnimFrame id="28" x="480" y="640" />
+						<AnimFrame id="29" x="640" y="640" />
+						<AnimFrame id="30" x="800" y="640" />
+						<AnimFrame id="31" x="0"   y="800" />
+						<AnimFrame id="32" x="160" y="800" />
+						<AnimFrame id="33" x="320" y="800" />
+						<AnimFrame id="34" x="480" y="800" />
+						<AnimFrame id="35" x="640" y="800" />
+						<AnimFrame id="36" x="800" y="800" />
+					</AnimFrames>
+				</AnimatedImage>
+
+				<!-- Style 2: Crystal gem (512x512, 4x4 cells of 128x128) -->
+				<AnimatedImage name="$parentAnimCrystal" fps="16" texture="artemis_marrow_crystal" handleinput="false" popable="false">
+					<Size>
+						<AbsPoint x="128" y="128" />
+					</Size>
+					<Anchors>
+						<Anchor point="center" relativePoint="center" relativeTo="$parent">
+							<AbsPoint x="0" y="0" />
+						</Anchor>
+					</Anchors>
+					<AnimFrames>
+						<AnimFrame id="1"  x="0"   y="0"   />
+						<AnimFrame id="2"  x="128" y="0"   />
+						<AnimFrame id="3"  x="256" y="0"   />
+						<AnimFrame id="4"  x="384" y="0"   />
+						<AnimFrame id="5"  x="0"   y="128" />
+						<AnimFrame id="6"  x="128" y="128" />
+						<AnimFrame id="7"  x="256" y="128" />
+						<AnimFrame id="8"  x="384" y="128" />
+						<AnimFrame id="9"  x="0"   y="256" />
+						<AnimFrame id="10" x="128" y="256" />
+						<AnimFrame id="11" x="256" y="256" />
+						<AnimFrame id="12" x="384" y="256" />
+						<AnimFrame id="13" x="0"   y="384" />
+						<AnimFrame id="14" x="128" y="384" />
+						<AnimFrame id="15" x="256" y="384" />
+						<AnimFrame id="16" x="384" y="384" />
+					</AnimFrames>
+				</AnimatedImage>
+
+				<!-- Style 3: Double Chevron (512x512, 4x4 cells of 128x128) -->
+				<AnimatedImage name="$parentAnimChevron" fps="16" texture="artemis_marrow_chevron" handleinput="false" popable="false">
+					<Size>
+						<AbsPoint x="128" y="128" />
+					</Size>
+					<Anchors>
+						<Anchor point="center" relativePoint="center" relativeTo="$parent">
+							<AbsPoint x="0" y="0" />
+						</Anchor>
+					</Anchors>
+					<AnimFrames>
+						<AnimFrame id="1"  x="0"   y="0"   />
+						<AnimFrame id="2"  x="128" y="0"   />
+						<AnimFrame id="3"  x="256" y="0"   />
+						<AnimFrame id="4"  x="384" y="0"   />
+						<AnimFrame id="5"  x="0"   y="128" />
+						<AnimFrame id="6"  x="128" y="128" />
+						<AnimFrame id="7"  x="256" y="128" />
+						<AnimFrame id="8"  x="384" y="128" />
+						<AnimFrame id="9"  x="0"   y="256" />
+						<AnimFrame id="10" x="128" y="256" />
+						<AnimFrame id="11" x="256" y="256" />
+						<AnimFrame id="12" x="384" y="256" />
+						<AnimFrame id="13" x="0"   y="384" />
+						<AnimFrame id="14" x="128" y="384" />
+						<AnimFrame id="15" x="256" y="384" />
+						<AnimFrame id="16" x="384" y="384" />
+					</AnimFrames>
+				</AnimatedImage>
+
+				<!-- Style 4: Artemis Spear (512x512, 4x4 cells of 128x128) -->
+				<AnimatedImage name="$parentAnimSpear" fps="16" texture="artemis_marrow_spear" handleinput="false" popable="false">
+					<Size>
+						<AbsPoint x="128" y="128" />
+					</Size>
+					<Anchors>
+						<Anchor point="center" relativePoint="center" relativeTo="$parent">
+							<AbsPoint x="0" y="0" />
+						</Anchor>
+					</Anchors>
+					<AnimFrames>
+						<AnimFrame id="1"  x="0"   y="0"   />
+						<AnimFrame id="2"  x="128" y="0"   />
+						<AnimFrame id="3"  x="256" y="0"   />
+						<AnimFrame id="4"  x="384" y="0"   />
+						<AnimFrame id="5"  x="0"   y="128" />
+						<AnimFrame id="6"  x="128" y="128" />
+						<AnimFrame id="7"  x="256" y="128" />
+						<AnimFrame id="8"  x="384" y="128" />
+						<AnimFrame id="9"  x="0"   y="256" />
+						<AnimFrame id="10" x="128" y="256" />
+						<AnimFrame id="11" x="256" y="256" />
+						<AnimFrame id="12" x="384" y="256" />
+						<AnimFrame id="13" x="0"   y="384" />
+						<AnimFrame id="14" x="128" y="384" />
+						<AnimFrame id="15" x="256" y="384" />
+						<AnimFrame id="16" x="384" y="384" />
+					</AnimFrames>
+				</AnimatedImage>
+
+				<!-- Style 5: Lock-on Beacon Pin (512x512, 4x4 cells of 128x128) -->
+				<AnimatedImage name="$parentAnimBeacon" fps="16" texture="artemis_marrow_beacon" handleinput="false" popable="false">
+					<Size>
+						<AbsPoint x="128" y="128" />
+					</Size>
+					<Anchors>
+						<Anchor point="center" relativePoint="center" relativeTo="$parent">
+							<AbsPoint x="0" y="0" />
+						</Anchor>
+					</Anchors>
+					<AnimFrames>
+						<AnimFrame id="1"  x="0"   y="0"   />
+						<AnimFrame id="2"  x="128" y="0"   />
+						<AnimFrame id="3"  x="256" y="0"   />
+						<AnimFrame id="4"  x="384" y="0"   />
+						<AnimFrame id="5"  x="0"   y="128" />
+						<AnimFrame id="6"  x="128" y="128" />
+						<AnimFrame id="7"  x="256" y="128" />
+						<AnimFrame id="8"  x="384" y="128" />
+						<AnimFrame id="9"  x="0"   y="256" />
+						<AnimFrame id="10" x="128" y="256" />
+						<AnimFrame id="11" x="256" y="256" />
+						<AnimFrame id="12" x="384" y="256" />
+						<AnimFrame id="13" x="0"   y="384" />
+						<AnimFrame id="14" x="128" y="384" />
+						<AnimFrame id="15" x="256" y="384" />
+						<AnimFrame id="16" x="384" y="384" />
+					</AnimFrames>
+				</AnimatedImage>
+			</Windows>
+		</Window>
+
+		<!-- ================================================================ -->
+		<!-- BUG-623: Far / Off-Screen 360-Deg Directional Guide Ring Arrow   -->
+		<!-- Independent from PartyWindow's ArtemisFieldRingArrow_1/_2        -->
+		<!-- ================================================================ -->
+		<Window name="ArtemisMobileArrowGuideTemplate" movable="false" handleinput="false" popable="false" layer="popup" savesettings="false">
+			<Size>
+				<AbsPoint x="108" y="58" />
+			</Size>
+			<Windows>
+				<DynamicImage name="$parentArrow" texture="focus_target_arrow_right_tint" filtering="true" texturescale="0.59375" scaleAnchor="center" layer="overlay" handleinput="false" popable="false">
+					<Size>
+						<AbsPoint x="38" y="38" />
+					</Size>
+					<Anchors>
+						<Anchor point="top" relativePoint="top" relativeTo="$parent">
+							<AbsPoint x="0" y="0" />
+						</Anchor>
+					</Anchors>
+					<TexCoords x="0" y="0" />
+				</DynamicImage>
+				<Label name="$parentDistShadow" font="UO_DefaultText" maxchars="32" textalign="center" handleinput="false" wordwrap="false" layer="overlay" popable="false">
+					<Size>
+						<AbsPoint x="108" y="20" />
+					</Size>
+					<Anchors>
+						<Anchor point="top" relativePoint="top" relativeTo="$parent">
+							<AbsPoint x="1" y="37" />
+						</Anchor>
+					</Anchors>
+					<Color r="0" g="0" b="0" a="255" />
+				</Label>
+				<Label name="$parentDist" font="UO_DefaultText" maxchars="32" textalign="center" handleinput="false" wordwrap="false" layer="overlay" popable="false">
+					<Size>
+						<AbsPoint x="108" y="20" />
+					</Size>
+					<Anchors>
+						<Anchor point="top" relativePoint="top" relativeTo="$parent">
+							<AbsPoint x="0" y="36" />
+						</Anchor>
+					</Anchors>
+					<Color r="255" g="225" b="120" a="255" />
+				</Label>
+			</Windows>
+		</Window>
+	</Windows>
+</Interface>

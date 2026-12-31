@@ -35,6 +35,12 @@
 
 		<!-- ANIMATIONS Textures -->
 		<Texture name="OverheadArrow" file="Textures/animations/MobileArrow.dds"/>
+		<!-- ARTEMIS MOBILE ARROW (BUG-623: Power-of-Two 32-bit Uncompressed BGRA .dds) -->
+		<Texture name="artemis_marrow_default" file="Textures/MobileArrow/artemis_marrow_default.dds" />
+		<Texture name="artemis_marrow_crystal" file="Textures/MobileArrow/artemis_marrow_crystal.dds" />
+		<Texture name="artemis_marrow_chevron" file="Textures/MobileArrow/artemis_marrow_chevron.dds" />
+		<Texture name="artemis_marrow_spear"   file="Textures/MobileArrow/artemis_marrow_spear.dds" />
+		<Texture name="artemis_marrow_beacon"  file="Textures/MobileArrow/artemis_marrow_beacon.dds" />
 		<Texture name="CircleEffect" file="Textures/animations/CircleEffect.dds" />
 		<Texture name="anim_highlight_glow" file="Textures/animations/highlight_glow01.dds" />
 		<Texture name="anim_highlight_glow2" file="Textures/animations/highlight_glow02.dds" />

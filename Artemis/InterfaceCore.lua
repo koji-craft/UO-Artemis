@@ -128,10 +128,21 @@ function InterfaceCore.CreateTitleInterface()
     --InterfaceCore.WindowSetCommon()
 end
 
+function InterfaceCore.IsArtemisCustomUi()
+    local uiName = SystemData and SystemData.Settings and SystemData.Settings.Interface
+        and SystemData.Settings.Interface.customUiName
+    return type(uiName) == "string" and string.lower(uiName) == "artemis"
+end
+
 function InterfaceCore.CreateLoginInterface()
     local customUiPath = ""
     local customLoginUiPath = ""
-    if( SystemData.Settings.Interface.customUiName ~= "" ) then
+    local isArtemisLogin = InterfaceCore.IsArtemisCustomUi()
+    InterfaceCore._E2ELoginOverride = false
+
+    -- BUG-624 (R-01-736): Only route login resources to custom UI when active UI is strictly Artemis.
+    -- Other UIs (Pinco's UI / Default / Onion / Cepa etc.) keep empty paths ("") to load vanilla EA login cleanly.
+    if isArtemisLogin then
         customUiPath = SystemData.Directories.Interface .. "/" .. SystemData.Settings.Interface.customUiName
         customLoginUiPath = customUiPath .. "/Login"
     end
@@ -148,6 +159,8 @@ function InterfaceCore.CreateLoginInterface()
             if okN and type(nEnt) == "number" and nEnt > 0 then
                 customUiPath = SystemData.Directories.Interface .. "/Artemis"
                 customLoginUiPath = customUiPath .. "/Login"
+                isArtemisLogin = true
+                InterfaceCore._E2ELoginOverride = true
             end
         end
     end
@@ -212,11 +225,38 @@ function InterfaceCore.ReloadUI()
 end
 
 function InterfaceCore.UpdateScale(bIgnoreCustomScale)
-	if SystemData and SystemData.Settings and SystemData.Settings.Interface then
-		SystemData.Settings.Interface.customUiScale = 1.0
-	end
-	InterfaceCore.scale = 1.0
-	ScaleInterface( 1.0 )
+    if InterfaceCore.IsArtemisCustomUi() or InterfaceCore._E2ELoginOverride then
+        if SystemData and SystemData.Settings and SystemData.Settings.Interface then
+            SystemData.Settings.Interface.customUiScale = 1.0
+        end
+        InterfaceCore.scale = 1.0
+        ScaleInterface( 1.0 )
+        return
+    end
+
+    -- BUG-624: Official EA vanilla scaling for non-Artemis UIs (never mutates customUiScale)
+    local multiplier = 1.0
+    if( bIgnoreCustomScale ~= true ) then
+        local customScale = SystemData and SystemData.Settings and SystemData.Settings.Interface
+            and tonumber(SystemData.Settings.Interface.customUiScale)
+        if customScale and customScale > 0 then
+            multiplier = customScale
+        end
+    end
+
+    local screenY = (SystemData and SystemData.screenResolution and tonumber(SystemData.screenResolution.y)) or 1024
+    if( screenY < 1024 ) then
+        InterfaceCore.scale = (screenY / 1024) * multiplier
+    else
+        InterfaceCore.scale = multiplier
+    end
+
+    -- clamp the ui scale to 0.5 (bad things happen when it gets any smaller)
+    if( InterfaceCore.scale < 0.5 ) then
+        InterfaceCore.scale = 0.5
+    end
+
+    ScaleInterface( InterfaceCore.scale )
 end
 
 ----------------------------------------------------------------

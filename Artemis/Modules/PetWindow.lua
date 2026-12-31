@@ -450,6 +450,9 @@ function PetWindow.SetShowing(show)
 	SetHUDSetting("ShowPetWindow", flag)
 	PetWindow.RefreshVisuals()
 	if not flag then
+		if Artemis and Artemis.MobileArrow and Artemis.MobileArrow.Hide then
+			Artemis.MobileArrow.Hide(nil, "mhb")
+		end
 		PetWindow.ClearDockedBars()
 	else
 		PetWindow.UpdatePet()
@@ -973,6 +976,9 @@ function PetWindow.OnInteractionMouseUp()
 end
 
 function PetWindow.OnHeaderMouseOver(wnd)
+	if Artemis and Artemis.MobileArrow and Artemis.MobileArrow.Hide then
+		Artemis.MobileArrow.Hide(nil, "mhb")
+	end
 	local W = (Artemis and Artemis.W) or StringToWString
 	local scalePct = PetWindow.GetScalePct()
 	local lockStr = PetWindow.Locked and "ロック中" or "移動・リサイズ可"
@@ -1022,6 +1028,9 @@ end
 
 function PetWindow.HidePet()
 	PetWindow.Collapsed = true
+	if Artemis and Artemis.MobileArrow and Artemis.MobileArrow.Hide then
+		Artemis.MobileArrow.Hide(nil, "mhb")
+	end
 	PetWindow.RefreshVisuals()
 	PetWindow.UpdateAnchors()
 	PetWindow.SaveConfig()
@@ -2323,6 +2332,9 @@ function PetWindow.Initialize()
 end
 
 function PetWindow.Shutdown()
+	if Artemis and Artemis.MobileArrow and Artemis.MobileArrow.Hide then
+		Artemis.MobileArrow.Hide(nil, "mhb")
+	end
 	PetWindow.UnregisterGlobalMouseUp()
 	if Artemis.Scheduler then
 		Artemis.Scheduler.Unregister("PetWindowResizeDrag")

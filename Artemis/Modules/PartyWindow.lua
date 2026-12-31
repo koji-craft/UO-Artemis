@@ -3127,8 +3127,12 @@ function PartyHealthBar.OnMouseOver()
 		WindowSetAlpha(barWin .. "HoverOverlay", 0.14)
 	end
 	if mid > 0 then
+		PartyWindow._HoverMobileId = mid
 		if Artemis and Artemis.HoverTarget and Artemis.HoverTarget.SetUiHoverMobile then
 			Artemis.HoverTarget.SetUiHoverMobile(mid)
+		end
+		if Artemis and Artemis.MobileArrow and Artemis.MobileArrow.Show then
+			Artemis.MobileArrow.Show(mid, "party")
 		end
 		if ItemProperties and ItemProperties.SetActiveItem then
 			local itemData = {
@@ -3143,8 +3147,14 @@ end
 
 function PartyHealthBar.OnMouseOverEnd()
 	local mid, barWin = ResolveBarMobileFromActive()
+	if mid <= 0 or PartyWindow._HoverMobileId == mid then
+		PartyWindow._HoverMobileId = 0
+	end
 	if Artemis and Artemis.HoverTarget and Artemis.HoverTarget.ClearUiHoverMobile then
 		Artemis.HoverTarget.ClearUiHoverMobile(mid)
+	end
+	if Artemis and Artemis.MobileArrow and Artemis.MobileArrow.Hide then
+		Artemis.MobileArrow.Hide(mid, "party")
 	end
 	if barWin and DoesWindowNameExist(barWin .. "HoverOverlay") then
 		WindowSetAlpha(barWin .. "HoverOverlay", 0.0)
@@ -3220,6 +3230,13 @@ function PartyHealthBar.GreenButton_OnLButtonUp() CastQuickSlot("green") end
 function PartyHealthBar.BlueButton_OnLButtonUp()  CastQuickSlot("blue")  end
 
 local function ShowQuickButtonTooltip(slotColor, labelPrefix)
+	local mid = ResolveBarMobileFromActive()
+	if mid > 0 then
+		PartyWindow._HoverMobileId = mid
+		if Artemis and Artemis.MobileArrow and Artemis.MobileArrow.Show then
+			Artemis.MobileArrow.Show(mid, "party")
+		end
+	end
 	if not Tooltips or not Tooltips.CreateTextOnlyTooltip then return end
 	local spellId = PartyHealthBar.GetAssignedSpellId(slotColor)
 	local sName   = GetSpellDisplayName(spellId)
@@ -3264,6 +3281,12 @@ end
 
 function PartyHealthBar.OnCallerMarkMouseOver()
 	local mid = ResolveBarMobileFromActive()
+	if mid > 0 then
+		PartyWindow._HoverMobileId = mid
+		if Artemis and Artemis.MobileArrow and Artemis.MobileArrow.Show then
+			Artemis.MobileArrow.Show(mid, "party")
+		end
+	end
 	local on  = (mid > 0 and PartySync.Config.CallerMarks[mid] == true)
 	if Tooltips and Tooltips.CreateTextOnlyTooltip then
 		Tooltips.CreateTextOnlyTooltip(SystemData.ActiveWindow.name, W("注視リーダー (Target Caller) マーク: " .. (on and "[ON]" or "[OFF]") .. "\nクリックでこのメンバーをターゲット共有の注視対象に指定/解除します\n（複数メンバー同時指定も可能）"))
@@ -3273,6 +3296,13 @@ function PartyHealthBar.OnCallerMarkMouseOver()
 end
 
 function PartyHealthBar.CrownMouseOver()
+	local mid = ResolveBarMobileFromActive()
+	if mid > 0 then
+		PartyWindow._HoverMobileId = mid
+		if Artemis and Artemis.MobileArrow and Artemis.MobileArrow.Show then
+			Artemis.MobileArrow.Show(mid, "party")
+		end
+	end
 	if Tooltips and Tooltips.CreateTextOnlyTooltip then
 		Tooltips.CreateTextOnlyTooltip(SystemData.ActiveWindow.name, W("パーティリーダー (Party Leader)"))
 		Tooltips.Finalize()
@@ -3292,6 +3322,12 @@ end
 
 function PartyHealthBar.OnGemButtonMouseOver()
 	local mid = ResolveBarMobileFromActive()
+	if mid > 0 then
+		PartyWindow._HoverMobileId = mid
+		if Artemis and Artemis.MobileArrow and Artemis.MobileArrow.Show then
+			Artemis.MobileArrow.Show(mid, "party")
+		end
+	end
 	local isDetached = (mid > 0 and PartyWindow.IsMemberDetached(mid))
 	if Tooltips and Tooltips.CreateTextOnlyTooltip then
 		local txt = isDetached
@@ -3321,6 +3357,12 @@ end
 
 function PartyHealthBar.OnTargetStripMouseOver()
 	local mid = ResolveBarMobileFromActive()
+	if mid > 0 then
+		PartyWindow._HoverMobileId = mid
+		if Artemis and Artemis.MobileArrow and Artemis.MobileArrow.Show then
+			Artemis.MobileArrow.Show(mid, "party")
+		end
+	end
 	local tgt = (mid > 0) and PartySync.GetMemberEffectiveTarget(mid) or nil
 	if Tooltips and Tooltips.CreateTextOnlyTooltip then
 		if tgt and tgt.enemyId and tgt.enemyId > 0 then
@@ -6911,6 +6953,10 @@ function PartyWindow.ApplyTheme()
 end
 
 function PartyWindow.Shutdown()
+	PartyWindow._HoverMobileId = 0
+	if Artemis and Artemis.MobileArrow and Artemis.MobileArrow.Hide then
+		Artemis.MobileArrow.Hide(nil, "party")
+	end
 	PartyWindow.SaveAllPositionsIfVisible()
 	PartyWindow.SaveSettings()
 	DetachOverheadSlot(1)

@@ -647,6 +647,23 @@ function SkillsTracker.Context()
 		0, 0, 2, false, scaleSub
 	)
 
+	local skillAutoOn = (SkillsWindow and SkillsWindow.IsSkillAutoLockEnabled and SkillsWindow.IsSkillAutoLockEnabled()) == true
+	local activeAutoCnt = 0
+	if SkillsWindow and SkillsWindow.SkillTargetVals then
+		for _, v in pairs(SkillsWindow.SkillTargetVals) do
+			if v then activeAutoCnt = activeAutoCnt + 1 end
+		end
+	end
+	ContextMenu.CreateLuaContextMenuItemWithString(
+		W(skillAutoOn and "スキル自動ロック: ON ➔ OFF に切替" or "スキル自動ロック: OFF ➔ ON に切替"),
+		0, "toggle_skill_autolock", 2, false
+	)
+	if activeAutoCnt > 0 then
+		ContextMenu.CreateLuaContextMenuItemWithString(
+			W(string.format("設定済みの自動ロック目標をすべて解除 (%d件)", activeAutoCnt)),
+			0, "clear_all_autolocks", 2, false
+		)
+	end
 	ContextMenu.CreateLuaContextMenuItemWithString(W("セッション上昇量 (+0.0) をリセット"), 0, "reset_gains", 2, false)
 	ContextMenu.CreateLuaContextMenuItemWithString(W("スキル管理ウィンドウを開く"), 0, "open_skills", 2, false)
 	ContextMenu.CreateLuaContextMenuItemWithString(W("表示を最新に更新"), 0, "refresh", 2, false)
@@ -685,6 +702,17 @@ function SkillsTracker.ContextMenuCallback(returnCode, param)
 			targetScale = (returnCode == "scale_70") and 0.70 or ((returnCode == "scale_85") and 0.85 or 1.00)
 		end
 		SkillsTracker.SetWindowScale(targetScale)
+		return
+	elseif returnCode == "toggle_skill_autolock" then
+		if SkillsWindow and SkillsWindow.SetSkillAutoLockEnabled then
+			local cur = (SkillsWindow.IsSkillAutoLockEnabled and SkillsWindow.IsSkillAutoLockEnabled()) == true
+			SkillsWindow.SetSkillAutoLockEnabled(not cur)
+		end
+		return
+	elseif returnCode == "clear_all_autolocks" then
+		if SkillsWindow and SkillsWindow.ClearAllSkillAutoLocks then
+			SkillsWindow.ClearAllSkillAutoLocks()
+		end
 		return
 	elseif returnCode == "reset_gains" then
 		if SkillsWindow and SkillsWindow.ResetSessionGains then
@@ -988,14 +1016,28 @@ function SkillsTracker.RenderSlot(slotIdx, serverId, csvIndex)
 	end
 
 	-- Name (expands to full available width when Gain is empty and/or SkillCap is hidden)
+	local skillAutoOn = (SkillsWindow and SkillsWindow.IsSkillAutoLockEnabled and SkillsWindow.IsSkillAutoLockEnabled()) == true
 	if DoesWindowNameExist(rowName .. "Name") then
 		local nameW = showCap and (hasGainText and 160 or 224) or (hasGainText and 212 or 260)
 		WindowSetDimensions(rowName .. "Name", nameW, 22)
 		WindowSetScale(rowName .. "Name", 0.76 * lblScale)
 		local displayName = GetStringFromTid(csv.NameTid)
+		if autoTarget then
+			if skillAutoOn then
+				displayName = displayName .. W(string.format(" [->%.1f]", autoTarget / 10.0))
+			else
+				displayName = displayName .. W(string.format(" [OFF %.1f]", autoTarget / 10.0))
+			end
+		end
 		LabelSetText(rowName .. "Name", displayName)
 		local nr, ng, nb = 228, 238, 252
-		if realVal >= 1000 then
+		if autoTarget then
+			if skillAutoOn then
+				nr, ng, nb = 115, 230, 255
+			else
+				nr, ng, nb = 225, 195, 125
+			end
+		elseif realVal >= 1000 then
 			nr, ng, nb = 255, 222, 110
 		end
 		if useLight and Artemis and Artemis.Theme and Artemis.Theme.AdaptRGB then
@@ -1248,8 +1290,25 @@ end
 
 function SkillsTracker.OnRowStateMouseOver()
 	local btnName = SystemData.ActiveWindow.name
+	local slotIdx = btnName and WindowGetId(btnName)
+	local meta = slotIdx and SkillsTracker.SlotMeta[slotIdx]
+	local autoTarget = (meta and SkillsWindow and SkillsWindow.SkillTargetVals and SkillsWindow.SkillTargetVals[meta.csvIndex]) or nil
+	local skillAutoOn = (SkillsWindow and SkillsWindow.IsSkillAutoLockEnabled and SkillsWindow.IsSkillAutoLockEnabled()) == true
 	if Tooltips and Tooltips.CreateTextOnlyTooltip then
-		Tooltips.CreateTextOnlyTooltip(btnName, W("スキル増減ステータスの切替\n・左クリック: 上昇 (UP) ➔ 下降 (DN) ➔ ロック (LK) を切替"))
+		Tooltips.CreateTextOnlyTooltip(btnName, nil)
+		Tooltips.SetTooltipText(1, 1, W("スキル増減ステータスの切替"))
+		Tooltips.SetTooltipColor(1, 1, 255, 215, 90)
+		Tooltips.SetTooltipText(2, 1, W("・左クリック: 上昇 (UP) ➔ 下降 (DN) ➔ ロック (LK) を切替"))
+		Tooltips.SetTooltipColor(2, 1, 120, 215, 255)
+		Tooltips.SetTooltipText(3, 1, W("・右クリック: 自動ロック目標設定 / トラッカー操作メニュー"))
+		Tooltips.SetTooltipColor(3, 1, 205, 215, 230)
+		if autoTarget then
+			local st = skillAutoOn and "稼働中 (ON)" or "停止中 (マスターOFF)"
+			Tooltips.SetTooltipText(4, 1, W(string.format("自動ロック目標(リアル値): %.1f  [%s]", autoTarget / 10.0, st)))
+			Tooltips.SetTooltipColor(4, 1, skillAutoOn and 85 or 245, skillAutoOn and 235 or 195, skillAutoOn and 255 or 110)
+			Tooltips.SetTooltipText(5, 1, W("⚠ 超絶・促進スクロール / ソウルストーンで超過・急変時はロック状態を変えず通知＋目標自動解除されます"))
+			Tooltips.SetTooltipColor(5, 1, 255, 195, 105)
+		end
 		Tooltips.Finalize()
 		Tooltips.AnchorTooltip(Tooltips.ANCHOR_WINDOW_TOP)
 	end
@@ -1293,6 +1352,23 @@ function SkillsTracker.OnRowRButtonUp()
 		W("★ 表示サイズ (" .. tostring(curPct) .. "%)"),
 		0, 0, 2, false, scaleSub
 	)
+	local skillAutoOn = (SkillsWindow and SkillsWindow.IsSkillAutoLockEnabled and SkillsWindow.IsSkillAutoLockEnabled()) == true
+	local activeAutoCnt = 0
+	if SkillsWindow and SkillsWindow.SkillTargetVals then
+		for _, v in pairs(SkillsWindow.SkillTargetVals) do
+			if v then activeAutoCnt = activeAutoCnt + 1 end
+		end
+	end
+	ContextMenu.CreateLuaContextMenuItemWithString(
+		W(skillAutoOn and "スキル自動ロック: ON ➔ OFF に切替" or "スキル自動ロック: OFF ➔ ON に切替"),
+		0, "toggle_skill_autolock", 2, false
+	)
+	if activeAutoCnt > 0 then
+		ContextMenu.CreateLuaContextMenuItemWithString(
+			W(string.format("設定済みの自動ロック目標をすべて解除 (%d件)", activeAutoCnt)),
+			0, "clear_all_autolocks", 2, false
+		)
+	end
 	ContextMenu.CreateLuaContextMenuItemWithString(W("セッション上昇量 (+0.0) をリセット"), 0, "reset_gains", 2, false)
 	ContextMenu.CreateLuaContextMenuItemWithString(W("スキル管理ウィンドウを開く"), 0, "open_skills", 2, false)
 	ContextMenu.ActivateLuaContextMenu(SkillsTracker.ContextMenuCallback)

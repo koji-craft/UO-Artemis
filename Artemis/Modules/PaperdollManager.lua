@@ -3608,6 +3608,8 @@ function PaperdollWindow.ShowStatLockTooltip(btnName, row)
     local ps = WindowData and WindowData.PlayerStatus
     local lockState = (ps and ps.StatLock and row.statLockId ~= nil and tonumber(ps.StatLock[row.statLockId])) or 0
     local stateStr = (lockState == 0 and "上昇 (▲ UP)") or (lockState == 1 and "下降 (▼ DOWN)") or "ロック (🔒 LOCKED)"
+    local targetVal = (SkillsWindow and SkillsWindow.StatTargetVals and row.statLockId ~= nil) and SkillsWindow.StatTargetVals[row.statLockId] or nil
+    local autoOn = (SkillsWindow and SkillsWindow.IsStatAutoLockEnabled and SkillsWindow.IsStatAutoLockEnabled()) == true
 
     Tooltips.CreateTextOnlyTooltip(btnName, nil)
     Tooltips.SetTooltipText(1, 1, Artemis.W((row.label or "") .. " ステータスロック設定"))
@@ -3622,8 +3624,97 @@ function PaperdollWindow.ShowStatLockTooltip(btnName, row)
     end
     Tooltips.SetTooltipText(3, 1, Artemis.W("[左クリック] 上昇(▲) ➔ 下降(▼) ➔ ロック(🔒) を順番に切替"))
     Tooltips.SetTooltipColor(3, 1, 120, 215, 255)
+    if targetVal then
+        local statusTxt = autoOn and "稼働中 (ON)" or "一時停止中 (マスターOFF)"
+        Tooltips.SetTooltipText(4, 1, Artemis.W(string.format("自動ロック目標(素ステ): %d  [%s]", targetVal, statusTxt)))
+        Tooltips.SetTooltipColor(4, 1, autoOn and 85 or 235, autoOn and 235 or 195, autoOn and 255 or 110)
+    end
     Tooltips.Finalize()
     Tooltips.AnchorTooltip(Tooltips.ANCHOR_WINDOW_TOP)
+end
+
+function PaperdollWindow.ShowStatAutoLockMasterTooltip(btnName)
+    if not btnName or not Tooltips or not Tooltips.CreateTextOnlyTooltip then return end
+    local enabled = (SkillsWindow and SkillsWindow.IsStatAutoLockEnabled and SkillsWindow.IsStatAutoLockEnabled()) == true
+    local tMap = (SkillsWindow and SkillsWindow.StatTargetVals) or {}
+    local sStr = tMap[0] and tostring(tMap[0]) or "--"
+    local dStr = tMap[1] and tostring(tMap[1]) or "--"
+    local iStr = tMap[2] and tostring(tMap[2]) or "--"
+
+    Tooltips.CreateTextOnlyTooltip(btnName, nil)
+    Tooltips.SetTooltipText(1, 1, Artemis.W(enabled and "ステータス自動ロック: ON（稼働中）" or "ステータス自動ロック: OFF（停止中・既定）"))
+    Tooltips.SetTooltipColor(1, 1, enabled and 85 or 255, enabled and 245 or 200, enabled and 155 or 110)
+    Tooltips.SetTooltipText(2, 1, Artemis.W(string.format("設定中の目標(素ステ): STR %s / DEX %s / INT %s", sStr, dStr, iStr)))
+    Tooltips.SetTooltipColor(2, 1, 120, 215, 255)
+    Tooltips.SetTooltipText(3, 1, Artemis.W("・素ステ基準（現在値 − 装備補正）で目標到達時に自動ロック（🔒）＆目標解除"))
+    Tooltips.SetTooltipColor(3, 1, 215, 225, 240)
+    Tooltips.SetTooltipText(4, 1, Artemis.W("・現在方向を尊重：▲上昇中は目標以上、▼下降中は目標以下でロック"))
+    Tooltips.SetTooltipColor(4, 1, 215, 225, 240)
+    Tooltips.SetTooltipText(5, 1, Artemis.W("・5重誤発動防止ガード：ログイン6秒猶予 / テレポ3秒凍結 / バフ1.5秒除外 / |Δ|=1限定 / 0.6秒確定待ち"))
+    Tooltips.SetTooltipColor(5, 1, 185, 215, 195)
+    Tooltips.SetTooltipText(6, 1, Artemis.W("[左クリック] ON / OFF 切替  |  [右クリック] 目標の一括管理メニュー"))
+    Tooltips.SetTooltipColor(6, 1, 255, 215, 95)
+    Tooltips.Finalize()
+    Tooltips.AnchorTooltip(Tooltips.ANCHOR_WINDOW_TOP)
+end
+
+function PaperdollWindow.ShowStatTargetTooltip(btnName, attrId, row)
+    if not btnName or not Tooltips or not Tooltips.CreateTextOnlyTooltip then return end
+    local statLabel = (attrId == 0 and "STR") or (attrId == 1 and "DEX") or "INT"
+    local ps = WindowData and WindowData.PlayerStatus
+    local baseVal = (SkillsWindow and SkillsWindow.GetEstimatedBaseStat and ps) and SkillsWindow.GetEstimatedBaseStat(ps, attrId) or 0
+    local targetVal = (SkillsWindow and SkillsWindow.StatTargetVals) and SkillsWindow.StatTargetVals[attrId] or nil
+    local enabled = (SkillsWindow and SkillsWindow.IsStatAutoLockEnabled and SkillsWindow.IsStatAutoLockEnabled()) == true
+
+    Tooltips.CreateTextOnlyTooltip(btnName, nil)
+    Tooltips.SetTooltipText(1, 1, Artemis.W(statLabel .. " 自動ロック目標設定（素ステ基準）"))
+    Tooltips.SetTooltipColor(1, 1, 255, 215, 90)
+    if targetVal then
+        local st = enabled and "稼働中 (ON)" or "待機中 (マスターOFF)"
+        Tooltips.SetTooltipText(2, 1, Artemis.W(string.format("現在素ステ: %d  /  目標値: %d  [%s]", baseVal, targetVal, st)))
+        Tooltips.SetTooltipColor(2, 1, enabled and 85 or 245, enabled and 235 or 195, enabled and 255 or 110)
+    else
+        Tooltips.SetTooltipText(2, 1, Artemis.W(string.format("現在素ステ: %d  /  目標値: 未設定", baseVal)))
+        Tooltips.SetTooltipColor(2, 1, 185, 200, 220)
+    end
+    Tooltips.SetTooltipText(3, 1, Artemis.W("[左クリック] 目標値 (10〜150) を入力して設定"))
+    Tooltips.SetTooltipColor(3, 1, 120, 215, 255)
+    Tooltips.SetTooltipText(4, 1, Artemis.W("[右クリック] このステータスの目標設定を解除"))
+    Tooltips.SetTooltipColor(4, 1, 205, 215, 230)
+    Tooltips.SetTooltipText(5, 1, Artemis.W("※ 装備脱着・バフ切れ・テレポでは誤ロックしない5重保護が常時有効です"))
+    Tooltips.SetTooltipColor(5, 1, 165, 210, 180)
+    Tooltips.Finalize()
+    Tooltips.AnchorTooltip(Tooltips.ANCHOR_WINDOW_TOP)
+end
+
+function PaperdollWindow.OpenStatAutoLockMenu()
+    if not ContextMenu then return end
+    local enabled = (SkillsWindow and SkillsWindow.IsStatAutoLockEnabled and SkillsWindow.IsStatAutoLockEnabled()) == true
+    ContextMenu.CleanUp()
+    ContextMenu.CreateLuaContextMenuItemWithString(
+        W(enabled and "ステータス自動ロックを OFF にする" or "ステータス自動ロックを ON にする"),
+        0, "toggle_stat_autolock", nil, false
+    )
+    ContextMenu.CreateLuaContextMenuItemWithString(W("STR の自動ロック目標を設定..."), 0, "set_stat_0", nil, false)
+    ContextMenu.CreateLuaContextMenuItemWithString(W("DEX の自動ロック目標を設定..."), 0, "set_stat_1", nil, false)
+    ContextMenu.CreateLuaContextMenuItemWithString(W("INT の自動ロック目標を設定..."), 0, "set_stat_2", nil, false)
+    ContextMenu.CreateLuaContextMenuItemWithString(W("STR / DEX / INT の目標をすべて解除"), 0, "clear_all_stats", nil, false)
+    ContextMenu.ActivateLuaContextMenu(function(code)
+        if not SkillsWindow then return end
+        if code == "toggle_stat_autolock" and SkillsWindow.SetStatAutoLockEnabled then
+            SkillsWindow.SetStatAutoLockEnabled(not enabled)
+        elseif code == "set_stat_0" and SkillsWindow.OpenStatAutoLockDialog then
+            SkillsWindow.OpenStatAutoLockDialog(0)
+        elseif code == "set_stat_1" and SkillsWindow.OpenStatAutoLockDialog then
+            SkillsWindow.OpenStatAutoLockDialog(1)
+        elseif code == "set_stat_2" and SkillsWindow.OpenStatAutoLockDialog then
+            SkillsWindow.OpenStatAutoLockDialog(2)
+        elseif code == "clear_all_stats" and SkillsWindow.ClearStatAutoLockTarget then
+            SkillsWindow.ClearStatAutoLockTarget(0, true)
+            SkillsWindow.ClearStatAutoLockTarget(1, true)
+            SkillsWindow.ClearStatAutoLockTarget(2, false)
+        end
+    end)
 end
 
 -- (2) [Prop] Character Properties / Status Sheet Window
@@ -3638,6 +3729,8 @@ function PaperdollWindow.ToggleCharacterSheet()
         end
         if (tonumber(curH) or 0) ~= 576
             or not DoesWindowNameExist(win .. "StatLock1")
+            or not DoesWindowNameExist(win .. "BtnStatAutoLock")
+            or not DoesWindowNameExist(win .. "StatTarget2")
             or not DoesWindowNameExist(win .. "BtnKarmaSync")
             or (tonumber(loyaltyW) or 0) < 120
         then
@@ -3689,7 +3782,7 @@ PaperdollWindow.PropCaps = {
 }
 
 PaperdollWindow.PropSections = {
-    { col = 1, y = 32,  height = 280, title = "基本ステータス・能力値 (▲/▼/🔒切替)", dividers = { 167, 281 } },
+    { col = 1, y = 32,  height = 280, title = "基本ステータス・能力値", dividers = { 167, 281 } },
     { col = 1, y = 318, height = 132, title = "5属性抵抗 (現在値 / 上限)" },
     { col = 1, y = 456, height = 112, title = "所持重量・ペット枠・状態" },
     { col = 2, y = 32,  height = 152, title = "近接戦闘・防御補正" },
@@ -3702,11 +3795,11 @@ PaperdollWindow.PropRows = {
     -- Left Column (1): Core Stats & Vitals (2-line clear layout per stat + StatLock button + Stat Cap)
     -- Note: Sub-rows (isSub = true) intentionally do NOT have icons per user design!
     { col = 1, y = 56,  label = "STR (筋力)",           key = "Strength",          statId = 5,  statLockId = 0, icon = "ui_stat_str",       color = { r = 255, g = 215, b = 95  } },
-    { col = 1, y = 73,  label = "└ 装備補正 (STR+)",    key = "IncreaseStr",       isSub = true },
+    { col = 1, y = 73,  label = "└ 装備補正 (STR+)",    key = "IncreaseStr",       isSub = true, statTargetAttrId = 0 },
     { col = 1, y = 92,  label = "DEX (敏捷)",           key = "Dexterity",         statId = 6,  statLockId = 1, icon = "ui_stat_dex",       color = { r = 130, g = 235, b = 155 } },
-    { col = 1, y = 109, label = "└ 装備補正 (DEX+)",    key = "IncreaseDex",       isSub = true },
+    { col = 1, y = 109, label = "└ 装備補正 (DEX+)",    key = "IncreaseDex",       isSub = true, statTargetAttrId = 1 },
     { col = 1, y = 128, label = "INT (知力)",           key = "Intelligence",      statId = 7,  statLockId = 2, icon = "ui_stat_int",       color = { r = 125, g = 205, b = 255 } },
-    { col = 1, y = 145, label = "└ 装備補正 (INT+)",    key = "IncreaseInt",       isSub = true },
+    { col = 1, y = 145, label = "└ 装備補正 (INT+)",    key = "IncreaseInt",       isSub = true, statTargetAttrId = 2 },
 
     { col = 1, y = 171, label = "HP (ヒットポイント)",   key = "Health",            statId = 1,  icon = "ui_stat_hp",        color = { r = 255, g = 145, b = 135 } },
     { col = 1, y = 188, label = "└ HP上限増加 (HPI)",   key = "IncreaseHitPoints", isSub = true },
@@ -3913,12 +4006,37 @@ function PaperdollWindow.CreatePropWindow()
             text      = sec.title,
             x         = sx + 10,
             y         = sec.y + 4,
-            width     = 278,
+            width     = (sIdx == 1) and 178 or 278,
             height    = 18,
             fontScale = 0.80,
             wordWrap  = false,
             color     = (Artemis.Config and Artemis.Config.Theme and Artemis.Config.Theme.TextAccent) or { r = 110, g = 200, b = 255 },
         })
+        if sIdx == 1 then
+            UI.CreateButton(win, win .. "BtnStatAutoLock", {
+                text      = "自動ロック: OFF",
+                x         = sx + 190,
+                y         = sec.y + 2,
+                width     = 100,
+                height    = 18,
+                labelY    = 1,
+                noStripe  = true,
+                fontScale = 0.66,
+                style     = "default",
+                onClick   = function()
+                    if SkillsWindow and SkillsWindow.SetStatAutoLockEnabled then
+                        local cur = (SkillsWindow.IsStatAutoLockEnabled and SkillsWindow.IsStatAutoLockEnabled()) == true
+                        SkillsWindow.SetStatAutoLockEnabled(not cur)
+                    end
+                end,
+                onRClick  = function()
+                    PaperdollWindow.OpenStatAutoLockMenu()
+                end,
+                onHover   = function(btnName)
+                    PaperdollWindow.ShowStatAutoLockMasterTooltip(btnName)
+                end,
+            })
+        end
         UI.CreateDivider(win, win .. "SecHdrDiv" .. sIdx, {
             x      = sx + 8,
             y      = sec.y + 21,
@@ -3936,6 +4054,20 @@ function PaperdollWindow.CreatePropWindow()
             end
         end
     end
+
+    local statAutoOn = (SkillsWindow and SkillsWindow.IsStatAutoLockEnabled and SkillsWindow.IsStatAutoLockEnabled()) == true
+    if DoesWindowNameExist(win .. "BtnStatAutoLock") then
+        local statTargetCnt = 0
+        if SkillsWindow and SkillsWindow.StatTargetVals then
+            for aId = 0, 2 do
+                if SkillsWindow.StatTargetVals[aId] then statTargetCnt = statTargetCnt + 1 end
+            end
+        end
+        local masterStyle = statAutoOn and "success" or ((statTargetCnt > 0) and "warning" or "default")
+        local masterLabel = statAutoOn and "自動ロック: ON" or "自動ロック: OFF"
+        Artemis.UI.SetButtonStyle(win .. "BtnStatAutoLock", masterStyle, masterLabel)
+    end
+    local isEnProp = (Artemis and Artemis.IsEnglish and Artemis.IsEnglish()) == true
 
     for idx, row in ipairs(PaperdollWindow.PropRows) do
         local sx          = (row.col == 1) and 8 or 314
@@ -3987,20 +4119,52 @@ function PaperdollWindow.CreatePropWindow()
             color     = lblCol,
         })
 
+        local hasStatTarget = (row.statTargetAttrId ~= nil)
         -- For STR/DEX/INT rows with a StatLock button on the right (sx + 266..290),
         -- anchor the right-aligned 186px value box at sx + 74 (ends at sx + 260).
+        -- For IncreaseStr/Dex/Int sub-rows with a StatTarget button (sx + 210..290),
+        -- narrow the value box to 104px at sx + 102 (ends at sx + 206).
         -- For all other rows, anchor at sx + 102 (ends at sx + 288).
         UI.CreateLabel(win, win .. "Val" .. idx, {
             text      = "--",
             x         = hasStatLock and (sx + 74) or (sx + 102),
             y         = row.y,
-            width     = 186,
+            width     = hasStatTarget and 104 or 186,
             height    = 18,
             fontScale = valFont,
             align     = "right",
             wordWrap  = false,
             color     = row.color or { r = 238, g = 244, b = 255 },
         })
+
+        if hasStatTarget then
+            local targetAttrId = row.statTargetAttrId
+            local targetRow = row
+            UI.CreateButton(win, win .. "StatTarget" .. idx, {
+                text      = "目標:--",
+                x         = sx + 210,
+                y         = row.y - 1,
+                width     = 80,
+                height    = 16,
+                labelY    = 0,
+                noStripe  = true,
+                fontScale = 0.66,
+                style     = "default",
+                onClick   = function()
+                    if SkillsWindow and SkillsWindow.OpenStatAutoLockDialog then
+                        SkillsWindow.OpenStatAutoLockDialog(targetAttrId)
+                    end
+                end,
+                onRClick  = function()
+                    if SkillsWindow and SkillsWindow.ClearStatAutoLockTarget then
+                        SkillsWindow.ClearStatAutoLockTarget(targetAttrId)
+                    end
+                end,
+                onHover   = function(btnName)
+                    PaperdollWindow.ShowStatTargetTooltip(btnName, targetAttrId, targetRow)
+                end,
+            })
+        end
 
         if hasStatLock then
             local lockAttrId = row.statLockId
@@ -4060,6 +4224,20 @@ function PaperdollWindow.RefreshPropWindow()
         end
     end
 
+    local statAutoOn = (SkillsWindow and SkillsWindow.IsStatAutoLockEnabled and SkillsWindow.IsStatAutoLockEnabled()) == true
+    if DoesWindowNameExist(win .. "BtnStatAutoLock") then
+        local statTargetCnt = 0
+        if SkillsWindow and SkillsWindow.StatTargetVals then
+            for aId = 0, 2 do
+                if SkillsWindow.StatTargetVals[aId] then statTargetCnt = statTargetCnt + 1 end
+            end
+        end
+        local masterStyle = statAutoOn and "success" or ((statTargetCnt > 0) and "warning" or "default")
+        local masterLabel = statAutoOn and "自動ロック: ON" or "自動ロック: OFF"
+        Artemis.UI.SetButtonStyle(win .. "BtnStatAutoLock", masterStyle, masterLabel)
+    end
+    local isEnProp = (Artemis and Artemis.IsEnglish and Artemis.IsEnglish()) == true
+
     for idx, row in ipairs(PaperdollWindow.PropRows) do
         local isSub  = (row.isSub == true)
         local lblCol = isSub and { r = 138, g = 162, b = 192 } or { r = 188, g = 204, b = 226 }
@@ -4091,14 +4269,27 @@ function PaperdollWindow.RefreshPropWindow()
             end
         end
 
+        if row.statTargetAttrId ~= nil and DoesWindowNameExist(win .. "StatTarget" .. idx) then
+            local tVal = (SkillsWindow and SkillsWindow.StatTargetVals) and SkillsWindow.StatTargetVals[row.statTargetAttrId] or nil
+            if tVal then
+                local tStyle = statAutoOn and "primary" or "warning"
+                local tLabel = isEnProp and string.format("Tgt:%d", tVal) or string.format("目標:%d", tVal)
+                Artemis.UI.SetButtonStyle(win .. "StatTarget" .. idx, tStyle, tLabel)
+            else
+                Artemis.UI.SetButtonStyle(win .. "StatTarget" .. idx, "default", isEnProp and "Tgt:--" or "目標:--")
+            end
+        end
+
         local valStr   = "--"
         local valColor = row.color or { r = 238, g = 244, b = 255 }
         local k        = row.key
 
         if k == "Strength" or k == "Dexterity" or k == "Intelligence" then
             local cur = tonumber(ps[k]) or 0
-            local cap = GetPropCapValue(k) or 150
-            valStr = string.format("%d / %d", cur, cap)
+            local baseVal = (SkillsWindow and SkillsWindow.GetEstimatedBaseStat and row.statLockId ~= nil)
+                and SkillsWindow.GetEstimatedBaseStat(ps, row.statLockId)
+                or cur
+            valStr = isEnProp and string.format("%d (Base %d)", cur, baseVal) or string.format("%d (素%d)", cur, baseVal)
         elseif k == "IncreaseStr" or k == "IncreaseDex" or k == "IncreaseInt" then
             local inc = tonumber(ps[k]) or 0
             valStr = string.format("%+d", inc)
@@ -4428,12 +4619,105 @@ function PaperdollWindow.OpenSkillRowContextMenu(entry)
     end)
 end
 
+function PaperdollWindow.ShowSkillAutoLockMasterTooltip(btnName)
+    if not btnName or not Tooltips or not Tooltips.CreateTextOnlyTooltip then return end
+    local enabled = (SkillsWindow and SkillsWindow.IsSkillAutoLockEnabled and SkillsWindow.IsSkillAutoLockEnabled()) == true
+    local activeList = (SkillsWindow and SkillsWindow.GetActiveSkillAutoLocks and SkillsWindow.GetActiveSkillAutoLocks()) or {}
+    local cnt = #activeList
+
+    Tooltips.CreateTextOnlyTooltip(btnName, nil)
+    Tooltips.SetTooltipText(1, 1, Artemis.W(enabled and string.format("スキル自動ロック: ON（稼働中・目標 %d 件）", cnt) or string.format("スキル自動ロック: OFF（停止中・既定・目標 %d 件）", cnt)))
+    Tooltips.SetTooltipColor(1, 1, enabled and 85 or 255, enabled and 245 or 200, enabled and 155 or 110)
+    Tooltips.SetTooltipText(2, 1, Artemis.W("・各スキル行の右クリックから設定した目標値（リアル値）に到達したら自動ロック（🔒）＆目標解除"))
+    Tooltips.SetTooltipColor(2, 1, 215, 225, 240)
+    Tooltips.SetTooltipText(3, 1, Artemis.W("・現在方向を尊重：▲上昇中は目標以上、▼下降中は目標以下でロック（ログイン直後6秒間は保護）"))
+    Tooltips.SetTooltipColor(3, 1, 215, 225, 240)
+    Tooltips.SetTooltipText(4, 1, Artemis.W("⚠ 注意：超絶のスクロール / 促進のスクロール / ソウルストーン等で目標超過・1.0%以上急変時は使用ブロック不可のため、ロック状態を変えずチャット通知＋目標自動解除されます"))
+    Tooltips.SetTooltipColor(4, 1, 255, 195, 105)
+    Tooltips.SetTooltipText(5, 1, Artemis.W("[左クリック] ON / OFF 切替  |  [右クリック] 目標一覧・全解除メニュー"))
+    Tooltips.SetTooltipColor(5, 1, 120, 215, 255)
+    Tooltips.Finalize()
+    Tooltips.AnchorTooltip(Tooltips.ANCHOR_WINDOW_TOP)
+end
+
+function PaperdollWindow.ShowSkillRowLockTooltip(btnName, entry)
+    if not btnName or not entry or not Tooltips or not Tooltips.CreateTextOnlyTooltip then return end
+    local stateStr = (entry.state == 0 and "上昇 (▲ UP)") or (entry.state == 1 and "下降 (▼ DOWN)") or "ロック (🔒 LOCKED)"
+    local enabled = (SkillsWindow and SkillsWindow.IsSkillAutoLockEnabled and SkillsWindow.IsSkillAutoLockEnabled()) == true
+
+    Tooltips.CreateTextOnlyTooltip(btnName, nil)
+    Tooltips.SetTooltipText(1, 1, Artemis.W("スキル状態: " .. stateStr))
+    Tooltips.SetTooltipColor(1, 1, 255, 215, 90)
+    Tooltips.SetTooltipText(2, 1, Artemis.W("[左クリック] 上昇(UP) ➔ 下降(DN) ➔ ロック(LK) を切替"))
+    Tooltips.SetTooltipColor(2, 1, 120, 215, 255)
+    Tooltips.SetTooltipText(3, 1, Artemis.W("[右クリック] 自動ロック目標設定 / スキル操作メニュー"))
+    Tooltips.SetTooltipColor(3, 1, 205, 215, 230)
+    if entry.autoTarget then
+        local st = enabled and "稼働中 (ON)" or "停止中 (マスターOFF)"
+        Tooltips.SetTooltipText(4, 1, Artemis.W(string.format("自動ロック目標(リアル値): %.1f  [%s]", entry.autoTarget, st)))
+        Tooltips.SetTooltipColor(4, 1, enabled and 85 or 245, enabled and 235 or 195, enabled and 255 or 110)
+        Tooltips.SetTooltipText(5, 1, Artemis.W("⚠ 超絶・促進スクロール / ソウルストーンで超過・急変時はロック状態を変えず通知＋目標自動解除されます"))
+        Tooltips.SetTooltipColor(5, 1, 255, 195, 105)
+    end
+    Tooltips.Finalize()
+    Tooltips.AnchorTooltip(Tooltips.ANCHOR_WINDOW_TOP)
+end
+
+function PaperdollWindow.OpenSkillAutoLockMenu()
+    if not ContextMenu then return end
+    local enabled = (SkillsWindow and SkillsWindow.IsSkillAutoLockEnabled and SkillsWindow.IsSkillAutoLockEnabled()) == true
+    local activeList = (SkillsWindow and SkillsWindow.GetActiveSkillAutoLocks and SkillsWindow.GetActiveSkillAutoLocks()) or {}
+    ContextMenu.CleanUp()
+    ContextMenu.CreateLuaContextMenuItemWithString(
+        W(enabled and "スキル自動ロックを OFF にする" or "スキル自動ロックを ON にする"),
+        0, "toggle_skill_autolock", nil, false
+    )
+    if #activeList > 0 then
+        ContextMenu.CreateLuaContextMenuItemWithString(
+            W(string.format("設定済みの自動ロック目標をすべて解除 (%d件)", #activeList)),
+            0, "clear_all_skill_autolocks", nil, false
+        )
+        ContextMenu.CreateLuaContextMenuItemWithString(W("--- 設定中の目標（クリックで個別解除） ---"), ContextMenu.GREYEDOUT, "none", nil, false)
+        local maxShow = math.min(#activeList, 12)
+        for i = 1, maxShow do
+            local item = activeList[i]
+            local labelW = item.nameW .. W(string.format("  [%.1f → 目標 %.1f] (解除)", item.realVal, item.targetVal))
+            ContextMenu.CreateLuaContextMenuItemWithString(labelW, 0, "clear_one_autolock", item.csvIndex, false)
+        end
+    else
+        ContextMenu.CreateLuaContextMenuItemWithString(W("設定中の自動ロック目標はありません"), ContextMenu.GREYEDOUT, "none", nil, false)
+    end
+    ContextMenu.ActivateLuaContextMenu(function(code, param)
+        if not SkillsWindow then return end
+        if code == "toggle_skill_autolock" and SkillsWindow.SetSkillAutoLockEnabled then
+            SkillsWindow.SetSkillAutoLockEnabled(not enabled)
+        elseif code == "clear_all_skill_autolocks" and SkillsWindow.ClearAllSkillAutoLocks then
+            SkillsWindow.ClearAllSkillAutoLocks()
+        elseif code == "clear_one_autolock" and param and SkillsWindow.ClearSkillAutoLock then
+            SkillsWindow.ClearSkillAutoLock(param)
+        end
+    end)
+end
+
 function PaperdollWindow.OpenSkillsBulkMenu()
     if not ContextMenu then return end
+    local enabled = (SkillsWindow and SkillsWindow.IsSkillAutoLockEnabled and SkillsWindow.IsSkillAutoLockEnabled()) == true
+    local activeList = (SkillsWindow and SkillsWindow.GetActiveSkillAutoLocks and SkillsWindow.GetActiveSkillAutoLocks()) or {}
     ContextMenu.CleanUp()
     ContextMenu.CreateLuaContextMenuItemWithString(W("全58スキルを一括ロック (Lock All)"), 0, "lock_all", nil, false)
     ContextMenu.CreateLuaContextMenuItemWithString(W("全58スキルを一括下降 (Down All)"), 0, "down_all", nil, false)
     ContextMenu.CreateLuaContextMenuItemWithString(W("今回のセッション上昇量 (+0.0) をリセット"), 0, "reset_gains", nil, false)
+    ContextMenu.CreateLuaContextMenuItemWithString(W("--- 自動ロック管理 ---"), ContextMenu.GREYEDOUT, "none", nil, false)
+    ContextMenu.CreateLuaContextMenuItemWithString(
+        W(enabled and "スキル自動ロック: ON ➔ OFF に切替" or "スキル自動ロック: OFF ➔ ON に切替"),
+        0, "toggle_skill_autolock", nil, false
+    )
+    if #activeList > 0 then
+        ContextMenu.CreateLuaContextMenuItemWithString(
+            W(string.format("設定済みの自動ロック目標をすべて解除 (%d件)", #activeList)),
+            0, "clear_all_skill_autolocks", nil, false
+        )
+    end
     ContextMenu.ActivateLuaContextMenu(function(code)
         if code == "lock_all" and SkillsWindow and SkillsWindow.SkillsLockLButtonUp then
             SkillsWindow.SkillsLockLButtonUp()
@@ -4445,6 +4729,10 @@ function PaperdollWindow.OpenSkillsBulkMenu()
             if DoesWindowNameExist("SkillsTrackerWindow") and SkillsTracker and SkillsTracker.Update then
                 SkillsTracker.Update()
             end
+        elseif code == "toggle_skill_autolock" and SkillsWindow and SkillsWindow.SetSkillAutoLockEnabled then
+            SkillsWindow.SetSkillAutoLockEnabled(not enabled)
+        elseif code == "clear_all_skill_autolocks" and SkillsWindow and SkillsWindow.ClearAllSkillAutoLocks then
+            SkillsWindow.ClearAllSkillAutoLocks()
         end
     end)
 end
@@ -4474,7 +4762,7 @@ function PaperdollWindow.ToggleSkillsWindow()
     if DoesWindowNameExist(win) then
         local curW, curH = WindowGetDimensions(win)
         local _, hdrH = WindowGetDimensions(win .. "ColHdrState")
-        if (tonumber(curW) or 0) ~= 620 or (tonumber(curH) or 0) ~= 548 or not DoesWindowNameExist(win .. "SearchEditInput") or not DoesWindowNameExist(win .. "RowValReal1") or not DoesWindowNameExist(win .. "RowLock1Icon") or (tonumber(hdrH) or 0) ~= 18 then
+        if (tonumber(curW) or 0) ~= 620 or (tonumber(curH) or 0) ~= 548 or not DoesWindowNameExist(win .. "SearchEditInput") or not DoesWindowNameExist(win .. "BtnSkillAutoLock") or not DoesWindowNameExist(win .. "RowValReal1") or not DoesWindowNameExist(win .. "RowLock1Icon") or (tonumber(hdrH) or 0) ~= 18 then
             DestroyWindow(win)
         end
     end
@@ -4680,7 +4968,7 @@ function PaperdollWindow.CreateSkillsWindow()
     UI.CreateEditBox(win, win .. "SearchEdit", {
         x        = 52,
         y        = 56,
-        width    = 320,
+        width    = 228,
         height   = 24,
         maxChars = 64,
         template = "ArtemisCrispEditBoxTemplate",
@@ -4693,24 +4981,47 @@ function PaperdollWindow.CreateSkillsWindow()
     end
     UI.CreateButton(win, win .. "BtnClearSearch", {
         text      = "クリア",
-        x         = 378,
+        x         = 284,
         y         = 56,
-        width     = 54,
+        width     = 48,
         height    = 24,
-        fontScale = 0.76,
+        fontScale = 0.74,
         style     = "default",
         tooltip   = "検索ワードをクリアします (Escキーでも解除)",
         onClick   = function() PaperdollWindow.ClearSkillsSearch() end,
     })
     UI.CreateLabel(win, win .. "SearchHint", {
         text      = "日・英名で即時絞込",
-        x         = 438,
+        x         = 334,
         y         = 60,
-        width     = 174,
+        width     = 122,
         align     = "right",
-        fontScale = 0.70,
+        fontScale = 0.68,
         wordWrap  = false,
         color     = { r = 135, g = 160, b = 195 },
+    })
+    UI.CreateButton(win, win .. "BtnSkillAutoLock", {
+        text      = "自動ロック: OFF",
+        x         = 460,
+        y         = 56,
+        width     = 152,
+        height    = 24,
+        labelY    = 3,
+        noStripe  = true,
+        fontScale = 0.72,
+        style     = "default",
+        onClick   = function()
+            if SkillsWindow and SkillsWindow.SetSkillAutoLockEnabled then
+                local cur = (SkillsWindow.IsSkillAutoLockEnabled and SkillsWindow.IsSkillAutoLockEnabled()) == true
+                SkillsWindow.SetSkillAutoLockEnabled(not cur)
+            end
+        end,
+        onRClick  = function()
+            PaperdollWindow.OpenSkillAutoLockMenu()
+        end,
+        onHover   = function(btnName)
+            PaperdollWindow.ShowSkillAutoLockMasterTooltip(btnName)
+        end,
     })
 
     if Artemis.Scheduler and Artemis.Scheduler.Register and not PaperdollWindow._RegisteredSkillsSearchWatcher then
@@ -4971,7 +5282,6 @@ function PaperdollWindow.CreateSkillsWindow()
             height    = 22,
             iconSize  = 16,
             style     = "success",
-            tooltip   = "左クリック: 上昇(UP) ➔ 下降(DN) ➔ ロック(LK) を切替\n右クリック: スキル操作メニュー",
             onClick   = function()
                 local entry = PaperdollWindow.FilteredSkills[(PaperdollWindow.SkillsPage - 1) * PaperdollWindow.SKILLS_PER_PAGE + rowIdx]
                 if entry then
@@ -4982,6 +5292,12 @@ function PaperdollWindow.CreateSkillsWindow()
                 local entry = PaperdollWindow.FilteredSkills[(PaperdollWindow.SkillsPage - 1) * PaperdollWindow.SKILLS_PER_PAGE + rowIdx]
                 if entry then
                     PaperdollWindow.OpenSkillRowContextMenu(entry)
+                end
+            end,
+            onHover   = function(btnName)
+                local entry = PaperdollWindow.FilteredSkills[(PaperdollWindow.SkillsPage - 1) * PaperdollWindow.SKILLS_PER_PAGE + rowIdx]
+                if entry then
+                    PaperdollWindow.ShowSkillRowLockTooltip(btnName, entry)
                 end
             end,
         })
@@ -5062,7 +5378,7 @@ function PaperdollWindow.RefreshSkillsWindow()
     if not DoesWindowNameExist(win) or not WindowGetShowing(win) then return end
     local _, curH = WindowGetDimensions(win)
     local _, hdrH = WindowGetDimensions(win .. "ColHdrState")
-    if (tonumber(curH) or 0) ~= 548 or not DoesWindowNameExist(win .. "SearchEditInput") or not DoesWindowNameExist(win .. "RowValReal1") or not DoesWindowNameExist(win .. "RowLock1Icon") or (tonumber(hdrH) or 0) ~= 18 then
+    if (tonumber(curH) or 0) ~= 548 or not DoesWindowNameExist(win .. "SearchEditInput") or not DoesWindowNameExist(win .. "BtnSkillAutoLock") or not DoesWindowNameExist(win .. "RowValReal1") or not DoesWindowNameExist(win .. "RowLock1Icon") or (tonumber(hdrH) or 0) ~= 18 then
         DestroyWindow(win)
         PaperdollWindow.CreateSkillsWindow()
     end
@@ -5071,6 +5387,25 @@ function PaperdollWindow.RefreshSkillsWindow()
     local showCap  = (SkillsWindow and SkillsWindow.SkillCapMode == 1)
     local trkOpen  = DoesWindowNameExist("SkillsTrackerWindow") and WindowGetShowing("SkillsTrackerWindow")
     local posLock  = Artemis.DataStore and Artemis.DataStore.LoadBoolean("ArtemisSkills_PosLocked", false) or false
+    local skillAutoOn = (SkillsWindow and SkillsWindow.IsSkillAutoLockEnabled and SkillsWindow.IsSkillAutoLockEnabled()) == true
+    local skillAutoCnt = 0
+    if SkillsWindow and SkillsWindow.SkillTargetVals then
+        for _, v in pairs(SkillsWindow.SkillTargetVals) do
+            if v then skillAutoCnt = skillAutoCnt + 1 end
+        end
+    end
+    if DoesWindowNameExist(win .. "BtnSkillAutoLock") then
+        local aStyle = skillAutoOn and ((skillAutoCnt > 0) and "success" or "primary") or ((skillAutoCnt > 0) and "warning" or "default")
+        local aLabel
+        if skillAutoOn then
+            aLabel = string.format("自動ロック: ON (%d)", skillAutoCnt)
+        elseif skillAutoCnt > 0 then
+            aLabel = string.format("自動ロック: OFF (%d)", skillAutoCnt)
+        else
+            aLabel = "自動ロック: OFF"
+        end
+        Artemis.UI.SetButtonStyle(win .. "BtnSkillAutoLock", aStyle, aLabel)
+    end
 
     Artemis.UI.SetButtonStyle(win .. "BtnMode", showReal and "default" or "primary", showReal and "基準:リアル" or "基準:合計値")
     Artemis.UI.SetButtonStyle(win .. "BtnCap", showCap and "primary" or "default", showCap and "上限 ON" or "上限 OFF")
@@ -5313,13 +5648,25 @@ function PaperdollWindow.RefreshSkillsWindow()
                 Artemis.UI.SetButtonStyle(win .. "RowStar" .. row, "default", "☆")
             end
 
-            -- 3. Skill Name + Rank Title ([BUG-208] ForceLabelColor guarantees light-theme glyph vertex rebuild)
+            -- 3. Skill Name + Rank Title + Auto-Lock Target Tag ([BUG-208]/[BUG-621])
             local fullNameW = entry.nameW
-            if entry.titleW and entry.titleW ~= L"" then
+            if entry.autoTarget then
+                if skillAutoOn then
+                    fullNameW = fullNameW .. W(string.format(" [->%.1f]", entry.autoTarget))
+                else
+                    fullNameW = fullNameW .. W(string.format(" [OFF %.1f]", entry.autoTarget))
+                end
+            elseif entry.titleW and entry.titleW ~= L"" then
                 fullNameW = fullNameW .. L" " .. entry.titleW
             end
             local nr, ng, nb = 230, 238, 250
-            if entry.realVal >= 100.0 then
+            if entry.autoTarget then
+                if skillAutoOn then
+                    nr, ng, nb = 115, 230, 255
+                else
+                    nr, ng, nb = 225, 195, 125
+                end
+            elseif entry.realVal >= 100.0 then
                 nr, ng, nb = 255, 222, 110
             elseif entry.dispVal >= 70.0 then
                 nr, ng, nb = 175, 225, 255
@@ -5427,24 +5774,30 @@ function PaperdollWindow.RefreshSkillsWindow()
                 LabelSetTextColor(win .. "RowSlash3_" .. row,  sr, sg, sb)
             end
 
-            -- 6. UP / DN / LK State Icon Button
+            -- 6. UP / DN / LK State Icon Button (with Auto-Lock border highlight)
+            local targetBdr = nil
+            if entry.autoTarget then
+                targetBdr = skillAutoOn
+                    and { r = 56, g = 189, b = 248, a = 0.98 }
+                    or  { r = 215, g = 165, b = 72, a = 0.95 }
+            end
             if entry.state == 0 then
                 Artemis.UI.UpdateIconButton(win .. "RowLock" .. row, {
                     icon   = "ui_icon_skill_up",
                     bg     = { r = 16, g = 56, b = 38, a = 0.94 },
-                    border = { r = 52, g = 195, b = 120, a = 0.96 },
+                    border = targetBdr or { r = 52, g = 195, b = 120, a = 0.96 },
                 })
             elseif entry.state == 1 then
                 Artemis.UI.UpdateIconButton(win .. "RowLock" .. row, {
                     icon   = "ui_icon_skill_down",
                     bg     = { r = 68, g = 38, b = 14, a = 0.94 },
-                    border = { r = 225, g = 140, b = 48, a = 0.96 },
+                    border = targetBdr or { r = 225, g = 140, b = 48, a = 0.96 },
                 })
             else
                 Artemis.UI.UpdateIconButton(win .. "RowLock" .. row, {
                     icon   = "ui_icon_skill_lock",
                     bg     = { r = 24, g = 32, b = 46, a = 0.94 },
-                    border = { r = 72, g = 96, b = 128, a = 0.95 },
+                    border = targetBdr or { r = 72, g = 96, b = 128, a = 0.95 },
                 })
             end
         else

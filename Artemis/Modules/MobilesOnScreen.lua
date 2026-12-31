@@ -1347,6 +1347,9 @@ function MobilesOnScreen.OnInteractionMouseUp()
 end
 
 function MobilesOnScreen.OnDockHeaderMouseOver(dockId, wnd)
+	if Artemis and Artemis.MobileArrow and Artemis.MobileArrow.Hide then
+		Artemis.MobileArrow.Hide(nil, "mhb")
+	end
 	local dock = MobilesOnScreen.GetDockById(dockId)
 	if not dock then return end
 	local W = (Artemis and Artemis.W) or StringToWString
@@ -3160,6 +3163,9 @@ function MobilesOnScreen.Initialize()
 end
 
 function MobilesOnScreen.Shutdown()
+	if Artemis and Artemis.MobileArrow and Artemis.MobileArrow.Hide then
+		Artemis.MobileArrow.Hide(nil, "mhb")
+	end
 	MobilesOnScreen.UnregisterGlobalMouseUp()
 	if Artemis.Scheduler then
 		Artemis.Scheduler.Unregister("MoSDockResizeDrag")

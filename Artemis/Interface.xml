@@ -50,6 +50,7 @@
 	<Include file="Modules/Shopkeeper.xml" />
 	<Include file="Modules/ActionsWindow.xml" />
 	<Include file="Modules/PartyWindow.xml" />
+	<Include file="Modules/MobileArrow.xml" />
 	<Include file="Modules/TreasureHuntNavi.xml" />
 	<Include file="Modules/OneOnReferee.xml" />
 	<Include file="Modules/HuePickerWindow.xml" />
@@ -162,6 +163,7 @@
 		<Script file="Modules/PlayerHUD.lua" />
 		<Script file="Modules/TargetFilter.lua" />
 		<Script file="Modules/CombatHUD.lua" />
+		<Script file="Modules/MobileArrow.lua" />
 		<Script file="Modules/MobileHealthBar.lua" />
 		<Script file="Modules/PetWindow.lua" />
 		<Script file="Modules/MonsterNameReplacer.lua" />

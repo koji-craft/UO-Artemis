@@ -424,7 +424,14 @@ function MobileHealthBar.OpenQuickSpellMenu(mobileId, btnIndex)
 	end)
 end
 
-function MobileHealthBar.OnQuickSpellMouseOver(wnd, btnIndex)
+function MobileHealthBar.OnQuickSpellMouseOver(wnd, btnIndex, mobileId)
+	local mid = tonumber(mobileId) or 0
+	if mid > 0 and not MobileHealthBar.windowDisabled[mid] then
+		MobileHealthBar.mouseOverId = mid
+		if Artemis and Artemis.MobileArrow and Artemis.MobileArrow.Show then
+			Artemis.MobileArrow.Show(mid, "mhb")
+		end
+	end
 	local spellId = MobileHealthBar.ResolveQuickSpellId(btnIndex)
 	local spellName = MobileHealthBar.GetQuickSpellName(spellId)
 	local colorNames = { [1] = "クイック詠唱 [赤・上]", [2] = "クイック詠唱 [緑・中]", [3] = "クイック詠唱 [青・下]" }
@@ -754,7 +761,7 @@ function MobileHealthBar.CreateHealthBar(mobileId, createMode)
 					MobileHealthBar.OpenQuickSpellMenu(mobileId, bIdx)
 				end,
 				onHover     = function()
-					MobileHealthBar.OnQuickSpellMouseOver(qBtnName, bIdx)
+					MobileHealthBar.OnQuickSpellMouseOver(qBtnName, bIdx, mobileId)
 				end,
 				onHoverEnd  = function()
 					MobileHealthBar.OnMouseOverEnd()
@@ -798,6 +805,17 @@ function MobileHealthBar.CreateHealthBar(mobileId, createMode)
 			end,
 			onClick     = function()
 				MobileHealthBar.OnCloseOrRedockButton(mobileId)
+			end,
+			onHover     = function()
+				if not MobileHealthBar.windowDisabled[mobileId] then
+					MobileHealthBar.mouseOverId = mobileId
+					if Artemis and Artemis.MobileArrow and Artemis.MobileArrow.Show then
+						Artemis.MobileArrow.Show(mobileId, "mhb")
+					end
+				end
+			end,
+			onHoverEnd  = function()
+				MobileHealthBar.OnMouseOverEnd()
 			end,
 		})
 
@@ -1093,6 +1111,9 @@ function MobileHealthBar.UnregisterHealthBar(windowName, mobileId)
 	end
 	if MobileHealthBar.mouseOverId == mobileId then
 		MobileHealthBar.OnMouseOverEnd()
+	end
+	if Artemis and Artemis.MobileArrow and Artemis.MobileArrow.Hide then
+		Artemis.MobileArrow.Hide(mobileId, "mhb", true)
 	end
 end
 
@@ -1605,6 +1626,9 @@ function MobileHealthBar.UpdateHealthBarState(mobileId)
 				return
 			else
 				MobileHealthBar.windowDisabled[mobileId] = true
+				if Artemis and Artemis.MobileArrow and Artemis.MobileArrow.Hide then
+					Artemis.MobileArrow.Hide(mobileId, "mhb", true)
+				end
 				WindowSetShowing(windowName, false)
 				return
 			end
@@ -1620,6 +1644,9 @@ function MobileHealthBar.UpdateHealthBarState(mobileId)
 		WindowSetAlpha(windowName, 1.0)
 	elseif not enabled and MobileHealthBar.windowDisabled[mobileId] == false then
 		MobileHealthBar.windowDisabled[mobileId] = true
+		if Artemis and Artemis.MobileArrow and Artemis.MobileArrow.Hide then
+			Artemis.MobileArrow.Hide(mobileId, "mhb", true)
+		end
 		WindowSetAlpha(windowName, 0.52)
 	end
 	MobileHealthBar.UpdateDistance(mobileId)
@@ -2078,6 +2105,9 @@ function MobileHealthBar.OnBarMouseOver(mobileId, wnd)
 		if Artemis and Artemis.HoverTarget and Artemis.HoverTarget.SetUiHoverMobile then
 			Artemis.HoverTarget.SetUiHoverMobile(mobileId)
 		end
+		if Artemis and Artemis.MobileArrow and Artemis.MobileArrow.Show then
+			Artemis.MobileArrow.Show(mobileId, "mhb")
+		end
 		if ItemProperties and ItemProperties.SetActiveItem then
 			ItemProperties.SetActiveItem({
 				windowName = wnd,
@@ -2092,6 +2122,9 @@ function MobileHealthBar.OnMouseOverEnd()
 	local prevMob = MobileHealthBar.mouseOverId
 	if Artemis and Artemis.HoverTarget and Artemis.HoverTarget.ClearUiHoverMobile then
 		Artemis.HoverTarget.ClearUiHoverMobile(prevMob)
+	end
+	if Artemis and Artemis.MobileArrow and Artemis.MobileArrow.Hide then
+		Artemis.MobileArrow.Hide(prevMob, "mhb")
 	end
 	if ItemProperties and ItemProperties.ClearMouseOverItem then
 		ItemProperties.ClearMouseOverItem()
@@ -2110,6 +2143,9 @@ function MobileHealthBar.FastTick()
 			end
 			if curTargetId > 0 and MobileHealthBar.hasWindow[curTargetId] then
 				MobileHealthBar.RefreshTargetHighlight(curTargetId)
+			end
+			if Artemis and Artemis.MobileArrow and Artemis.MobileArrow.OnCurrentTargetUpdated then
+				Artemis.MobileArrow.OnCurrentTargetUpdated()
 			end
 		end
 		-- [BUG-092] Throttle per-bar distance/state polling from 20Hz to 5Hz (0.20s) while keeping target highlight instant at 20Hz

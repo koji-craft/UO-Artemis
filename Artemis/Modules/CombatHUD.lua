@@ -1552,6 +1552,9 @@ function TargetWindow.UpdateTarget()
 		if WindowGetShowing(win) then
 			WindowSetShowing(win, false)
 		end
+		if Artemis and Artemis.MobileArrow and Artemis.MobileArrow.OnCurrentTargetUpdated then
+			Artemis.MobileArrow.OnCurrentTargetUpdated()
+		end
 		return
 	end
 
@@ -1559,6 +1562,9 @@ function TargetWindow.UpdateTarget()
 	TargetWindow.TargetId = newId
 	TargetWindow.TargetType = tType
 	TargetWindow.HasTarget = true
+	if Artemis and Artemis.MobileArrow and Artemis.MobileArrow.OnCurrentTargetUpdated then
+		Artemis.MobileArrow.OnCurrentTargetUpdated()
+	end
 	if not WindowGetShowing(win) then
 		WindowSetShowing(win, true)
 	end

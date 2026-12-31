@@ -9,7 +9,7 @@
 
 Artemis = Artemis or {}
 Artemis.Version     = "1.0.0"
-Artemis.Build       = "2026.12.30.0643"
+Artemis.Build       = "2026.12.31.1754"
 Artemis.VersionFull = "v" .. Artemis.Version .. " (Build " .. Artemis.Build .. ")"
 Interface = Interface or {}
 Interface.DebugMode = false
@@ -646,6 +646,9 @@ function Interface.CreatePlayWindowSet()
 	if Artemis.CombatHUD and Artemis.CombatHUD.Initialize then
 		Artemis.SafeCall("CombatHUD.Init", Artemis.CombatHUD.Initialize)
 	end
+	if Artemis.MobileArrow and Artemis.MobileArrow.Initialize then
+		Artemis.SafeCall("MobileArrow.Init", Artemis.MobileArrow.Initialize)
+	end
 	if Artemis.MobileHealthBar and Artemis.MobileHealthBar.Initialize then
 		Artemis.SafeCall("MobileHealthBar.Init", Artemis.MobileHealthBar.Initialize)
 	end
@@ -1020,6 +1023,9 @@ function Interface.Shutdown()
 	end
 	if Artemis.HoverTarget and Artemis.HoverTarget.Shutdown then
 		RunShutdownStep("HoverTarget.Shutdown", Artemis.HoverTarget.Shutdown)
+	end
+	if Artemis.MobileArrow and Artemis.MobileArrow.Shutdown then
+		RunShutdownStep("MobileArrow.Shutdown", Artemis.MobileArrow.Shutdown)
 	end
 
 	-- 3. Save settings (skip redundant save if SmartLogout.TriggerLogout already flushed moments ago)
