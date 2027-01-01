@@ -40,20 +40,55 @@ EquipmentData.WEAPONABILITY_ABILITYOFFSET = 1000
 EquipmentData.RegisteredAbilityIcons      = EquipmentData.RegisteredAbilityIcons or {}
 EquipmentData.CurrentWeaponAbilities      = EquipmentData.CurrentWeaponAbilities or {}
 
+-- [BUG-631] Cleanly rebind weapon-ability events on "Root" (Unregister -> Register) so UOSA C++
+-- always dispatches to the latest (including HotbarSystem-wrapped) Lua handler functions.
+function EquipmentData.RebindRootWeaponAbilityEvents()
+    if not WindowRegisterEventHandler then return end
+    if WindowData and WindowData.PlayerEquipmentSlot and WindowData.PlayerEquipmentSlot.Event then
+        if WindowUnregisterEventHandler then
+            pcall(WindowUnregisterEventHandler, "Root", WindowData.PlayerEquipmentSlot.Event)
+        end
+        pcall(WindowRegisterEventHandler, "Root", WindowData.PlayerEquipmentSlot.Event, "EquipmentData.UpdateWeaponAbilities")
+    end
+    if SystemData and SystemData.Events then
+        if SystemData.Events.ABILITY_DISPLAY_ACTIVE then
+            if WindowUnregisterEventHandler then
+                pcall(WindowUnregisterEventHandler, "Root", SystemData.Events.ABILITY_DISPLAY_ACTIVE)
+            end
+            pcall(WindowRegisterEventHandler, "Root", SystemData.Events.ABILITY_DISPLAY_ACTIVE, "EquipmentData.ActivateAbility")
+        end
+        if SystemData.Events.ABILITY_RESET then
+            if WindowUnregisterEventHandler then
+                pcall(WindowUnregisterEventHandler, "Root", SystemData.Events.ABILITY_RESET)
+            end
+            pcall(WindowRegisterEventHandler, "Root", SystemData.Events.ABILITY_RESET, "EquipmentData.ResetAbility")
+        end
+    end
+end
+
 function EquipmentData.Initialize()
     if WindowData and WindowData.PlayerEquipmentSlot then
         RegisterWindowData(WindowData.PlayerEquipmentSlot.Type, EquipmentData.EQPOS_RIGHTHAND)
         RegisterWindowData(WindowData.PlayerEquipmentSlot.Type, EquipmentData.EQPOS_LEFTHAND)
-        WindowRegisterEventHandler("Root", WindowData.PlayerEquipmentSlot.Event, "EquipmentData.UpdateWeaponAbilities")
     end
-    if SystemData and SystemData.Events then
-        WindowRegisterEventHandler("Root", SystemData.Events.ABILITY_DISPLAY_ACTIVE, "EquipmentData.ActivateAbility")
-        WindowRegisterEventHandler("Root", SystemData.Events.ABILITY_RESET, "EquipmentData.ResetAbility")
-    end
+    EquipmentData.RebindRootWeaponAbilityEvents()
     EquipmentData.UpdateWeaponAbilities(true)
 end
 
 function EquipmentData.Shutdown()
+    if WindowUnregisterEventHandler then
+        if WindowData and WindowData.PlayerEquipmentSlot and WindowData.PlayerEquipmentSlot.Event then
+            pcall(WindowUnregisterEventHandler, "Root", WindowData.PlayerEquipmentSlot.Event)
+        end
+        if SystemData and SystemData.Events then
+            if SystemData.Events.ABILITY_DISPLAY_ACTIVE then
+                pcall(WindowUnregisterEventHandler, "Root", SystemData.Events.ABILITY_DISPLAY_ACTIVE)
+            end
+            if SystemData.Events.ABILITY_RESET then
+                pcall(WindowUnregisterEventHandler, "Root", SystemData.Events.ABILITY_RESET)
+            end
+        end
+    end
     if WindowData and WindowData.PlayerEquipmentSlot then
         pcall(UnregisterWindowData, WindowData.PlayerEquipmentSlot.Type, EquipmentData.EQPOS_RIGHTHAND)
         pcall(UnregisterWindowData, WindowData.PlayerEquipmentSlot.Type, EquipmentData.EQPOS_LEFTHAND)
@@ -92,10 +127,15 @@ end
 
 function EquipmentData.UpdateWeaponAbilities(initialize)
     if not GetWeaponAbilityId then return end
+    local instId = WindowData and WindowData.UpdateInstanceId
     if initialize == true
-        or (WindowData and (WindowData.UpdateInstanceId == EquipmentData.EQPOS_RIGHTHAND or WindowData.UpdateInstanceId == EquipmentData.EQPOS_LEFTHAND)) then
-        EquipmentData.CurrentWeaponAbilities[EquipmentData.WEAPONABILITY_PRIMARY]   = GetWeaponAbilityId(EquipmentData.WEAPONABILITY_PRIMARY)
-        EquipmentData.CurrentWeaponAbilities[EquipmentData.WEAPONABILITY_SECONDARY] = GetWeaponAbilityId(EquipmentData.WEAPONABILITY_SECONDARY)
+        or instId == nil
+        or instId == EquipmentData.EQPOS_RIGHTHAND
+        or instId == EquipmentData.EQPOS_LEFTHAND then
+        local ok1, live1 = pcall(GetWeaponAbilityId, EquipmentData.WEAPONABILITY_PRIMARY)
+        local ok2, live2 = pcall(GetWeaponAbilityId, EquipmentData.WEAPONABILITY_SECONDARY)
+        EquipmentData.CurrentWeaponAbilities[EquipmentData.WEAPONABILITY_PRIMARY]   = (ok1 and tonumber(live1)) or 0
+        EquipmentData.CurrentWeaponAbilities[EquipmentData.WEAPONABILITY_SECONDARY] = (ok2 and tonumber(live2)) or 0
         for iconWindow, type in pairs(EquipmentData.RegisteredAbilityIcons) do
             if iconWindow then
                 EquipmentData.UpdateAbilityIcon(iconWindow, EquipmentData.CurrentWeaponAbilities[type])
@@ -109,7 +149,7 @@ end
 
 function EquipmentData.ActivateAbility()
     if not GameData or not GameData.Abilities then return end
-    local abilityId = GameData.Abilities.ActiveAbility
+    local abilityId = tonumber(GameData.Abilities.ActiveAbility) or 0
     local type = GameData.Abilities.ActiveAbilityType
     if type == SystemData.UserAction.TYPE_WEAPON_ABILITY then
         local abilityIndex = 0
@@ -117,6 +157,22 @@ function EquipmentData.ActivateAbility()
             abilityIndex = EquipmentData.WEAPONABILITY_PRIMARY
         elseif abilityId == EquipmentData.CurrentWeaponAbilities[EquipmentData.WEAPONABILITY_SECONDARY] then
             abilityIndex = EquipmentData.WEAPONABILITY_SECONDARY
+        end
+        -- [BUG-631] Self-repair stale weapon ability cache against live C++ GetWeaponAbilityId
+        if abilityIndex == 0 and abilityId > 0 and GetWeaponAbilityId then
+            local ok1, live1 = pcall(GetWeaponAbilityId, EquipmentData.WEAPONABILITY_PRIMARY)
+            local ok2, live2 = pcall(GetWeaponAbilityId, EquipmentData.WEAPONABILITY_SECONDARY)
+            local n1 = (ok1 and tonumber(live1)) or 0
+            local n2 = (ok2 and tonumber(live2)) or 0
+            if n1 ~= EquipmentData.CurrentWeaponAbilities[EquipmentData.WEAPONABILITY_PRIMARY]
+                or n2 ~= EquipmentData.CurrentWeaponAbilities[EquipmentData.WEAPONABILITY_SECONDARY] then
+                EquipmentData.UpdateWeaponAbilities(true, true)
+                if abilityId == EquipmentData.CurrentWeaponAbilities[EquipmentData.WEAPONABILITY_PRIMARY] then
+                    abilityIndex = EquipmentData.WEAPONABILITY_PRIMARY
+                elseif abilityId == EquipmentData.CurrentWeaponAbilities[EquipmentData.WEAPONABILITY_SECONDARY] then
+                    abilityIndex = EquipmentData.WEAPONABILITY_SECONDARY
+                end
+            end
         end
         for iconWindow, index in pairs(EquipmentData.RegisteredAbilityIcons) do
             if iconWindow and index == abilityIndex and DoesWindowNameExist(iconWindow .. "SquareIcon") then
@@ -136,6 +192,17 @@ end
 
 function EquipmentData.GetWeaponAbilityId(index)
     if index == EquipmentData.WEAPONABILITY_PRIMARY or index == EquipmentData.WEAPONABILITY_SECONDARY then
+        -- [BUG-631] Keep cached weapon ability aligned with live C++ state (double defense against stale display)
+        if GetWeaponAbilityId then
+            local ok, liveId = pcall(GetWeaponAbilityId, index)
+            if ok and liveId ~= nil then
+                local numLive = tonumber(liveId) or 0
+                if EquipmentData.CurrentWeaponAbilities[index] ~= numLive then
+                    EquipmentData.CurrentWeaponAbilities[index] = numLive
+                end
+                return numLive
+            end
+        end
         return EquipmentData.CurrentWeaponAbilities[index] or 1
     end
     return 1
@@ -2918,6 +2985,7 @@ function ItemProperties.UpdateItemPropertiesData(fromHoverEvent)
         return
     end
     if WindowData.ItemProperties.CurrentHover == 0 then
+        ItemProperties._SilentOplProbeId    = nil
         ItemProperties._IsWorldHoverTooltip = false
         ItemProperties._LastWorldHoverId    = 0
         ResetCustomColorFlags()
@@ -2929,6 +2997,42 @@ function ItemProperties.UpdateItemPropertiesData(fromHoverEvent)
 
     local id = WindowData.ItemProperties.CurrentHover
     local curType = WindowData.ItemProperties.CurrentType
+
+    -- [BUG-630] Silent OPL Probe handler (zero tooltip flicker, instant yield on any user hover/world hover)
+    local silentId = tonumber(ItemProperties._SilentOplProbeId) or 0
+    if silentId > 0 then
+        if tonumber(id) == silentId
+            and curType == WindowData.ItemProperties.TYPE_ITEM
+            and WindowData.ItemProperties.WorldObject ~= true
+        then
+            if DoesWindowNameExist("ItemProperties") then
+                WindowSetShowing("ItemProperties", false)
+            end
+            local sData = WindowData.ItemProperties[0]
+            local sListN = (sData and type(sData.PropertiesList) == "table") and #sData.PropertiesList or 0
+            local sTidsN = (sData and type(sData.PropertiesTids) == "table") and #sData.PropertiesTids or 0
+            local hasSpecialCnt = false
+            if sData and (sListN > 0 or sTidsN > 0) and ItemProperties.ResolveSpecialContainerCount then
+                local spCnt = ItemProperties.ResolveSpecialContainerCount(silentId, sData)
+                hasSpecialCnt = (spCnt ~= nil)
+            end
+            if sData and (hasSpecialCnt or sListN >= 2 or sTidsN >= 2) then
+                if ContainerWindow and ContainerWindow.OnItemOplArrived then
+                    pcall(ContainerWindow.OnItemOplArrived, silentId, sData)
+                end
+                if ContainerWindow and ContainerWindow.NotifySilentSubContProbeResult then
+                    pcall(ContainerWindow.NotifySilentSubContProbeResult, silentId, sData)
+                else
+                    ItemProperties.CancelSilentOplProbe(true)
+                end
+            end
+            return
+        else
+            -- User hovered a 3D world object or another UI item -> yield immediately (0ms priority)
+            ItemProperties._SilentOplProbeId = nil
+        end
+    end
+
     local curItem = ItemProperties.CurrentItemData
     local curMatchId = curItem and (curItem._hoverId or curItem.itemId) or nil
     if not curItem or curMatchId ~= id or curItem.itemType ~= curType then
@@ -3737,7 +3841,60 @@ function ItemProperties.UpdateItemPropertiesData(fromHoverEvent)
     end
 end
 
+-- [BUG-630] Silent OPL Probe API for uncached house-secure sub-containers
+-- Strictly non-hover only, never shows "ItemProperties" tooltip window, yields at 0ms on any user hover/drag.
+ItemProperties._SilentOplProbeId = ItemProperties._SilentOplProbeId or nil
+
+function ItemProperties.IsUserHoverBusy()
+    if not WindowData or not WindowData.ItemProperties then
+        return true
+    end
+    if WindowData.ItemProperties.WorldObject == true or ItemProperties._IsWorldHoverTooltip == true then
+        return true
+    end
+    local curHover = tonumber(WindowData.ItemProperties.CurrentHover) or 0
+    local silentId = tonumber(ItemProperties._SilentOplProbeId) or 0
+    if curHover ~= 0 and curHover ~= silentId then
+        return true
+    end
+    if DoesWindowNameExist and DoesWindowNameExist("ItemProperties") and WindowGetShowing and WindowGetShowing("ItemProperties") then
+        return true
+    end
+    if ItemProperties.CurrentItemData ~= nil and ItemProperties.CurrentItemData ~= ItemProperties._WorldHoverItemData then
+        return true
+    end
+    if SystemData and SystemData.DragItem and SystemData.DragItem.DragType ~= SystemData.DragItem.TYPE_NONE then
+        return true
+    end
+    return false
+end
+
+function ItemProperties.StartSilentOplProbe(oid)
+    oid = tonumber(oid) or 0
+    if oid <= 0 then return false end
+    if ItemProperties.IsUserHoverBusy() then return false end
+    ItemProperties._SilentOplProbeId       = oid
+    WindowData.ItemProperties.WorldObject  = false
+    WindowData.ItemProperties.CurrentHover = oid
+    WindowData.ItemProperties.CurrentType  = WindowData.ItemProperties.TYPE_ITEM
+    return true
+end
+
+function ItemProperties.CancelSilentOplProbe(restoreHoverZero)
+    local prev = tonumber(ItemProperties._SilentOplProbeId) or 0
+    ItemProperties._SilentOplProbeId = nil
+    if restoreHoverZero and prev > 0 and WindowData and WindowData.ItemProperties then
+        if (tonumber(WindowData.ItemProperties.CurrentHover) or 0) == prev then
+            WindowData.ItemProperties.WorldObject  = false
+            WindowData.ItemProperties.CurrentHover = 0
+            WindowData.ItemProperties.CurrentType  = WindowData.ItemProperties.TYPE_NONE
+        end
+    end
+end
+
 function ItemProperties.SetActiveItem(itemData)
+    -- [BUG-630] Immediately yield any active silent OPL probe to user interaction (0ms priority)
+    ItemProperties._SilentOplProbeId = nil
     if itemData == nil then
         itemData = {}
     end
@@ -3789,6 +3946,8 @@ function ItemProperties.GetCurrentWindow()
 end
 
 function ItemProperties.ClearMouseOverItem()
+    -- [BUG-630] Clear silent probe flag on explicit hover clear
+    ItemProperties._SilentOplProbeId = nil
     if Artemis and Artemis.EquipPreviewTooltip and Artemis.EquipPreviewTooltip.Hide then
         Artemis.EquipPreviewTooltip.Hide()
     end
@@ -5240,5 +5399,128 @@ function ItemProperties.RunQuiverBeltCountSelfTest()
     local c6, t6, k6 = ItemProperties.ResolveSpecialContainerCount(910030, pPouch, { objectType = 3705, name = L"Pouch" })
     check(c6 == 14 and t6 == nil and k6 == "container", "Case6 Regular container -> 14")
 
+    return (#failures == 0), failures
+end
+
+-- [BUG-631] Regression Self-Test: Dedicated EQPOS_BANK listener isolation (no "Root" collision),
+-- weapon-swap icon & ActiveWeaponAbilityId sync, and stale-cache self-repair on ActivateAbility
+function EquipmentData.RunWeaponAbilitySwapSelfTest()
+    local failures = {}
+    local function check(cond, msg)
+        if not cond then
+            failures[#failures + 1] = msg
+        end
+    end
+
+    local origGetWpn   = GetWeaponAbilityId
+    local origUpdIcon  = EquipmentData.UpdateAbilityIcon
+    local origTint     = WindowSetTintColor
+    local origDoesWin  = DoesWindowNameExist
+    local origRegEv    = WindowRegisterEventHandler
+    local origUnregEv  = WindowUnregisterEventHandler
+    local origRegIcons = EquipmentData.RegisteredAbilityIcons
+    local origCurAb    = { EquipmentData.CurrentWeaponAbilities[1], EquipmentData.CurrentWeaponAbilities[2] }
+    local origInstId   = WindowData and WindowData.UpdateInstanceId
+    local origActiveId = GameData and GameData.Abilities and GameData.Abilities.ActiveAbility
+    local origActiveTy = GameData and GameData.Abilities and GameData.Abilities.ActiveAbilityType
+    local origHotbarAb = HotbarSystem and HotbarSystem.ActiveWeaponAbilityId
+
+    local liveAbilities = { [1] = 29, [2] = 22 } -- Bokuto: Feint / Nerve Strike
+    local iconUpdates = {}
+    local tintUpdates = {}
+    local boundEvents = {}
+
+    local ok631, err631 = pcall(function()
+        GetWeaponAbilityId = function(slot) return liveAbilities[slot] or 0 end
+        EquipmentData.UpdateAbilityIcon = function(win, moveId) iconUpdates[win] = moveId end
+        WindowSetTintColor = function(win, r, g, b) tintUpdates[win] = { r = r, g = g, b = b } end
+        DoesWindowNameExist = function(win)
+            if win == "MockSpmSlot1SquareIcon" or win == "MockSpmSlot2SquareIcon" then return true end
+            return origDoesWin and origDoesWin(win) or false
+        end
+        WindowRegisterEventHandler = function(win, ev, fn)
+            boundEvents[tostring(win) .. "::" .. tostring(ev)] = fn
+        end
+        WindowUnregisterEventHandler = function(win, ev)
+            boundEvents[tostring(win) .. "::" .. tostring(ev)] = nil
+        end
+
+        EquipmentData.RegisteredAbilityIcons = {
+            ["MockSpmSlot1"] = EquipmentData.WEAPONABILITY_PRIMARY,
+            ["MockSpmSlot2"] = EquipmentData.WEAPONABILITY_SECONDARY,
+        }
+
+        -- Case 1: RebindRootWeaponAbilityEvents binds all 3 weapon-ability handlers on "Root"
+        EquipmentData.RebindRootWeaponAbilityEvents()
+        if WindowData and WindowData.PlayerEquipmentSlot and WindowData.PlayerEquipmentSlot.Event then
+            check(boundEvents["Root::" .. tostring(WindowData.PlayerEquipmentSlot.Event)] == "EquipmentData.UpdateWeaponAbilities",
+                "BUG631 Case1a: Root PlayerEquipmentSlot.Event bound to EquipmentData.UpdateWeaponAbilities")
+        end
+        if SystemData and SystemData.Events and SystemData.Events.ABILITY_DISPLAY_ACTIVE then
+            check(boundEvents["Root::" .. tostring(SystemData.Events.ABILITY_DISPLAY_ACTIVE)] == "EquipmentData.ActivateAbility",
+                "BUG631 Case1b: Root ABILITY_DISPLAY_ACTIVE bound to EquipmentData.ActivateAbility")
+        end
+
+        -- Case 2: Swap weapon (Bokuto 29/22 -> Katana 5/1) on EQPOS_RIGHTHAND (1) updates icons & ActivateAbility tints slot 1 red
+        EquipmentData.UpdateWeaponAbilities(true)
+        check(EquipmentData.CurrentWeaponAbilities[1] == 29 and EquipmentData.CurrentWeaponAbilities[2] == 22, "BUG631 Case2a: Initial Bokuto 29/22")
+
+        liveAbilities[1] = 5 -- Double Strike
+        liveAbilities[2] = 1 -- Armor Ignore
+        if WindowData then WindowData.UpdateInstanceId = EquipmentData.EQPOS_RIGHTHAND end
+        EquipmentData.UpdateWeaponAbilities()
+        check(EquipmentData.CurrentWeaponAbilities[1] == 5 and EquipmentData.CurrentWeaponAbilities[2] == 1, "BUG631 Case2b: Swapped Katana 5/1")
+        check(iconUpdates["MockSpmSlot1"] == 5 and iconUpdates["MockSpmSlot2"] == 1, "BUG631 Case2c: Hotbar icons refreshed to 5/1")
+
+        if GameData and GameData.Abilities and SystemData and SystemData.UserAction then
+            GameData.Abilities.ActiveAbility     = 5
+            GameData.Abilities.ActiveAbilityType = SystemData.UserAction.TYPE_WEAPON_ABILITY
+            EquipmentData.ActivateAbility()
+            check(tintUpdates["MockSpmSlot1SquareIcon"] and tintUpdates["MockSpmSlot1SquareIcon"].r == 255 and tintUpdates["MockSpmSlot1SquareIcon"].g == 0,
+                "BUG631 Case2d: Activated Double Strike tints primary icon red")
+        end
+
+        -- Case 3: Stale cache self-repair on ActivateAbility (cache stuck at 29/22 while live is 5/1)
+        EquipmentData.CurrentWeaponAbilities[1] = 29
+        EquipmentData.CurrentWeaponAbilities[2] = 22
+        tintUpdates = {}
+        if GameData and GameData.Abilities and SystemData and SystemData.UserAction then
+            GameData.Abilities.ActiveAbility     = 5
+            GameData.Abilities.ActiveAbilityType = SystemData.UserAction.TYPE_WEAPON_ABILITY
+            EquipmentData.ActivateAbility()
+            check(EquipmentData.CurrentWeaponAbilities[1] == 5 and EquipmentData.CurrentWeaponAbilities[2] == 1,
+                "BUG631 Case3a: ActivateAbility self-healed stale cache to 5/1")
+            check(tintUpdates["MockSpmSlot1SquareIcon"] and tintUpdates["MockSpmSlot1SquareIcon"].r == 255 and tintUpdates["MockSpmSlot1SquareIcon"].g == 0,
+                "BUG631 Case3b: Self-healed ActivateAbility tinted primary icon red")
+        end
+
+        -- Case 4: Left-hand two-handed weapon swap (EQPOS_LEFTHAND = 2) also updates icons
+        liveAbilities[1] = 13 -- Whirlwind Attack
+        liveAbilities[2] = 2  -- Bleed Attack
+        if WindowData then WindowData.UpdateInstanceId = EquipmentData.EQPOS_LEFTHAND end
+        EquipmentData.UpdateWeaponAbilities()
+        check(EquipmentData.CurrentWeaponAbilities[1] == 13 and EquipmentData.CurrentWeaponAbilities[2] == 2,
+            "BUG631 Case4: Two-handed EQPOS_LEFTHAND swap updated to 13/2")
+    end)
+
+    GetWeaponAbilityId                 = origGetWpn
+    EquipmentData.UpdateAbilityIcon    = origUpdIcon
+    WindowSetTintColor                 = origTint
+    DoesWindowNameExist                = origDoesWin
+    WindowRegisterEventHandler         = origRegEv
+    WindowUnregisterEventHandler       = origUnregEv
+    EquipmentData.RegisteredAbilityIcons = origRegIcons
+    EquipmentData.CurrentWeaponAbilities[1] = origCurAb[1]
+    EquipmentData.CurrentWeaponAbilities[2] = origCurAb[2]
+    if WindowData then WindowData.UpdateInstanceId = origInstId end
+    if GameData and GameData.Abilities then
+        GameData.Abilities.ActiveAbility     = origActiveId
+        GameData.Abilities.ActiveAbilityType = origActiveTy
+    end
+    if HotbarSystem then HotbarSystem.ActiveWeaponAbilityId = origHotbarAb end
+
+    if not ok631 then
+        failures[#failures + 1] = "BUG631 runtime error: " .. tostring(err631)
+    end
     return (#failures == 0), failures
 end

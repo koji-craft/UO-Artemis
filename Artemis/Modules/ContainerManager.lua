@@ -2031,6 +2031,31 @@ function ContainerWindow.OnContainerItemPropertiesUpdate()
     local winId = (dialog and tonumber(WindowGetId(dialog))) or 0
     if winId ~= updId then return end
     ContainerWindow.UpdateContainerTitle(winId)
+
+    -- [BUG-629] Keep SubContCountCache & parent slot synced when an open nested sub-container receives its own OPL
+    local pData = WindowData and WindowData.ItemProperties and WindowData.ItemProperties[winId]
+    if pData and ExtractContainerCountsFromOPL then
+        local oplCur = ExtractContainerCountsFromOPL(pData)
+        if oplCur ~= nil then
+            if ContainerWindow.MarkConfirmedSubContainer then
+                ContainerWindow.MarkConfirmedSubContainer(winId)
+            end
+            if ContainerWindow.SetSubContCountCacheEntry then
+                ContainerWindow.SetSubContCountCacheEntry(winId, {
+                    count = oplCur,
+                    text  = nil,
+                    kind  = "container",
+                    at    = (Interface and tonumber(Interface.TimeSinceLogin)) or 0,
+                })
+            end
+            if ContainerWindow.ItemLocationMap and ContainerWindow.ItemLocationMap[winId] then
+                local parentId = ContainerWindow.ItemLocationMap[winId].containerId
+                if parentId and parentId ~= 0 and parentId ~= winId and DoesWindowNameExist("ContainerWindow_" .. parentId) then
+                    ContainerWindow.UpdateObject("ContainerWindow_" .. parentId, winId)
+                end
+            end
+        end
+    end
 end
 
 function ContainerWindow.UpdateHeaderControls(id, winW)
@@ -3078,6 +3103,345 @@ function ContainerWindow.ApplyTheme()
     -- [BUG-060] All containers (Grid & List) are permanently decoupled from global 7-theme switching.
 end
 
+-- [BUG-404 / BUG-629] O(1) known container/quiver lookup shared by ClassifyItemVisualCategory & IsSubContainerOrQuiverCandidate
+local KNOWN_CONTAINER_OBJTYPES = nil
+local function EnsureKnownContainerObjTypes()
+    if KNOWN_CONTAINER_OBJTYPES then return KNOWN_CONTAINER_OBJTYPES end
+    local tbl = {
+        -- Extra quiver / container types not always listed in ContainersInfo
+        [11010] = true, [11011] = true, [12215] = true, [12657] = true, -- Elven / Serpent Skin / Infinity Quivers
+        [9002]  = true, [9003]  = true, -- Gift Box
+        [2472]  = true, [2473]  = true, [2474]  = true, [2475]  = true,
+        [2476]  = true, [2477]  = true, [2482]  = true,
+        [3648]  = true, [3649]  = true, [3650]  = true, [3651]  = true,
+        [3701]  = true, [3702]  = true, [3705]  = true, [3706]  = true,
+        [3712]  = true, [9909]  = true,
+    }
+    if ContainersInfo and type(ContainersInfo.Data) == "table" then
+        for _, entry in pairs(ContainersInfo.Data) do
+            if type(entry) == "table" and type(entry.ItemsId) == "table" then
+                for _, id in ipairs(entry.ItemsId) do
+                    local n = tonumber(id)
+                    if n and n > 0 then
+                        tbl[n] = true
+                    end
+                end
+            end
+        end
+    end
+    KNOWN_CONTAINER_OBJTYPES = tbl
+    return tbl
+end
+
+-- [BUG-629] Bounded scalar caches for sub-container item counts & OPL-confirmed sub-containers (max 256, zero VA bloat)
+local SUB_CONT_CACHE_MAX     = 256
+local CONFIRMED_SUB_CONT_MAX = 256
+ContainerWindow.SubContCountCache           = ContainerWindow.SubContCountCache           or {}
+ContainerWindow.SubContCountCacheCount      = ContainerWindow.SubContCountCacheCount      or 0
+ContainerWindow.ConfirmedSubContainers      = ContainerWindow.ConfirmedSubContainers      or {}
+ContainerWindow.ConfirmedSubContainersCount = ContainerWindow.ConfirmedSubContainersCount or 0
+-- [BUG-630] Sub-container-only silent OPL probe queue (serial 1-by-1, non-hover only, 0 tooltip flicker)
+ContainerWindow.SilentSubContQueue          = ContainerWindow.SilentSubContQueue          or {}
+ContainerWindow.SilentSubContHead           = ContainerWindow.SilentSubContHead           or 1
+ContainerWindow.SilentSubContQueued         = ContainerWindow.SilentSubContQueued         or {}
+ContainerWindow.SilentSubContActive         = ContainerWindow.SilentSubContActive         or nil
+ContainerWindow._NextSilentProbeAt          = ContainerWindow._NextSilentProbeAt          or 0
+
+function ContainerWindow.EnqueueSilentSubContProbe(oid, containerId, retries)
+    oid = tonumber(oid) or 0
+    containerId = tonumber(containerId) or 0
+    if oid <= 0 or containerId <= 0 then return false end
+    if ContainerWindow.SubContCountCache and ContainerWindow.SubContCountCache[oid] ~= nil then
+        return false
+    end
+    if ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[oid] ~= nil then
+        return false
+    end
+    if not (ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[containerId] ~= nil) then
+        return false
+    end
+    ContainerWindow.SilentSubContQueued = ContainerWindow.SilentSubContQueued or {}
+    if ContainerWindow.SilentSubContQueued[oid] then
+        return false
+    end
+    if ContainerWindow.SilentSubContActive and ContainerWindow.SilentSubContActive.oid == oid then
+        return false
+    end
+    ContainerWindow.SilentSubContQueue = ContainerWindow.SilentSubContQueue or {}
+    ContainerWindow.SilentSubContQueue[#ContainerWindow.SilentSubContQueue + 1] = {
+        oid         = oid,
+        containerId = containerId,
+        retries     = tonumber(retries) or 0,
+    }
+    ContainerWindow.SilentSubContQueued[oid] = true
+    return true
+end
+
+function ContainerWindow.NotifySilentSubContProbeResult(oid, data)
+    oid = tonumber(oid) or 0
+    if oid <= 0 then return end
+    local act = ContainerWindow.SilentSubContActive
+    if act and act.oid == oid then
+        ContainerWindow.SilentSubContActive = nil
+        if ContainerWindow.SilentSubContQueued then
+            ContainerWindow.SilentSubContQueued[oid] = nil
+        end
+        ContainerWindow._NextSilentProbeAt = ((Interface and tonumber(Interface.TimeSinceLogin)) or 0) + 0.04
+    end
+    if ItemProperties and ItemProperties.CancelSilentOplProbe then
+        ItemProperties.CancelSilentOplProbe(true)
+    end
+end
+
+function ContainerWindow.CancelSilentSubContProbesForContainer(containerId)
+    local targetCid = tonumber(containerId)
+    local act = ContainerWindow.SilentSubContActive
+    if act and (targetCid == nil or act.containerId == targetCid) then
+        ContainerWindow.SilentSubContActive = nil
+        if ContainerWindow.SilentSubContQueued then
+            ContainerWindow.SilentSubContQueued[act.oid] = nil
+        end
+        if ItemProperties and ItemProperties.CancelSilentOplProbe then
+            ItemProperties.CancelSilentOplProbe(true)
+        end
+    end
+    if targetCid == nil then
+        ContainerWindow.SilentSubContQueue  = {}
+        ContainerWindow.SilentSubContHead   = 1
+        ContainerWindow.SilentSubContQueued = {}
+        return
+    end
+    local q = ContainerWindow.SilentSubContQueue
+    local head = ContainerWindow.SilentSubContHead or 1
+    if q and head <= #q then
+        for i = head, #q do
+            local req = q[i]
+            if req and req.containerId == targetCid then
+                if ContainerWindow.SilentSubContQueued then
+                    ContainerWindow.SilentSubContQueued[req.oid] = nil
+                end
+                q[i] = nil
+            end
+        end
+    end
+end
+
+function ContainerWindow.ProcessSilentSubContProbeQueue(now)
+    now = tonumber(now) or ((Interface and tonumber(Interface.TimeSinceLogin)) or 0)
+    local act = ContainerWindow.SilentSubContActive
+    if act then
+        local oid = act.oid
+        local cid = act.containerId
+        local parentOpen = (cid and ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[cid] ~= nil)
+            and (not DoesWindowNameExist or DoesWindowNameExist("ContainerWindow_" .. cid))
+        local alreadyDone = (ContainerWindow.SubContCountCache and ContainerWindow.SubContCountCache[oid] ~= nil)
+            or (ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[oid] ~= nil)
+        if (not parentOpen) or alreadyDone then
+            ContainerWindow.SilentSubContActive = nil
+            if ContainerWindow.SilentSubContQueued then
+                ContainerWindow.SilentSubContQueued[oid] = nil
+            end
+            if ItemProperties and ItemProperties.CancelSilentOplProbe then
+                ItemProperties.CancelSilentOplProbe(true)
+            end
+            ContainerWindow._NextSilentProbeAt = now + 0.04
+        elseif ItemProperties and (tonumber(ItemProperties._SilentOplProbeId) or 0) ~= oid then
+            -- Yielded cleanly to user hover; re-queue if under retry cap so it resumes once user hover ends
+            ContainerWindow.SilentSubContActive = nil
+            if ContainerWindow.SilentSubContQueued then
+                ContainerWindow.SilentSubContQueued[oid] = nil
+            end
+            if (act.retries or 0) < 2 then
+                ContainerWindow.EnqueueSilentSubContProbe(oid, cid, (act.retries or 0) + 1)
+            end
+        elseif (now - (act.startedAt or 0)) >= 0.65 then
+            -- Timeout guard -> restore CurrentHover=0 and retry up to 2 times
+            ContainerWindow.SilentSubContActive = nil
+            if ContainerWindow.SilentSubContQueued then
+                ContainerWindow.SilentSubContQueued[oid] = nil
+            end
+            if ItemProperties and ItemProperties.CancelSilentOplProbe then
+                ItemProperties.CancelSilentOplProbe(true)
+            end
+            if (act.retries or 0) < 2 then
+                ContainerWindow.EnqueueSilentSubContProbe(oid, cid, (act.retries or 0) + 1)
+            end
+            ContainerWindow._NextSilentProbeAt = now + 0.06
+        end
+    end
+
+    if not ContainerWindow.SilentSubContActive
+        and ItemProperties and ItemProperties.IsUserHoverBusy and ItemProperties.StartSilentOplProbe
+        and now >= (ContainerWindow._NextSilentProbeAt or 0)
+        and not ItemProperties.IsUserHoverBusy()
+    then
+        local q = ContainerWindow.SilentSubContQueue
+        local head = ContainerWindow.SilentSubContHead or 1
+        while q and head <= #q do
+            local req = q[head]
+            q[head] = nil
+            head = head + 1
+            if req and req.oid and req.containerId then
+                local oid = req.oid
+                local cid = req.containerId
+                local parentOpen = (ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[cid] ~= nil)
+                    and (not DoesWindowNameExist or DoesWindowNameExist("ContainerWindow_" .. cid))
+                local alreadyDone = (ContainerWindow.SubContCountCache and ContainerWindow.SubContCountCache[oid] ~= nil)
+                    or (ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[oid] ~= nil)
+                if parentOpen and not alreadyDone then
+                    if ItemProperties.StartSilentOplProbe(oid) then
+                        ContainerWindow.SilentSubContActive = {
+                            oid         = oid,
+                            containerId = cid,
+                            startedAt   = now,
+                            retries     = req.retries or 0,
+                        }
+                        break
+                    else
+                        head = head - 1
+                        q[head] = req
+                        break
+                    end
+                elseif ContainerWindow.SilentSubContQueued then
+                    ContainerWindow.SilentSubContQueued[oid] = nil
+                end
+            end
+        end
+        if not q or head > #q then
+            ContainerWindow.SilentSubContQueue = {}
+            ContainerWindow.SilentSubContHead  = 1
+        else
+            ContainerWindow.SilentSubContHead = head
+        end
+    end
+end
+
+function ContainerWindow.SetSubContCountCacheEntry(oid, entry)
+    oid = tonumber(oid) or 0
+    if oid <= 0 then return end
+    ContainerWindow.SubContCountCache = ContainerWindow.SubContCountCache or {}
+    local existed = (ContainerWindow.SubContCountCache[oid] ~= nil)
+    if entry == nil then
+        if existed then
+            ContainerWindow.SubContCountCache[oid] = nil
+            ContainerWindow.SubContCountCacheCount = math.max(0, (ContainerWindow.SubContCountCacheCount or 1) - 1)
+        end
+        return
+    end
+    ContainerWindow.SubContCountCache[oid] = {
+        count = entry.count,
+        text  = entry.text,
+        kind  = entry.kind,
+        at    = entry.at or ((Interface and tonumber(Interface.TimeSinceLogin)) or 0),
+    }
+    if not existed then
+        ContainerWindow.SubContCountCacheCount = (ContainerWindow.SubContCountCacheCount or 0) + 1
+        if ContainerWindow.SubContCountCacheCount > SUB_CONT_CACHE_MAX then
+            local evictCandidates = {}
+            local fallbackCandidates = {}
+            local openConts = ContainerWindow.OpenContainers or {}
+            local locMap    = ContainerWindow.ItemLocationMap or {}
+            local totalLive = 0
+            for k, v in pairs(ContainerWindow.SubContCountCache) do
+                totalLive = totalLive + 1
+                local loc = locMap[k]
+                local inOpen = (openConts[k] ~= nil) or (loc and loc.containerId and openConts[loc.containerId] ~= nil)
+                local atVal = (type(v) == "table" and tonumber(v.at)) or 0
+                if not inOpen and not (DoesPlayerHaveItem and DoesPlayerHaveItem(k) == true) then
+                    evictCandidates[#evictCandidates + 1] = { id = k, at = atVal }
+                elseif not inOpen then
+                    fallbackCandidates[#fallbackCandidates + 1] = { id = k, at = atVal }
+                end
+            end
+            ContainerWindow.SubContCountCacheCount = totalLive
+            if totalLive > SUB_CONT_CACHE_MAX then
+                local needEvict = totalLive - math.floor(SUB_CONT_CACHE_MAX * 0.75)
+                if #evictCandidates > 1 then
+                    table.sort(evictCandidates, function(a, b) return a.at < b.at end)
+                end
+                for i = 1, math.min(needEvict, #evictCandidates) do
+                    ContainerWindow.SubContCountCache[evictCandidates[i].id] = nil
+                    totalLive = totalLive - 1
+                    needEvict = needEvict - 1
+                end
+                if needEvict > 0 and #fallbackCandidates > 0 then
+                    if #fallbackCandidates > 1 then
+                        table.sort(fallbackCandidates, function(a, b) return a.at < b.at end)
+                    end
+                    for i = 1, math.min(needEvict, #fallbackCandidates) do
+                        ContainerWindow.SubContCountCache[fallbackCandidates[i].id] = nil
+                        totalLive = totalLive - 1
+                    end
+                end
+                ContainerWindow.SubContCountCacheCount = totalLive
+            end
+        end
+    end
+end
+
+function ContainerWindow.MarkConfirmedSubContainer(oid)
+    oid = tonumber(oid) or 0
+    if oid <= 0 then return end
+    ContainerWindow.ConfirmedSubContainers = ContainerWindow.ConfirmedSubContainers or {}
+    local existed = (ContainerWindow.ConfirmedSubContainers[oid] ~= nil)
+    ContainerWindow.ConfirmedSubContainers[oid] = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+    if not existed then
+        ContainerWindow.ConfirmedSubContainersCount = (ContainerWindow.ConfirmedSubContainersCount or 0) + 1
+        if ContainerWindow.ConfirmedSubContainersCount > CONFIRMED_SUB_CONT_MAX then
+            local cands = {}
+            local openConts = ContainerWindow.OpenContainers or {}
+            local locMap    = ContainerWindow.ItemLocationMap or {}
+            local totalLive = 0
+            for k, atVal in pairs(ContainerWindow.ConfirmedSubContainers) do
+                totalLive = totalLive + 1
+                local loc = locMap[k]
+                local inOpen = (openConts[k] ~= nil) or (loc and loc.containerId and openConts[loc.containerId] ~= nil)
+                if not inOpen then
+                    cands[#cands + 1] = { id = k, at = tonumber(atVal) or 0 }
+                end
+            end
+            ContainerWindow.ConfirmedSubContainersCount = totalLive
+            if totalLive > CONFIRMED_SUB_CONT_MAX and #cands > 0 then
+                table.sort(cands, function(a, b) return a.at < b.at end)
+                local needEvict = totalLive - math.floor(CONFIRMED_SUB_CONT_MAX * 0.75)
+                for i = 1, math.min(needEvict, #cands) do
+                    ContainerWindow.ConfirmedSubContainers[cands[i].id] = nil
+                    totalLive = totalLive - 1
+                end
+                ContainerWindow.ConfirmedSubContainersCount = totalLive
+            end
+        end
+    end
+end
+
+-- [BUG-629] Helper: distinguish genuine multi-line OPL from 0-line shell / 1-line name-only stub OPL
+local function IsCompleteSubContProps(pData)
+    if type(pData) ~= "table" then return false end
+    local tidsN = (type(pData.PropertiesTids) == "table") and #pData.PropertiesTids or 0
+    local listN = (type(pData.PropertiesList) == "table") and #pData.PropertiesList or 0
+    return (tidsN >= 2) or (listN >= 2)
+end
+
+-- [BUG-629] Helper: safely release ItemProperties registration only when not hovered, pinned, or in-flight
+local function SafeReleaseSubContProp(oid)
+    oid = tonumber(oid) or 0
+    if oid <= 0 then return false end
+    if not (WindowData and WindowData.ItemProperties and WindowData.ItemProperties[oid] and UnregisterWindowData) then
+        return false
+    end
+    if WindowData.ItemProperties.CurrentHover == oid then
+        return false
+    end
+    local isPinned = (ItemProperties and ItemProperties.IsPinnedObjectProps and ItemProperties.IsPinnedObjectProps(oid))
+        or (ItemProperties and ItemProperties.PendingRegisteredProps and ItemProperties.PendingRegisteredProps[oid] ~= nil)
+        or (ContainerWindow.ChargeInFlight and ContainerWindow.ChargeInFlight[oid] ~= nil)
+    if isPinned then
+        return false
+    end
+    pcall(UnregisterWindowData, WindowData.ItemProperties.Type, oid)
+    return true
+end
+
 -- Categorize an item for Grid Slot Color Framing:
 --   "gold"       : Currency, Gold, Checks, Gems
 --   "container"  : Sub-bags, Pouches, Boxes, Chests
@@ -3090,29 +3454,68 @@ function ContainerWindow.ClassifyItemVisualCategory(item, objectId)
     end
     local objType = tonumber(item.objectType) or 0
     local hueId   = tonumber(item.hueId) or 0
-    local rawName = item.name and tostring(item.name) or ""
+    local oid     = tonumber(objectId or item.objectId) or 0
+    -- [BUG-629] Decode UOSA wstring properly via Artemis.S / WStringToString (tostring(wstring) breaks Japanese keywords!)
+    local rawName = ""
+    if item.name and item.name ~= L"" then
+        if type(item.name) == "string" then
+            rawName = item.name
+        else
+            rawName = (Artemis and Artemis.S and Artemis.S(item.name))
+                or (WStringToString and WStringToString(item.name))
+                or ""
+        end
+    end
+    local lowName = (rawName ~= "") and string.lower(rawName) or ""
 
     -- 1. Gold / Currency / Gems
     if objType == 3821 or objType == 3824 or objType == 5359 or (objType >= 3855 and objType <= 3888) then
         return "gold"
     end
-    if string.find(rawName, "ゴールド", 1, true) or string.find(rawName, "小切手", 1, true)
+    if string.find(rawName, "ゴールド", 1, true) -- loc-skip:opl-match
+        or string.find(rawName, "小切手", 1, true) -- loc-skip:opl-match
         or string.find(rawName, "Gold", 1, true) or string.find(rawName, "Check", 1, true) then
         return "gold"
     end
 
-    -- 2. Sub-Containers / Bags / Pouches / Boxes
-    if objType == 3701 or objType == 3702 or objType == 3705 or objType == 3706
-        or objType == 2472 or objType == 2473 or objType == 2474 or objType == 2475
-        or objType == 2476 or objType == 2477 or objType == 3712 or objType == 9909
-        or (objType >= 3648 and objType <= 3651) then
+    -- 2. Sub-Containers / Bags / Pouches / Boxes (Confirmed OPL + full ContainersInfo.Data + JP/EN keywords)
+    if oid > 0 and ContainerWindow.ConfirmedSubContainers and ContainerWindow.ConfirmedSubContainers[oid] then
         return "container"
     end
-    if string.find(rawName, "バッグ", 1, true) or string.find(rawName, "ポーチ", 1, true)
-        or string.find(rawName, "バックパック", 1, true) or string.find(rawName, "袋", 1, true)
-        or string.find(rawName, "チェスト", 1, true) or string.find(rawName, "Bag", 1, true)
-        or string.find(rawName, "Pouch", 1, true) or string.find(rawName, "Backpack", 1, true)
-        or string.find(rawName, "Box", 1, true) or string.find(rawName, "Chest", 1, true) then
+    if objType > 0 and EnsureKnownContainerObjTypes()[objType] then
+        return "container"
+    end
+    if string.find(rawName, "バッグ", 1, true) -- loc-skip:opl-match
+        or string.find(rawName, "ポーチ", 1, true) -- loc-skip:opl-match
+        or string.find(rawName, "バックパック", 1, true) -- loc-skip:opl-match
+        or string.find(rawName, "袋", 1, true) -- loc-skip:opl-match
+        or string.find(rawName, "チェスト", 1, true) -- loc-skip:opl-match
+        or string.find(rawName, "木箱", 1, true) -- loc-skip:opl-match
+        or string.find(rawName, "宝箱", 1, true) -- loc-skip:opl-match
+        or string.find(rawName, "ボックス", 1, true) -- loc-skip:opl-match
+        or string.find(rawName, "サッチェル", 1, true) -- loc-skip:opl-match
+        or string.find(rawName, "トランク", 1, true) -- loc-skip:opl-match
+        or string.find(rawName, "かご", 1, true) -- loc-skip:opl-match
+        or string.find(rawName, "バスケット", 1, true) -- loc-skip:opl-match
+        or string.find(rawName, "クレート", 1, true) -- loc-skip:opl-match
+        or string.find(rawName, "樽", 1, true) -- loc-skip:opl-match
+        or string.find(rawName, "たんす", 1, true) -- loc-skip:opl-match
+        or string.find(rawName, "キャビネット", 1, true) -- loc-skip:opl-match
+        or string.find(rawName, "金庫", 1, true) -- loc-skip:opl-match
+        or string.find(lowName, "bag", 1, true)
+        or string.find(lowName, "pouch", 1, true)
+        or string.find(lowName, "backpack", 1, true)
+        or string.find(lowName, "box", 1, true)
+        or string.find(lowName, "chest", 1, true)
+        or string.find(lowName, "satchel", 1, true)
+        or string.find(lowName, "trunk", 1, true)
+        or string.find(lowName, "basket", 1, true)
+        or string.find(lowName, "crate", 1, true)
+        or string.find(lowName, "keg", 1, true)
+        or string.find(lowName, "barrel", 1, true)
+        or string.find(lowName, "cabinet", 1, true)
+        or string.find(lowName, "strongbox", 1, true)
+        or string.find(lowName, "armoire", 1, true) then
         return "container"
     end
 
@@ -3124,9 +3527,12 @@ function ContainerWindow.ClassifyItemVisualCategory(item, objectId)
         or (objType >= 7981 and objType <= 8044) then
         return "consumable"
     end
-    if string.find(rawName, "ポーション", 1, true) or string.find(rawName, "包帯", 1, true)
-        or string.find(rawName, "スクロール", 1, true) or string.find(rawName, "ブック", 1, true)
-        or string.find(rawName, "本", 1, true) or string.find(rawName, "Potion", 1, true)
+    if string.find(rawName, "ポーション", 1, true) -- loc-skip:opl-match
+        or string.find(rawName, "包帯", 1, true) -- loc-skip:opl-match
+        or string.find(rawName, "スクロール", 1, true) -- loc-skip:opl-match
+        or string.find(rawName, "ブック", 1, true) -- loc-skip:opl-match
+        or string.find(rawName, "本", 1, true) -- loc-skip:opl-match
+        or string.find(rawName, "Potion", 1, true)
         or string.find(rawName, "Bandage", 1, true) or string.find(rawName, "Scroll", 1, true)
         or string.find(rawName, "Book", 1, true) then
         return "consumable"
@@ -4634,7 +5040,32 @@ function ContainerWindow.UpdateContents(id, forceUpdate)
         ContainerWindow.SnapshotPlayerSubBagItems(id, false)
     end
 
-    -- If this container is itself a sub-container inside another open container (e.g. backpack),
+    -- [BUG-629] Persist confirmed container identity & live count into SubContCountCache so parent slot count survives closing
+    do
+        local selfObj   = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[id]
+        local selfProps = WindowData and WindowData.ItemProperties and WindowData.ItemProperties[id]
+        local isSpecialSelf = (ItemProperties and ItemProperties.IsQuiverItem and ItemProperties.IsQuiverItem(selfObj, selfProps))
+            or (ItemProperties and ItemProperties.IsFirstAidBeltItem and ItemProperties.IsFirstAidBeltItem(selfObj, selfProps))
+        local liveCacheCnt = numItems
+        if isSpecialSelf and ItemProperties and ItemProperties.SumLiveOrSnapshotContainerQuantity then
+            local sSum = ItemProperties.SumLiveOrSnapshotContainerQuantity(id, true)
+            if sSum ~= nil then liveCacheCnt = sSum end
+        elseif selfProps and ExtractContainerCountsFromOPL then
+            local oplCur = ExtractContainerCountsFromOPL(selfProps)
+            if oplCur ~= nil and oplCur >= numItems then
+                liveCacheCnt = oplCur
+            end
+        end
+        ContainerWindow.MarkConfirmedSubContainer(id)
+        ContainerWindow.SetSubContCountCacheEntry(id, {
+            count = liveCacheCnt,
+            text  = nil,
+            kind  = isSpecialSelf and "special" or "container",
+            at    = (Interface and tonumber(Interface.TimeSinceLogin)) or 0,
+        })
+    end
+
+    -- If this container is itself a sub-container inside another open container (e.g. backpack / house secure),
     -- immediately refresh its slot in the parent container so its bottom-left item count stays in sync!
     if ContainerWindow.ItemLocationMap and ContainerWindow.ItemLocationMap[id] then
         local parentId = ContainerWindow.ItemLocationMap[id].containerId
@@ -4670,47 +5101,28 @@ function ContainerWindow.UpdateContents(id, forceUpdate)
     ContainerWindow.CheckPlayerCorpseRecovered(id, false)
 end
 
--- [BUG-404] O(1) known container/quiver lookup to prevent 47-125x single-frame OPL bursts on non-container items
-local KNOWN_CONTAINER_OBJTYPES = nil
-local function EnsureKnownContainerObjTypes()
-    if KNOWN_CONTAINER_OBJTYPES then return KNOWN_CONTAINER_OBJTYPES end
-    local tbl = {
-        -- Extra quiver / container types not always listed in ContainersInfo
-        [11010] = true, [11011] = true, [12215] = true, [12657] = true, -- Elven / Serpent Skin / Infinity Quivers
-        [9002]  = true, [9003]  = true, -- Gift Box
-        [2482]  = true, [3701]  = true, [3702] = true, [3705] = true, -- Backpack / Bag / Pouch
-    }
-    if ContainersInfo and type(ContainersInfo.Data) == "table" then
-        for _, entry in pairs(ContainersInfo.Data) do
-            if type(entry) == "table" and type(entry.ItemsId) == "table" then
-                for _, id in ipairs(entry.ItemsId) do
-                    local n = tonumber(id)
-                    if n and n > 0 then
-                        tbl[n] = true
-                    end
-                end
-            end
-        end
-    end
-    KNOWN_CONTAINER_OBJTYPES = tbl
-    return tbl
-end
-
 local function IsSubContainerOrQuiverCandidate(item, objectId)
-    if not item and objectId and objectId ~= 0 and WindowData and WindowData.ObjectInfo then
-        item = WindowData.ObjectInfo[objectId]
+    local oid = tonumber(objectId or (item and item.objectId)) or 0
+    if oid > 0 and ContainerWindow.ConfirmedSubContainers and ContainerWindow.ConfirmedSubContainers[oid] then
+        return true
+    end
+    if not item and oid > 0 and WindowData and WindowData.ObjectInfo then
+        item = WindowData.ObjectInfo[oid]
     end
     if item then
         local ot = tonumber(item.objectType) or 0
         if ot > 0 and EnsureKnownContainerObjTypes()[ot] then
             return true
         end
-        if ContainerWindow.ClassifyItemVisualCategory and ContainerWindow.ClassifyItemVisualCategory(item, objectId) == "container" then
+        if ContainerWindow.ClassifyItemVisualCategory and ContainerWindow.ClassifyItemVisualCategory(item, oid) == "container" then
             return true
         end
         local nameW = item.name
         if nameW and nameW ~= L"" then
-            local s = (Artemis and Artemis.S and Artemis.S(nameW)) or (WStringToString and WStringToString(nameW)) or ""
+            local s = (type(nameW) == "string") and nameW
+                or (Artemis and Artemis.S and Artemis.S(nameW))
+                or (WStringToString and WStringToString(nameW))
+                or ""
             if s ~= "" then
                 local low = string.lower(s)
                 if string.find(s, "矢筒", 1, true) -- loc-skip:opl-match
@@ -4724,11 +5136,28 @@ local function IsSubContainerOrQuiverCandidate(item, objectId)
                     or string.find(s, "バッグ", 1, true) -- loc-skip:opl-match
                     or string.find(s, "袋", 1, true) -- loc-skip:opl-match
                     or string.find(s, "ポーチ", 1, true) -- loc-skip:opl-match
+                    or string.find(s, "サッチェル", 1, true) -- loc-skip:opl-match
+                    or string.find(s, "トランク", 1, true) -- loc-skip:opl-match
+                    or string.find(s, "かご", 1, true) -- loc-skip:opl-match
+                    or string.find(s, "バスケット", 1, true) -- loc-skip:opl-match
+                    or string.find(s, "クレート", 1, true) -- loc-skip:opl-match
+                    or string.find(s, "樽", 1, true) -- loc-skip:opl-match
+                    or string.find(s, "たんす", 1, true) -- loc-skip:opl-match
+                    or string.find(s, "キャビネット", 1, true) -- loc-skip:opl-match
+                    or string.find(s, "金庫", 1, true) -- loc-skip:opl-match
                     or string.find(low, "box", 1, true)
                     or string.find(low, "bag", 1, true)
                     or string.find(low, "pouch", 1, true)
                     or string.find(low, "chest", 1, true)
                     or string.find(low, "backpack", 1, true)
+                    or string.find(low, "satchel", 1, true)
+                    or string.find(low, "trunk", 1, true)
+                    or string.find(low, "basket", 1, true)
+                    or string.find(low, "crate", 1, true)
+                    or string.find(low, "keg", 1, true)
+                    or string.find(low, "barrel", 1, true)
+                    or string.find(low, "cabinet", 1, true)
+                    or string.find(low, "strongbox", 1, true)
                 then
                     return true
                 end
@@ -4755,17 +5184,30 @@ function ContainerWindow.GetSubContainerItemCount(objectId, item, containerId, f
         or (ItemProperties and ItemProperties.IsFirstAidBeltItem and ItemProperties.IsFirstAidBeltItem(item, existingProps))
 
     -- 1. If the sub-container is currently open:
-    --    For Quiver / First Aid Belt return total stack quantity sum (not stack count 1); for regular bags return numItems.
+    --    For Quiver / First Aid Belt return total stack quantity sum (not stack count 1); for regular bags return OPL/numItems.
     if ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[objectId]
         and WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[objectId]
         and WindowData.ContainerWindow[objectId].numItems ~= nil then
         if isQuiverOrBelt and ItemProperties and ItemProperties.SumLiveOrSnapshotContainerQuantity then
             local liveSum = ItemProperties.SumLiveOrSnapshotContainerQuantity(objectId, true)
             if liveSum ~= nil then
+                ContainerWindow.MarkConfirmedSubContainer(objectId)
+                ContainerWindow.SetSubContCountCacheEntry(objectId, { count = liveSum, text = nil, kind = "special" })
                 return liveSum, nil
             end
         end
-        return tonumber(WindowData.ContainerWindow[objectId].numItems), nil
+        local openNum = tonumber(WindowData.ContainerWindow[objectId].numItems)
+        if existingProps and ExtractContainerCountsFromOPL then
+            local oplCur = ExtractContainerCountsFromOPL(existingProps)
+            if oplCur ~= nil and (openNum == nil or oplCur >= openNum) then
+                openNum = oplCur
+            end
+        end
+        if openNum ~= nil then
+            ContainerWindow.MarkConfirmedSubContainer(objectId)
+            ContainerWindow.SetSubContCountCacheEntry(objectId, { count = openNum, text = nil, kind = "container" })
+        end
+        return openNum, nil
     end
 
     -- 1b. [BUG-562] For loaded First Aid Belt snapshot (after login scan or open), return exact bandage count with 0 extra OPL!
@@ -4774,15 +5216,27 @@ function ContainerWindow.GetSubContainerItemCount(objectId, item, containerId, f
     then
         local snapSum = ItemProperties.SumLiveOrSnapshotContainerQuantity(objectId, false)
         if snapSum ~= nil then
+            ContainerWindow.MarkConfirmedSubContainer(objectId)
+            ContainerWindow.SetSubContCountCacheEntry(objectId, { count = snapSum, text = nil, kind = "first_aid_belt" })
             return snapSum, nil
+        end
+    end
+
+    -- 1c. [BUG-629] Fast-path scalar SubContCountCache (0 packets, 0 ItemProperties registrations, survives sub-bag close/redraw)
+    if forceRefresh then
+        ContainerWindow.SetSubContCountCacheEntry(objectId, nil)
+    elseif ContainerWindow.SubContCountCache and ContainerWindow.SubContCountCache[objectId] then
+        local cachedSub = ContainerWindow.SubContCountCache[objectId]
+        if cachedSub.count ~= nil then
+            return cachedSub.count, cachedSub.text
         end
     end
 
     -- 2. Inspect ItemProperties via shared ItemProperties.ResolveSpecialContainerCount (Quiver / First Aid Belt / Container)
     -- [BUG-404] Passive read if already registered; only issue new RegisterWindowData for sub-container/quiver/belt candidates!
     if WindowData and WindowData.ItemProperties then
-        local isSubCand = IsSubContainerOrQuiverCandidate(item, objectId)
-        local isHovered = (WindowData.ItemProperties.CurrentHover == objectId)
+        local isSubCand   = IsSubContainerOrQuiverCandidate(item, objectId)
+        local isHovered   = (WindowData.ItemProperties.CurrentHover == objectId)
         local hasExisting = (WindowData.ItemProperties[objectId] ~= nil)
         if not hasExisting and not isSubCand then
             if WindowData.ContainerWindow and WindowData.ContainerWindow[objectId]
@@ -4791,8 +5245,8 @@ function ContainerWindow.GetSubContainerItemCount(objectId, item, containerId, f
             end
             return nil, nil
         end
-        if forceRefresh and isSubCand and not isHovered and hasExisting and UnregisterWindowData then
-            pcall(UnregisterWindowData, WindowData.ItemProperties.Type, objectId)
+        if forceRefresh and isSubCand and not isHovered and hasExisting then
+            SafeReleaseSubContProp(objectId)
         end
         local wasRegistered = (WindowData.ItemProperties[objectId] ~= nil)
         if not wasRegistered and isSubCand and RegisterWindowData then
@@ -4800,23 +5254,58 @@ function ContainerWindow.GetSubContainerItemCount(objectId, item, containerId, f
         end
 
         local data = WindowData.ItemProperties[objectId]
-        if data and ((data.PropertiesTids and #data.PropertiesTids > 0) or (data.PropertiesList and #data.PropertiesList > 0)) then
+        local hasAnyProps = (data ~= nil) and ((data.PropertiesTids and #data.PropertiesTids > 0) or (data.PropertiesList and #data.PropertiesList > 0))
+        if hasAnyProps then
             local spCnt, spText, spKind = nil, nil, nil
             if ItemProperties and ItemProperties.ResolveSpecialContainerCount then
                 spCnt, spText, spKind = ItemProperties.ResolveSpecialContainerCount(objectId, data, item)
             end
+            local isComplete = IsCompleteSubContProps(data)
 
-            local isPinned = (ItemProperties and ItemProperties.IsPinnedObjectProps and ItemProperties.IsPinnedObjectProps(objectId))
-                or (ItemProperties and ItemProperties.PendingRegisteredProps and ItemProperties.PendingRegisteredProps[objectId] ~= nil)
-            if not wasRegistered and not isHovered and not isPinned and UnregisterWindowData then
-                pcall(UnregisterWindowData, WindowData.ItemProperties.Type, objectId)
+            if spCnt ~= nil then
+                ContainerWindow.MarkConfirmedSubContainer(objectId)
+                ContainerWindow.SetSubContCountCacheEntry(objectId, {
+                    count = spCnt,
+                    text  = spText,
+                    kind  = spKind or "container",
+                    at    = (Interface and tonumber(Interface.TimeSinceLogin)) or 0,
+                })
+                if not wasRegistered then
+                    SafeReleaseSubContProp(objectId)
+                end
+                if ContainerWindow.PendingSubContProps then
+                    ContainerWindow.PendingSubContProps[objectId] = nil
+                end
+                return spCnt, spText
+            end
+
+            -- [BUG-629] Guard against 1-line name-only stub OPL (#PropertiesTids < 2 and #PropertiesList < 2):
+            -- Do NOT prematurely UnregisterWindowData or drop polling; keep waiting until real multi-line OPL arrives!
+            if isSubCand and not isComplete then
+                if containerId and containerId ~= 0 then
+                    ContainerWindow.PendingSubContProps = ContainerWindow.PendingSubContProps or {}
+                    if not ContainerWindow.PendingSubContProps[objectId] then
+                        ContainerWindow.PendingSubContProps[objectId] = {
+                            containerId    = containerId,
+                            attempts       = 0,
+                            registeredByUs = (not wasRegistered),
+                            nextCheckAt    = ((Interface and Interface.TimeSinceLogin) or 0) + 0.08,
+                        }
+                    elseif not wasRegistered then
+                        ContainerWindow.PendingSubContProps[objectId].registeredByUs = true
+                    end
+                elseif not wasRegistered then
+                    SafeReleaseSubContProp(objectId)
+                end
+                return nil, nil
+            end
+
+            -- Genuine complete OPL (2+ lines) with no container count -> release safely and harvest charges if present
+            if not wasRegistered then
+                SafeReleaseSubContProp(objectId)
             end
             if ContainerWindow.PendingSubContProps then
                 ContainerWindow.PendingSubContProps[objectId] = nil
-            end
-
-            if spCnt ~= nil then
-                return spCnt, spText
             end
             if spKind == "first_aid_belt" then
                 return nil, nil
@@ -4843,19 +5332,20 @@ function ContainerWindow.GetSubContainerItemCount(objectId, item, containerId, f
             end
         else
             -- PropertiesTids not yet populated by C++ engine; if this is a container item, keep registered and poll on FastTick
-            local isPinned = (ItemProperties and ItemProperties.IsPinnedObjectProps and ItemProperties.IsPinnedObjectProps(objectId))
-                or (ItemProperties and ItemProperties.PendingRegisteredProps and ItemProperties.PendingRegisteredProps[objectId] ~= nil)
             if containerId and containerId ~= 0 and isSubCand then
                 ContainerWindow.PendingSubContProps = ContainerWindow.PendingSubContProps or {}
                 if not ContainerWindow.PendingSubContProps[objectId] then
                     ContainerWindow.PendingSubContProps[objectId] = {
-                        containerId = containerId,
-                        attempts    = 0,
-                        nextCheckAt = ((Interface and Interface.TimeSinceLogin) or 0) + 0.08,
+                        containerId    = containerId,
+                        attempts       = 0,
+                        registeredByUs = (not wasRegistered),
+                        nextCheckAt    = ((Interface and Interface.TimeSinceLogin) or 0) + 0.08,
                     }
+                elseif not wasRegistered then
+                    ContainerWindow.PendingSubContProps[objectId].registeredByUs = true
                 end
-            elseif not wasRegistered and not isHovered and not isPinned and UnregisterWindowData then
-                pcall(UnregisterWindowData, WindowData.ItemProperties.Type, objectId)
+            elseif not wasRegistered then
+                SafeReleaseSubContProp(objectId)
             end
         end
     end
@@ -5761,6 +6251,47 @@ function ContainerWindow.ReleaseChargeQueueForContainer(containerId, keepAllowCl
             end
         end
     end
+    -- [BUG-629] Sweep unowned SubContCountCache / ConfirmedSubContainers entries no longer in any open container
+    -- (Preserves closed sub-container's own entry while its parent container remains open!)
+    if not keepAllowClosed and DoesPlayerHaveItem then
+        local openConts = ContainerWindow.OpenContainers or {}
+        local locMap    = ContainerWindow.ItemLocationMap or {}
+        if ContainerWindow.SubContCountCache and (ContainerWindow.SubContCountCacheCount or 0) > 0 then
+            for oid, _ in pairs(ContainerWindow.SubContCountCache) do
+                local loc = locMap[oid]
+                local inOtherOpen = (oid ~= containerId and openConts[oid] ~= nil)
+                    or (loc and loc.containerId and loc.containerId ~= containerId and openConts[loc.containerId] ~= nil)
+                if not inOtherOpen and DoesPlayerHaveItem(oid) ~= true then
+                    ContainerWindow.SetSubContCountCacheEntry(oid, nil)
+                end
+            end
+        end
+        if ContainerWindow.ConfirmedSubContainers and (ContainerWindow.ConfirmedSubContainersCount or 0) > 0 then
+            for oid, _ in pairs(ContainerWindow.ConfirmedSubContainers) do
+                local loc = locMap[oid]
+                local inOtherOpen = (oid ~= containerId and openConts[oid] ~= nil)
+                    or (loc and loc.containerId and loc.containerId ~= containerId and openConts[loc.containerId] ~= nil)
+                if not inOtherOpen and DoesPlayerHaveItem(oid) ~= true then
+                    ContainerWindow.ConfirmedSubContainers[oid] = nil
+                    ContainerWindow.ConfirmedSubContainersCount = math.max(0, (ContainerWindow.ConfirmedSubContainersCount or 1) - 1)
+                end
+            end
+        end
+    end
+    -- [BUG-629 / BUG-630] Clean up PendingSubContProps & SilentSubContQueue belonging to this closed container immediately
+    if ContainerWindow.PendingSubContProps then
+        for oid, req in pairs(ContainerWindow.PendingSubContProps) do
+            if req and req.containerId == containerId then
+                if req.registeredByUs ~= false then
+                    SafeReleaseSubContProp(oid)
+                end
+                ContainerWindow.PendingSubContProps[oid] = nil
+            end
+        end
+    end
+    if ContainerWindow.CancelSilentSubContProbesForContainer then
+        ContainerWindow.CancelSilentSubContProbesForContainer(containerId)
+    end
 end
 
 function ContainerWindow.EnqueueChargeOpl(oid, containerId, allowClosed, retries, forProtect, forBookTitle)
@@ -5989,6 +6520,37 @@ function ContainerWindow.OnItemOplArrived(oid, liveData)
         end
     end
 
+    -- [BUG-629] Immediately reflect sub-container count & confirmed container border on ANY OPL arrival (hover or async)
+    local subContChanged = false
+    if ItemProperties and ItemProperties.ResolveSpecialContainerCount then
+        local spCnt, spText, spKind = ItemProperties.ResolveSpecialContainerCount(oid, props, itemObj)
+        if spCnt ~= nil then
+            local wasConfirmed = (ContainerWindow.ConfirmedSubContainers and ContainerWindow.ConfirmedSubContainers[oid] ~= nil)
+            local prevSub = ContainerWindow.SubContCountCache and ContainerWindow.SubContCountCache[oid]
+            ContainerWindow.MarkConfirmedSubContainer(oid)
+            ContainerWindow.SetSubContCountCacheEntry(oid, {
+                count = spCnt,
+                text  = spText,
+                kind  = spKind or "container",
+                at    = (Interface and tonumber(Interface.TimeSinceLogin)) or 0,
+            })
+            if (not wasConfirmed)
+                or (prevSub == nil)
+                or (prevSub.count ~= spCnt)
+                or (prevSub.text ~= spText)
+            then
+                subContChanged = true
+            end
+            if ContainerWindow.PendingSubContProps and ContainerWindow.PendingSubContProps[oid] then
+                local pendReq = ContainerWindow.PendingSubContProps[oid]
+                ContainerWindow.PendingSubContProps[oid] = nil
+                if pendReq and pendReq.registeredByUs ~= false and not inFlightReq then
+                    SafeReleaseSubContProp(oid)
+                end
+            end
+        end
+    end
+
     local info = (ItemProperties and ItemProperties.ParseHotbarDisplayInfoFromProps)
         and ItemProperties.ParseHotbarDisplayInfoFromProps(oid, props, itemObj)
         or nil
@@ -6030,7 +6592,7 @@ function ContainerWindow.OnItemOplArrived(oid, liveData)
             and ContainerWindow.RegisteredItems[targetCid][oid]
         then
             local hadPrev = (prev ~= nil) and (prev.charges ~= false or (prev.transcendencePoints ~= nil and prev.transcendencePoints ~= false))
-            if newVal ~= false or newSot ~= false or hadPrev or protectChanged or bookTitleChanged then
+            if newVal ~= false or newSot ~= false or hadPrev or protectChanged or bookTitleChanged or subContChanged then
                 ContainerWindow.UpdateObject("ContainerWindow_" .. targetCid, oid)
             end
         end
@@ -6038,13 +6600,13 @@ function ContainerWindow.OnItemOplArrived(oid, liveData)
         if not bookTitlePending then
             SafeReleaseChargeInFlight(oid)
         end
-        if (protectChanged or bookTitleChanged) and targetCid and ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[targetCid]
+        if (protectChanged or bookTitleChanged or subContChanged) and targetCid and ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[targetCid]
             and ContainerWindow.RegisteredItems and ContainerWindow.RegisteredItems[targetCid]
             and ContainerWindow.RegisteredItems[targetCid][oid]
         then
             ContainerWindow.UpdateObject("ContainerWindow_" .. targetCid, oid)
         end
-    elseif (protectChanged or bookTitleChanged) and targetCid and ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[targetCid]
+    elseif (protectChanged or bookTitleChanged or subContChanged) and targetCid and ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[targetCid]
         and ContainerWindow.RegisteredItems and ContainerWindow.RegisteredItems[targetCid]
         and ContainerWindow.RegisteredItems[targetCid][oid]
     then
@@ -6573,10 +7135,12 @@ function ContainerWindow.HandleUpdateObjectEvent()
         ContainerWindow.UpdateContainerHeaderIcon(updateId)
     end
 
-    -- [BUG-387 / BUG-398 / BUG-496 / BUG-555] Invalidate cached charge, protection badge, book title & OPL snapshot on live ObjectInfo update
+    -- [BUG-387 / BUG-398 / BUG-496 / BUG-555 / BUG-629] Invalidate cached charge, protection badge, book title, sub-container count & OPL snapshot on live ObjectInfo update
+    local hadSubContCache = (ContainerWindow.SubContCountCache and ContainerWindow.SubContCountCache[updateId] ~= nil)
     if (ContainerWindow.ChargeCache and ContainerWindow.ChargeCache[updateId] ~= nil)
         or (ContainerWindow.ProtectCache and ContainerWindow.ProtectCache[updateId] ~= nil)
         or (ContainerWindow.BookTitleCache and ContainerWindow.BookTitleCache[updateId] ~= nil)
+        or hadSubContCache
     then
         if ContainerWindow.SetChargeCacheEntry then
             ContainerWindow.SetChargeCacheEntry(updateId, nil)
@@ -6593,6 +7157,9 @@ function ContainerWindow.HandleUpdateObjectEvent()
         elseif ContainerWindow.BookTitleCache then
             ContainerWindow.BookTitleCache[updateId] = nil
         end
+        if hadSubContCache and ContainerWindow.SetSubContCountCacheEntry then
+            ContainerWindow.SetSubContCountCacheEntry(updateId, nil)
+        end
         if ItemProperties and ItemProperties.InvalidateObjectPropsCache then
             pcall(ItemProperties.InvalidateObjectPropsCache, updateId)
         end
@@ -6600,6 +7167,16 @@ function ContainerWindow.HandleUpdateObjectEvent()
 
     for id, _ in pairs(ContainerWindow.OpenContainers) do
         if ContainerWindow.RegisteredItems[id] and ContainerWindow.RegisteredItems[id][updateId] then
+            if hadSubContCache and not (ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[updateId]) then
+                ContainerWindow.PendingSubContProps = ContainerWindow.PendingSubContProps or {}
+                ContainerWindow.PendingSubContProps[updateId] = {
+                    containerId    = id,
+                    attempts       = 0,
+                    forceRefresh   = true,
+                    registeredByUs = true,
+                    nextCheckAt    = ((Interface and Interface.TimeSinceLogin) or 0) + 0.12,
+                }
+            end
             ContainerWindow.UpdateObject("ContainerWindow_" .. id, updateId)
         end
     end
@@ -7559,12 +8136,16 @@ function ContainerWindow.OnItemRelease()
 
     -- Schedule sub-container item count refresh in case an item was dropped into a closed sub-bag
     if clickedObjId and clickedObjId ~= 0 and containerId and containerId ~= 0 then
+        if ContainerWindow.SetSubContCountCacheEntry then
+            ContainerWindow.SetSubContCountCacheEntry(clickedObjId, nil)
+        end
         ContainerWindow.PendingSubContProps = ContainerWindow.PendingSubContProps or {}
         ContainerWindow.PendingSubContProps[clickedObjId] = {
-            containerId  = containerId,
-            attempts     = 0,
-            forceRefresh = true,
-            nextCheckAt  = ((Interface and Interface.TimeSinceLogin) or 0) + 0.35,
+            containerId    = containerId,
+            attempts       = 0,
+            forceRefresh   = true,
+            registeredByUs = true,
+            nextCheckAt    = ((Interface and Interface.TimeSinceLogin) or 0) + 0.35,
         }
     end
 end
@@ -9742,42 +10323,91 @@ function Artemis.ContainerManager.OnFastTick()
         end
     end
 
-    -- Refresh sub-container item counts once C++ populates asynchronous ItemProperties (or after dropping an item into a sub-bag)
+    -- [BUG-629] Refresh sub-container item counts once C++ populates real multi-line OPL (guards against 1-line stub early release)
     if ContainerWindow.PendingSubContProps then
         for oid, req in pairs(ContainerWindow.PendingSubContProps) do
             if not req or not req.containerId or not ContainerWindow.OpenContainers[req.containerId] or not DoesWindowNameExist("ContainerWindow_" .. req.containerId) then
-                if WindowData and WindowData.ItemProperties and WindowData.ItemProperties[oid] and WindowData.ItemProperties.CurrentHover ~= oid and UnregisterWindowData then
-                    pcall(UnregisterWindowData, WindowData.ItemProperties.Type, oid)
+                if not req or req.registeredByUs ~= false then
+                    SafeReleaseSubContProp(oid)
                 end
                 ContainerWindow.PendingSubContProps[oid] = nil
             elseif now >= (req.nextCheckAt or 0) then
                 req.attempts = (req.attempts or 0) + 1
                 if req.forceRefresh and req.attempts == 1 and WindowData and WindowData.ItemProperties then
-                    if WindowData.ItemProperties[oid] and WindowData.ItemProperties.CurrentHover ~= oid and UnregisterWindowData then
-                        pcall(UnregisterWindowData, WindowData.ItemProperties.Type, oid)
+                    if ContainerWindow.SetSubContCountCacheEntry then
+                        ContainerWindow.SetSubContCountCacheEntry(oid, nil)
                     end
-                    if RegisterWindowData then
+                    SafeReleaseSubContProp(oid)
+                    if not WindowData.ItemProperties[oid] and RegisterWindowData then
                         pcall(RegisterWindowData, WindowData.ItemProperties.Type, oid)
+                        req.registeredByUs = true
                     end
                 end
                 local pData = WindowData and WindowData.ItemProperties and WindowData.ItemProperties[oid]
-                local hasOpenCont = (WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[oid] and WindowData.ContainerWindow[oid].numItems ~= nil)
-                if (pData and pData.PropertiesTids and #pData.PropertiesTids > 0) or hasOpenCont then
-                    ContainerWindow.PendingSubContProps[oid] = nil
-                    ContainerWindow.UpdateObject("ContainerWindow_" .. req.containerId, oid)
-                elseif req.attempts >= 12 then
-                    if WindowData and WindowData.ItemProperties and WindowData.ItemProperties[oid] and WindowData.ItemProperties.CurrentHover ~= oid and UnregisterWindowData then
-                        pcall(UnregisterWindowData, WindowData.ItemProperties.Type, oid)
+                local itemObj = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[oid]
+                local spCnt, spText, spKind = nil, nil, nil
+                if pData and ItemProperties and ItemProperties.ResolveSpecialContainerCount then
+                    spCnt, spText, spKind = ItemProperties.ResolveSpecialContainerCount(oid, pData, itemObj)
+                end
+                local isComplete = IsCompleteSubContProps(pData)
+                local hasOpenCont = (ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[oid] ~= nil
+                    and WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[oid]
+                    and WindowData.ContainerWindow[oid].numItems ~= nil)
+
+                if spCnt ~= nil or isComplete or hasOpenCont then
+                    if spCnt ~= nil then
+                        ContainerWindow.MarkConfirmedSubContainer(oid)
+                        ContainerWindow.SetSubContCountCacheEntry(oid, {
+                            count = spCnt,
+                            text  = spText,
+                            kind  = spKind or "container",
+                            at    = now,
+                        })
                     end
                     ContainerWindow.PendingSubContProps[oid] = nil
+                    if not hasOpenCont and req.registeredByUs ~= false then
+                        SafeReleaseSubContProp(oid)
+                    end
+                    ContainerWindow.UpdateObject("ContainerWindow_" .. req.containerId, oid)
+                elseif req.attempts >= 12 then
+                    if req.registeredByUs ~= false then
+                        SafeReleaseSubContProp(oid)
+                    end
+                    ContainerWindow.PendingSubContProps[oid] = nil
+                elseif ItemProperties and ItemProperties.StartSilentOplProbe
+                    and ((req.attempts == 1
+                        and (not pData
+                            or ((not pData.PropertiesTids or #pData.PropertiesTids == 0)
+                                and (not pData.PropertiesList or #pData.PropertiesList == 0))))
+                        or req.attempts == 3)
+                then
+                    -- [BUG-630] UOSA.exe does not send Packet 0xD6 for uncached RegisterWindowData alone;
+                    -- release registration immediately (0 leak) and hand off to non-hover Silent OPL Probe queue!
+                    if req.registeredByUs ~= false then
+                        SafeReleaseSubContProp(oid)
+                    end
+                    ContainerWindow.PendingSubContProps[oid] = nil
+                    ContainerWindow.EnqueueSilentSubContProbe(oid, req.containerId, 0)
                 else
-                    if WindowData and WindowData.ItemProperties and not WindowData.ItemProperties[oid] and RegisterWindowData then
+                    -- Safe bounce re-request at attempts 3 & 6 to recover from 1-line stub OPL under house-secure burst
+                    if (req.attempts == 3 or req.attempts == 6) and WindowData and WindowData.ItemProperties then
+                        if SafeReleaseSubContProp(oid) and RegisterWindowData then
+                            pcall(RegisterWindowData, WindowData.ItemProperties.Type, oid)
+                            req.registeredByUs = true
+                        end
+                    elseif WindowData and WindowData.ItemProperties and not WindowData.ItemProperties[oid] and RegisterWindowData then
                         pcall(RegisterWindowData, WindowData.ItemProperties.Type, oid)
+                        req.registeredByUs = true
                     end
                     req.nextCheckAt = now + 0.15
                 end
             end
         end
+    end
+
+    -- [BUG-630] Drive serial non-hover silent OPL probe queue for uncached house-secure sub-containers
+    if ContainerWindow.ProcessSilentSubContProbeQueue then
+        ContainerWindow.ProcessSilentSubContProbeQueue(now)
     end
 end
 
@@ -10014,6 +10644,8 @@ function Artemis.ContainerManager.OnCharacterSettingsReady()
     end
 end
 
+ContainerWindow.BANK_SLOT_EVT_WIN = "ArtemisBankSlotEventListener"
+
 function Artemis.ContainerManager.Initialize()
     ContainerWindow.RegisterSettingsModule()
 
@@ -10032,9 +10664,23 @@ function Artemis.ContainerManager.Initialize()
             ContainerWindow.PlayerBackpack = bp.objectId
         end
         ContainerWindow.ResolvePlayerBankId()
+        -- [BUG-631] Isolate EQPOS_BANK listener onto a dedicated hidden 1x1 window (NEVER register
+        -- PlayerEquipmentSlot.Event on "Root", which collides with EquipmentData.UpdateWeaponAbilities!)
         if WindowData.PlayerEquipmentSlot.Event and WindowRegisterEventHandler and not ContainerWindow._BankSlotEventRegistered then
-            ContainerWindow._BankSlotEventRegistered = true
-            pcall(WindowRegisterEventHandler, "Root", WindowData.PlayerEquipmentSlot.Event, "ContainerWindow.OnPlayerEquipmentSlotUpdate")
+            local evWin = ContainerWindow.BANK_SLOT_EVT_WIN
+            if not DoesWindowNameExist(evWin) and CreateWindowFromTemplate then
+                pcall(CreateWindowFromTemplate, evWin, "ArtemisSolidRectTemplate", "Root")
+            end
+            if DoesWindowNameExist(evWin) then
+                if WindowSetDimensions then pcall(WindowSetDimensions, evWin, 1, 1) end
+                if WindowSetHandleInput then pcall(WindowSetHandleInput, evWin, false) end
+                if WindowSetShowing then pcall(WindowSetShowing, evWin, false) end
+                if WindowUnregisterEventHandler then
+                    pcall(WindowUnregisterEventHandler, evWin, WindowData.PlayerEquipmentSlot.Event)
+                end
+                pcall(WindowRegisterEventHandler, evWin, WindowData.PlayerEquipmentSlot.Event, "ContainerWindow.OnPlayerEquipmentSlotUpdate")
+                ContainerWindow._BankSlotEventRegistered = true
+            end
         end
     end
 
@@ -10060,6 +10706,34 @@ function Artemis.ContainerManager.Shutdown()
     if Artemis.Scheduler then
         Artemis.Scheduler.Unregister("ContainerManagerDirtySync")
     end
+    -- [BUG-631] Cleanly unregister & destroy dedicated EQPOS_BANK listener window
+    if ContainerWindow._BankSlotEventRegistered then
+        local evWin = ContainerWindow.BANK_SLOT_EVT_WIN
+        if evWin and DoesWindowNameExist(evWin) then
+            if WindowData and WindowData.PlayerEquipmentSlot and WindowData.PlayerEquipmentSlot.Event and WindowUnregisterEventHandler then
+                pcall(WindowUnregisterEventHandler, evWin, WindowData.PlayerEquipmentSlot.Event)
+            end
+            if DestroyWindow then
+                pcall(DestroyWindow, evWin)
+            end
+        end
+        ContainerWindow._BankSlotEventRegistered = false
+    end
+    if ContainerWindow.PendingSubContProps then
+        for oid, req in pairs(ContainerWindow.PendingSubContProps) do
+            if not req or req.registeredByUs ~= false then
+                SafeReleaseSubContProp(oid)
+            end
+        end
+        ContainerWindow.PendingSubContProps = {}
+    end
+    if ContainerWindow.CancelSilentSubContProbesForContainer then
+        ContainerWindow.CancelSilentSubContProbesForContainer(nil)
+    end
+    ContainerWindow.SubContCountCache           = {}
+    ContainerWindow.SubContCountCacheCount      = 0
+    ContainerWindow.ConfirmedSubContainers      = {}
+    ContainerWindow.ConfirmedSubContainersCount = 0
 end
 
 -- [BUG-555] Self-test for Runebook / Runic Atlas OPL title extraction & O(1) objectType filter
@@ -10250,6 +10924,295 @@ function ContainerWindow.RunLootBoxSelfTest()
     check(pBlue and pBlue.bdr.r == 82 and pBlue.bg.b == 74, "Case6b blue palette")
     check(pRuby and pRuby.bdr.r == 235 and pRuby.bg.r == 62, "Case6c ruby palette")
     check(pBad == pDef, "Case6d invalid key falls back to purple")
+
+    return (#failures == 0), failures
+end
+
+-- [BUG-629] Regression Self-Test: House-secure sub-container JP wstring category, 1-line stub OPL protection,
+-- OnItemOplArrived instant sync & zero ItemProperties registration leak
+function ContainerWindow.RunSubContSelfTest()
+    local failures = {}
+    local function check(cond, msg)
+        if not cond then
+            failures[#failures + 1] = msg
+        end
+    end
+
+    -- Case 1: Japanese wstring ("26周年記念ギフトバッグ") & unknown objectType must classify as "container"
+    local jpGiftBagW = W("26周年記念ギフトバッグ") -- loc-skip:opl-match
+    check(ContainerWindow.ClassifyItemVisualCategory({ objectType = 45508, name = jpGiftBagW }, 99962910) == "container", "BUG629 Case1a: JP wstring gift bag (45508) -> container")
+    check(ContainerWindow.ClassifyItemVisualCategory({ objectType = 99999, name = jpGiftBagW }, 99962911) == "container", "BUG629 Case1b: JP wstring gift bag (unknown objType) -> container")
+    check(ContainerWindow.ClassifyItemVisualCategory({ objectType = 99999, name = L"Mystery Item" }, 99962912) == "standard", "BUG629 Case1c: Unconfirmed unknown item -> standard")
+
+    -- Case 2 & 3 & 4: 1-line stub OPL protection, OnItemOplArrived instant cache/border sync & zero registration leak
+    local mockParentCid = 99962900
+    local mockBoxOid    = 99962901
+    local mockGiftOid   = 99962902
+
+    local origOpenParent  = ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[mockParentCid]
+    local origRegParent   = ContainerWindow.RegisteredItems and ContainerWindow.RegisteredItems[mockParentCid]
+    local origLocBox      = ContainerWindow.ItemLocationMap and ContainerWindow.ItemLocationMap[mockBoxOid]
+    local origLocGift     = ContainerWindow.ItemLocationMap and ContainerWindow.ItemLocationMap[mockGiftOid]
+    local origObjBox      = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[mockBoxOid]
+    local origObjGift     = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[mockGiftOid]
+    local origPropsBox    = WindowData and WindowData.ItemProperties and WindowData.ItemProperties[mockBoxOid]
+    local origPropsGift   = WindowData and WindowData.ItemProperties and WindowData.ItemProperties[mockGiftOid]
+    local origRegFn       = RegisterWindowData
+    local origUnregFn     = UnregisterWindowData
+    local origUpdateObjFn = ContainerWindow.UpdateObject
+
+    local regNet = 0
+    local updateCalls = {}
+    local ok629, err629 = pcall(function()
+        ContainerWindow.OpenContainers  = ContainerWindow.OpenContainers  or {}
+        ContainerWindow.RegisteredItems = ContainerWindow.RegisteredItems or {}
+        ContainerWindow.ItemLocationMap = ContainerWindow.ItemLocationMap or {}
+        WindowData.ObjectInfo           = WindowData.ObjectInfo           or {}
+        WindowData.ItemProperties       = WindowData.ItemProperties       or {}
+
+        ContainerWindow.OpenContainers[mockParentCid]  = { isSecureTest = true }
+        ContainerWindow.RegisteredItems[mockParentCid] = { [mockBoxOid] = true, [mockGiftOid] = true }
+        ContainerWindow.ItemLocationMap[mockBoxOid]    = { containerId = mockParentCid }
+        ContainerWindow.ItemLocationMap[mockGiftOid]   = { containerId = mockParentCid }
+        WindowData.ObjectInfo[mockBoxOid]  = { objectId = mockBoxOid, objectType = 2472, name = L"wooden box", quantity = 1 }
+        WindowData.ObjectInfo[mockGiftOid] = { objectId = mockGiftOid, objectType = 99999, name = L"Anniversary Item", quantity = 1 }
+        WindowData.ItemProperties[mockBoxOid]  = nil
+        WindowData.ItemProperties[mockGiftOid] = nil
+        ContainerWindow.SetSubContCountCacheEntry(mockBoxOid, nil)
+        ContainerWindow.SetSubContCountCacheEntry(mockGiftOid, nil)
+        if ContainerWindow.ConfirmedSubContainers then
+            ContainerWindow.ConfirmedSubContainers[mockBoxOid]  = nil
+            ContainerWindow.ConfirmedSubContainers[mockGiftOid] = nil
+        end
+        if ContainerWindow.PendingSubContProps then
+            ContainerWindow.PendingSubContProps[mockBoxOid]  = nil
+            ContainerWindow.PendingSubContProps[mockGiftOid] = nil
+        end
+
+        RegisterWindowData = function(wType, id)
+            if WindowData.ItemProperties and wType == WindowData.ItemProperties.Type and id == mockBoxOid then
+                regNet = regNet + 1
+                -- Simulate C++ 1-line stub OPL before full 0xD6 packet arrives
+                WindowData.ItemProperties[mockBoxOid] = {
+                    PropertiesTids = { 1022472 },
+                    PropertiesList = { L"wooden box" },
+                }
+            end
+        end
+        UnregisterWindowData = function(wType, id)
+            if WindowData.ItemProperties and wType == WindowData.ItemProperties.Type and id == mockBoxOid then
+                regNet = regNet - 1
+                WindowData.ItemProperties[mockBoxOid] = nil
+            end
+        end
+        ContainerWindow.UpdateObject = function(winName, oid)
+            updateCalls[oid] = (updateCalls[oid] or 0) + 1
+        end
+
+        -- Case 2a: 1-line stub OPL must NOT prematurely unregister; must queue PendingSubContProps
+        local cntStub = ContainerWindow.GetSubContainerItemCount(mockBoxOid, WindowData.ObjectInfo[mockBoxOid], mockParentCid, false)
+        check(cntStub == nil, "BUG629 Case2a: 1-line stub returns nil")
+        check(regNet == 1 and WindowData.ItemProperties[mockBoxOid] ~= nil, "BUG629 Case2b: 1-line stub kept registered (no early release)")
+        check(ContainerWindow.PendingSubContProps and ContainerWindow.PendingSubContProps[mockBoxOid] ~= nil, "BUG629 Case2c: 1-line stub queued in PendingSubContProps")
+
+        -- Case 2b: Full OPL arrives via OnItemOplArrived -> caches count=1, confirms container, clears pending & releases registration
+        local fullBoxProps = {
+            PropertiesTids = { 1022472, 1073841 },
+            PropertiesList = { L"wooden box", W("内容: 1/125, 重量: 3") }, -- loc-skip:opl-match
+        }
+        WindowData.ItemProperties[mockBoxOid] = fullBoxProps
+        ContainerWindow.OnItemOplArrived(mockBoxOid, fullBoxProps)
+        check(ContainerWindow.SubContCountCache[mockBoxOid] and ContainerWindow.SubContCountCache[mockBoxOid].count == 1, "BUG629 Case2d: SubContCountCache populated with 1")
+        check(ContainerWindow.PendingSubContProps[mockBoxOid] == nil, "BUG629 Case2e: PendingSubContProps cleared on OPL arrival")
+        check(regNet == 0 and WindowData.ItemProperties[mockBoxOid] == nil, "BUG629 Case2f: ItemProperties safely released (0 leak)")
+        check((updateCalls[mockBoxOid] or 0) >= 1, "BUG629 Case2g: Parent slot refreshed immediately")
+
+        -- Subsequent read hits SubContCountCache with 0 new registrations
+        local cntCached = ContainerWindow.GetSubContainerItemCount(mockBoxOid, WindowData.ObjectInfo[mockBoxOid], mockParentCid, false)
+        check(cntCached == 1 and regNet == 0, "BUG629 Case2h: Subsequent redraw reads SubContCountCache with 0 registrations")
+
+        -- Case 3: Unknown objectType gift bag confirmed dynamically via OnItemOplArrived -> orange border + count 1
+        local fullGiftProps = {
+            PropertiesTids = { 1042971, 1073841 },
+            PropertiesList = { jpGiftBagW, W("内容: 1/125, 重量: 3") }, -- loc-skip:opl-match
+        }
+        ContainerWindow.OnItemOplArrived(mockGiftOid, fullGiftProps)
+        check(ContainerWindow.ConfirmedSubContainers[mockGiftOid] ~= nil, "BUG629 Case3a: Unknown objType added to ConfirmedSubContainers")
+        check(ContainerWindow.SubContCountCache[mockGiftOid] and ContainerWindow.SubContCountCache[mockGiftOid].count == 1, "BUG629 Case3b: Unknown objType cached with count=1")
+        check(ContainerWindow.ClassifyItemVisualCategory(WindowData.ObjectInfo[mockGiftOid], mockGiftOid) == "container", "BUG629 Case3c: Unknown objType now classifies as container (orange border)")
+        check((updateCalls[mockGiftOid] or 0) >= 1, "BUG629 Case3d: Parent slot refreshed for unknown gift bag")
+    end)
+
+    -- [BUG-630] Case 4a/4b/4c: Silent OPL Probe normal completion, 0ms user-hover yield & auto-resume, timeout/close cleanup
+    local mockBag630  = 99963001
+    local mockBag630b = 99963002
+    local origSilentId      = ItemProperties and ItemProperties._SilentOplProbeId
+    local origCurHover      = WindowData and WindowData.ItemProperties and WindowData.ItemProperties.CurrentHover
+    local origCurType       = WindowData and WindowData.ItemProperties and WindowData.ItemProperties.CurrentType
+    local origWorldObj      = WindowData and WindowData.ItemProperties and WindowData.ItemProperties.WorldObject
+    local origWorldFlag     = ItemProperties and ItemProperties._IsWorldHoverTooltip
+    local origCurItemData   = ItemProperties and ItemProperties.CurrentItemData
+    local origSlot0         = WindowData and WindowData.ItemProperties and WindowData.ItemProperties[0]
+    local origWinSetShow    = WindowSetShowing
+    local origWinGetShow    = WindowGetShowing
+    local origDoesWinExist  = DoesWindowNameExist
+    local origSilentQ       = ContainerWindow.SilentSubContQueue
+    local origSilentHead    = ContainerWindow.SilentSubContHead
+    local origSilentQueued  = ContainerWindow.SilentSubContQueued
+    local origSilentAct     = ContainerWindow.SilentSubContActive
+    local origNextSilentAt  = ContainerWindow._NextSilentProbeAt
+    local origObj630        = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[mockBag630]
+    local origObj630b       = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[mockBag630b]
+    local origLoc630        = ContainerWindow.ItemLocationMap and ContainerWindow.ItemLocationMap[mockBag630]
+    local origLoc630b       = ContainerWindow.ItemLocationMap and ContainerWindow.ItemLocationMap[mockBag630b]
+
+    local ok630, err630 = pcall(function()
+        if not (ItemProperties and ItemProperties.StartSilentOplProbe and ItemProperties.UpdateItemPropertiesData) then
+            failures[#failures + 1] = "BUG630 API missing on ItemProperties"
+            return
+        end
+        local ipShownCount = 0
+        local ipVisible    = false
+        WindowSetShowing = function(wName, show)
+            if wName == "ItemProperties" then
+                ipVisible = (show == true)
+                if show == true then ipShownCount = ipShownCount + 1 end
+            elseif origWinSetShow then
+                origWinSetShow(wName, show)
+            end
+        end
+        WindowGetShowing = function(wName)
+            if wName == "ItemProperties" then return ipVisible end
+            return origWinGetShow and origWinGetShow(wName) or false
+        end
+        DoesWindowNameExist = function(wName)
+            if wName == "ItemProperties" or wName == ("ContainerWindow_" .. mockParentCid) then return true end
+            return origDoesWinExist and origDoesWinExist(wName) or false
+        end
+
+        ContainerWindow.OpenContainers[mockParentCid]  = { isSecureTest = true }
+        ContainerWindow.RegisteredItems[mockParentCid] = { [mockBag630] = true, [mockBag630b] = true }
+        ContainerWindow.ItemLocationMap[mockBag630]    = { containerId = mockParentCid }
+        ContainerWindow.ItemLocationMap[mockBag630b]   = { containerId = mockParentCid }
+        WindowData.ObjectInfo[mockBag630]  = { objectId = mockBag630, objectType = 3701, name = L"bag", quantity = 1 }
+        WindowData.ObjectInfo[mockBag630b] = { objectId = mockBag630b, objectType = 2474, name = L"wooden box", quantity = 1 }
+        ContainerWindow.SetSubContCountCacheEntry(mockBag630, nil)
+        ContainerWindow.SetSubContCountCacheEntry(mockBag630b, nil)
+        ContainerWindow.SilentSubContQueue  = {}
+        ContainerWindow.SilentSubContHead   = 1
+        ContainerWindow.SilentSubContQueued = {}
+        ContainerWindow.SilentSubContActive = nil
+        ContainerWindow._NextSilentProbeAt  = 0
+
+        -- Idle non-hover state
+        ItemProperties._SilentOplProbeId       = nil
+        ItemProperties._IsWorldHoverTooltip    = false
+        ItemProperties.CurrentItemData         = ItemProperties._WorldHoverItemData
+        WindowData.ItemProperties.WorldObject  = false
+        WindowData.ItemProperties.CurrentHover = 0
+        WindowData.ItemProperties.CurrentType  = WindowData.ItemProperties.TYPE_NONE
+
+        -- Case 4a: Normal silent probe completion (tooltip never shown, count=13 cached, CurrentHover restored to 0)
+        check(ContainerWindow.EnqueueSilentSubContProbe(mockBag630, mockParentCid, 0) == true, "BUG630 Case4a1: Enqueue silent probe")
+        ContainerWindow.ProcessSilentSubContProbeQueue(100.0)
+        check(ItemProperties._SilentOplProbeId == mockBag630 and WindowData.ItemProperties.CurrentHover == mockBag630, "BUG630 Case4a2: StartSilentOplProbe active")
+        WindowData.ItemProperties[0] = {
+            PropertiesTids = { 1023701, 1072225, 1073841 },
+            PropertiesList = { L"bag", W("重量: 20 ストーン"), W("内容: 13/125, 重量: 16") }, -- loc-skip:opl-match
+        }
+        ItemProperties.UpdateItemPropertiesData(true)
+        check(ipShownCount == 0, "BUG630 Case4a3: ItemProperties tooltip never shown during silent probe")
+        check(ContainerWindow.SubContCountCache[mockBag630] and ContainerWindow.SubContCountCache[mockBag630].count == 13, "BUG630 Case4a4: SubContCountCache populated with 13")
+        check(WindowData.ItemProperties.CurrentHover == 0 and ItemProperties._SilentOplProbeId == nil, "BUG630 Case4a5: CurrentHover restored to 0")
+
+        -- Case 4b: User hover yields silent probe immediately at 0ms & auto-resumes after ClearMouseOverItem
+        check(ContainerWindow.EnqueueSilentSubContProbe(mockBag630b, mockParentCid, 0) == true, "BUG630 Case4b1: Enqueue 2nd silent probe")
+        ContainerWindow.ProcessSilentSubContProbeQueue(100.10)
+        check(ItemProperties._SilentOplProbeId == mockBag630b, "BUG630 Case4b2: 2nd probe active")
+        ItemProperties.SetActiveItem({ itemId = 777777, itemType = WindowData.ItemProperties.TYPE_ITEM })
+        check(ItemProperties._SilentOplProbeId == nil and WindowData.ItemProperties.CurrentHover == 777777, "BUG630 Case4b3: SetActiveItem yields probe at 0ms")
+        ContainerWindow.ProcessSilentSubContProbeQueue(100.15)
+        check(ContainerWindow.SilentSubContActive == nil and ContainerWindow.SilentSubContQueued[mockBag630b] == true, "BUG630 Case4b4: Interrupted probe re-queued while user hovers")
+        ItemProperties.ClearMouseOverItem()
+        ContainerWindow.ProcessSilentSubContProbeQueue(100.25)
+        check(ItemProperties._SilentOplProbeId == mockBag630b and ContainerWindow.SilentSubContActive and ContainerWindow.SilentSubContActive.oid == mockBag630b, "BUG630 Case4b5: Probe auto-resumes after ClearMouseOverItem")
+
+        -- Case 4c: Timeout & parent container close cleanly restores CurrentHover=0 with zero leak
+        ContainerWindow.ProcessSilentSubContProbeQueue(101.00)
+        check(WindowData.ItemProperties.CurrentHover == 0 and ItemProperties._SilentOplProbeId == nil, "BUG630 Case4c1: Timeout restores CurrentHover=0")
+        ContainerWindow.ProcessSilentSubContProbeQueue(101.10)
+        check(ContainerWindow.SilentSubContActive and ContainerWindow.SilentSubContActive.oid == mockBag630b, "BUG630 Case4c2: Retry started")
+        ContainerWindow.CancelSilentSubContProbesForContainer(mockParentCid)
+        check(ContainerWindow.SilentSubContActive == nil and WindowData.ItemProperties.CurrentHover == 0 and ItemProperties._SilentOplProbeId == nil, "BUG630 Case4c3: Parent close cancels active probe & restores CurrentHover=0")
+    end)
+
+    WindowSetShowing                 = origWinSetShow
+    WindowGetShowing                 = origWinGetShow
+    DoesWindowNameExist              = origDoesWinExist
+    ContainerWindow.SilentSubContQueue  = origSilentQ
+    ContainerWindow.SilentSubContHead   = origSilentHead
+    ContainerWindow.SilentSubContQueued = origSilentQueued
+    ContainerWindow.SilentSubContActive = origSilentAct
+    ContainerWindow._NextSilentProbeAt  = origNextSilentAt
+    if ItemProperties then
+        ItemProperties._SilentOplProbeId    = origSilentId
+        ItemProperties._IsWorldHoverTooltip = origWorldFlag
+        ItemProperties.CurrentItemData      = origCurItemData
+    end
+    if WindowData and WindowData.ItemProperties then
+        WindowData.ItemProperties.CurrentHover = origCurHover
+        WindowData.ItemProperties.CurrentType  = origCurType
+        WindowData.ItemProperties.WorldObject  = origWorldObj
+        WindowData.ItemProperties[0]           = origSlot0
+    end
+    if WindowData and WindowData.ObjectInfo then
+        WindowData.ObjectInfo[mockBag630]  = origObj630
+        WindowData.ObjectInfo[mockBag630b] = origObj630b
+    end
+    if ContainerWindow.ItemLocationMap then
+        ContainerWindow.ItemLocationMap[mockBag630]  = origLoc630
+        ContainerWindow.ItemLocationMap[mockBag630b] = origLoc630b
+    end
+    ContainerWindow.SetSubContCountCacheEntry(mockBag630, nil)
+    ContainerWindow.SetSubContCountCacheEntry(mockBag630b, nil)
+    if ContainerWindow.ConfirmedSubContainers then
+        ContainerWindow.ConfirmedSubContainers[mockBag630]  = nil
+        ContainerWindow.ConfirmedSubContainers[mockBag630b] = nil
+    end
+    if not ok630 then
+        failures[#failures + 1] = "BUG630 runtime error: " .. tostring(err630)
+    end
+
+    RegisterWindowData           = origRegFn
+    UnregisterWindowData         = origUnregFn
+    ContainerWindow.UpdateObject = origUpdateObjFn
+    if ContainerWindow.OpenContainers then ContainerWindow.OpenContainers[mockParentCid] = origOpenParent end
+    if ContainerWindow.RegisteredItems then ContainerWindow.RegisteredItems[mockParentCid] = origRegParent end
+    if ContainerWindow.ItemLocationMap then
+        ContainerWindow.ItemLocationMap[mockBoxOid]  = origLocBox
+        ContainerWindow.ItemLocationMap[mockGiftOid] = origLocGift
+    end
+    if WindowData and WindowData.ObjectInfo then
+        WindowData.ObjectInfo[mockBoxOid]  = origObjBox
+        WindowData.ObjectInfo[mockGiftOid] = origObjGift
+    end
+    if WindowData and WindowData.ItemProperties then
+        WindowData.ItemProperties[mockBoxOid]  = origPropsBox
+        WindowData.ItemProperties[mockGiftOid] = origPropsGift
+    end
+    ContainerWindow.SetSubContCountCacheEntry(mockBoxOid, nil)
+    ContainerWindow.SetSubContCountCacheEntry(mockGiftOid, nil)
+    if ContainerWindow.ConfirmedSubContainers then
+        ContainerWindow.ConfirmedSubContainers[mockBoxOid]  = nil
+        ContainerWindow.ConfirmedSubContainers[mockGiftOid] = nil
+    end
+    if ContainerWindow.PendingSubContProps then
+        ContainerWindow.PendingSubContProps[mockBoxOid]  = nil
+        ContainerWindow.PendingSubContProps[mockGiftOid] = nil
+    end
+    if not ok629 then
+        failures[#failures + 1] = "BUG629 runtime error: " .. tostring(err629)
+    end
 
     return (#failures == 0), failures
 end

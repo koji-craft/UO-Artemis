@@ -1436,6 +1436,23 @@ function CharacterAbilities.Refresh()
 		CharacterAbilities.NeedsRefresh = true
 		return
 	end
+	-- [BUG-631] Self-heal stale weapon ability cache on open/refresh if live C++ weapon abilities drifted
+	if not CharacterAbilities._SyncingWeaponAbilities
+		and GetWeaponAbilityId and EquipmentData and EquipmentData.CurrentWeaponAbilities
+		and EquipmentData.UpdateWeaponAbilities
+	then
+		local ok1, l1 = pcall(GetWeaponAbilityId, 1)
+		local ok2, l2 = pcall(GetWeaponAbilityId, 2)
+		local n1 = ok1 and tonumber(l1) or nil
+		local n2 = ok2 and tonumber(l2) or nil
+		if (n1 ~= nil and n1 ~= EquipmentData.CurrentWeaponAbilities[1])
+			or (n2 ~= nil and n2 ~= EquipmentData.CurrentWeaponAbilities[2])
+		then
+			CharacterAbilities._SyncingWeaponAbilities = true
+			pcall(EquipmentData.UpdateWeaponAbilities, true, true)
+			CharacterAbilities._SyncingWeaponAbilities = false
+		end
+	end
 	CharacterAbilities.NeedsRefresh = false
 	CharacterAbilities.UpdateLmcHeaderBadge()
 	CharacterAbilities.RenderActiveCards()

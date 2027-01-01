@@ -10472,6 +10472,16 @@ Loc.ExactMap = {
 	["⑫ 現在ターゲット中にも頭上矢印を常時表示"] = "12. Always Show Arrow on Current Target",
 	["ホバーしていない間も現在ターゲット対象の頭上へ矢印を表示（既定 OFF）"] = "Keep arrow above Current Target while not hovering (Default OFF)",
 	["【既定: OFF】ON にすると、HP バーをホバーしていない間も現在のターゲット対象（自キャラ除外）の頭上に矢印を常時表示します。バーホバー時はホバー先が最優先され、解除後に現在ターゲットへ自動復帰します（※現在ターゲット常時表示では方向ガイドは出しません）。"] = "[Default: OFF] When ON, displays the overhead arrow on your Current Target (excluding self) whenever you are not hovering a healthbar. Hovering any bar takes priority and returns to Current Target afterward (direction guide stays hover-only).",
+	-- BUG-626 (R-01-738): MessageConsole per-entry delete tooltips
+	["この通知を履歴から削除します"] = "Delete this notification from history",
+	["現在選択中の通知 1 件を履歴から削除します"] = "Delete the currently selected notification",
+	-- BUG-627 (R-01-739): VendorSearch OSI 1Plat+ fixed 2P cap notices
+	["[!] 1Plat以上(要確認)"] = "[!] 1Plat+ (Check)",
+	["[!] [1Plat以上オークション注意] OSI サーバー仕様により 1Plat(10億 gp)以上の出品は検索結果で一律 2,000,000,000 が返されます。実際の価格(1P+端数 / 2P / 3P 等)は現地オークション金庫内でご確認ください。"] = "[!] [1Plat+ Auction Notice] Per OSI server behavior, auctions at or above 1Plat (1B gp) always return 2,000,000,000 in search results. Verify the true price inside the auction safe.",
+	["[!] 注意: 表示は即決価格(未設定時は開始額)ですが、旧価格残存や1Plat以上の一律2P返却等、実価格と異なる場合があります。"] = "[!] Notice: Shows Buyout (or Bid), but OSI DB may retain prior prices or return fixed 2P for 1Plat+ items.",
+	["[!] サーバー仕様: 1P以上は一律2P返却 (実際は1P+端数〜数P)"] = "[!] Server spec: 1P+ returns fixed 2P (actual: 1P+ to multi-P)",
+	-- BUG-628 (R-01-740): VendorSearch neutral cached icon placeholder
+	["キャッシュ"] = "Cached",
 }
 
 Loc.PatternRules = {
@@ -11886,6 +11896,10 @@ Loc.PatternRules = {
 	{ "^［マップ］カスタムピンを登録しました: (.+) %((%d+), (%d+)%)$", "[Map] Saved custom pin: %1 (%2, %3)" },
 	{ "^✓ 貼付座標を反映: (.+) %((.+)%)$", "✓ Applied pasted coords: %1 (%2)" },
 	{ "^(%d+)/(%d+) %(最新%)$", "%1/%2 (Latest)" },
+	-- BUG-627 (R-01-739): VendorSearch OSI 1Plat+ fixed 2P cap dynamic notices
+	{ "^ %(※下行により安価な候補 (.+) あり%)$", " (*Cheaper item below: %1)" },
+	{ "^%[!] サーバー仕様で1P以上は一律2P返却 ※下行に(.+)あり!$", "[!] 1P+ returns fixed 2P (server spec) *%1 below!" },
+	{ "^%[!] 検索結果 (%d+) 件 %(頁 (%d+)(.*)%) — 1Plat以上出品あり %(サーバー仕様で一律2P返却、実価格は金庫確認%)$", "[!] %1 results (P.%2%3) - Contains 1Plat+ items (server returns fixed 2P; verify price in safe)" },
 	{ "^(.+) (%d+)マス$", "%1 %2t" },
 }
 

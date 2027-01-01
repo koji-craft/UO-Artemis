@@ -12,6 +12,7 @@ Artemis.VendorSearch = Artemis.VendorSearch or {}
 VendorSearchManager = Artemis.VendorSearch
 
 local VS = Artemis.VendorSearch
+local B  = {}
 local UI = nil
 
 -- Global compatibility table for any external scripts checking VendorSearch
@@ -2174,6 +2175,8 @@ function VS.StartBatchSearch(isConsumableQuickSearch, opts)
     VS.State.nextPageBtnWin       = nil
     VS.State.pageCache            = {}
     VS.State.pageHasSortWarn      = false
+    VS.State.pageHasSortInverted  = false
+    VS.State.pageHasPlatinumTier  = false
 
     local hasGump = VS.InspectServerSearchGump()
     if not hasGump then
@@ -2455,7 +2458,8 @@ local function GuessItemObjectType(firstLine, lowerName)
     elseif string.find(lowerName, "egg") or string.find(firstLine, "卵") then
         return 10248, nil
     end
-    return 3834, nil
+    -- BUG-628: Do not guess unrelated red spellbook (3834); return nil so cached slots render a neutral placeholder
+    return nil, nil
 end
 
 local function ResolveGumpWidgetId(btnWin, rawWin)
@@ -2512,7 +2516,7 @@ local function ParseTooltipDetails(rawTooltip)
         allLines        = {},
         propLines       = {},
         slotGuess       = nil,
-        objTypeGuess    = 3834,
+        objTypeGuess    = nil,
         durabilityCur   = nil,
         durabilityMax   = nil,
         durabilityState    = nil,
@@ -2573,7 +2577,7 @@ local function ParseTooltipDetails(rawTooltip)
             if pq and pq > 1 then
                 info.quantity = pq
                 local subObj, _ = GuessItemObjectType(parenItem, string.lower(parenItem))
-                if subObj and subObj ~= 3834 then
+                if subObj and subObj > 0 then
                     info.objTypeGuess = subObj
                 end
             end
@@ -2630,7 +2634,7 @@ local function ParseTooltipDetails(rawTooltip)
                     info.itemName = info.itemName .. " [" .. deedName .. "]"
                     info.allLines[1] = info.itemName
                     local subObj, _ = GuessItemObjectType(deedName, string.lower(deedName))
-                    if subObj and subObj ~= 3834 then
+                    if subObj and subObj > 0 then
                         info.objTypeGuess = subObj
                     end
                 end
@@ -3114,10 +3118,21 @@ function VS.ParseResultsGump()
         end
     end
 
+    -- BUG-627: Pre-classify Platinum tier & OSI fixed 2,000,000,000 (1Plat+) auction cap BEFORE [★最安] selection
+    for _, it in ipairs(items) do
+        local pNum    = tonumber(it.priceNum) or 0
+        local pDigits = (type(it.priceDigits) == "string" and it.priceDigits ~= "") and NormalizeDigits(it.priceDigits) or NormalizeDigits(pNum)
+        it.isPlatinumTier       = (it.isAuction == true and CompareDigits(pDigits, "1000000000") >= 0)
+        it.isAuctionServerCap2P = (it.isAuction == true and not it.isAuctionPriceLocked and CompareDigits(pDigits, "2000000000") == 0)
+        it.platinumCount        = it.isPlatinumTier and math.floor(pNum / 1000000000) or 0
+        it.platinumRemGold      = it.isPlatinumTier and (pNum % 1000000000) or 0
+    end
+
     local bestUnit = nil
     local bestIdx  = nil
     for idx, it in ipairs(items) do
-        if it.unitPrice and it.unitPrice > 0 then
+        -- BUG-627: Never mark unknown-price 1Plat+ (fixed 2,000,000,000) auctions as [★最安]
+        if it.unitPrice and it.unitPrice > 0 and not it.isAuctionServerCap2P then
             if not bestUnit or it.unitPrice < bestUnit then
                 bestUnit = it.unitPrice
                 bestIdx  = idx
@@ -3134,14 +3149,13 @@ function VS.ParseResultsGump()
 
     -- Detect Platinum/Gold (1 Plat = 1,000M gp) digit-crossing & price sort order inversions
     -- WITHOUT reordering rows (keeps 1:1 server row index while warning the user clearly)
-    local isHighToLow = (VS.State.sortHighToLow == true)
-    local pageHasSortWarn = false
+    local isHighToLow         = (VS.State.sortHighToLow == true)
+    local pageHasSortWarn     = false
+    local pageHasSortInverted = false
+    local pageHasPlatinumTier = false
     for idx, it in ipairs(items) do
         local pNum    = tonumber(it.priceNum) or 0
         local pDigits = (type(it.priceDigits) == "string" and it.priceDigits ~= "") and NormalizeDigits(it.priceDigits) or NormalizeDigits(pNum)
-        it.isPlatinumTier    = (it.isAuction and CompareDigits(pDigits, "1000000000") >= 0)
-        it.platinumCount     = it.isPlatinumTier and math.floor(pNum / 1000000000) or 0
-        it.platinumRemGold   = it.isPlatinumTier and (pNum % 1000000000) or 0
         it.isSortInverted    = false
         it.cheaperBelowPrice = nil
         it.higherBelowPrice  = nil
@@ -3172,6 +3186,13 @@ function VS.ParseResultsGump()
             end
         end
 
+        if it.isSortInverted then
+            pageHasSortInverted = true
+        end
+        if it.isPlatinumTier then
+            pageHasPlatinumTier = true
+        end
+
         if it.isSortInverted or it.isPlatinumTier then
             pageHasSortWarn = true
             it.warnings = it.warnings or {}
@@ -3180,13 +3201,22 @@ function VS.ParseResultsGump()
                 warnBadge = { text = "[!] 桁またぎ順逆転", enText = "[!] Sort Inverted", isDanger = true, isSortWarn = true }
             elseif it.isSortInverted then
                 warnBadge = { text = "[!] 価格順逆転", enText = "[!] Out of Order", isDanger = true, isSortWarn = true }
+            elseif it.isAuctionServerCap2P then
+                warnBadge = { text = "[!] 1Plat以上(要確認)", enText = "[!] 1Plat+ (Check)", isDanger = true, isSortWarn = true }
             else
                 warnBadge = { text = "[!] 1Plat超(10億+)", enText = "[!] 1Plat+ (1B+)", isDanger = true, isSortWarn = true }
             end
             table.insert(it.warnings, 1, warnBadge)
 
             local warnLineJP, warnLineEN
-            if it.isSortInverted and it.isPlatinumTier and it.cheaperBelowPrice then
+            if it.isAuctionServerCap2P then
+                warnLineJP = "[!] [1Plat以上オークション注意] OSI サーバー仕様により 1Plat(10億 gp)以上の出品は検索結果で一律 2,000,000,000 が返されます。実際の価格(1P+端数 / 2P / 3P 等)は現地オークション金庫内でご確認ください。"
+                warnLineEN = "[!] [1Plat+ Auction Notice] Per OSI server behavior, auctions at or above 1Plat (1B gp) always return 2,000,000,000 in search results. Verify the true price inside the auction safe."
+                if it.isSortInverted and it.cheaperBelowPrice then
+                    warnLineJP = warnLineJP .. string.format(" (※下行により安価な候補 %s あり)", FormatGoldUnit(it.cheaperBelowPrice))
+                    warnLineEN = warnLineEN .. string.format(" (*Cheaper item below: %s)", FormatGoldUnit(it.cheaperBelowPrice))
+                end
+            elseif it.isSortInverted and it.isPlatinumTier and it.cheaperBelowPrice then
                 warnLineJP = string.format(
                     "[!] [価格ソート注意] 1,000M(1Plat)桁またぎ(%dPlat+%s=計%s)により、下行の安価な品(%s)より上に表示されています",
                     it.platinumCount, FormatGoldUnit(it.platinumRemGold), FormatGoldUnit(pNum), FormatGoldUnit(it.cheaperBelowPrice)
@@ -3233,7 +3263,9 @@ function VS.ParseResultsGump()
             end
         end
     end
-    VS.State.pageHasSortWarn = pageHasSortWarn
+    VS.State.pageHasSortInverted = pageHasSortInverted
+    VS.State.pageHasPlatinumTier = pageHasPlatinumTier
+    VS.State.pageHasSortWarn     = pageHasSortWarn
 
     VS.State.resultsItems = items
     VS.State.pageCache = VS.State.pageCache or {}
@@ -3434,7 +3466,7 @@ local function ResolveHandlerFn(fnOrStr)
     return nil
 end
 
-local B = {}
+-- B is forward-declared at top of file so earlier helpers (e.g. ResetPriceContinuation) resolve local B
 UI = B
 
 function B.Track(rootWin, childName)
@@ -3740,7 +3772,8 @@ function B.ItemSlot(name, parent, x, y, sz, objType, quantity, tooltipText, item
     if onHoverFn then slotBtn:OnHover(onHoverFn) end
     if onClickFn then slotBtn:OnClick(onClickFn) end
 
-    local sprName = name .. "Sprite"
+    local sprName      = name .. "Sprite"
+    local cacheLblName = name .. "CacheLbl"
     if not DoesWindowNameExist(sprName) then
         CreateWindowFromTemplate(sprName, "ArtemisItemSpriteTemplate", parent)
     end
@@ -3750,6 +3783,9 @@ function B.ItemSlot(name, parent, x, y, sz, objType, quantity, tooltipText, item
     local liveImgWin = (type(iconBtnWin) == "string" and iconBtnWin ~= "") and (iconBtnWin .. "Image") or nil
     if liveImgWin and DoesWindowNameExist(liveImgWin) and WindowSetParent then
         WindowSetShowing(sprName, false)
+        if DoesWindowNameExist(cacheLblName) then
+            WindowSetShowing(cacheLblName, false)
+        end
         local origParent = VS._AttachedGumpImages[liveImgWin]
             or rawGumpWin
             or (WindowGetParent and WindowGetParent(liveImgWin))
@@ -3766,13 +3802,49 @@ function B.ItemSlot(name, parent, x, y, sz, objType, quantity, tooltipText, item
         end
         WindowSetShowing(liveImgWin, true)
     else
-        WindowSetShowing(sprName, true)
-        AUI.Anchor(sprName, "center", name, "center", 0, 0)
-        if EquipmentData and EquipmentData.UpdateItemIcon then
-            pcall(EquipmentData.UpdateItemIcon, sprName, {
-                objectType = tonumber(objType) or 3834,
-                quantity   = tonumber(quantity) or 1,
+        local resolvedObj = tonumber(objType) or 0
+        if resolvedObj > 0 then
+            if DoesWindowNameExist(cacheLblName) then
+                WindowSetShowing(cacheLblName, false)
+            end
+            WindowSetShowing(sprName, true)
+            AUI.Anchor(sprName, "center", name, "center", 0, 0)
+            if EquipmentData and EquipmentData.UpdateItemIcon then
+                pcall(EquipmentData.UpdateItemIcon, sprName, {
+                    objectType = resolvedObj,
+                    quantity   = tonumber(quantity) or 1,
+                })
+            end
+        else
+            -- BUG-628: Never fall back to unrelated red spellbook (3834); show subtle neutral cached placeholder
+            WindowSetShowing(sprName, false)
+            local curTheme = (Artemis.Config and Artemis.Config.Theme) or {}
+            local isLightTheme = (curTheme.IsLightTheme == true)
+            local cacheCol = isLightTheme and { r = 71, g = 85, b = 105 } or { r = 148, g = 163, b = 184 }
+            local slotSize = tonumber(sz) or 64
+            local isCompactSlot = (slotSize < 56)
+            local cacheTxt = isCompactSlot and "CACHE" or VL("キャッシュ", "Cached")
+            local lblW     = math.max(30, slotSize - (isCompactSlot and 4 or 6))
+            local lblH     = isCompactSlot and 16 or 18
+            local lblX     = x + math.floor((slotSize - lblW) / 2)
+            local lblY     = y + math.floor((slotSize - lblH) / 2)
+            local cacheSc  = isCompactSlot and 0.60 or 0.66
+            B.Label(cacheLblName, parent, lblX, lblY, cacheTxt, {
+                width     = lblW,
+                height    = lblH,
+                fontScale = cacheSc,
+                color     = cacheCol,
+                align     = "center",
+                wordWrap  = false,
             })
+            if DoesWindowNameExist(cacheLblName) then
+                if WindowSetLayer and Window and Window.Layers and Window.Layers.OVERLAY then
+                    pcall(WindowSetLayer, cacheLblName, Window.Layers.OVERLAY)
+                end
+                if WindowSetHandleInput then
+                    pcall(WindowSetHandleInput, cacheLblName, false)
+                end
+            end
         end
     end
     return slotBtn
@@ -5237,12 +5309,15 @@ function VS.RebuildResultsWindow(forceShow)
     end
     local curPinPage = tonumber(VS.State.pinPage) or 1
 
-    local hasSortWarnOnPage = false
+    local hasSortInvertedOnPage = false
+    local hasPlatinumOnPage     = false
     if not VS.State.showPinTray then
         for _, rIt in ipairs(VS.State.resultsItems or {}) do
-            if rIt.isSortInverted or rIt.isPlatinumTier then
-                hasSortWarnOnPage = true
-                break
+            if rIt.isSortInverted then
+                hasSortInvertedOnPage = true
+            end
+            if rIt.isPlatinumTier then
+                hasPlatinumOnPage = true
             end
         end
     end
@@ -5315,12 +5390,18 @@ function VS.RebuildResultsWindow(forceShow)
     elseif type(VS.State.priceContNoMoreMsg) == "string" and VS.State.priceContNoMoreMsg ~= "" then
         modeLabel = VS.State.priceContNoMoreMsg
         subHeaderColor = { r = 52, g = 211, b = 153 }
-    elseif hasSortWarnOnPage then
+    elseif hasSortInvertedOnPage then
         modeLabel = VL(
             string.format("[!] 頁 %d (%d件) | 1Plat桁またぎ等で価格順逆転あり!", curPageNum, #VS.State.resultsItems),
             string.format("[!] P.%d (%d) | Price sort inverted (1Plat crossing)!", curPageNum, #VS.State.resultsItems)
         )
         subHeaderColor = { r = 252, g = 165, b = 165 }
+    elseif hasPlatinumOnPage then
+        modeLabel = VL(
+            string.format("[!] 頁 %d (%d件) | 1Plat以上出品あり (実価格は金庫確認)", curPageNum, #VS.State.resultsItems),
+            string.format("[!] P.%d (%d) | 1Plat+ items (verify price in safe)", curPageNum, #VS.State.resultsItems)
+        )
+        subHeaderColor = { r = 251, g = 191, b = 36 }
     elseif canContinue then
         local nextTagJP = contInfo.isHighToLow
             and ("〜" .. FormatGoldUnit(contInfo.nextMax))
@@ -5500,8 +5581,8 @@ function VS.RebuildResultsWindow(forceShow)
             isLightTheme and { r = 217, g = 119, b = 6 } or { r = 245, g = 158, b = 11 }, 1.0, "default")
 
         local noticeLine1 = VL(
-            "[!] 注意: 表示は即決価格(未設定時は開始額)ですが、一度設定した旧価格が残る等、実価格と異なる場合があります。",
-            "[!] Notice: Auction prices show Buyout (or Starting Bid), but OSI DB may retain a prior price."
+            "[!] 注意: 表示は即決価格(未設定時は開始額)ですが、旧価格残存や1Plat以上の一律2P返却等、実価格と異なる場合があります。",
+            "[!] Notice: Shows Buyout (or Bid), but OSI DB may retain prior prices or return fixed 2P for 1Plat+ items."
         )
         local noticeLine2 = VL(
             "購入・入札前に必ずオークション金庫内で実際の価格をご確認ください。",
@@ -5610,21 +5691,32 @@ function VS.RebuildResultsWindow(forceShow)
             pTitleBtn:SetTooltip(tipStr)
             pTitleBtn:OnHover("Artemis.VendorSearch.OnHoverResultItem")
 
-            local pStr = item.priceDisplay or "---"
-            if pStr == "オークション出品" and isEN then pStr = "Auction Item" end
-            if (tonumber(item.priceNum) or 0) >= 100000 then
-                pStr = pStr .. " (" .. FormatGoldUnit(item.priceNum) .. ")"
+            local pStr
+            local pCol
+            if item.isAuctionServerCap2P then
+                pStr = VL("[!] 1Plat以上 (実価格は金庫確認)", "[!] 1Plat+ (Check Safe)")
+                pCol = { r = 252, g = 165, b = 165 }
+            else
+                pStr = item.priceDisplay or "---"
+                if pStr == "オークション出品" and isEN then pStr = "Auction Item" end
+                if (tonumber(item.priceNum) or 0) >= 100000 then
+                    pStr = pStr .. " (" .. FormatGoldUnit(item.priceNum) .. ")"
+                end
+                pCol = item.isAuction and { r = 251, g = 191, b = 36 } or { r = 254, g = 240, b = 138 }
+            end
+            if Artemis.UI and Artemis.UI.FitTextToWidth then
+                pStr = Artemis.UI.FitTextToWidth(pStr, "UO_DefaultText", 0.76, colW - 58, "..")
             end
             UI.Label(cPfx .. "PriceMain", winName, cx + 52, cy + 28, pStr, {
                 width = colW - 56, height = 18, font = "uo_gothic_12",
-                color = item.isAuction and { r = 251, g = 191, b = 36 } or { r = 254, g = 240, b = 138 }
+                color = pCol
             })
 
             local fInfo = item.facetInfo or { short = "不明", enShort = "Unknown", color = { r = 148, g = 163, b = 184 }, isFel = false }
             local metaStr = (item.isAuction and VL("★オークション | ", "★Auction | ") or VL("通常ベンダー | ", "Vendor | ")) .. VS.FacetShort(fInfo)
             if (tonumber(item.quantity) or 1) > 1 then
                 metaStr = metaStr .. " | " .. VL("×", "x") .. FormatGold(item.quantity)
-            elseif item.chargeCount ~= nil and (tonumber(item.chargeCount) or 0) >= 1 and (tonumber(item.chargeUnitPrice) or 0) > 0 then
+            elseif not item.isAuctionServerCap2P and item.chargeCount ~= nil and (tonumber(item.chargeCount) or 0) >= 1 and (tonumber(item.chargeUnitPrice) or 0) > 0 then
                 metaStr = metaStr .. " | @" .. FormatGoldUnit(item.chargeUnitPrice) .. "/ch"
             end
             if Artemis.UI and Artemis.UI.FitTextToWidth then
@@ -5827,6 +5919,9 @@ function VS.RebuildResultsWindow(forceShow)
                 if item.isAuctionPriceLocked then
                     dispMainP    = VL("オークション即決価格", "Auction Buyout")
                     mainPriceCol = { r = 251, g = 191, b = 36 }
+                elseif item.isAuctionServerCap2P then
+                    dispMainP    = VL("[!] ★1Plat以上 (実価格は金庫確認)", "[!] 1Plat+ (Verify in Safe)")
+                    mainPriceCol = { r = 252, g = 165, b = 165 }
                 elseif (tonumber(item.priceNum) or 0) > 0 then
                     if item.isBestUnit then
                         dispMainP    = warnPfx .. VL("★即決価格 " .. rawMainP .. " [★最安]", "Buyout " .. rawMainP .. " [Best]")
@@ -5864,7 +5959,21 @@ function VS.RebuildResultsWindow(forceShow)
             -- PriceSub (2nd line) ONLY for emergency sort/1Plat warnings or Pro-locked notice (zero redundant 2nd line on normal rows!)
             local subPriceStr = ""
             local subPriceCol = { r = 148, g = 163, b = 184 }
-            if item.isSortInverted and item.isPlatinumTier and item.cheaperBelowPrice then
+            if item.isAuctionServerCap2P then
+                if item.isSortInverted and item.cheaperBelowPrice then
+                    subPriceStr = VL(
+                        string.format("[!] サーバー仕様で1P以上は一律2P返却 ※下行に%sあり!", FormatGoldUnit(item.cheaperBelowPrice)),
+                        string.format("[!] 1P+ returns fixed 2P (server spec) *%s below!", FormatGoldUnit(item.cheaperBelowPrice))
+                    )
+                    subPriceCol = { r = 248, g = 113, b = 113 }
+                else
+                    subPriceStr = VL(
+                        "[!] サーバー仕様: 1P以上は一律2P返却 (実際は1P+端数〜数P)",
+                        "[!] Server spec: 1P+ returns fixed 2P (actual: 1P+ to multi-P)"
+                    )
+                    subPriceCol = { r = 251, g = 191, b = 36 }
+                end
+            elseif item.isSortInverted and item.isPlatinumTier and item.cheaperBelowPrice then
                 subPriceStr = VL(
                     string.format("[!] %dPlat+%s (計%s) ※下行に%sあり!", item.platinumCount or 1, FormatGoldUnit(item.platinumRemGold or 0), FormatGoldUnit(item.priceNum), FormatGoldUnit(item.cheaperBelowPrice)),
                     string.format("[!] %dPlat+%s (%s) *%s below!", item.platinumCount or 1, FormatGoldUnit(item.platinumRemGold or 0), FormatGoldUnit(item.priceNum), FormatGoldUnit(item.cheaperBelowPrice))
@@ -5885,7 +5994,8 @@ function VS.RebuildResultsWindow(forceShow)
             end
 
             -- BUG-570: Show per-charge unit price on PriceSub (or append compactly after emergency warning)
-            if item.chargeCount ~= nil then
+            -- BUG-627: Omit synthetic per-charge calculation when real price is unknown (OSI fixed 2P return)
+            if item.chargeCount ~= nil and not item.isAuctionServerCap2P then
                 if subPriceStr == "" then
                     local chText, chCol = FormatChargeUnitSubText(item, false)
                     if chText ~= "" then
@@ -7241,12 +7351,18 @@ function VS.OnGumpArrived(gumpID, data)
         local deltaNote = (VS.State.lastUsedDeltaSync and (tonumber(VS.State.lastSavedSteps) or 0) > 0)
             and VL(string.format(" / ⚡差分同期で%d往復短縮", VS.State.lastSavedSteps), string.format(" / Delta saved %d steps", VS.State.lastSavedSteps))
             or ""
-        if VS.State.pageHasSortWarn then
+        if VS.State.pageHasSortInverted then
             VS.State.statusText = VL(
                 string.format("[!] 検索結果 %d 件 (頁 %d%s) — 1,000M(1Plat)桁またぎによる価格順逆転に注意!", #VS.State.resultsItems, VS.State.resultsPage or 1, durNote),
                 string.format("[!] %d results (P.%d%s) - Warning: Price sort order inverted by 1,000M (1Plat) digit crossing!", #VS.State.resultsItems, VS.State.resultsPage or 1, durNote)
             )
             VS.State.statusColor = { r = 248, g = 113, b = 113 }
+        elseif VS.State.pageHasPlatinumTier then
+            VS.State.statusText = VL(
+                string.format("[!] 検索結果 %d 件 (頁 %d%s) — 1Plat以上出品あり (サーバー仕様で一律2P返却、実価格は金庫確認)", #VS.State.resultsItems, VS.State.resultsPage or 1, durNote),
+                string.format("[!] %d results (P.%d%s) - Contains 1Plat+ items (server returns fixed 2P; verify price in safe)", #VS.State.resultsItems, VS.State.resultsPage or 1, durNote)
+            )
+            VS.State.statusColor = { r = 251, g = 191, b = 36 }
         else
             VS.State.statusText  = VL(
                 string.format("✓ 検索結果 %d 件を取得しました (ページ %d%s%s)", #VS.State.resultsItems, VS.State.resultsPage or 1, durNote, deltaNote),
@@ -8258,7 +8374,178 @@ function VS.RunSelfTestSuite()
     end
     AuditWindowButtonWidths(VS.RESULTS_WIN, false)
 
-    -- 8c. BUG-098: Verify Live OPL Price Priority (44,999,999 vs stale DB 45,000,000), Header #1154642/Prev 1044044 & No False Sort Warning
+    -- 8b2. BUG-627: OSI 1Plat+ Fixed 2,000,000,000 Server Cap Detection, Non-Inverted Page Separation & Pin Tray Display
+    local prevTip627 = mockTooltips["MockResBtn_Icon1"]
+    mockTooltips["MockResBtn_Icon1"] = mockTooltips["MockResBtn_Icon2"]
+    GenericGumpGetToolTipText = function(_, bWin)
+        return mockTooltips[bWin] or L""
+    end
+    -- Case A: Non-inverted Page 10 (all rows return OSI fixed 2,000,000,000)
+    GumpData.Gumps[VS.GUMP_RESULTS] = {
+        windowName = VS.SEARCH_WIN,
+        Buttons = {
+            [1] = "MockResBtn_Icon1",
+            [2] = "MockResBtn_Map1",
+            [3] = "MockResBtn_Icon2",
+            [4] = "MockResBtn_Map2",
+            [5] = "MockResBtn_Icon3",
+            [6] = "MockResBtn_Map3",
+        },
+        Labels = {
+            [1]  = { tid = 1154509 },
+            [2]  = { tid = 1062218 },
+            [3]  = { tid = 1154644 },
+            [4]  = { tid = 1154642 },
+            [5]  = { tid = 1159353 },
+            [6]  = { tid = 1012000, tidParms = { L"2,000,000,000" } },
+            [7]  = { tid = 1159353 },
+            [8]  = { tid = 1012000, tidParms = { L"2,000,000,000" } },
+            [9]  = { tid = 1159353 },
+            [10] = { tid = 1060643, tidParms = { L"2,000,000,000" } },
+        },
+    }
+    VS.State.sortHighToLow     = false
+    VS.State.resultsPage       = 1
+    VS.State.serverResultsPage = 1
+    VS.State.priceContDepth    = 0
+    VS.State.langMode          = "JP"
+    VS.OnGumpArrived(VS.GUMP_RESULTS, GumpData.Gumps[VS.GUMP_RESULTS])
+
+    local c1 = VS.State.resultsItems[1]
+    local c2 = VS.State.resultsItems[2]
+    local c3 = VS.State.resultsItems[3]
+    if hasProAuction then
+        Check(c1 and c1.isAuctionServerCap2P == true and c2 and c2.isAuctionServerCap2P == true and c3 and c3.isAuctionServerCap2P == true, "BUG627_AllRows_ServerCap2P_Detected")
+        Check(c1 and c1.isPlatinumTier == true and c1.isSortInverted == false, "BUG627_NonInverted_PlatinumTierOnly")
+        Check(c1 and c1.isBestUnit == false and c2 and c2.isBestUnit == false and c3 and c3.isBestUnit == false, "BUG627_NoFalseBestUnitOnUnknown2P")
+        Check(VS.State.pageHasSortInverted == false and VS.State.pageHasPlatinumTier == true and VS.State.pageHasSortWarn == true, "BUG627_PageFlags_SplitNonInverted")
+        Check(c1 and c1.warnings and c1.warnings[1] and c1.warnings[1].text == "[!] 1Plat以上(要確認)", "BUG627_WarnBadge_1PlatCheck_JP")
+        local pmLbl  = Artemis.UI and Artemis.UI.Labels and Artemis.UI.Labels[VS.RESULTS_WIN .. "Card1PriceMain"]
+        local subLbl = Artemis.UI and Artemis.UI.Labels and Artemis.UI.Labels[VS.RESULTS_WIN .. "SubHeaderLbl"]
+        local ftrLbl = Artemis.UI and Artemis.UI.Labels and Artemis.UI.Labels[VS.RESULTS_WIN .. "FooterPageLbl"]
+        Check(pmLbl and string.find(pmLbl.rawText or "", "1Plat以上", 1, true) ~= nil and string.find(pmLbl.rawText or "", "2,000,000,000", 1, true) == nil, "BUG627_PriceMain_NoFixed2PAssert_JP")
+        Check(subLbl and string.find(subLbl.rawText or "", "1Plat以上出品あり", 1, true) ~= nil and string.find(subLbl.rawText or "", "価格順逆転あり!", 1, true) == nil, "BUG627_SubHeader_NoFalseSortInversion_JP")
+        Check(ftrLbl and string.find(ftrLbl.rawText or "", "1Plat以上出品あり", 1, true) ~= nil and string.find(ftrLbl.rawText or "", "価格順逆転あり!", 1, true) == nil, "BUG627_Footer_NoFalseSortInversion_JP")
+        Check(string.find(VS.State.statusText or "", "1Plat以上出品あり", 1, true) ~= nil and string.find(VS.State.statusText or "", "価格順逆転", 1, true) == nil, "BUG627_StatusText_NoFalseSortInversion_JP")
+        AuditWindowButtonWidths(VS.RESULTS_WIN, false)
+
+        -- EN mode audit on Non-inverted 1Plat+ page
+        VS.State.langMode = "EN"
+        VS.RebuildResultsWindow(true)
+        local pmLblEN  = Artemis.UI and Artemis.UI.Labels and Artemis.UI.Labels[VS.RESULTS_WIN .. "Card1PriceMain"]
+        local subLblEN = Artemis.UI and Artemis.UI.Labels and Artemis.UI.Labels[VS.RESULTS_WIN .. "SubHeaderLbl"]
+        Check(pmLblEN and string.find(pmLblEN.rawText or "", "1Plat+", 1, true) ~= nil and string.find(pmLblEN.rawText or "", "2,000,000,000", 1, true) == nil, "BUG627_PriceMain_NoFixed2PAssert_EN")
+        Check(subLblEN and string.find(subLblEN.rawText or "", "1Plat+ items", 1, true) ~= nil and string.find(subLblEN.rawText or "", "inverted", 1, true) == nil, "BUG627_SubHeader_NoFalseSortInversion_EN")
+        AuditWindowButtonWidths(VS.RESULTS_WIN, true)
+
+        -- Pin Tray 1Plat+ display check (JP & EN)
+        local savedPins627 = VS.State.pinnedItems
+        VS.State.pinnedItems = { c1 }
+        VS.State.showPinTray = true
+        VS.State.langMode    = "JP"
+        VS.RebuildResultsWindow(true)
+        local pinPmJP = Artemis.UI and Artemis.UI.Labels and Artemis.UI.Labels[VS.RESULTS_WIN .. "Card1PriceMain"]
+        Check(pinPmJP and string.find(pinPmJP.rawText or "", "1Plat以上", 1, true) ~= nil and string.find(pinPmJP.rawText or "", "2,000,000,000", 1, true) == nil, "BUG627_PinTray_1PlatDisplay_JP")
+        AuditWindowButtonWidths(VS.RESULTS_WIN, false)
+        VS.State.langMode = "EN"
+        VS.RebuildResultsWindow(true)
+        local pinPmEN = Artemis.UI and Artemis.UI.Labels and Artemis.UI.Labels[VS.RESULTS_WIN .. "Card1PriceMain"]
+        Check(pinPmEN and string.find(pinPmEN.rawText or "", "1Plat+", 1, true) ~= nil and string.find(pinPmEN.rawText or "", "2,000,000,000", 1, true) == nil, "BUG627_PinTray_1PlatDisplay_EN")
+        AuditWindowButtonWidths(VS.RESULTS_WIN, true)
+        VS.State.showPinTray = false
+        VS.State.pinnedItems = savedPins627
+        VS.State.langMode    = "JP"
+
+        -- Case B: Actually inverted page (2,000,000,000 above 900,000,000) still shows sort inversion warning
+        GumpData.Gumps[VS.GUMP_RESULTS].Labels = {
+            [1] = { tid = 1154509 },
+            [2] = { tid = 1062218 },
+            [3] = { tid = 1154644 },
+            [4] = { tid = 1154642 },
+            [5] = { tid = 1159353 },
+            [6] = { tid = 1012000, tidParms = { L"2,000,000,000" } },
+            [7] = { tid = 1159353 },
+            [8] = { tid = 1012000, tidParms = { L"900,000,000" } },
+        }
+        VS.OnGumpArrived(VS.GUMP_RESULTS, GumpData.Gumps[VS.GUMP_RESULTS])
+        local iv1 = VS.State.resultsItems[1]
+        local iv2 = VS.State.resultsItems[2]
+        Check(iv1 and iv1.isAuctionServerCap2P == true and iv1.isSortInverted == true and iv1.cheaperBelowPrice == 900000000, "BUG627_InvertedPage_FlaggedInverted")
+        Check(iv1 and iv1.isBestUnit == false and iv2 and iv2.isBestUnit == true, "BUG627_InvertedPage_900M_MarkedBest")
+        Check(VS.State.pageHasSortInverted == true and VS.State.pageHasPlatinumTier == true, "BUG627_InvertedPage_BothFlagsTrue")
+        local invSubLbl = Artemis.UI and Artemis.UI.Labels and Artemis.UI.Labels[VS.RESULTS_WIN .. "SubHeaderLbl"]
+        Check(invSubLbl and string.find(invSubLbl.rawText or "", "価格順逆転あり!", 1, true) ~= nil, "BUG627_InvertedPage_SortInversionWarningPreserved")
+        AuditWindowButtonWidths(VS.RESULTS_WIN, false)
+        VS.State.langMode = "EN"
+        VS.RebuildResultsWindow(true)
+        AuditWindowButtonWidths(VS.RESULTS_WIN, true)
+        VS.State.langMode = "JP"
+    end
+    mockTooltips["MockResBtn_Icon1"] = prevTip627
+    GenericGumpGetToolTipText = origGetTooltip
+
+    -- 8b3. BUG-628: Verify 3834 Red Spellbook Fallback Removal & Neutral Cached Placeholder (Results + Pin Tray, JP & EN)
+    local noImgBtn628 = "MockResBtn_NoImg628"
+    if not DoesWindowNameExist(noImgBtn628) then
+        CreateWindowFromTemplate(noImgBtn628, "ArtemisFlatButtonTemplate", "Root")
+        WindowSetShowing(noImgBtn628, false)
+    end
+    GenericGumpGetToolTipText = function(_, bWin)
+        if bWin == noImgBtn628 then
+            return W("Unhallowed Dragon\nブレス属性\n装飾アイテム")
+        end
+        return mockTooltips[bWin] or L""
+    end
+    GumpData.Gumps[VS.GUMP_RESULTS] = {
+        windowName = VS.SEARCH_WIN,
+        Buttons = {
+            [1] = noImgBtn628,
+            [2] = "MockResBtn_Map1",
+        },
+        Labels = {
+            [1] = { tid = 1154509 },
+            [2] = { tid = 1062218 },
+            [3] = { tid = 1154644 },
+            [4] = { tid = 1154642 },
+            [5] = { tid = 1159353 },
+            [6] = { tid = 1012000, tidParms = { L"2,000,000,000" } },
+        },
+    }
+    VS.State.langMode = "JP"
+    VS.OnGumpArrived(VS.GUMP_RESULTS, GumpData.Gumps[VS.GUMP_RESULTS])
+    local u628 = VS.State.resultsItems[1]
+    Check(u628 and u628.objTypeGuess == nil, "BUG628_UnknownItem_ObjTypeGuessIsNil_Not3834")
+    Check(DoesWindowNameExist(VS.RESULTS_WIN .. "Card1IconBoxSprite") and WindowGetShowing(VS.RESULTS_WIN .. "Card1IconBoxSprite") == false, "BUG628_ResultsSlot_SpriteHidden")
+    Check(DoesWindowNameExist(VS.RESULTS_WIN .. "Card1IconBoxCacheLbl") and WindowGetShowing(VS.RESULTS_WIN .. "Card1IconBoxCacheLbl") == true, "BUG628_ResultsSlot_CacheLblShown_JP")
+    local cacheLblJP = Artemis.UI and Artemis.UI.Labels and Artemis.UI.Labels[VS.RESULTS_WIN .. "Card1IconBoxCacheLbl"]
+    Check(cacheLblJP and cacheLblJP.rawText == "キャッシュ", "BUG628_ResultsSlot_CacheLblText_JP")
+    AuditWindowButtonWidths(VS.RESULTS_WIN, false)
+
+    VS.State.langMode = "EN"
+    VS.RebuildResultsWindow(true)
+    local cacheLblEN = Artemis.UI and Artemis.UI.Labels and Artemis.UI.Labels[VS.RESULTS_WIN .. "Card1IconBoxCacheLbl"]
+    Check(cacheLblEN and cacheLblEN.rawText == "Cached", "BUG628_ResultsSlot_CacheLblText_EN")
+    AuditWindowButtonWidths(VS.RESULTS_WIN, true)
+
+    -- Pin Tray compact slot (42x42 -> "CACHE")
+    local savedPins628 = VS.State.pinnedItems
+    VS.State.pinnedItems = { u628 }
+    VS.State.showPinTray = true
+    VS.State.langMode    = "JP"
+    VS.RebuildResultsWindow(true)
+    Check(DoesWindowNameExist(VS.RESULTS_WIN .. "Card1IconBoxSprite") and WindowGetShowing(VS.RESULTS_WIN .. "Card1IconBoxSprite") == false, "BUG628_PinTraySlot_SpriteHidden")
+    Check(DoesWindowNameExist(VS.RESULTS_WIN .. "Card1IconBoxCacheLbl") and WindowGetShowing(VS.RESULTS_WIN .. "Card1IconBoxCacheLbl") == true, "BUG628_PinTraySlot_CacheLblShown")
+    local pinCacheLbl = Artemis.UI and Artemis.UI.Labels and Artemis.UI.Labels[VS.RESULTS_WIN .. "Card1IconBoxCacheLbl"]
+    Check(pinCacheLbl and pinCacheLbl.rawText == "CACHE", "BUG628_PinTraySlot_CacheLblText_CACHE")
+    AuditWindowButtonWidths(VS.RESULTS_WIN, false)
+    VS.State.langMode = "EN"
+    VS.RebuildResultsWindow(true)
+    AuditWindowButtonWidths(VS.RESULTS_WIN, true)
+    VS.State.showPinTray = false
+    VS.State.pinnedItems = savedPins628
+    VS.State.langMode    = "JP"
+    GenericGumpGetToolTipText = origGetTooltip
+    if DoesWindowNameExist(noImgBtn628) then pcall(DestroyWindow, noImgBtn628) end
     local prevTip8c1 = mockTooltips["MockResBtn_Icon1"]
     local prevTip8c2 = mockTooltips["MockResBtn_Icon2"]
     local prevTip8c3 = mockTooltips["MockResBtn_Icon3"]

@@ -10,7 +10,7 @@
 -- Features:
 --   - Incremental O(delta) Chat TextLog scanner (0.00ms when idle)
 --   - Login-burst capture + reload-safe signature deduplication
---   - Persistent dual-path ring buffer (max 80 entries, UAC-safe)
+--   - Persistent dual-path ring buffer (max 100 entries, UAC-safe)
 --   - Category filter tabs ([All] / [GM] / [Auction & Vendor])
 --   - Full-text bottom detail viewer + 1-click [Test Notice]
 --   - Live unread badge & priority color sync with ControlBar
@@ -31,7 +31,7 @@ MC.LOGIN_BOUNDARY_MAX_AGE_SEC = 15
 MC.SAVE_KEY_GM              = "ArtemisMsgConsole_CaptureGM"
 MC.SAVE_KEY_AUCTION    = "ArtemisMsgConsole_CaptureAuction"
 
-MC.MAX_ENTRIES         = 80
+MC.MAX_ENTRIES         = 100
 MC.VISIBLE_ROWS        = 7
 
 MC.Entries             = MC.Entries or {} -- Newest last; displayed newest-first
@@ -176,7 +176,7 @@ function MC.IsChatEntryFresh(tsW, nowClockSec, maxAgeSec)
 end
 
 ----------------------------------------------------------------
--- 2. Dual-Path Persistent Store (Max 80 Entries, Per-Character)
+-- 2. Dual-Path Persistent Store (Max 100 Entries, Per-Character)
 ----------------------------------------------------------------
 function MC.GetStorePaths()
 	local pid = WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)
@@ -548,6 +548,72 @@ function MC.SaveEntriesToDisk()
 	WriteStoreLines(MC.BuildPersistLines())
 end
 
+-- BUG-626 (R-01-738): Pure string.find pipe splitter (UOSA LuaPlus string.gmatch returns 0 tokens!)
+local function SplitByPipe(str)
+	local parts = {}
+	if type(str) ~= "string" or str == "" then return parts end
+	local startPos = 1
+	local len = string.len(str)
+	while startPos <= len do
+		local sep = string.find(str, "|", startPos, true)
+		if sep then
+			parts[#parts + 1] = string.sub(str, startPos, sep - 1)
+			startPos = sep + 1
+		else
+			parts[#parts + 1] = string.sub(str, startPos)
+			break
+		end
+	end
+	return parts
+end
+
+function MC.ParsePersistLines(rawLines)
+	local parsed = {}
+	local rawMsgLineCount = 0
+	local purgedExcluded = false
+	local nextId = 1
+	if type(rawLines) ~= "table" then
+		return parsed, 0, false, 1
+	end
+	for _, line in ipairs(rawLines) do
+		local pos = string.find(line, "AMC|MSG|", 1, true)
+		if pos then
+			rawMsgLineCount = rawMsgLineCount + 1
+			local body = string.gsub(string.sub(line, pos + 8), "[\r\n%s]+$", "")
+			local parts = SplitByPipe(body)
+			if #parts >= 5 then
+				local cat     = (parts[1] == "gm") and "gm" or "auction"
+				local subKind = parts[2] or (cat == "gm" and "GM" or "AUCTION")
+				local timeStr = DecodeHex(parts[3])
+				local unread  = (tonumber(parts[4]) == 1)
+				local msgText = DecodeHex(parts[5])
+				if msgText ~= "" and subKind ~= "PENDING_GUMP" then
+					if (MC.IsInternalArtemisNotice and MC.IsInternalArtemisNotice(msgText))
+						or (cat == "auction" and MC.IsExcludedVendorMapNotice and MC.IsExcludedVendorMapNotice(msgText))
+						or (cat == "gm" and MC.IsExcludedGMNotice and MC.IsExcludedGMNotice(msgText)) then
+						purgedExcluded = true
+					else
+						local id = nextId
+						nextId = id + 1
+						parsed[#parsed + 1] = {
+							id       = id,
+							category = cat,
+							subKind  = subKind,
+							timeStr  = (timeStr ~= "" and timeStr) or "--:--:--",
+							unread   = unread,
+							text     = msgText,
+						}
+					end
+				end
+			end
+		end
+	end
+	while #parsed > MC.MAX_ENTRIES do
+		table.remove(parsed, 1)
+	end
+	return parsed, rawMsgLineCount, purgedExcluded, nextId
+end
+
 function MC.LoadEntriesFromDisk()
 	local primaryPath, fallbackPath = MC.GetStorePaths()
 	local pid = WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId) or 0
@@ -564,52 +630,23 @@ function MC.LoadEntriesFromDisk()
 	if #raw == 0 then
 		raw = ReadStoreLines("ArtemisMsgInboxLoadF", fallbackPath)
 	end
-	MC.Entries = {}
-	MC._NextId = 1
-	for _, line in ipairs(raw) do
-		local pos = string.find(line, "AMC|MSG|", 1, true)
-		if pos then
-			local body = string.gsub(string.sub(line, pos + 8), "[\r\n%s]+$", "")
-			local parts = {}
-			for tok in string.gmatch(body, "([^|]+)") do
-				parts[#parts + 1] = tok
-			end
-			if #parts >= 5 then
-				local cat     = (parts[1] == "gm") and "gm" or "auction"
-				local subKind = parts[2] or (cat == "gm" and "GM" or "AUCTION")
-				local timeStr = DecodeHex(parts[3])
-				local unread  = (tonumber(parts[4]) == 1)
-				local msgText = DecodeHex(parts[5])
-				if msgText ~= "" and subKind ~= "PENDING_GUMP" then
-					if (MC.IsInternalArtemisNotice and MC.IsInternalArtemisNotice(msgText))
-						or (cat == "auction" and MC.IsExcludedVendorMapNotice and MC.IsExcludedVendorMapNotice(msgText))
-						or (cat == "gm" and MC.IsExcludedGMNotice and MC.IsExcludedGMNotice(msgText)) then
-						MC._PurgedExcludedOnLoad = true
-					else
-						local id = MC._NextId
-						MC._NextId = id + 1
-						MC.Entries[#MC.Entries + 1] = {
-							id       = id,
-							category = cat,
-							subKind  = subKind,
-							timeStr  = (timeStr ~= "" and timeStr) or "--:--:--",
-							unread   = unread,
-							text     = msgText,
-						}
-						MC.RememberSeenSig(cat .. "|" .. timeStr .. "|" .. msgText)
-						if type(subKind) == "string" and string.sub(subKind, -5) == "_GUMP" then
-							MC.RememberSeenSig("GUMP|" .. cat .. "|" .. msgText)
-						end
-					end
-				end
-			end
+	local parsed, rawMsgLineCount, purgedExcluded, nextId = MC.ParsePersistLines(raw)
+	MC.Entries = parsed
+	MC._NextId = nextId
+	for i = 1, #MC.Entries do
+		local e = MC.Entries[i]
+		MC.RememberSeenSig(e.category .. "|" .. (e.timeStr or "--:--:--") .. "|" .. e.text)
+		if type(e.subKind) == "string" and string.sub(e.subKind, -5) == "_GUMP" then
+			MC.RememberSeenSig("GUMP|" .. e.category .. "|" .. e.text)
 		end
 	end
-	while #MC.Entries > MC.MAX_ENTRIES do
-		table.remove(MC.Entries, 1)
+	if rawMsgLineCount > 0 and #MC.Entries == 0 and not purgedExcluded then
+		if Artemis and Artemis.Log then
+			pcall(Artemis.Log, string.format("[MessageConsole] LoadEntriesFromDisk guard: %d raw AMC|MSG lines parsed 0 entries; skipping empty overwrite.", rawMsgLineCount))
+		end
+		return false
 	end
-	if MC._PurgedExcludedOnLoad then
-		MC._PurgedExcludedOnLoad = nil
+	if purgedExcluded then
 		if MC.SaveEntriesToDisk then
 			pcall(MC.SaveEntriesToDisk)
 		end
@@ -1112,6 +1149,57 @@ function MC.MarkAllRead()
 	end
 end
 
+function MC.DeleteEntry(entryId)
+	local targetId = tonumber(entryId)
+	if not targetId then return false end
+
+	-- Record current filtered index before deletion so selection smoothly moves to adjacent entry
+	local prevFilteredIdx = nil
+	local curFiltered = MC.RebuildFilteredList()
+	for i = 1, #curFiltered do
+		if curFiltered[i].id == targetId then
+			prevFilteredIdx = i
+			break
+		end
+	end
+
+	local removed = nil
+	for i = #MC.Entries, 1, -1 do
+		local e = MC.Entries[i]
+		if e and e.id == targetId then
+			if e.subKind == "PENDING_GUMP" or e.isPendingGump then
+				return false
+			end
+			removed = table.remove(MC.Entries, i)
+			break
+		end
+	end
+	if not removed then
+		return false
+	end
+
+	local newFiltered = MC.RebuildFilteredList()
+	if MC.SelectedEntryId == targetId then
+		if #newFiltered == 0 then
+			MC.SelectedEntryId = nil
+		else
+			local pickIdx = prevFilteredIdx or 1
+			if pickIdx > #newFiltered then pickIdx = #newFiltered end
+			MC.SelectedEntryId = newFiltered[pickIdx].id
+		end
+	end
+
+	local maxOff = math.max(0, #newFiltered - MC.VISIBLE_ROWS)
+	if MC.ScrollOffset > maxOff then
+		MC.ScrollOffset = maxOff
+	end
+
+	MC.SaveEntriesToDisk()
+	MC.NotifyControlBar()
+	MC.RefreshWindow()
+	return true
+end
+
 function MC.ClearAll()
 	MC.Entries = {}
 	-- BUG-123: Reset dedup caches so subsequent identical-price transactions or test notices are never silently dropped
@@ -1436,6 +1524,8 @@ local function IsPlayerMessageChromeLine(line, lower)
 		return true
 	end
 	if string.find(line, "後に消滅します", 1, true)
+		or string.find(line, "後に削除されます", 1, true)
+		or line == "削除する"
 		or string.find(lower, "will expire in", 1, true)
 		or string.find(lower, "message will expire", 1, true) then
 		return true
@@ -1498,11 +1588,13 @@ function MC.OnOtherGumpArrived(gumpID, gData, forcedWinName)
 		local ln  = lines[i]
 		local low = string.lower(ln)
 		if string.find(ln, "後に消滅します", 1, true)
+			or string.find(ln, "後に削除されます", 1, true)
 			or string.find(low, "will expire in", 1, true)
 			or string.find(low, "message will expire", 1, true) then
 			hasExpiry = true
 		end
 		if string.find(ln, "今すぐ削除", 1, true)
+			or string.find(ln, "削除する", 1, true)
 			or string.find(low, "delete now", 1, true)
 			or string.find(low, "delete message", 1, true) then
 			hasDeleteNow = true
@@ -1601,6 +1693,11 @@ function MC.ReleaseGumpWindowTracking(procKey)
 end
 
 function MC.OnGumpClosed(gumpID, windowName)
+	-- BUG-626: Final pre-close capture pass so fast "Open -> Delete Now" before SlowTick (0.5s)
+	-- still archives the full message body copy before releasing temporary PENDING_GUMP tracking!
+	if gumpID ~= nil or (type(windowName) == "string" and windowName ~= "") then
+		pcall(MC.OnOtherGumpArrived, gumpID, nil, windowName)
+	end
 	if type(windowName) == "string" and windowName ~= "" then
 		MC.ReleaseGumpWindowTracking(windowName)
 	end
@@ -1826,7 +1923,11 @@ end
 function MC.EnsureWindowCreated()
 	local win = MC.WindowName
 	if DoesWindowNameExist(win) then
-		return true
+		if not DoesWindowNameExist(win .. "Row1DelBtn") or not DoesWindowNameExist(win .. "BtnDeleteOne") then
+			DestroyWindow(win)
+		else
+			return true
+		end
 	end
 	local UI = Artemis.UI
 	if not UI then return false end
@@ -2001,11 +2102,11 @@ function MC.EnsureWindowCreated()
 		onClick   = function() MC.SetCaptureAuction(not MC.CaptureAuction) end,
 	})
 
-	-- Message List Container Card (7 Pooled Rows x 36px; BUG-544: -14px so right ScrollInfo fits 2-digit counts cleanly)
+	-- Message List Container Card (7 Pooled Rows x 36px; BUG-626: room for 3-digit ScrollInfo 94-100/100)
 	local listCard = UI.CreateCard(win, win .. "ListCard", {
 		x      = 12,
 		y      = 69,
-		width  = 592,
+		width  = 584,
 		height = 266,
 		bg     = { r = 8, g = 11, b = 18, a = 0.95 },
 		border = { r = 68, g = 82, b = 108, a = 0.90 },
@@ -2015,7 +2116,7 @@ function MC.EnsureWindowCreated()
 		text      = "現在受信した重要通知はありません。\n（GMコール応答・運営放送・オークション金庫の入札/落札・ベンダー売上が届くと自動記録されます）",
 		x         = 18,
 		y         = 104,
-		width     = 556,
+		width     = 548,
 		height    = 56,
 		align     = "center",
 		wordWrap  = true,
@@ -2025,19 +2126,20 @@ function MC.EnsureWindowCreated()
 	})
 
 	for r = 1, MC.VISIBLE_ROWS do
+		local rowIdx = r
 		local rowName = win .. "Row" .. r
 		local ry = 6 + (r - 1) * 36
 		UI.CreateCard(listCard, rowName, {
 			x           = 6,
 			y           = ry,
-			width       = 580,
+			width       = 572,
 			height      = 33,
 			handleInput = true,
 			bg          = { r = 16, g = 22, b = 34, a = 0.92 },
 			border      = { r = 52, g = 66, b = 90, a = 0.88 },
 			onClick     = function()
 				local list = MC._FilteredBuf
-				local entry = list[MC.ScrollOffset + r]
+				local entry = list[MC.ScrollOffset + rowIdx]
 				if entry then
 					MC.SelectedEntryId = entry.id
 					if entry.unread then
@@ -2076,15 +2178,35 @@ function MC.EnsureWindowCreated()
 			text      = "",
 			x         = 174,
 			y         = 7,
-			width     = 398,
+			width     = 364,
 			height    = 20,
 			font      = "UO_Chat_UMEGOTHIC_13pt",
 			fontScale = 0.88,
 			color     = { r = 236, g = 242, b = 250 },
 		})
+
+		UI.CreateButton(rowName, rowName .. "DelBtn", {
+			text      = "×",
+			x         = 544,
+			y         = 6,
+			width     = 22,
+			height    = 21,
+			noStripe  = true,
+			font      = "UO_Chat_UMEGOTHIC_11pt",
+			fontScale = 0.82,
+			style     = "danger",
+			tooltip   = "この通知を履歴から削除します",
+			onClick   = function()
+				local list = MC._FilteredBuf
+				local entry = list[MC.ScrollOffset + rowIdx]
+				if entry and not entry.isPendingGump and entry.subKind ~= "PENDING_GUMP" then
+					MC.DeleteEntry(entry.id)
+				end
+			end,
+		})
 	end
 
-	-- Right Scroll Strip ([▲] / Pos / [▼]; BUG-544: 50px wide ScrollInfo prevents clipping on 1-7/10 and 74-80/80)
+	-- Right Scroll Strip ([▲] / Pos / [▼]; BUG-626: 60px wide ScrollInfo fits 94-100/100 cleanly)
 	UI.CreateButton(win, win .. "BtnUp", {
 		text    = "▲",
 		x       = 618,
@@ -2098,13 +2220,13 @@ function MC.EnsureWindowCreated()
 
 	UI.CreateLabel(win, win .. "ScrollInfo", {
 		text      = "0/0",
-		x         = 606,
+		x         = 598,
 		y         = 192,
-		width     = 50,
+		width     = 60,
 		height    = 20,
 		align     = "center",
 		font      = "UO_Chat_UMEGOTHIC_10pt",
-		fontScale = 0.86,
+		fontScale = 0.78,
 		color     = { r = 176, g = 190, b = 212 },
 	})
 
@@ -2133,11 +2255,29 @@ function MC.EnsureWindowCreated()
 		text      = "▼ 選択メッセージ全文",
 		x         = 10,
 		y         = 6,
-		width     = 616,
+		width     = 548,
 		height    = 18,
 		font      = "UO_Chat_UMEGOTHIC_11pt",
 		fontScale = 0.92,
 		color     = { r = 236, g = 202, b = 122 },
+	})
+
+	UI.CreateButton(detailCard, win .. "BtnDeleteOne", {
+		text      = "削除",
+		x         = 564,
+		y         = 4,
+		width     = 62,
+		height    = 20,
+		noStripe  = true,
+		font      = "UO_Chat_UMEGOTHIC_11pt",
+		fontScale = 0.84,
+		style     = "danger",
+		tooltip   = "現在選択中の通知 1 件を履歴から削除します",
+		onClick   = function()
+			if MC.SelectedEntryId ~= nil then
+				MC.DeleteEntry(MC.SelectedEntryId)
+			end
+		end,
 	})
 
 	UI.CreateLabel(detailCard, win .. "DetailBody", {
@@ -2261,8 +2401,11 @@ function MC.RefreshWindow()
 			UI.SetText(rowName .. "Tag", tagText, tagCol)
 			UI.SetText(rowName .. "Time", entry.timeStr or "--:--:--", { r = 164, g = 182, b = 208 })
 
-			local fitted = UI.FitTextToWidth(entry.text, "UO_Chat_UMEGOTHIC_13pt", 0.88, 390, "..")
+			local fitted = UI.FitTextToWidth(entry.text, "UO_Chat_UMEGOTHIC_13pt", 0.88, 356, "..")
 			UI.SetText(rowName .. "Summary", fitted, { r = 240, g = 244, b = 252 })
+			if DoesWindowNameExist(rowName .. "DelBtn") then
+				WindowSetShowing(rowName .. "DelBtn", not isPending)
+			end
 		else
 			WindowSetShowing(rowName, false)
 		end
@@ -2272,13 +2415,20 @@ function MC.RefreshWindow()
 		UI.SetText(win .. "ScrollInfo", "0/0", { r = 148, g = 163, b = 184 })
 		UI.SetText(win .. "DetailHeader", "▼ 選択メッセージ全文", { r = 236, g = 202, b = 122 })
 		UI.SetText(win .. "DetailBody", "受信したGMコール応答やオークション金庫・ベンダー通知がここに全文表示されます。", { r = 164, g = 178, b = 198 })
+		if DoesWindowNameExist(win .. "BtnDeleteOne") then
+			WindowSetShowing(win .. "BtnDeleteOne", false)
+		end
 	else
 		local topNum = MC.ScrollOffset + 1
 		local botNum = math.min(#list, MC.ScrollOffset + MC.VISIBLE_ROWS)
 		UI.SetText(win .. "ScrollInfo", string.format("%d-%d/%d", topNum, botNum, #list), { r = 196, g = 210, b = 230 })
 		if selectedEntry then
+			local selPending = (selectedEntry.subKind == "PENDING_GUMP" or selectedEntry.isPendingGump == true)
+			if DoesWindowNameExist(win .. "BtnDeleteOne") then
+				WindowSetShowing(win .. "BtnDeleteOne", not selPending)
+			end
 			local hdrKind, hdrCol
-			if selectedEntry.subKind == "PENDING_GUMP" or selectedEntry.isPendingGump then
+			if selPending then
 				hdrKind = isEn and "[Unread Player Message]" or "【未開封プレイヤーメッセージ】"
 				hdrCol  = isLight and { r = 14, g = 96, b = 142 } or { r = 96, g = 216, b = 255 }
 			elseif selectedEntry.category == "gm" then
@@ -2689,6 +2839,54 @@ function MC.RunSelfTestSuite()
 	Check(MC.ClassifyChatEntry(sysFilter, nRealEnd) == "auction"
 		and MC.ClassifyChatEntry(sysFilter, nRealWon) == "auction"
 		and MC.ClassifyChatEntry(sysFilter, nRealVen) == "auction", "BUG544_RealAuctionAndVendor_StillCaptured")
+
+	-- 19. BUG-626: string.find SplitByPipe persistence round-trip (no string.gmatch), OnGumpClosed preserves AUCTION_GUMP,
+	--     100-entry ring buffer cap, and MC.DeleteEntry single-item deletion
+	MC.ClearAll()
+	local uhGump = {
+		windowName = "MockPlayerMsg_Unhallowed",
+		Labels = {
+			[1] = { text = "1 メッセージ" },
+			[2] = { text = "あなたが出品したUnhallowed Dragonのオークションは0プラチナと690000000ゴールドで終了しました。" },
+			[3] = { text = "このメッセージは0日と23時間59分後に消滅します。" },
+			[4] = { text = "今すぐ削除" },
+		},
+	}
+	Check(MC.OnOtherGumpArrived(991626, uhGump) == true and #MC.Entries == 1, "BUG626_AuctionGump_Captured")
+	-- Original gump closed / deleted => archived AUCTION_GUMP copy MUST remain!
+	MC.OnGumpClosed(991626, "MockPlayerMsg_Unhallowed")
+	Check(#MC.Entries == 1 and MC.Entries[1].subKind == "AUCTION_GUMP", "BUG626_OnGumpClosed_PreservesArchivedCopy")
+
+	-- Round-trip BuildPersistLines -> ParsePersistLines (pure string.find, zero string.gmatch)
+	local pLines = MC.BuildPersistLines()
+	local restored, rawCnt, purgedFlag = MC.ParsePersistLines(pLines)
+	Check(rawCnt == 1 and #restored == 1 and not purgedFlag
+		and restored[1].subKind == "AUCTION_GUMP"
+		and string.find(restored[1].text, "Unhallowed Dragon", 1, true) ~= nil
+		and string.find(restored[1].text, "690000000", 1, true) ~= nil, "BUG626_ParsePersistLines_RestoresWithoutGmatch")
+
+	-- 100-entry ring buffer cap: push 105 distinct entries => keeps latest 100 (evicts oldest 5)
+	MC.ClearAll()
+	for i = 1, 105 do
+		MC.PushMessage("auction", "AUCTION_GUMP", string.format("オークション落札記録 #%03d (1,000,000 gp)", i), string.format("19:00:%02d", i % 60), false, false)
+	end
+	Check(#MC.Entries == 100
+		and string.find(MC.Entries[1].text, "#006", 1, true) ~= nil
+		and string.find(MC.Entries[100].text, "#105", 1, true) ~= nil, "BUG626_MaxEntries100_KeepsLatest100")
+
+	-- Single-item deletion: DeleteEntry removes ONLY the specified entry, leaving 99 intact
+	local delTargetId = MC.Entries[50].id
+	local delTargetText = MC.Entries[50].text
+	MC.SelectedEntryId = delTargetId
+	Check(MC.DeleteEntry(delTargetId) == true and #MC.Entries == 99 and MC.SelectedEntryId ~= delTargetId, "BUG626_DeleteEntry_RemovesOnlyOne")
+	local stillFound = false
+	for i = 1, #MC.Entries do
+		if MC.Entries[i].id == delTargetId or MC.Entries[i].text == delTargetText then
+			stillFound = true
+			break
+		end
+	end
+	Check(not stillFound, "BUG626_DeleteEntry_TargetTrulyGone")
 
 	-- Restore state cleanly
 	MC.Entries           = origEntries

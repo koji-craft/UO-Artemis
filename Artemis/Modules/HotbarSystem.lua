@@ -5255,18 +5255,23 @@ function HotbarSystem.EnsureWeaponAbilityHooks()
 
 	if type(EquipmentData.UpdateWeaponAbilities) == "function" then
 		local origUpdate = EquipmentData.UpdateWeaponAbilities
-		EquipmentData.UpdateWeaponAbilities = function(initialize, ...)
+		EquipmentData.UpdateWeaponAbilities = function(initialize, keepActiveTracker, ...)
 			local instId = WindowData and WindowData.UpdateInstanceId
-			if initialize == true
+			if not keepActiveTracker and (initialize == true
 				or (EquipmentData.EQPOS_RIGHTHAND and instId == EquipmentData.EQPOS_RIGHTHAND)
-				or (EquipmentData.EQPOS_LEFTHAND and instId == EquipmentData.EQPOS_LEFTHAND)
+				or (EquipmentData.EQPOS_LEFTHAND and instId == EquipmentData.EQPOS_LEFTHAND))
 			then
 				HotbarSystem.ActiveWeaponAbilityId = 0
 				HotbarSystem.LastAutoWwaSentAt     = 0
 				HotbarSystem.LastAutoWwaSlot       = 0
 			end
-			return origUpdate(initialize, ...)
+			return origUpdate(initialize, keepActiveTracker, ...)
 		end
+	end
+
+	-- [BUG-631] Rebind "Root" events after wrapping so UOSA C++ invokes the wrapped Lua functions
+	if type(EquipmentData.RebindRootWeaponAbilityEvents) == "function" then
+		pcall(EquipmentData.RebindRootWeaponAbilityEvents)
 	end
 end
 
