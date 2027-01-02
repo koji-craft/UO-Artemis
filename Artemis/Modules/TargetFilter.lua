@@ -364,13 +364,9 @@ function TF.IsOwnPet(mobileId)
 	if ms and ms.MyPet == true then
 		return true
 	end
-	-- BUG-592: Non-renameable summons (A Rising Colossus, EV, BS, etc.) report Packet 0x11 canRename=0 => MyPet==false.
-	-- Do not short-circuit them out before IsObjectIdPet / WindowData.Pets.PetId checks; other players' summons still return false.
-	if ms and ms.MyPet == false and ms.IsDead ~= true and (tonumber(ms.CurrentHealth) or 1) > 0
-		and not TF.IsSummonedCreature(mobileId)
-	then
-		return false
-	end
+	-- [BUG-634] Check IsObjectIdPet, PetWindow active sets & WindowData.Pets.PetId BEFORE rejecting on transient ms.MyPet == false
+	-- (dismounting or crowded boss 0x11 packets can briefly report MyPet==false; genuine releases are already caught above
+	-- by PetWindow.IsReleasedBlacklisted & Followers <= 0).
 	if type(IsObjectIdPet) == "function" then
 		local ok, res = pcall(IsObjectIdPet, mobileId)
 		if ok and res == true then

@@ -10482,6 +10482,23 @@ Loc.ExactMap = {
 	["[!] サーバー仕様: 1P以上は一律2P返却 (実際は1P+端数〜数P)"] = "[!] Server spec: 1P+ returns fixed 2P (actual: 1P+ to multi-P)",
 	-- BUG-628 (R-01-740): VendorSearch neutral cached icon placeholder
 	["キャッシュ"] = "Cached",
+	-- BUG-633 (R-01-745): MobileHealthBar redock & MobilesOnScreen 2-column layout labels
+	["元のドックへ戻す（対象外・範囲外は閉じる）"] = "Return to dock (or close if out of range / unmatched)",
+	["一時的に非表示 (15秒)"] = "Hide Temporarily (15s)",
+	["引き抜きバーを右クリックでドックへ戻す / 閉じる"] = "Right-click extracted bar to redock / close",
+	["★ 引き抜きバーを右クリックでドックへ戻す / 閉じる"] = "★ Right-click extracted bar to redock / close",
+	["    引き抜きバーを右クリックでドックへ戻す / 閉じる"] = "    Right-click extracted bar to redock / close",
+	["1列（縦積み）"] = "1 Column (Vertical)",
+	["2列（2段組み）"] = "2 Columns (2-Col Grid)",
+	["表示レイアウト：1列（縦積み）"] = "Layout: 1 Column",
+	["表示レイアウト：2列（2段組み）"] = "Layout: 2 Columns",
+	-- BUG-636 (R-01-748): MobileHealthBar direct left-drag extraction & dock Ctrl+Wheel resize tooltips
+	["バーの左ドラッグまたはクリックで個別配置"] = "Left-drag bar or click to detach",
+	["[目アイコン] ターゲット枠の表示/非表示  [Ctrl+ホイール / 右下] サイズ変更"] = "[Eye Icon] Show/Hide Bars  [Ctrl+Wheel / Corner] Resize",
+	["[バー左ドラッグ] 引き抜き配置（[X]で元ドックへ戻す）"] = "[Left-Drag Bar] Detach & Move ([X] to redock)",
+	["[右クリック] 枠色・名前・1列/2列・優先順位・追加・削除"] = "[Right-Click] Color, Name, 1/2 Cols, Priority, Add & Delete",
+	["[Ctrl+ホイール / 右下ハンドル] ドック＆ペット枠の連動リサイズ"] = "[Ctrl+Wheel / Corner Handle] Resize Dock & Pet Bars",
+	["[バー左ドラッグ] 引き抜き配置（[X]でペットドックへ戻す）"] = "[Left-Drag Bar] Detach & Move ([X] to return to Pet Dock)",
 }
 
 Loc.PatternRules = {

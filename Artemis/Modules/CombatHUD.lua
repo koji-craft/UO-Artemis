@@ -1895,16 +1895,27 @@ function TargetWindow.IsVendorNPC(mobileId)
 	if IsBanker and IsBanker(mobileId) then
 		return false
 	end
+	-- [BUG-633] Hostile / attackable / criminal / enemy / murderer mobiles (e.g. red bosses) are NEVER vendor NPCs
+	local notoIdx = (MobileHealthBar and MobileHealthBar.GetNotorietyIndex and MobileHealthBar.GetNotorietyIndex(mobileId)) or 1
+	if NameColor and NameColor.Notoriety then
+		if notoIdx == NameColor.Notoriety.CANATTACK
+			or notoIdx == NameColor.Notoriety.CRIMINAL
+			or notoIdx == NameColor.Notoriety.ENEMY
+			or notoIdx == NameColor.Notoriety.MURDERER
+		then
+			return false
+		end
+	end
 	if IsVendor and IsVendor(mobileId) then
 		return true
 	end
 	if WindowData and WindowData.ObjectInfo then
 		local obj = WindowData.ObjectInfo[mobileId]
-		if obj and (obj.sellContainerId ~= nil or (obj.shopName ~= nil and obj.shopName ~= L"")) then
+		-- [BUG-633] UOSA returns sellContainerId == 0 (non-nil!) for normal mobiles; require strictly > 0
+		if obj and ((tonumber(obj.sellContainerId) or 0) > 0 or (obj.shopName ~= nil and obj.shopName ~= L"")) then
 			return true
 		end
 	end
-	local notoIdx = (MobileHealthBar and MobileHealthBar.GetNotorietyIndex and MobileHealthBar.GetNotorietyIndex(mobileId)) or 1
 	if notoIdx == NameColor.Notoriety.INVULNERABLE then
 		local mobNameW = (WindowData and WindowData.MobileName and WindowData.MobileName[mobileId] and WindowData.MobileName[mobileId].MobName)
 			or (WindowData and WindowData.MobileStatus and WindowData.MobileStatus[mobileId] and WindowData.MobileStatus[mobileId].MobName)

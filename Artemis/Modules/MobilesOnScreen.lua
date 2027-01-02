@@ -234,7 +234,8 @@ function MobilesOnScreen.GetDefaultDocks()
 			locked        = false,
 			collapsed     = false,
 			sortByDist    = false,
-			maxLimit      = 6,
+			maxLimit      = 16,
+			columns       = 2,
 			showFollowers = false,
 			enabled       = true,
 			x             = 12,
@@ -546,6 +547,7 @@ function MobilesOnScreen.SaveDocksConfig(isInternal, skipScreenSync)
 				tostring(MobilesOnScreen.GetDockScalePct(d)),
 				MobilesOnScreen.NormalizeBorderColorId(d.borderColor, "slate"),
 				tostring(tonumber(d.priority) or 0),
+				tostring((tonumber(d.columns) == 2) and 2 or 1),
 			}, "|")
 			table.insert(parts, rec)
 		end
@@ -587,8 +589,14 @@ end
 local function ParseSingleDockRecord(rec, loaded, defScale, migratingFromV2)
 	if type(rec) ~= "string" or rec == "" then return end
 	local f = {}
-	for token in string.gmatch(rec .. "|", "([^|]*)|") do
-		table.insert(f, token)
+	local sRec = rec .. "|"
+	local pos = 1
+	local sLen = string.len(sRec)
+	while pos <= sLen do
+		local pipePos = string.find(sRec, "|", pos, true)
+		if not pipePos then break end
+		f[#f + 1] = string.sub(sRec, pos, pipePos - 1)
+		pos = pipePos + 1
 	end
 	if #f < 9 then return end
 
@@ -612,6 +620,8 @@ local function ParseSingleDockRecord(rec, loaded, defScale, migratingFromV2)
 	local fallbackColor = (name == "赤・オレンジ") and "red" or "slate"
 	local borderColor = MobilesOnScreen.NormalizeBorderColorId(rawBorder, fallbackColor)
 	local priority = math.max(0, math.floor(tonumber(f[14]) or 0))
+	-- [BUG-633] Backward-compatible 15th field: preserve existing users' 1-column layout when f[15] is absent
+	local columns = (f[15] ~= nil and f[15] ~= "" and tonumber(f[15]) == 2) and 2 or 1
 
 	-- Skip legacy merged pet dock when migrating from V2 (now owned by dedicated PetWindow)
 	if migratingFromV2 and (showFollowers or name == "自分のペットのみ") then
@@ -643,6 +653,7 @@ local function ParseSingleDockRecord(rec, loaded, defScale, migratingFromV2)
 		scalePct      = scalePct,
 		borderColor   = borderColor,
 		priority      = priority,
+		columns       = columns,
 	})
 end
 
@@ -803,6 +814,20 @@ function MobilesOnScreen.CreateDockWindow(dock)
 			onMouseOverEnd = function(wnd)
 				if MobileHealthBar and MobileHealthBar.OnMouseOverEnd then
 					MobileHealthBar.OnMouseOverEnd()
+				end
+			end,
+			-- [BUG-636] Support Ctrl+MouseWheel scale zoom directly on MobilesOnScreen dock headers (respects dock.locked)
+			isScaleLocked = function()
+				local curDock = MobilesOnScreen.GetDockById(dock.id)
+				return (curDock and curDock.locked == true) or false
+			end,
+			onCtrlWheel = function(_, delta)
+				local curDock = MobilesOnScreen.GetDockById(dock.id)
+				if not curDock or curDock.locked == true then return end
+				local steps = { 65, 70, 80, 90, 100, 110, 120, 130, 140, 150 }
+				local nextPct = UI.StepChoiceValue(MobilesOnScreen.GetDockScalePct(curDock), steps, delta)
+				if nextPct then
+					MobilesOnScreen.ApplyDockScale(curDock.id, nextPct, true)
 				end
 			end,
 		})
@@ -1227,6 +1252,7 @@ function MobilesOnScreen.OnDockHeaderLButtonUp(dockId, wnd, flags, x, y)
 	if not MobilesOnScreen._ResizeState then
 		MobilesOnScreen.UnregisterGlobalMouseUp()
 	end
+	MobilesOnScreen.HandleAnchors(true)
 	MobilesOnScreen.SaveDocksConfig()
 end
 
@@ -1393,8 +1419,9 @@ function MobilesOnScreen.OnDockHeaderMouseOver(dockId, wnd)
 			.. "\nTarget Bars: " .. visStr .. (dock.sortByDist and " (Nearest First)" or "")
 			.. "\nScale: " .. tostring(scalePct) .. "% (" .. lockStr .. ")"
 			.. "\n\n[Lock Icon] Toggle Position Lock  [Filter Icon] Edit Filter"
-			.. "\n[Eye Icon] Show / Hide Bars  [Bottom-Right Handle] Resize"
-			.. "\n[Right-Click] Rename, Color, Add / Delete Dock, Reorder Priority"
+			.. "\n[Eye Icon] Show / Hide Bars  [Ctrl+Wheel / Handle] Resize"
+			.. "\n[Left-Drag Bar] Pull Out ([X] to Redock)"
+			.. "\n[Right-Click] Rename, Color, Layout, Add / Delete Dock, Priority"
 	else
 		local lockStr = dock.locked and "ロック中" or "移動・リサイズ可"
 		local visStr = dock.collapsed and "折りたたみ中 (非占有)" or string.format("表示中: %d / %d 件", shownCnt, maxLim)
@@ -1415,8 +1442,9 @@ function MobilesOnScreen.OnDockHeaderMouseOver(dockId, wnd)
 			.. "\nターゲット枠: " .. visStr .. (dock.sortByDist and " (距離順)" or "")
 			.. "\n表示サイズ: " .. tostring(scalePct) .. "% (" .. lockStr .. ")"
 			.. "\n\n[左アイコン] 位置ロック切替  [フィルターアイコン] 条件編集"
-			.. "\n[目アイコン] ターゲット枠の表示/非表示  [右下ハンドル] リサイズ"
-			.. "\n[右クリック] 枠の色変更・名前変更・優先順位変更・新規追加・削除"
+			.. "\n[目アイコン] ターゲット枠の表示/非表示  [Ctrl+ホイール / 右下] サイズ変更"
+			.. "\n[バー左ドラッグ] 引き抜き配置（[X]で元ドックへ戻す）"
+			.. "\n[右クリック] 枠色・名前・1列/2列・優先順位・追加・削除"
 	end
 
 	if ItemProperties and ItemProperties.SetActiveItem then
@@ -2000,7 +2028,8 @@ function MobilesOnScreen.CreateNewDock(customName, customNoto, sourceDockId, sho
 		locked        = false,
 		collapsed     = false,
 		sortByDist    = false,
-		maxLimit      = 8,
+		maxLimit      = 16,
+		columns       = 2,
 		showFollowers = (showFollowers == true),
 		enabled       = true,
 		x             = clampedX,
@@ -2335,8 +2364,8 @@ function MobilesOnScreen.OpenDockContextMenu(dockId)
 	)
 
 	local limitSub = {}
-	local limits = { 5, 8, 10, 12, 16 }
-	local curLimit = tonumber(dock.maxLimit) or 8
+	local limits = { 6, 8, 10, 12, 16 }
+	local curLimit = tonumber(dock.maxLimit) or 16
 	for i = 1, #limits do
 		local lim = limits[i]
 		local prefix = (lim == curLimit) and "★ " or "    "
@@ -2352,6 +2381,29 @@ function MobilesOnScreen.OpenDockContextMenu(dockId)
 			and ("Max Target Bars (" .. tostring(curLimit) .. ")")
 			or  ("最大表示バー数 (" .. tostring(curLimit) .. " 件)")),
 		0, 0, "null", false, limitSub
+	)
+
+	-- [BUG-633] 1-Column vs 2-Column (2-row stack, up to 16 bars) layout switcher
+	local curCols = (tonumber(dock.columns) == 2) and 2 or 1
+	local colSub = {
+		{
+			str        = W(((curCols == 1) and "★ " or "    ") .. (isEn and "1 Column (Vertical)" or "1列（縦積み）")),
+			flags      = 0,
+			returnCode = 6221,
+			param      = dock.id,
+		},
+		{
+			str        = W(((curCols == 2) and "★ " or "    ") .. (isEn and "2 Columns (2-Col Grid)" or "2列（2段組み）")),
+			flags      = 0,
+			returnCode = 6222,
+			param      = dock.id,
+		},
+	}
+	ContextMenu.CreateLuaContextMenuItemWithString(
+		W(isEn
+			and ("Layout: " .. ((curCols == 2) and "2 Columns" or "1 Column"))
+			or  ("表示レイアウト：" .. ((curCols == 2) and "2列（2段組み）" or "1列（縦積み）"))),
+		0, 0, "null", false, colSub
 	)
 
 	ContextMenu.CreateLuaContextMenuItemWithString(
@@ -2411,6 +2463,11 @@ function MobilesOnScreen.OpenDockContextMenu(dockId)
 			targetDock.maxLimit = code - 6300
 			MobilesOnScreen.SaveDocksConfig()
 			MobilesOnScreen.ScanAndDockMobiles(true)
+			MobilesOnScreen.HandleAnchors(true)
+		elseif (code == 6221 or code == 6222) and targetDock then
+			targetDock.columns = (code == 6222) and 2 or 1
+			MobilesOnScreen.SaveDocksConfig()
+			MobilesOnScreen.HandleAnchors(true)
 		elseif code == 6205 then
 			MobilesOnScreen.ToggleDockLock(dId)
 		elseif code == 6206 then
@@ -2543,15 +2600,74 @@ function MobilesOnScreen.RemoveFromDockLists(mobileId, addToIgnore)
 	end
 end
 
+-- [BUG-633] Priority mobile protection (current target & recently extracted/redocked targets never evicted by EVs/crowds)
+MobilesOnScreen.PriorityMobiles = MobilesOnScreen.PriorityMobiles or {}
+
+function MobilesOnScreen.MarkPriorityMobile(mobileId, durationSec)
+	mobileId = tonumber(mobileId) or 0
+	if mobileId <= 0 then return end
+	local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+	MobilesOnScreen.PriorityMobiles = MobilesOnScreen.PriorityMobiles or {}
+	MobilesOnScreen.PriorityMobiles[mobileId] = now + (tonumber(durationSec) or 30)
+end
+
+local function GetMobileDockPriorityTier(mobId, curTargetId, now)
+	mobId = tonumber(mobId) or 0
+	if mobId <= 0 then return 2 end
+	if curTargetId and curTargetId > 0 and mobId == curTargetId then
+		return 0
+	end
+	local exp = MobilesOnScreen.PriorityMobiles and MobilesOnScreen.PriorityMobiles[mobId]
+	if exp and now < exp then
+		return 0
+	end
+	if Artemis and Artemis.TargetFilter and Artemis.TargetFilter.IsSummonedCreature
+		and Artemis.TargetFilter.IsSummonedCreature(mobId) == true
+	then
+		return 2
+	end
+	return 1
+end
+
+function MobilesOnScreen.CanRedockMobile(mobileId)
+	mobileId = tonumber(mobileId) or 0
+	if mobileId <= 0 then return false end
+	local playerId = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
+	if mobileId == playerId then return false end
+	if IsMobile and IsMobile(mobileId) ~= true then
+		return false
+	end
+	local ms = WindowData and WindowData.MobileStatus and WindowData.MobileStatus[mobileId]
+	if ms and (ms.IsDead == true or (tonumber(ms.MaxHealth) and tonumber(ms.MaxHealth) > 0 and tonumber(ms.CurrentHealth) == 0)) then
+		return false
+	end
+	local dist = (GetDistanceFromPlayer and GetDistanceFromPlayer(mobileId)) or -1
+	if dist < 0 or dist > 22 then
+		return false
+	end
+	local orderedDocks = MobilesOnScreen.GetPriorityOrderedDocks(false)
+	for i = 1, #orderedDocks do
+		local d = orderedDocks[i].dock
+		if d and MobilesOnScreen.DoesMobileMatchDock(mobileId, d) then
+			return true
+		end
+	end
+	return false
+end
+
 function MobilesOnScreen.RedockMobile(mobileId)
 	mobileId = tonumber(mobileId) or 0
 	if mobileId <= 0 then return end
 	MobilesOnScreen.ExplicitlyClosed[mobileId] = nil
+	MobilesOnScreen.MarkPriorityMobile(mobileId, 30)
 	if MobileHealthBar then
 		MobileHealthBar.Handled[mobileId] = false
 		local barWin = MobileHealthBar.GetWindowName and MobileHealthBar.GetWindowName(mobileId)
-		if barWin and WindowSetPopable and DoesWindowNameExist(barWin) then
-			pcall(WindowSetPopable, barWin, false)
+		if barWin and DoesWindowNameExist(barWin) then
+			WindowSetMoving(barWin, false)
+			if WindowSetPopable then
+				pcall(WindowSetPopable, barWin, false)
+			end
 		end
 		MobileHealthBar.UpdateActionButtonVisual(mobileId)
 		MobileHealthBar.UpdateName(mobileId)
@@ -2771,19 +2887,35 @@ function MobilesOnScreen.ScanAndDockMobiles(forceRescan, preCandidates)
 	end
 
 	-- 3. Scan candidate mobiles and assign to matching docks by specificity priority
-	-- BUG-204 Rule 6: Stable distance-first candidate order (with mobId tie-break) prevents overflow flapping
+	-- [BUG-204 / BUG-633] Priority-tier-first (Tier 0: CurrentTarget/RecentBarOp -> Tier 1: Boss/Normal -> Tier 2: Summons/EV),
+	-- then distance ascending, then mobId tie-break so bosses & active target are never pushed out by Energy Vortex crowds!
+	local nowClock = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+	if MobilesOnScreen.PriorityMobiles then
+		for pId, pExp in pairs(MobilesOnScreen.PriorityMobiles) do
+			if not pExp or nowClock >= pExp then
+				MobilesOnScreen.PriorityMobiles[pId] = nil
+			end
+		end
+	end
+	local curTargetId = (WindowData and WindowData.CurrentTarget and tonumber(WindowData.CurrentTarget.TargetId)) or 0
+
 	local rawCandidates = preCandidates or MobilesOnScreen.CollectCandidateMobiles()
 	local candidates = {}
 	local candDistCache = {}
+	local candTierCache = {}
 	for i = 1, #rawCandidates do
 		local id = rawCandidates[i]
 		candidates[i] = id
 		local d = (GetDistanceFromPlayer and GetDistanceFromPlayer(id)) or 999
 		if d < 0 then d = 999 end
 		candDistCache[id] = d
+		candTierCache[id] = GetMobileDockPriorityTier(id, curTargetId, nowClock)
 	end
 	if #candidates > 1 then
 		table.sort(candidates, function(a, b)
+			local ta = candTierCache[a] or 1
+			local tb = candTierCache[b] or 1
+			if ta ~= tb then return ta < tb end
 			local da = candDistCache[a] or 999
 			local db = candDistCache[b] or 999
 			if da == db then return a < b end
@@ -2811,12 +2943,13 @@ function MobilesOnScreen.ScanAndDockMobiles(forceRescan, preCandidates)
 			and (not MobileHealthBar or MobileHealthBar.Handled[mobId] ~= true)
 		then
 			local dist = GetDistanceFromPlayer and GetDistanceFromPlayer(mobId) or -1
+			local candTier = candTierCache[mobId] or GetMobileDockPriorityTier(mobId, curTargetId, nowClock)
 			if isPet or (dist >= 0 and dist <= 22) then
 				for rIdx = 1, #orderedDocks do
 					local dock = orderedDocks[rIdx].dock
 					local list = MobilesOnScreen.DockMobileLists[dock.id] or {}
 					MobilesOnScreen.DockMobileLists[dock.id] = list
-					local maxLim = math.max(1, tonumber(dock.maxLimit) or 8)
+					local maxLim = math.max(1, tonumber(dock.maxLimit) or 16)
 					if MobilesOnScreen.DoesMobileMatchDock(mobId, dock) then
 						if #list < maxLim then
 							MobileHealthBar.CreateHealthBar(mobId, "docked")
@@ -2827,25 +2960,39 @@ function MobilesOnScreen.ScanAndDockMobiles(forceRescan, preCandidates)
 								MobilesOnScreen._ZDirtyDocks[dock.id] = true
 							end
 							break
-						elseif dock.sortByDist and dist >= 0 then
-							-- Hysteresis (>= 2 tiles closer): replace farthest mob in full sortByDist dock and spill displaced mob downward
-							local farthestIdx, farthestMob, farthestDist = nil, nil, -1
+						else
+							-- [BUG-633] Full dock eviction: NEVER evict Tier 0 (CurrentTarget / RecentBarOp).
+							-- Higher-priority tier (Tier 0 > Tier 1 > Tier 2 summons) always replaces lowest-priority victim;
+							-- within equal tier (>0) when sortByDist is ON, require >= 2 tiles closer hysteresis.
+							local victimIdx, victimMob, victimTier, victimDist = nil, nil, -1, -1
 							for k = 1, #list do
 								local existingId = list[k]
-								local ed = (GetDistanceFromPlayer and GetDistanceFromPlayer(existingId)) or 999
-								if ed < 0 then ed = 999 end
-								if ed > farthestDist then
-									farthestDist = ed
-									farthestMob  = existingId
-									farthestIdx  = k
+								local et = GetMobileDockPriorityTier(existingId, curTargetId, nowClock)
+								if et > 0 then
+									local ed = (GetDistanceFromPlayer and GetDistanceFromPlayer(existingId)) or 999
+									if ed < 0 then ed = 999 end
+									if et > victimTier or (et == victimTier and ed > victimDist) then
+										victimTier = et
+										victimDist = ed
+										victimMob  = existingId
+										victimIdx  = k
+									end
 								end
 							end
-							if farthestIdx and farthestMob and (dist + 2 <= farthestDist) then
+							local canReplace = false
+							if victimIdx and victimMob then
+								if candTier < victimTier then
+									canReplace = true
+								elseif dock.sortByDist and candTier == victimTier and dist >= 0 and (dist + 2 <= victimDist) then
+									canReplace = true
+								end
+							end
+							if canReplace then
 								MobileHealthBar.CreateHealthBar(mobId, "docked")
 								if MobileHealthBar.hasWindow[mobId] and MobileHealthBar.Handled[mobId] == false then
-									list[farthestIdx] = mobId
+									list[victimIdx] = mobId
 									currentlyDockedDock[mobId] = dock.id
-									currentlyDockedDock[farthestMob] = nil
+									currentlyDockedDock[victimMob] = nil
 									MobilesOnScreen._ZDirtyDocks = MobilesOnScreen._ZDirtyDocks or {}
 									MobilesOnScreen._ZDirtyDocks[dock.id] = true
 									-- Spill displaced mob to the first lower open dock with space
@@ -2854,17 +3001,17 @@ function MobilesOnScreen.ScanAndDockMobiles(forceRescan, preCandidates)
 										local lowDock = orderedDocks[nextR].dock
 										local lowList = MobilesOnScreen.DockMobileLists[lowDock.id] or {}
 										MobilesOnScreen.DockMobileLists[lowDock.id] = lowList
-										local lowLim = math.max(1, tonumber(lowDock.maxLimit) or 8)
-										if #lowList < lowLim and MobilesOnScreen.DoesMobileMatchDock(farthestMob, lowDock) then
-											table.insert(lowList, farthestMob)
-											currentlyDockedDock[farthestMob] = lowDock.id
+										local lowLim = math.max(1, tonumber(lowDock.maxLimit) or 16)
+										if #lowList < lowLim and MobilesOnScreen.DoesMobileMatchDock(victimMob, lowDock) then
+											table.insert(lowList, victimMob)
+											currentlyDockedDock[victimMob] = lowDock.id
 											MobilesOnScreen._ZDirtyDocks[lowDock.id] = true
 											spilled = true
 											break
 										end
 									end
-									if not spilled and MobileHealthBar.Handled[farthestMob] == false then
-										MobileHealthBar.CloseWindowByMobileId(farthestMob, true, true)
+									if not spilled and MobileHealthBar.Handled[victimMob] == false then
+										MobileHealthBar.CloseWindowByMobileId(victimMob, true, true)
 									end
 								end
 								break
@@ -2883,6 +3030,9 @@ function MobilesOnScreen.ScanAndDockMobiles(forceRescan, preCandidates)
 		local list = MobilesOnScreen.DockMobileLists[dock.id] or {}
 		if dock.sortByDist and #list > 1 then
 			table.sort(list, function(a, b)
+				local ta = GetMobileDockPriorityTier(a, curTargetId, nowClock)
+				local tb = GetMobileDockPriorityTier(b, curTargetId, nowClock)
+				if ta ~= tb then return ta < tb end
 				local da = (GetDistanceFromPlayer and GetDistanceFromPlayer(a)) or 999
 				local db = (GetDistanceFromPlayer and GetDistanceFromPlayer(b)) or 999
 				if da < 0 then da = 999 end
@@ -2947,14 +3097,29 @@ function MobilesOnScreen.HandleAnchors(forceReanchor)
 		end
 
 		local list = MobilesOnScreen.DockMobileLists[dock.id] or {}
-		local maxLim = math.max(1, tonumber(dock.maxLimit) or 8)
+		local maxLim = math.max(1, tonumber(dock.maxLimit) or 16)
+		local cols   = (tonumber(dock.columns) == 2) and 2 or 1
+		local perCol = (cols == 2) and math.max(1, math.ceil(maxLim / 2)) or maxLim
 
-		-- [BUG-092] Dirty-signature check per dock: skip redundant WindowClearAnchors/WindowAddAnchor when order & scale unchanged
+		-- [BUG-633] Auto left-expand 2nd column when 2-column width would overflow screen right edge
+		local expandLeft = false
+		if cols == 2 and DoesWindowNameExist(dockWin) and WindowGetScreenPosition then
+			local sx = WindowGetScreenPosition(dockWin)
+			local resX = (SystemData and SystemData.screenResolution and tonumber(SystemData.screenResolution.x)) or 0
+			local barW = (MobileHealthBar and tonumber(MobileHealthBar.BAR_WIDTH)) or 180
+			if sx and resX > 0 and (sx + (barW * 2 + 4) * dockEffScale) > resX then
+				expandLeft = true
+			end
+		end
+
+		-- [BUG-092 / BUG-633] Dirty-signature check per dock (includes columns & L/R expand direction)
 		local sigParts = {
 			dockVisible and "1" or "0",
 			dock.collapsed and "1" or "0",
 			string.format("%.3f", dockEffScale or 1.0),
 			tostring(maxLim),
+			tostring(cols),
+			expandLeft and "L" or "R",
 		}
 		for j = 1, #list do
 			local mobId = list[j]
@@ -2967,8 +3132,9 @@ function MobilesOnScreen.HandleAnchors(forceReanchor)
 		local isZDirty = (MobilesOnScreen._ZDirtyDocks and MobilesOnScreen._ZDirtyDocks[dock.id]) == true
 		if forceReanchor or isZDirty or dock._lastAnchorSig ~= sig then
 			dock._lastAnchorSig = sig
-			local prevAnchorWin = dockWin
-			local shownInDock = 0
+			local prevAnchorWin    = dockWin
+			local firstColFirstBar = nil
+			local shownInDock      = 0
 
 			for j = 1, #list do
 				local mobId = list[j]
@@ -2984,7 +3150,18 @@ function MobilesOnScreen.HandleAnchors(forceReanchor)
 							Artemis.UI.SetWindowScale(barWin, dockEffScale, false)
 						end
 						WindowClearAnchors(barWin)
-						WindowAddAnchor(barWin, "bottomleft", prevAnchorWin, "topleft", 0, MobilesOnScreen.BAR_GAP)
+						if cols == 2 and shownInDock == (perCol + 1) and firstColFirstBar then
+							if expandLeft then
+								WindowAddAnchor(barWin, "topleft", firstColFirstBar, "topright", -2, 0)
+							else
+								WindowAddAnchor(barWin, "topright", firstColFirstBar, "topleft", 2, 0)
+							end
+						else
+							WindowAddAnchor(barWin, "bottomleft", prevAnchorWin, "topleft", 0, MobilesOnScreen.BAR_GAP)
+						end
+						if shownInDock == 1 then
+							firstColFirstBar = barWin
+						end
 						if not WindowGetShowing(barWin) then
 							WindowSetShowing(barWin, true)
 						end

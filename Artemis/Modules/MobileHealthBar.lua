@@ -451,8 +451,75 @@ function MobileHealthBar.GetWindowName(mobileId)
 	return "MobileHealthBar_" .. tostring(mobileId)
 end
 
+MobileHealthBar._DestroyedAt = MobileHealthBar._DestroyedAt or {}
+
 function MobileHealthBar.HasWindow(mobileId)
 	return MobileHealthBar.hasWindow[mobileId] == true
+		and DoesWindowNameExist(MobileHealthBar.GetWindowName(mobileId))
+end
+
+-- [BUG-635] Purge ghost state (hasWindow/Handled set while real C++ window no longer exists).
+-- Preserves PetWindow._UserExtractedPets & _ExtractedPetPos so extracted pets self-heal in place.
+function MobileHealthBar.PurgeOrphanState(mobileId)
+	mobileId = tonumber(mobileId) or 0
+	if mobileId <= 0 then return false end
+	local windowName = MobileHealthBar.GetWindowName(mobileId)
+	if DoesWindowNameExist(windowName) then
+		return false
+	end
+	if MobileHealthBar.hasWindow[mobileId] ~= nil
+		or MobileHealthBar.Handled[mobileId] ~= nil
+		or (MobileHealthBar._WindowGen and MobileHealthBar._WindowGen[mobileId] ~= nil)
+	then
+		if MobileHealthBar._StatusCache then
+			MobileHealthBar._StatusCache[mobileId] = nil
+		end
+		if MobileHealthBar._PetInvisibleSince then
+			MobileHealthBar._PetInvisibleSince[mobileId] = nil
+		end
+		MobileHealthBar.UnregisterHealthBar(windowName, mobileId)
+		return true
+	end
+	return false
+end
+
+function MobileHealthBar.SaveExtractedPetPos(mobileId)
+	mobileId = tonumber(mobileId) or 0
+	if mobileId <= 0 or not PetWindow or MobileHealthBar.Handled[mobileId] ~= true then
+		return
+	end
+	if not IsOwnPetMobile(mobileId) then
+		return
+	end
+	local windowName = MobileHealthBar.GetWindowName(mobileId)
+	if not DoesWindowNameExist(windowName) or not WindowGetScreenPosition then
+		return
+	end
+	local sx, sy = WindowGetScreenPosition(windowName)
+	local baseScale = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
+	if sx and sy then
+		local ux = math.floor((sx / baseScale) + 0.5)
+		local uy = math.floor((sy / baseScale) + 0.5)
+		if ux >= 0 and uy >= 0 and ux < 3000 and uy < 2000 then
+			PetWindow._ExtractedPetPos = PetWindow._ExtractedPetPos or {}
+			PetWindow._ExtractedPetPos[mobileId] = { x = ux, y = uy }
+		end
+	end
+end
+
+function MobileHealthBar.RestoreExtractedPetBar(mobileId)
+	mobileId = tonumber(mobileId) or 0
+	if mobileId <= 0 then return false end
+	local windowName = MobileHealthBar.GetWindowName(mobileId)
+	local destroyedAt = MobileHealthBar._DestroyedAt and MobileHealthBar._DestroyedAt[mobileId]
+	local nowT = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+	if destroyedAt and (nowT - destroyedAt) < 0.05 and DoesWindowNameExist(windowName) then
+		if PetWindow then PetWindow._needSync = true end
+		return false
+	end
+	MobileHealthBar.PurgeOrphanState(mobileId)
+	MobileHealthBar.CreateHealthBar(mobileId, "pinned")
+	return MobileHealthBar.HasWindow(mobileId)
 end
 
 function MobileHealthBar.GetScalePct()
@@ -539,12 +606,24 @@ function MobileHealthBar.UpdateActionButtonVisual(mobileId)
 		btnMeta.hoverBg     = isExtracted and style.CloseHoverBG or style.ActionHoverBG
 		btnMeta.hoverBorder = isExtracted and style.CloseHoverBdr or style.ActionHoverBdr
 		btnMeta.tooltip     = isExtracted
-			and "HPバーを閉じる（稼働中ペットはペットドックへ戻す）"
-			or  "ドックから引き抜いて個別配置する（ドラッグまたはクリック）"
+			and "元のドックへ戻す（対象外・範囲外は閉じる）"
+			or  "バーの左ドラッグまたはクリックで個別配置"
+	end
+	-- [BUG-635] Defensive check: ensure red [X] icon never lingers when switched back to docked "▶"
+	if not isExtracted then
+		if btnMeta and btnMeta.isCloseIconBtn then
+			btnMeta.isCloseIconBtn = false
+		end
+		if not (btnMeta and btnMeta.hasInlineIcon) and DoesWindowNameExist(btnName .. "Icon") then
+			WindowSetShowing(btnName .. "Icon", false)
+		end
+		if DoesWindowNameExist(btnName .. "Label") then
+			WindowSetShowing(btnName .. "Label", true)
+		end
 	end
 end
 
-function MobileHealthBar.ExtractBar(mobileId, startDragAtCursor)
+function MobileHealthBar.ExtractBar(mobileId, startDragAtCursor, grabOffX, grabOffY)
 	mobileId = tonumber(mobileId) or 0
 	if mobileId <= 0 or not MobileHealthBar.hasWindow[mobileId] then
 		return
@@ -567,9 +646,11 @@ function MobileHealthBar.ExtractBar(mobileId, startDragAtCursor)
 			SnapUtils.SnappableWindows[windowName] = nil
 		end
 	end
-	if PetWindow and PetWindow.IsDockedPet and PetWindow.IsDockedPet(mobileId) then
-		PetWindow._UserExtractedPets = PetWindow._UserExtractedPets or {}
-		PetWindow._UserExtractedPets[mobileId] = true
+	if (PetWindow and PetWindow.IsDockedPet and PetWindow.IsDockedPet(mobileId)) or IsOwnPetMobile(mobileId) then
+		if PetWindow then
+			PetWindow._UserExtractedPets = PetWindow._UserExtractedPets or {}
+			PetWindow._UserExtractedPets[mobileId] = true
+		end
 	end
 	if PetWindow and PetWindow.RemoveFromDock then
 		PetWindow.RemoveFromDock(mobileId)
@@ -577,8 +658,11 @@ function MobileHealthBar.ExtractBar(mobileId, startDragAtCursor)
 	if PetWindow and PetWindow.UpdateAnchors then
 		PetWindow.UpdateAnchors()
 	end
+	if MobilesOnScreen and MobilesOnScreen.MarkPriorityMobile then
+		MobilesOnScreen.MarkPriorityMobile(mobileId, 30)
+	end
 	if MobilesOnScreen and MobilesOnScreen.RemoveFromDockLists then
-		MobilesOnScreen.RemoveFromDockLists(mobileId)
+		MobilesOnScreen.RemoveFromDockLists(mobileId, false)
 	end
 	if MobilesOnScreen and MobilesOnScreen.HandleAnchors then
 		MobilesOnScreen.HandleAnchors()
@@ -597,8 +681,10 @@ function MobileHealthBar.ExtractBar(mobileId, startDragAtCursor)
 	local baseScale = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
 	WindowClearAnchors(windowName)
 	if startDragAtCursor and SystemData and SystemData.MousePosition then
-		local mx = math.max(10, (SystemData.MousePosition.x / baseScale) - (MobileHealthBar.BAR_WIDTH - 14))
-		local my = math.max(10, (SystemData.MousePosition.y / baseScale) - 10)
+		local offX = tonumber(grabOffX) or (MobileHealthBar.BAR_WIDTH - 14)
+		local offY = tonumber(grabOffY) or 10
+		local mx = math.max(10, (SystemData.MousePosition.x / baseScale) - offX)
+		local my = math.max(10, (SystemData.MousePosition.y / baseScale) - offY)
 		WindowAddAnchor(windowName, "topleft", "Root", "topleft", mx, my)
 		if not (Artemis and Artemis.UILock) then
 			WindowSetMoving(windowName, true)
@@ -612,6 +698,40 @@ function MobileHealthBar.ExtractBar(mobileId, startDragAtCursor)
 		WindowAddAnchor(windowName, "topleft", "Root", "topleft", math.max(10, px), math.max(10, py))
 	end
 	MobileHealthBar.UpdateName(mobileId)
+end
+
+-- [BUG-633] Unified close/redock for extracted bars ([X] button & right-click close):
+-- Immediately returns active pets to PetWindow and matching visible mobiles/bosses to MobilesOnScreen
+-- without 15s banishment; closes only when out-of-range, dead, non-matching, or docks are hidden.
+function MobileHealthBar.CloseOrRedockExtractedBar(mobileId)
+	mobileId = tonumber(mobileId) or 0
+	if mobileId <= 0 then return false end
+	local playerId = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
+	if mobileId == playerId then
+		return MobileHealthBar.CloseWindowByMobileId(mobileId, true)
+	end
+	if IsOwnPetMobile(mobileId) then
+		local mountedId = (PetWindow and PetWindow.GetMountedMobileId and PetWindow.GetMountedMobileId())
+			or (WindowData and tonumber(WindowData.MountedObjId)) or 0
+		if mountedId ~= mobileId then
+			if PetWindow and PetWindow.IsShowing and PetWindow.IsShowing() and PetWindow.RedockPet then
+				if PetWindow.RedockPet(mobileId) then
+					return true
+				end
+			elseif GetHUDSetting("ShowMobilesOnScreen", true) and MobilesOnScreen and MobilesOnScreen.RedockMobile then
+				if not MobilesOnScreen.CanRedockMobile or MobilesOnScreen.CanRedockMobile(mobileId) then
+					MobilesOnScreen.RedockMobile(mobileId)
+					return true
+				end
+			end
+		end
+	elseif GetHUDSetting("ShowMobilesOnScreen", true) and MobilesOnScreen and MobilesOnScreen.CanRedockMobile and MobilesOnScreen.RedockMobile then
+		if MobilesOnScreen.CanRedockMobile(mobileId) then
+			MobilesOnScreen.RedockMobile(mobileId)
+			return true
+		end
+	end
+	return MobileHealthBar.CloseWindowByMobileId(mobileId, true)
 end
 
 function MobileHealthBar.OnCloseOrRedockButton(mobileId)
@@ -630,22 +750,8 @@ function MobileHealthBar.OnCloseOrRedockButton(mobileId)
 		MobileHealthBar.ExtractBar(mobileId, false)
 		return
 	end
-	-- Currently extracted -> [X] closes it (or re-docks if it's an active pet and PetWindow is enabled)
-	if IsOwnPetMobile(mobileId) then
-		local mountedId = (PetWindow and PetWindow.GetMountedMobileId and PetWindow.GetMountedMobileId())
-			or (WindowData and tonumber(WindowData.MountedObjId)) or 0
-		if mountedId ~= mobileId then
-			if PetWindow and PetWindow.IsShowing and PetWindow.IsShowing() and PetWindow.RedockPet then
-				if PetWindow.RedockPet(mobileId) then
-					return
-				end
-			elseif GetHUDSetting("ShowMobilesOnScreen", true) and MobilesOnScreen and MobilesOnScreen.RedockMobile then
-				MobilesOnScreen.RedockMobile(mobileId)
-				return
-			end
-		end
-	end
-	MobileHealthBar.CloseWindowByMobileId(mobileId)
+	-- Currently extracted -> [X] immediately redocks (or closes if out-of-range/non-dockable)
+	MobileHealthBar.CloseOrRedockExtractedBar(mobileId)
 end
 
 function MobileHealthBar.CreateHealthBar(mobileId, createMode)
@@ -662,7 +768,13 @@ function MobileHealthBar.CreateHealthBar(mobileId, createMode)
 	local UI = Artemis.UI
 	local style = MobileHealthBar.FIXED_STYLE
 
+	-- [BUG-635] Purge any stale ghost flags before recreating if real C++ window is missing
+	if not DoesWindowNameExist(windowName) and (MobileHealthBar.hasWindow[mobileId] or MobileHealthBar.Handled[mobileId] ~= nil) then
+		MobileHealthBar.PurgeOrphanState(mobileId)
+	end
+
 	if not DoesWindowNameExist(windowName) then
+		local barGen = nil
 		UI.CreateWindow({
 			name      = windowName,
 			width     = MobileHealthBar.BAR_WIDTH,
@@ -677,6 +789,11 @@ function MobileHealthBar.CreateHealthBar(mobileId, createMode)
 			bg        = style.WindowBG,
 			border    = style.WindowBorder,
 			accent    = style.WindowAccent,
+			onShutdown = function()
+				if barGen and MobileHealthBar._WindowGen and MobileHealthBar._WindowGen[mobileId] == barGen then
+					MobileHealthBar.UnregisterHealthBar(windowName, mobileId)
+				end
+			end,
 			onLButtonDown = function(wnd, flags, x, y)
 				MobileHealthBar.OnBarLButtonDown(mobileId, wnd, flags, x, y)
 			end,
@@ -699,6 +816,13 @@ function MobileHealthBar.CreateHealthBar(mobileId, createMode)
 				if MobileHealthBar.Handled[mobileId] == false then
 					if PetWindow and PetWindow.IsDockedPet and PetWindow.IsDockedPet(mobileId) and PetWindow.Locked == true then
 						return true
+					end
+					-- [BUG-636] Respect MobilesOnScreen dock.locked when Ctrl+Wheeling on a docked target bar
+					if MobilesOnScreen and MobilesOnScreen.GetDockForMobile then
+						local hostDock = MobilesOnScreen.GetDockForMobile(mobileId)
+						if hostDock and hostDock.locked == true then
+							return true
+						end
 					end
 				end
 				return false
@@ -913,7 +1037,16 @@ function MobileHealthBar.CreateHealthBar(mobileId, createMode)
 		})
 		WindowSetShowing(windowName .. "TrainLabel", false)
 
+		-- [BUG-635] Never mark hasWindow/Handled=true if C++ failed to create the real window
+		if not DoesWindowNameExist(windowName) then
+			return
+		end
 		MobileHealthBar.RegisterHealthBar(windowName, mobileId)
+		barGen = MobileHealthBar._WindowGen and MobileHealthBar._WindowGen[mobileId] or nil
+	end
+
+	if not DoesWindowNameExist(windowName) then
+		return
 	end
 
 	if isDockMode then
@@ -926,11 +1059,16 @@ function MobileHealthBar.CreateHealthBar(mobileId, createMode)
 	else
 		local wasDocked = (MobileHealthBar.Handled[mobileId] == false)
 		MobileHealthBar.Handled[mobileId] = true
+		-- [BUG-635] Record direct 3D-world pet bar extraction so mount/dismount preserves extracted state
+		if IsOwnPetMobile(mobileId) and PetWindow then
+			PetWindow._UserExtractedPets = PetWindow._UserExtractedPets or {}
+			PetWindow._UserExtractedPets[mobileId] = true
+		end
 		if SnapUtils and SnapUtils.SnappableWindows then
 			SnapUtils.SnappableWindows[windowName] = true
 		end
 		if MobilesOnScreen and MobilesOnScreen.RemoveFromDockLists then
-			MobilesOnScreen.RemoveFromDockLists(mobileId)
+			MobilesOnScreen.RemoveFromDockLists(mobileId, false)
 		end
 		if wasDocked and MobilesOnScreen and MobilesOnScreen.HandleAnchors then
 			MobilesOnScreen.HandleAnchors()
@@ -939,7 +1077,10 @@ function MobileHealthBar.CreateHealthBar(mobileId, createMode)
 
 		local baseScale = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
 		WindowClearAnchors(windowName)
-		if SystemData and SystemData.MousePosition then
+		local savedPetPos = isPinnedNoDrag and PetWindow and PetWindow._ExtractedPetPos and PetWindow._ExtractedPetPos[mobileId]
+		if savedPetPos and savedPetPos.x and savedPetPos.y then
+			WindowAddAnchor(windowName, "topleft", "Root", "topleft", math.max(10, savedPetPos.x), math.max(10, savedPetPos.y))
+		elseif SystemData and SystemData.MousePosition then
 			local mx = math.max(10, (SystemData.MousePosition.x / baseScale) - (MobileHealthBar.BAR_WIDTH * 0.4))
 			local my = math.max(10, (SystemData.MousePosition.y / baseScale) - 14)
 			WindowAddAnchor(windowName, "topleft", "Root", "topleft", mx, my)
@@ -1117,24 +1258,36 @@ function MobileHealthBar.UnregisterHealthBar(windowName, mobileId)
 	end
 end
 
-function MobileHealthBar.CloseWindowByMobileId(mobileId, skipIgnore, skipReanchor)
+function MobileHealthBar.CloseWindowByMobileId(mobileId, skipIgnore, skipReanchor, tempHide15s)
 	mobileId = tonumber(mobileId) or 0
 	if mobileId <= 0 then return false end
+	if MobileHealthBar._PendingDockDrag and MobileHealthBar._PendingDockDrag.mobileId == mobileId then
+		MobileHealthBar.CancelPendingDockDrag()
+	end
+	if MobileHealthBar._ActiveDragExtractedId == mobileId then
+		MobileHealthBar.OnGlobalDragMouseUp()
+	end
 	local windowName = MobileHealthBar.GetWindowName(mobileId)
 	if PetWindow and PetWindow._UserExtractedPets then
 		PetWindow._UserExtractedPets[mobileId] = nil
 	end
+	if MobileHealthBar._PetInvisibleSince then
+		MobileHealthBar._PetInvisibleSince[mobileId] = nil
+	end
 	if PetWindow and PetWindow.RemoveFromDock then
 		PetWindow.RemoveFromDock(mobileId)
 	end
+	-- [BUG-633] Abolish automatic 15s dock banishment on normal close; only set ExplicitlyClosed when explicitly requested via menu (tempHide15s == true)
 	if MobilesOnScreen and MobilesOnScreen.RemoveFromDockLists then
-		MobilesOnScreen.RemoveFromDockLists(mobileId, not skipIgnore)
+		MobilesOnScreen.RemoveFromDockLists(mobileId, tempHide15s == true)
 	end
 	if MobileHealthBar._StatusCache then
 		MobileHealthBar._StatusCache[mobileId] = nil
 	end
 	MobileHealthBar.UnregisterHealthBar(windowName, mobileId)
 	if DoesWindowNameExist(windowName) then
+		MobileHealthBar._DestroyedAt = MobileHealthBar._DestroyedAt or {}
+		MobileHealthBar._DestroyedAt[mobileId] = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
 		DestroyWindow(windowName)
 	end
 	if not skipReanchor then
@@ -1481,7 +1634,11 @@ function MobileHealthBar.UpdateStatus(mobileId)
 		MobileHealthBar.RefreshTargetHighlight(mobileId)
 	end
 
-	if isDead and (GetHUDSetting("AutoCloseDeadBars", false) or MobileHealthBar.Handled[mobileId] == false) and not IsOwnPetMobile(mobileId) then
+	-- [BUG-634] Never let AutoCloseDeadBars destroy a user-extracted / currently mounted pet bar while mounted (IsMobile==false)
+	local isMountedOrExtractedPet = (PetWindow and PetWindow._UserExtractedPets and PetWindow._UserExtractedPets[mobileId] == true)
+		or (WindowData and tonumber(WindowData.MountedObjId) == mobileId)
+	if isDead and (GetHUDSetting("AutoCloseDeadBars", false) or MobileHealthBar.Handled[mobileId] == false)
+		and not IsOwnPetMobile(mobileId) and not isMountedOrExtractedPet then
 		if TargetWindow and not TargetWindow._InUpdateMobile and TargetWindow.UpdateMobile
 			and tonumber(TargetWindow.TargetId) == tonumber(mobileId)
 		then
@@ -1593,7 +1750,19 @@ end
 function MobileHealthBar.UpdateHealthBarState(mobileId)
 	if not MobileHealthBar.hasWindow[mobileId] then return end
 	local windowName = MobileHealthBar.GetWindowName(mobileId)
-	if not DoesWindowNameExist(windowName) then return end
+	if not DoesWindowNameExist(windowName) then
+		-- [BUG-635] Self-heal ghost state if real C++ window vanished while hasWindow/Handled stayed set
+		if MobileHealthBar.PurgeOrphanState(mobileId) and IsOwnPetMobile(mobileId) and PetWindow then
+			if PetWindow._UserExtractedPets and PetWindow._UserExtractedPets[mobileId]
+				and PetWindow.IsPetVisibleOnScreen and PetWindow.IsPetVisibleOnScreen(mobileId)
+			then
+				MobileHealthBar.RestoreExtractedPetBar(mobileId)
+			else
+				PetWindow._needSync = true
+			end
+		end
+		return
+	end
 
 	local enabled = true
 	if IsHealthBarEnabled then
@@ -1622,9 +1791,35 @@ function MobileHealthBar.UpdateHealthBarState(mobileId)
 		end
 		if not petVisible then
 			if MobileHealthBar.Handled[mobileId] == false then
-				MobileHealthBar.CloseWindowByMobileId(mobileId, true)
-				return
+				-- [BUG-633] Close immediately when mounted / despawned / out-of-range, but allow a 0.45s grace window
+				-- if IsMobile==true and dist<22 and not mounted (prevents transient IsHealthBarEnabled==false flicker from wiping docked pet bar)
+				local mountedId = (PetWindow and PetWindow.GetMountedMobileId and PetWindow.GetMountedMobileId())
+					or (WindowData and tonumber(WindowData.MountedObjId)) or 0
+				local isAliveMob = (IsMobile and IsMobile(mobileId) == true)
+				local dist = (GetDistanceFromPlayer and GetDistanceFromPlayer(mobileId)) or 99
+				if mountedId == mobileId or (not isAliveMob) or dist < 0 or dist >= 22 then
+					if MobileHealthBar._PetInvisibleSince then
+						MobileHealthBar._PetInvisibleSince[mobileId] = nil
+					end
+					MobileHealthBar.CloseWindowByMobileId(mobileId, true)
+					return
+				else
+					local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+					MobileHealthBar._PetInvisibleSince = MobileHealthBar._PetInvisibleSince or {}
+					local firstAt = MobileHealthBar._PetInvisibleSince[mobileId]
+					if not firstAt then
+						MobileHealthBar._PetInvisibleSince[mobileId] = now
+						return
+					elseif (now - firstAt) >= 0.45 then
+						MobileHealthBar._PetInvisibleSince[mobileId] = nil
+						MobileHealthBar.CloseWindowByMobileId(mobileId, true)
+						return
+					else
+						return
+					end
+				end
 			else
+				MobileHealthBar.SaveExtractedPetPos(mobileId)
 				MobileHealthBar.windowDisabled[mobileId] = true
 				if Artemis and Artemis.MobileArrow and Artemis.MobileArrow.Hide then
 					Artemis.MobileArrow.Hide(mobileId, "mhb", true)
@@ -1632,16 +1827,36 @@ function MobileHealthBar.UpdateHealthBarState(mobileId)
 				WindowSetShowing(windowName, false)
 				return
 			end
-		elseif MobileHealthBar.Handled[mobileId] == true and not WindowGetShowing(windowName) then
-			MobileHealthBar.windowDisabled[mobileId] = false
-			WindowSetAlpha(windowName, 1.0)
-			WindowSetShowing(windowName, true)
+		else
+			if MobileHealthBar._PetInvisibleSince then
+				MobileHealthBar._PetInvisibleSince[mobileId] = nil
+			end
+			if MobileHealthBar.Handled[mobileId] == true and not WindowGetShowing(windowName) then
+				MobileHealthBar.windowDisabled[mobileId] = false
+				WindowSetAlpha(windowName, 1.0)
+				WindowSetShowing(windowName, true)
+				if MobileHealthBar._StatusCache then
+					MobileHealthBar._StatusCache[mobileId] = nil
+				end
+				MobileHealthBar.UpdateStatus(mobileId)
+				MobileHealthBar.UpdateName(mobileId)
+			end
 		end
 	end
 
-	if enabled and MobileHealthBar.windowDisabled[mobileId] == true then
+	-- [BUG-634] Guarantee any hidden extracted bar re-shows when enabled (prevents ghost-hidden state if IsOwnPetMobile flickered)
+	if enabled and (MobileHealthBar.windowDisabled[mobileId] == true
+		or (MobileHealthBar.Handled[mobileId] == true and not WindowGetShowing(windowName))) then
 		MobileHealthBar.windowDisabled[mobileId] = false
 		WindowSetAlpha(windowName, 1.0)
+		if MobileHealthBar.Handled[mobileId] == true and not WindowGetShowing(windowName) then
+			WindowSetShowing(windowName, true)
+			if MobileHealthBar._StatusCache then
+				MobileHealthBar._StatusCache[mobileId] = nil
+			end
+			MobileHealthBar.UpdateStatus(mobileId)
+			MobileHealthBar.UpdateName(mobileId)
+		end
 	elseif not enabled and MobileHealthBar.windowDisabled[mobileId] == false then
 		MobileHealthBar.windowDisabled[mobileId] = true
 		if Artemis and Artemis.MobileArrow and Artemis.MobileArrow.Hide then
@@ -1780,12 +1995,134 @@ function MobileHealthBar.UpdatePetTrainingBar(mobileId)
 	end
 end
 
+-- [BUG-636] Left-drag extraction for docked HP bars (8px threshold, 0.00ms/F when idle,
+-- dedicated hidden 1x1 listener window for L_BUTTON_UP_PROCESSED — never registers on "Root"!)
+MobileHealthBar.DRAG_EVT_WIN           = "ArtemisMobileBarDragListener"
+MobileHealthBar._PendingDockDrag       = nil
+MobileHealthBar._ActiveDragExtractedId = nil
+MobileHealthBar._DragMouseUpRegistered = false
+
+function MobileHealthBar.RegisterDragMouseUpListener()
+	if MobileHealthBar._DragMouseUpRegistered then return end
+	if not (SystemData and SystemData.Events and SystemData.Events.L_BUTTON_UP_PROCESSED and WindowRegisterEventHandler) then
+		return
+	end
+	local evWin = MobileHealthBar.DRAG_EVT_WIN
+	if not DoesWindowNameExist(evWin) and CreateWindowFromTemplate then
+		pcall(CreateWindowFromTemplate, evWin, "ArtemisSolidRectTemplate", "Root")
+	end
+	if DoesWindowNameExist(evWin) then
+		if WindowSetDimensions then pcall(WindowSetDimensions, evWin, 1, 1) end
+		if WindowSetHandleInput then pcall(WindowSetHandleInput, evWin, false) end
+		if WindowSetShowing then pcall(WindowSetShowing, evWin, false) end
+		if WindowUnregisterEventHandler then
+			pcall(WindowUnregisterEventHandler, evWin, SystemData.Events.L_BUTTON_UP_PROCESSED)
+		end
+		pcall(WindowRegisterEventHandler, evWin, SystemData.Events.L_BUTTON_UP_PROCESSED, "MobileHealthBar.OnGlobalDragMouseUp")
+		MobileHealthBar._DragMouseUpRegistered = true
+	end
+end
+
+function MobileHealthBar.UnregisterDragMouseUpListener(destroyWin)
+	local evWin = MobileHealthBar.DRAG_EVT_WIN
+	if MobileHealthBar._DragMouseUpRegistered then
+		if evWin and DoesWindowNameExist(evWin)
+			and SystemData and SystemData.Events and SystemData.Events.L_BUTTON_UP_PROCESSED
+			and WindowUnregisterEventHandler
+		then
+			pcall(WindowUnregisterEventHandler, evWin, SystemData.Events.L_BUTTON_UP_PROCESSED)
+		end
+		MobileHealthBar._DragMouseUpRegistered = false
+	end
+	if destroyWin and evWin and DoesWindowNameExist(evWin) and DestroyWindow then
+		pcall(DestroyWindow, evWin)
+	end
+end
+
+function MobileHealthBar.CancelPendingDockDrag()
+	MobileHealthBar._PendingDockDrag = nil
+	if Artemis and Artemis.Scheduler and Artemis.Scheduler.Unregister then
+		Artemis.Scheduler.Unregister("MobileHealthBarDockDragWatch")
+	end
+	if not MobileHealthBar._ActiveDragExtractedId then
+		MobileHealthBar.UnregisterDragMouseUpListener(false)
+	end
+end
+
+function MobileHealthBar.OnGlobalDragMouseUp()
+	MobileHealthBar._PendingDockDrag = nil
+	if Artemis and Artemis.Scheduler and Artemis.Scheduler.Unregister then
+		Artemis.Scheduler.Unregister("MobileHealthBarDockDragWatch")
+	end
+	local dragId = MobileHealthBar._ActiveDragExtractedId
+	MobileHealthBar._ActiveDragExtractedId = nil
+	if dragId and dragId > 0 then
+		local windowName = MobileHealthBar.GetWindowName(dragId)
+		if DoesWindowNameExist(windowName) then
+			WindowSetMoving(windowName, false)
+			if SnapUtils and SnapUtils.CurWindow == windowName and SnapUtils.EndWindowSnap then
+				pcall(SnapUtils.EndWindowSnap)
+			end
+			MobileHealthBar.SaveExtractedPetPos(dragId)
+		end
+	end
+	MobileHealthBar.UnregisterDragMouseUpListener(false)
+end
+
+function MobileHealthBar.OnPendingDockDragTick()
+	local pd = MobileHealthBar._PendingDockDrag
+	if not pd or not pd.mobileId then
+		MobileHealthBar.CancelPendingDockDrag()
+		return
+	end
+	local mobId = pd.mobileId
+	local isItemDragging = (SystemData and SystemData.DragItem and SystemData.DragItem.DragType ~= SystemData.DragItem.TYPE_NONE)
+	local isTargetCursor = (WindowData and WindowData.Cursor and WindowData.Cursor.target == true)
+	local bWin = MobileHealthBar.GetWindowName(mobId)
+	if (Artemis and Artemis.UILock)
+		or isItemDragging
+		or isTargetCursor
+		or MobileHealthBar.Handled[mobId] ~= false
+		or not DoesWindowNameExist(bWin)
+	then
+		MobileHealthBar.CancelPendingDockDrag()
+		return
+	end
+	local mp = SystemData and SystemData.MousePosition
+	if not mp then
+		MobileHealthBar.CancelPendingDockDrag()
+		return
+	end
+	local dx = (tonumber(mp.x) or pd.startMX) - pd.startMX
+	local dy = (tonumber(mp.y) or pd.startMY) - pd.startMY
+	if (dx * dx + dy * dy) >= 64 then -- 8px drag threshold
+		MobileHealthBar._PendingDockDrag = nil
+		if Artemis and Artemis.Scheduler and Artemis.Scheduler.Unregister then
+			Artemis.Scheduler.Unregister("MobileHealthBarDockDragWatch")
+		end
+		local baseScale = (InterfaceCore and InterfaceCore.scale and InterfaceCore.scale > 0) and InterfaceCore.scale or 1.0
+		local effScale  = MobileHealthBar.GetEffectiveScaleForMobile(mobId)
+		local scaleRatio = effScale / baseScale
+		local maxOffX = math.max(16, (MobileHealthBar.BAR_WIDTH * scaleRatio) - 14)
+		local maxOffY = math.max(10, (MobileHealthBar.BAR_HEIGHT * scaleRatio) - 6)
+		local grabOffX, grabOffY = nil, nil
+		if pd.barSX and pd.barSY then
+			grabOffX = math.max(8, math.min(maxOffX, (pd.startMX - pd.barSX) / baseScale))
+			grabOffY = math.max(4, math.min(maxOffY, (pd.startMY - pd.barSY) / baseScale))
+		end
+		MobileHealthBar._ActiveDragExtractedId = mobId
+		MobileHealthBar.ExtractBar(mobId, true, grabOffX, grabOffY)
+	end
+end
+
 function MobileHealthBar.OnBarLButtonDown(mobileId, wnd, flags, x, y)
 	if flags == SystemData.ButtonFlags.ALT then
+		MobileHealthBar.CancelPendingDockDrag()
 		MobileHealthBar.CloseWindowByMobileId(mobileId)
 		return
 	end
 	if flags == SystemData.ButtonFlags.CONTROL and MobileHealthBar.Handled[mobileId] == false then
+		MobileHealthBar.CancelPendingDockDrag()
 		MobileHealthBar.ExtractBar(mobileId, true)
 		return
 	end
@@ -1801,13 +2138,44 @@ function MobileHealthBar.OnBarLButtonDown(mobileId, wnd, flags, x, y)
 		if SnapUtils and SnapUtils.StartWindowSnap and SnapUtils.CurWindow ~= windowName then
 			pcall(SnapUtils.StartWindowSnap, windowName)
 		end
+	elseif MobileHealthBar.Handled[mobileId] == false then
+		-- [BUG-636] Arm 8px left-drag extraction on plain click (never interferes with item drop / target cursor / UILock)
+		local isItemDragging = (SystemData and SystemData.DragItem and SystemData.DragItem.DragType ~= SystemData.DragItem.TYPE_NONE)
+		local isTargetCursor = (WindowData and WindowData.Cursor and WindowData.Cursor.target == true)
+		local noMod = (flags == nil or flags == 0)
+		local mp = SystemData and SystemData.MousePosition
+		if noMod and not (Artemis and Artemis.UILock) and not isItemDragging and not isTargetCursor and mp then
+			local windowName = MobileHealthBar.GetWindowName(mobileId)
+			local barSX, barSY = nil, nil
+			if DoesWindowNameExist(windowName) and WindowGetScreenPosition then
+				barSX, barSY = WindowGetScreenPosition(windowName)
+			end
+			MobileHealthBar._PendingDockDrag = {
+				mobileId = mobileId,
+				startMX  = tonumber(mp.x) or 0,
+				startMY  = tonumber(mp.y) or 0,
+				barSX    = barSX,
+				barSY    = barSY,
+				armedAt  = (Interface and tonumber(Interface.TimeSinceLogin)) or 0,
+			}
+			MobileHealthBar.RegisterDragMouseUpListener()
+			if Artemis and Artemis.Scheduler and Artemis.Scheduler.Register then
+				Artemis.Scheduler.Register("MobileHealthBarDockDragWatch", "frame", MobileHealthBar.OnPendingDockDragTick)
+			end
+		end
 	end
 end
 
 function MobileHealthBar.OnBarLButtonUp(mobileId, wnd, flags, x, y)
+	if MobileHealthBar._ActiveDragExtractedId == mobileId then
+		MobileHealthBar.OnGlobalDragMouseUp()
+	else
+		MobileHealthBar.CancelPendingDockDrag()
+	end
 	local windowName = MobileHealthBar.GetWindowName(mobileId)
 	if DoesWindowNameExist(windowName) then
 		WindowSetMoving(windowName, false)
+		MobileHealthBar.SaveExtractedPetPos(mobileId)
 	end
 	if SystemData and SystemData.DragItem and SystemData.DragItem.DragType == SystemData.DragItem.TYPE_ITEM then
 		if DragSlotDropObjectToObject then
@@ -1817,6 +2185,7 @@ function MobileHealthBar.OnBarLButtonUp(mobileId, wnd, flags, x, y)
 end
 
 function MobileHealthBar.OnBarLButtonDblClk(mobileId, wnd, flags, x, y)
+	MobileHealthBar.CancelPendingDockDrag()
 	if not MobileHealthBar.windowDisabled[mobileId] and UserActionUseItem then
 		UserActionUseItem(mobileId, false)
 	end
@@ -1876,6 +2245,14 @@ function MobileHealthBar.BuildBarSettingsSubMenuItems(mobileId)
 		returnCode = 4105,
 		param = mobileId,
 	})
+	if not IsOwnPetMobile(mobileId) then
+		table.insert(items, {
+			str = W("一時的に非表示 (15秒)"),
+			flags = 0,
+			returnCode = 4108,
+			param = mobileId,
+		})
+	end
 	table.insert(items, {
 		str = W("画面外・死亡のHPバーを一括整理"),
 		flags = 0,
@@ -1889,7 +2266,7 @@ function MobileHealthBar.BuildBarSettingsSubMenuItems(mobileId)
 		param = mobileId,
 	})
 	table.insert(items, {
-		str = W((rcClose and "★ " or "    ") .. "引き抜きHPバーを右クリックで即座に閉じる"),
+		str = W((rcClose and "★ " or "    ") .. "引き抜きバーを右クリックでドックへ戻す / 閉じる"),
 		flags = 0,
 		returnCode = 4102,
 		param = mobileId,
@@ -1934,7 +2311,7 @@ function MobileHealthBar.OnBarRButtonUp(mobileId, wnd, flags, x, y)
 		end
 		MobileHealthBar.OpenBarContextMenu(mobileId)
 	else
-		MobileHealthBar.CloseWindowByMobileId(mobileId)
+		MobileHealthBar.CloseOrRedockExtractedBar(mobileId)
 	end
 end
 
@@ -2005,7 +2382,7 @@ function MobileHealthBar.OpenBarContextMenu(mobileId)
 
 	local rcClose = GetHUDSetting("RightClickCloseBar", true)
 	ContextMenu.CreateLuaContextMenuItemWithString(
-		W((rcClose and "★ " or "    ") .. "引き抜きバーを右クリックで即座に閉じる"),
+		W((rcClose and "★ " or "    ") .. "引き抜きバーを右クリックでドックへ戻す / 閉じる"),
 		0, 4102, mobileId, false
 	)
 	ContextMenu.CreateLuaContextMenuItemWithString(
@@ -2020,6 +2397,12 @@ function MobileHealthBar.OpenBarContextMenu(mobileId)
 		W("このHPバーを閉じる"),
 		0, 4105, mobileId, false
 	)
+	if not IsOwnPetMobile(mobileId) then
+		ContextMenu.CreateLuaContextMenuItemWithString(
+			W("一時的に非表示 (15秒)"),
+			0, 4108, mobileId, false
+		)
+	end
 
 	ContextMenu.ActivateLuaContextMenu(MobileHealthBar.OnBarContextMenuSelection)
 end
@@ -2055,7 +2438,11 @@ function MobileHealthBar.OnBarContextMenuSelection(returnCode, param)
 		MobileHealthBar.CloseAllHealthbars(false)
 	elseif code == 4105 then
 		if mobileId > 0 then
-			MobileHealthBar.CloseWindowByMobileId(mobileId)
+			MobileHealthBar.CloseWindowByMobileId(mobileId, true)
+		end
+	elseif code == 4108 then
+		if mobileId > 0 then
+			MobileHealthBar.CloseWindowByMobileId(mobileId, false, false, true)
 		end
 	elseif code == 4106 then
 		if mobileId > 0 then
@@ -2148,19 +2535,43 @@ function MobileHealthBar.FastTick()
 				Artemis.MobileArrow.OnCurrentTargetUpdated()
 			end
 		end
-		-- [BUG-092] Throttle per-bar distance/state polling from 20Hz to 5Hz (0.20s) while keeping target highlight instant at 20Hz
+		-- [BUG-092 / BUG-635] Throttle per-bar distance/state polling from 20Hz to 5Hz (0.20s) + self-heal ghost bars
 		MobileHealthBar._DistAccum = (MobileHealthBar._DistAccum or 0) + 1
 		if MobileHealthBar._DistAccum >= 4 then
 			MobileHealthBar._DistAccum = 0
+			local orphanIds = nil
 			for mobId, active in pairs(MobileHealthBar.hasWindow) do
 				if active then
-					if (MobileHealthBar.Handled[mobId] == true and IsOwnPetMobile(mobId))
-						or MobileHealthBar.windowDisabled[mobId] == true then
-						MobileHealthBar.UpdateHealthBarState(mobId)
+					local bWin = MobileHealthBar.GetWindowName(mobId)
+					if not DoesWindowNameExist(bWin) then
+						orphanIds = orphanIds or {}
+						orphanIds[#orphanIds + 1] = mobId
+					else
+						local isHiddenExtracted = (MobileHealthBar.Handled[mobId] == true and not WindowGetShowing(bWin))
+						if (MobileHealthBar.Handled[mobId] == true and IsOwnPetMobile(mobId))
+							or MobileHealthBar.windowDisabled[mobId] == true
+							or isHiddenExtracted then
+							MobileHealthBar.UpdateHealthBarState(mobId)
+						end
+						MobileHealthBar.UpdateDistance(mobId)
+						if MobileHealthBar.TrainFlashing[mobId] then
+							MobileHealthBar.UpdatePetTrainingBar(mobId)
+						end
 					end
-					MobileHealthBar.UpdateDistance(mobId)
-					if MobileHealthBar.TrainFlashing[mobId] then
-						MobileHealthBar.UpdatePetTrainingBar(mobId)
+				end
+			end
+			if orphanIds then
+				for i = 1, #orphanIds do
+					local oid = orphanIds[i]
+					MobileHealthBar.PurgeOrphanState(oid)
+					if IsOwnPetMobile(oid) and PetWindow then
+						if PetWindow._UserExtractedPets and PetWindow._UserExtractedPets[oid]
+							and PetWindow.IsPetVisibleOnScreen and PetWindow.IsPetVisibleOnScreen(oid)
+						then
+							MobileHealthBar.RestoreExtractedPetBar(oid)
+						else
+							PetWindow._needSync = true
+						end
 					end
 				end
 			end
@@ -2173,4 +2584,180 @@ function MobileHealthBar.Initialize()
 	if Artemis.Scheduler then
 		Artemis.Scheduler.Register("MobileHealthBarFast", "fast", MobileHealthBar.FastTick)
 	end
+end
+
+function MobileHealthBar.Shutdown()
+	MobileHealthBar._PendingDockDrag       = nil
+	MobileHealthBar._ActiveDragExtractedId = nil
+	if Artemis and Artemis.Scheduler and Artemis.Scheduler.Unregister then
+		Artemis.Scheduler.Unregister("MobileHealthBarFast")
+		Artemis.Scheduler.Unregister("MobileHealthBarDockDragWatch")
+	end
+	MobileHealthBar.UnregisterDragMouseUpListener(true)
+end
+
+-- [BUG-636] Regression Self-Test:
+--   1. MobilesOnScreen dock header Ctrl+Wheel zooms scalePct & respects dock.locked
+--   2. Docked bar <8px click does not extract; >=8px left-drag extracts with grab offset & cleans up on release
+--   3. Target cursor / item drag / Artemis.UILock never arm _PendingDockDrag
+function MobileHealthBar.RunDockUxSelfTest()
+	local failures = {}
+	local function check(cond, msg)
+		if not cond then
+			failures[#failures + 1] = msg
+		end
+	end
+
+	-- Case 1: MobilesOnScreen dock Ctrl+Wheel & isScaleLocked
+	if MobilesOnScreen and MobilesOnScreen.Docks and MobilesOnScreen.Docks[1]
+		and Artemis and Artemis.UI and Artemis.UI.Windows
+	then
+		local d = MobilesOnScreen.Docks[1]
+		local dWin = MobilesOnScreen.GetDockWindowName(d.id)
+		local winMeta = Artemis.UI.Windows[dWin]
+		if winMeta and type(winMeta.isScaleLocked) == "function" and type(winMeta.onCtrlWheel) == "function" then
+			local origScale = d.scalePct
+			local origLock  = d.locked
+			local origSave  = MobilesOnScreen.SaveDocksConfig
+			MobilesOnScreen.SaveDocksConfig = function() end
+			local ok1, err1 = pcall(function()
+				d.locked = false
+				d.scalePct = 90
+				check(winMeta.isScaleLocked() == false, "BUG636 Case1a: unlocked dock isScaleLocked==false")
+				winMeta.onCtrlWheel(dWin, 1)
+				check(d.scalePct == 100, "BUG636 Case1b: Ctrl+Wheel up 90->100")
+				d.locked = true
+				check(winMeta.isScaleLocked() == true, "BUG636 Case1c: locked dock isScaleLocked==true")
+				winMeta.onCtrlWheel(dWin, 1)
+				check(d.scalePct == 100, "BUG636 Case1d: locked dock ignores Ctrl+Wheel")
+			end)
+			MobilesOnScreen.SaveDocksConfig = origSave
+			d.locked = origLock
+			if origScale then MobilesOnScreen.ApplyDockScale(d.id, origScale, false) end
+			if not ok1 then failures[#failures + 1] = "Case1 runtime error: " .. tostring(err1) end
+		end
+	end
+
+	-- Case 2 & 3: Left-drag 8px threshold, guard blocking & cleanup
+	local MOCK_ID = 99963601
+	local origDoes     = DoesWindowNameExist
+	local origGetPos   = WindowGetScreenPosition
+	local origSetMov   = WindowSetMoving
+	local origExtract  = MobileHealthBar.ExtractBar
+	local origSingle   = HandleSingleLeftClkTarget
+	local origMousePos = SystemData and SystemData.MousePosition
+	local origDragItem = SystemData and SystemData.DragItem
+	local origCursor   = WindowData and WindowData.Cursor
+	local origUILock   = Artemis and Artemis.UILock
+	local origRegL     = MobileHealthBar.RegisterDragMouseUpListener
+	local origUnregL   = MobileHealthBar.UnregisterDragMouseUpListener
+	local origSchedReg = Artemis and Artemis.Scheduler and Artemis.Scheduler.Register
+	local origSchedUn  = Artemis and Artemis.Scheduler and Artemis.Scheduler.Unregister
+
+	local extractedCalls = 0
+	local frameWatchActive = false
+	local movingState = nil
+
+	local ok23, err23 = pcall(function()
+		local bWin = MobileHealthBar.GetWindowName(MOCK_ID)
+		DoesWindowNameExist = function(w)
+			if w == bWin then return true end
+			return origDoes and origDoes(w) or false
+		end
+		WindowGetScreenPosition = function(w)
+			if w == bWin then return 100, 200 end
+			return origGetPos and origGetPos(w)
+		end
+		WindowSetMoving = function(w, m)
+			if w == bWin then movingState = (m == true) end
+		end
+		HandleSingleLeftClkTarget = function() end
+		MobileHealthBar.RegisterDragMouseUpListener = function() MobileHealthBar._DragMouseUpRegistered = true end
+		MobileHealthBar.UnregisterDragMouseUpListener = function() MobileHealthBar._DragMouseUpRegistered = false end
+		if Artemis and Artemis.Scheduler then
+			Artemis.Scheduler.Register = function(name)
+				if name == "MobileHealthBarDockDragWatch" then frameWatchActive = true end
+			end
+			Artemis.Scheduler.Unregister = function(name)
+				if name == "MobileHealthBarDockDragWatch" then frameWatchActive = false end
+			end
+		end
+		MobileHealthBar.ExtractBar = function(id)
+			if id == MOCK_ID then
+				extractedCalls = extractedCalls + 1
+				MobileHealthBar.Handled[MOCK_ID] = true
+				movingState = true
+			end
+		end
+
+		MobileHealthBar.hasWindow[MOCK_ID] = true
+		MobileHealthBar.Handled[MOCK_ID]   = false
+		MobileHealthBar.windowDisabled[MOCK_ID] = false
+		Artemis.UILock = false
+		SystemData.DragItem = { DragType = 0, TYPE_NONE = 0 }
+		WindowData.Cursor   = { target = false }
+		SystemData.MousePosition = { x = 140, y = 212 }
+
+		-- Case 2a: Sub-8px jitter (dx=3, dy=2 -> dist^2=13 < 64) does NOT extract
+		MobileHealthBar.OnBarLButtonDown(MOCK_ID, bWin, 0, 40, 12)
+		check(MobileHealthBar._PendingDockDrag ~= nil and frameWatchActive == true, "BUG636 Case2a1: armed on plain docked press")
+		SystemData.MousePosition = { x = 143, y = 214 }
+		MobileHealthBar.OnPendingDockDragTick()
+		check(extractedCalls == 0 and MobileHealthBar.Handled[MOCK_ID] == false, "BUG636 Case2a2: <8px click does not extract")
+		MobileHealthBar.OnGlobalDragMouseUp()
+		check(MobileHealthBar._PendingDockDrag == nil and frameWatchActive == false, "BUG636 Case2a3: release cancels frame watch")
+
+		-- Case 2b: >=8px drag (dx=12, dy=0 -> dist^2=144 >= 64) extracts & cleans up on release
+		SystemData.MousePosition = { x = 140, y = 212 }
+		MobileHealthBar.OnBarLButtonDown(MOCK_ID, bWin, 0, 40, 12)
+		SystemData.MousePosition = { x = 152, y = 212 }
+		MobileHealthBar.OnPendingDockDragTick()
+		check(extractedCalls == 1 and MobileHealthBar.Handled[MOCK_ID] == true and frameWatchActive == false,
+			"BUG636 Case2b1: >=8px drag triggers ExtractBar & stops frame watch")
+		MobileHealthBar.OnGlobalDragMouseUp()
+		check(movingState == false and MobileHealthBar._ActiveDragExtractedId == nil and MobileHealthBar._DragMouseUpRegistered == false,
+			"BUG636 Case2b2: global mouseup stops moving & unregisters listener")
+
+		-- Case 3: Guards block arming when target cursor / item drag / UILock active
+		MobileHealthBar.Handled[MOCK_ID] = false
+		WindowData.Cursor = { target = true }
+		MobileHealthBar.OnBarLButtonDown(MOCK_ID, bWin, 0, 40, 12)
+		check(MobileHealthBar._PendingDockDrag == nil, "BUG636 Case3a: target cursor blocks drag arm")
+
+		WindowData.Cursor = { target = false }
+		SystemData.DragItem = { DragType = 1, TYPE_NONE = 0 }
+		MobileHealthBar.OnBarLButtonDown(MOCK_ID, bWin, 0, 40, 12)
+		check(MobileHealthBar._PendingDockDrag == nil, "BUG636 Case3b: item drag blocks drag arm")
+
+		SystemData.DragItem = { DragType = 0, TYPE_NONE = 0 }
+		Artemis.UILock = true
+		MobileHealthBar.OnBarLButtonDown(MOCK_ID, bWin, 0, 40, 12)
+		check(MobileHealthBar._PendingDockDrag == nil, "BUG636 Case3c: UILock blocks drag arm")
+	end)
+
+	DoesWindowNameExist                           = origDoes
+	WindowGetScreenPosition                       = origGetPos
+	WindowSetMoving                               = origSetMov
+	MobileHealthBar.ExtractBar                    = origExtract
+	HandleSingleLeftClkTarget                     = origSingle
+	MobileHealthBar.RegisterDragMouseUpListener   = origRegL
+	MobileHealthBar.UnregisterDragMouseUpListener = origUnregL
+	if Artemis and Artemis.Scheduler then
+		Artemis.Scheduler.Register   = origSchedReg
+		Artemis.Scheduler.Unregister = origSchedUn
+	end
+	if SystemData then
+		SystemData.MousePosition = origMousePos
+		SystemData.DragItem      = origDragItem
+	end
+	if WindowData then WindowData.Cursor = origCursor end
+	if Artemis then Artemis.UILock = origUILock end
+	MobileHealthBar._PendingDockDrag       = nil
+	MobileHealthBar._ActiveDragExtractedId = nil
+	MobileHealthBar.hasWindow[MOCK_ID]     = nil
+	MobileHealthBar.Handled[MOCK_ID]       = nil
+	MobileHealthBar.windowDisabled[MOCK_ID] = nil
+
+	if not ok23 then failures[#failures + 1] = "Case2/3 runtime error: " .. tostring(err23) end
+	return (#failures == 0), failures
 end

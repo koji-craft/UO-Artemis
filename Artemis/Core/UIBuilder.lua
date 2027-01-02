@@ -3211,9 +3211,23 @@ function UI.SetButtonText(name, labelText, textColor)
 			meta.textColor = textColor
 		end
 	end
-	if (meta and meta.isCloseIconBtn) or IsCloseButtonCandidate(name, labelText) then
+	-- [BUG-635] Only apply close icon when labelText is a close symbol (or empty refresh of existing close icon).
+	-- When switching a CloseBtn back to a non-close label (e.g. "▶" on redocked healthbar), clear isCloseIconBtn
+	-- and restore Label visibility so the red [X] icon never stays stuck!
+	if IsCloseButtonCandidate(name, labelText)
+		or (meta and meta.isCloseIconBtn and (labelText == nil or labelText == ""))
+	then
 		UI.ApplyCloseButtonIcon(name, meta and meta.width or 22, meta and meta.height or 22, "ui_icon_sysmon_close")
 		return
+	end
+	if meta and meta.isCloseIconBtn then
+		meta.isCloseIconBtn = false
+		if DoesWindowNameExist(name .. "Icon") then
+			WindowSetShowing(name .. "Icon", false)
+		end
+		if DoesWindowNameExist(name .. "Label") then
+			WindowSetShowing(name .. "Label", true)
+		end
 	end
 	if DoesWindowNameExist(name .. "Label") then
 		if meta and not meta.strikethrough and not meta.isIconButton then

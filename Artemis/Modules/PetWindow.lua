@@ -999,7 +999,8 @@ function PetWindow.OnHeaderMouseOver(wnd)
 				.. "\nペットHPバー: " .. visStr .. "（騎乗中・視界外のペットはバーのみ自動非表示）"
 				.. "\n表示サイズ: " .. tostring(scalePct) .. "% (" .. lockStr .. ")"
 				.. "\n\n[左アイコン] 位置ロック切替  [目アイコン] ペットHPバーの表示/非表示"
-				.. "\n[右下ハンドル] ドック＆ペット枠の連動リサイズ"
+				.. "\n[Ctrl+ホイール / 右下ハンドル] ドック＆ペット枠の連動リサイズ"
+				.. "\n[バー左ドラッグ] 引き抜き配置（[X]でペットドックへ戻す）"
 				.. "\n[右クリック] プレイヤー色連動 / 16色枠変更・引き抜き回収・サイズ選択"),
 		})
 	end
@@ -1347,6 +1348,26 @@ local function IsPhysicallyPresentNearby(mobId)
 	if curTgt == mobId then
 		return true
 	end
+	-- [BUG-634] Right after dismounting, IsMobile==true & dist<22 while IsHealthBarEnabled may lag false.
+	-- Mounted pets despawn from 3D world (IsMobile==false), so checking EQPOS_RIDING + own-pet confirmation
+	-- safely recognizes freshly dismounted pets and lets GetMountedMobileId clear stale MountedObjId.
+	local ridingObjId = 0
+	if WindowData and WindowData.PlayerEquipmentSlot and EquipmentData and EquipmentData.EQPOS_RIDING then
+		local rSlot = WindowData.PlayerEquipmentSlot[EquipmentData.EQPOS_RIDING]
+		ridingObjId = (rSlot and tonumber(rSlot.objectId)) or 0
+	end
+	if ridingObjId == 0 or ridingObjId ~= mobId then
+		if IsObjectIdPet and IsObjectIdPet(mobId) == true then
+			return true
+		end
+		if WindowData and WindowData.Pets and type(WindowData.Pets.PetId) == "table" then
+			for _, wp in pairs(WindowData.Pets.PetId) do
+				if tonumber(wp) == mobId then
+					return true
+				end
+			end
+		end
+	end
 	return false
 end
 
@@ -1397,54 +1418,6 @@ function PetWindow.OnPetReleaseRequested(mobileId)
 	}
 end
 
-function PetWindow.IsReleasedBlacklisted(mobileId)
-	mobileId = tonumber(mobileId) or 0
-	if mobileId <= 0 or not PetWindow.ReleasedBlacklist then
-		return false
-	end
-	local entry = PetWindow.ReleasedBlacklist[mobileId]
-	if not entry then
-		return false
-	end
-	local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
-	-- Keep released wild mobile blacklisted while it remains live on screen (C++ WindowData.Pets.PetId
-	-- keeps stale released IDs until zone/relog!). Expire only after despawn + minUntil, or on re-tame.
-	if now >= (entry.minUntil or 0) then
-		local stillOnScreen = (IsMobile and IsMobile(mobileId) == true)
-		if not stillOnScreen then
-			PetWindow.ReleasedBlacklist[mobileId] = nil
-			return false
-		end
-	end
-	return true
-end
-
-function PetWindow.MarkPetReleased(mobileId, minDurationSec)
-	mobileId = tonumber(mobileId) or 0
-	if mobileId <= 0 then return end
-	local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
-	PetWindow.ReleasedBlacklist[mobileId] = {
-		at       = now,
-		minUntil = now + (tonumber(minDurationSec) or 15.0),
-	}
-	PetWindow._UserExtractedPets[mobileId] = nil
-	PetWindow.EvictKnownPet(mobileId)
-	-- Invalidate stale OPL/notoriety caches so MobilesOnScreen immediately sees the released mobile as wild
-	if ItemProperties and ItemProperties.CachedObjectProps then
-		ItemProperties.CachedObjectProps[mobileId] = nil
-	end
-	if Artemis and Artemis.DataStore and Artemis.DataStore.KnownMobileMeta and Artemis.DataStore.KnownMobileMeta[mobileId] then
-		Artemis.DataStore.KnownMobileMeta[mobileId].notoriety = nil
-	end
-end
-
-function PetWindow.ClearPetReleased(mobileId)
-	mobileId = tonumber(mobileId) or 0
-	if mobileId > 0 and PetWindow.ReleasedBlacklist then
-		PetWindow.ReleasedBlacklist[mobileId] = nil
-	end
-end
-
 local function CheckPetOplBondedOrTameEarly(pid)
 	if ItemProperties and ItemProperties.GetObjectPropertiesTid then
 		local ok, tids = pcall(ItemProperties.GetObjectPropertiesTid, pid, "PetWindow_ReleaseCheck")
@@ -1473,6 +1446,72 @@ local function CheckPetOplBondedOrTameEarly(pid)
 		end
 	end
 	return false, false
+end
+
+function PetWindow.IsReleasedBlacklisted(mobileId)
+	mobileId = tonumber(mobileId) or 0
+	if mobileId <= 0 or not PetWindow.ReleasedBlacklist then
+		return false
+	end
+	local entry = PetWindow.ReleasedBlacklist[mobileId]
+	if not entry then
+		return false
+	end
+	local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+	-- [BUG-633] Self-heal false release blacklists (except within 2.0s of an explicit user release request)
+	local recentExplicit = (entry.explicit == true and (now - (entry.at or 0)) < 2.0)
+		or (PetWindow._PendingReleaseTarget and PetWindow._PendingReleaseTarget.id == mobileId and (now - (entry.at or 0)) < 2.0)
+	if not recentExplicit then
+		if IsObjectIdPet and IsObjectIdPet(mobileId) == true then
+			PetWindow.ReleasedBlacklist[mobileId] = nil
+			return false
+		end
+		local hasOpl, isBondedOrTame = CheckPetOplBondedOrTameEarly(mobileId)
+		if hasOpl and isBondedOrTame then
+			PetWindow.ReleasedBlacklist[mobileId] = nil
+			return false
+		end
+	end
+	-- Keep released wild mobile blacklisted while it remains live on screen (C++ WindowData.Pets.PetId
+	-- keeps stale released IDs until zone/relog!). Expire only after despawn + minUntil, or on re-tame.
+	if now >= (entry.minUntil or 0) then
+		local stillOnScreen = (IsMobile and IsMobile(mobileId) == true)
+		if not stillOnScreen then
+			PetWindow.ReleasedBlacklist[mobileId] = nil
+			return false
+		end
+	end
+	return true
+end
+
+function PetWindow.MarkPetReleased(mobileId, minDurationSec, isExplicit)
+	mobileId = tonumber(mobileId) or 0
+	if mobileId <= 0 then return end
+	local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+	PetWindow.ReleasedBlacklist[mobileId] = {
+		at       = now,
+		minUntil = now + (tonumber(minDurationSec) or 15.0),
+		explicit = (isExplicit == true),
+	}
+	if PetWindow._MyPetFalseStrikes then
+		PetWindow._MyPetFalseStrikes[mobileId] = nil
+	end
+	PetWindow._UserExtractedPets[mobileId] = nil
+	PetWindow.EvictKnownPet(mobileId)
+	-- Invalidate stale OPL/notoriety caches so MobilesOnScreen immediately sees the released mobile as wild
+	if ItemProperties and ItemProperties.CachedObjectProps then
+		ItemProperties.CachedObjectProps[mobileId] = nil
+	end
+	if Artemis and Artemis.DataStore and Artemis.DataStore.KnownMobileMeta and Artemis.DataStore.KnownMobileMeta[mobileId] then
+		Artemis.DataStore.KnownMobileMeta[mobileId].notoriety = nil
+	end
+end
+
+function PetWindow.ClearPetReleased(mobileId)
+	mobileId = tonumber(mobileId) or 0
+	if mobileId > 0 and PetWindow.ReleasedBlacklist then
+		PetWindow.ReleasedBlacklist[mobileId] = nil
+	end
 end
 
 local function GetLiveMobileNotoIdx(pid)
@@ -1691,6 +1730,10 @@ end
 function PetWindow.RedockPet(mobileId)
 	mobileId = tonumber(mobileId) or 0
 	if mobileId <= 0 or not MobileHealthBar then return false end
+	-- [BUG-633] Clear any stale false blacklist when C++ confirms this mobile is still our pet
+	if IsObjectIdPet and IsObjectIdPet(mobileId) == true then
+		PetWindow.ClearPetReleased(mobileId)
+	end
 	if not PetWindow.IsPet(mobileId) or not PetWindow.IsShowing() then
 		return false
 	end
@@ -1787,18 +1830,55 @@ function PetWindow.CollectOwnPetIds()
 		return newSorted, newReverse
 	end
 
-	local function isLiveNonPetByStatus(pid)
-		-- BUG-592: Non-renameable summons report Packet 0x11 canRename=0 => MyPet==false; never treat them as released tame pets.
+	-- Pre-scan WindowData.Pets.PetId first so release corroboration knows exact live membership
+	local rawPetsKeys = {}
+	if WindowData and WindowData.Pets and type(WindowData.Pets.PetId) == "table" then
+		for k, v in pairs(WindowData.Pets.PetId) do
+			if type(k) == "number" then
+				rawPetsKeys[#rawPetsKeys + 1] = k
+			end
+			local n = tonumber(v) or 0
+			if n > 0 then
+				rawPetsSet[n] = true
+			end
+		end
+		table.sort(rawPetsKeys)
+	end
+
+	local nowClock = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+	local inReleaseBurst = (PetWindow._ReleaseBurstUntil ~= nil and nowClock < PetWindow._ReleaseBurstUntil)
+
+	-- [BUG-634] Never mark a pet released on a single uncorroborated ms.MyPet==false blip (dismount / 0x11 packet).
+	-- Require IsObjectIdPet~=true plus independent corroboration (explicit release / Followers drop / OPL wild /
+	-- or absent from Pets.PetId with sustained FastTick strikes).
+	local function isConfirmedReleasedByStatus(pid)
 		if IsSummonMobile(pid) then
-			return false
+			return false, false
+		end
+		if IsObjectIdPet and IsObjectIdPet(pid) == true then
+			return false, false
 		end
 		if IsMobile and IsMobile(pid) == true and not IsMobileStatusDead(pid) then
 			local ms = WindowData and WindowData.MobileStatus and WindowData.MobileStatus[pid]
 			if ms and ms.MyPet == false then
-				return true
+				local isExplicitReq = (PetWindow._PendingReleaseTarget ~= nil
+					and PetWindow._PendingReleaseTarget.id == pid
+					and nowClock <= (PetWindow._PendingReleaseTarget.expireAt or 0))
+				local hasOpl, isBondedOrTame = CheckPetOplBondedOrTameEarly(pid)
+				local oplConfirmedWild = (hasOpl == true and isBondedOrTame == false)
+				if rawPetsSet[pid] == true then
+					if isExplicitReq or oplConfirmedWild then
+						return true, isExplicitReq
+					end
+					return false, false
+				end
+				local strikes = (PetWindow._MyPetFalseStrikes and PetWindow._MyPetFalseStrikes[pid]) or 0
+				if isExplicitReq or inReleaseBurst or oplConfirmedWild or strikes >= 4 then
+					return true, isExplicitReq
+				end
 			end
 		end
-		return false
+		return false, false
 	end
 
 	local function addPet(pid, recordKnown)
@@ -1807,8 +1887,9 @@ function PetWindow.CollectOwnPetIds()
 			if PetWindow.IsReleasedBlacklisted(pid) then
 				return
 			end
-			if isLiveNonPetByStatus(pid) then
-				PetWindow.MarkPetReleased(pid, 15.0)
+			local confirmedRel, isExplicitRel = isConfirmedReleasedByStatus(pid)
+			if confirmedRel then
+				PetWindow.MarkPetReleased(pid, 15.0, isExplicitRel)
 				return
 			end
 			if PetWindow.IsInvulnerablePet(pid, true) then
@@ -1824,30 +1905,20 @@ function PetWindow.CollectOwnPetIds()
 
 	-- Source 1: WindowData.Pets.PetId via numeric-sorted pairs (handles sparse arrays)
 	if WindowData and WindowData.Pets and type(WindowData.Pets.PetId) == "table" then
-		local keys = {}
-		for k, _ in pairs(WindowData.Pets.PetId) do
-			if type(k) == "number" then
-				keys[#keys + 1] = k
-			end
-		end
-		table.sort(keys)
-		for i = 1, #keys do
-			local pid = tonumber(WindowData.Pets.PetId[keys[i]]) or 0
+		for i = 1, #rawPetsKeys do
+			local pid = tonumber(WindowData.Pets.PetId[rawPetsKeys[i]]) or 0
 			if pid > 0 then
-				rawPetsSet[pid] = true
 				addPet(pid, true)
 			end
 		end
 	end
 
-	-- [BUG-088] Auto-evict pets that disappeared from WindowData.Pets.PetId while alive on screen with MyPet == false (released / transferred)
+	-- [BUG-088 / BUG-634] Auto-evict pets that disappeared from WindowData.Pets.PetId ONLY when corroborated as released
 	for prevId, _ in pairs(PetWindow._LastRawPetsSet or {}) do
 		if not rawPetsSet[prevId] and PetWindow.KnownPetLookup[prevId] then
-			if IsMobile and IsMobile(prevId) == true and not IsMobileStatusDead(prevId) then
-				local ms = WindowData and WindowData.MobileStatus and WindowData.MobileStatus[prevId]
-				if ms and ms.MyPet == false then
-					PetWindow.MarkPetReleased(prevId, 15.0)
-				end
+			local confirmedRel, isExplicitRel = isConfirmedReleasedByStatus(prevId)
+			if confirmedRel then
+				PetWindow.MarkPetReleased(prevId, 15.0, isExplicitRel)
 			end
 		end
 	end
@@ -1864,8 +1935,6 @@ function PetWindow.CollectOwnPetIds()
 		if ms and ms.MyPet == true then
 			isOwn = true
 			isConfirmedMyPet = true
-		elseif ms and ms.MyPet == false and not IsMobileStatusDead(mobId) and not IsSummonMobile(mobId) then
-			isOwn = false
 		elseif IsObjectIdPet and IsObjectIdPet(mobId) == true then
 			isOwn = true
 		end
@@ -1948,23 +2017,34 @@ function PetWindow.UpdatePet()
 	local newSorted, newReverse = PetWindow.CollectOwnPetIds()
 
 	-- 2. Close docked bars of pets that were stabled / released / dismissed & hand off live wild ones to MobilesOnScreen
+	local curFollowers = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.Followers)) or 0
 	local toClose = {}
 	local toRefreshReleased = {}
 	local releasedLiveIds = {}
 	for oldPetId, _ in pairs(prevReverse) do
 		if not newReverse[oldPetId] then
 			PetWindow.RemoveFromDock(oldPetId)
-			PetWindow._UserExtractedPets[oldPetId] = nil
+			local isLiveWildOnScreen = (IsMobile and IsMobile(oldPetId) == true and not IsMobileStatusDead(oldPetId))
+			-- [BUG-635] NEVER clear _UserExtractedPets during temporary mount/offscreen absence (Followers>0 & not released & not live wild)
+			local isTrueLoss = (curFollowers <= 0)
+				or PetWindow.IsReleasedBlacklisted(oldPetId)
+				or isLiveWildOnScreen
+			if isTrueLoss then
+				PetWindow._UserExtractedPets[oldPetId] = nil
+				if PetWindow._ExtractedPetPos then
+					PetWindow._ExtractedPetPos[oldPetId] = nil
+				end
+			end
 			if MobilesOnScreen and MobilesOnScreen.ExplicitlyClosed then
 				MobilesOnScreen.ExplicitlyClosed[oldPetId] = nil
 			end
-			if IsMobile and IsMobile(oldPetId) == true and not IsMobileStatusDead(oldPetId) then
+			if isLiveWildOnScreen then
 				table.insert(releasedLiveIds, oldPetId)
 			end
 			if MobileHealthBar and MobileHealthBar.hasWindow[oldPetId] then
 				if MobileHealthBar.Handled[oldPetId] == false then
 					table.insert(toClose, oldPetId)
-				else
+				elseif isTrueLoss then
 					table.insert(toRefreshReleased, oldPetId)
 				end
 			end
@@ -2000,6 +2080,36 @@ function PetWindow.UpdatePet()
 		PetWindow._DeferredMosRescanAt = now + 0.30
 	end
 
+	-- [BUG-634 / BUG-635] Immediately sync & self-heal all user-extracted pet bars on mount/dismount (0-delay even if PetWindow is hidden)
+	local mountedIdPre = PetWindow.GetMountedMobileId()
+	if MobileHealthBar then
+		for i = 1, #PetWindow.SortedPet do
+			local petId = PetWindow.SortedPet[i]
+			if petId then
+				local bWin = MobileHealthBar.GetWindowName(petId)
+				local realExists = DoesWindowNameExist(bWin)
+				if MobileHealthBar.Handled[petId] == true and not realExists then
+					-- Ghost state (hw/hd=true, ex=false) detected -> purge & restore immediately!
+					MobileHealthBar.PurgeOrphanState(petId)
+					if PetWindow._UserExtractedPets[petId] and PetWindow.IsPetVisibleOnScreen(petId, mountedIdPre) then
+						MobileHealthBar.RestoreExtractedPetBar(petId)
+					end
+				elseif PetWindow._UserExtractedPets[petId] and not realExists then
+					if PetWindow.IsPetVisibleOnScreen(petId, mountedIdPre) then
+						MobileHealthBar.RestoreExtractedPetBar(petId)
+					end
+				elseif realExists and MobileHealthBar.Handled[petId] == true then
+					if MobileHealthBar.UpdateHealthBarState then
+						pcall(MobileHealthBar.UpdateHealthBarState, petId)
+					end
+					if MobileHealthBar.UpdateStatus then
+						pcall(MobileHealthBar.UpdateStatus, petId)
+					end
+				end
+			end
+		end
+	end
+
 	if not PetWindow.IsShowing() then
 		PetWindow._inUpdatePet = false
 		return
@@ -2007,53 +2117,65 @@ function PetWindow.UpdatePet()
 
 	-- 3. Build docked pet bar list (excluding mounted pet, user-extracted pet bars, and out-of-range pets)
 	--    Newly tamed monsters that had a standalone bar pulled out while wild are automatically claimed into PetWindow!
-	local mountedId = PetWindow.GetMountedMobileId()
+	local mountedId = mountedIdPre
 	local activeDocked = {}
 	local activeLookup = {}
 	local claimedFromMos = false
 
 	for i = 1, #PetWindow.SortedPet do
 		local petId = PetWindow.SortedPet[i]
+		local bWin = MobileHealthBar and MobileHealthBar.GetWindowName(petId)
+		local realExists = (bWin ~= nil and DoesWindowNameExist(bWin))
+		-- [BUG-635] Never treat a known or user-extracted pet returning from mount as "newly tamed"
 		local isNewlyTamed = (not prevReverse[petId])
-		if isNewlyTamed and MobileHealthBar and MobileHealthBar.Handled[petId] == true and not PetWindow._UserExtractedPets[petId] then
+			and (not PetWindow.KnownPetLookup[petId])
+			and (not PetWindow._UserExtractedPets[petId])
+		if isNewlyTamed and MobileHealthBar and MobileHealthBar.Handled[petId] == true and realExists then
 			-- Monster had a floating bar before being tamed -> auto-dock into PetWindow immediately!
 			MobileHealthBar.Handled[petId] = false
-			local barWin = MobileHealthBar.GetWindowName and MobileHealthBar.GetWindowName(petId)
-			if barWin and DoesWindowNameExist(barWin) then
-				WindowSetMoving(barWin, false)
-				if WindowSetPopable then
-					pcall(WindowSetPopable, barWin, false)
-				end
+			WindowSetMoving(bWin, false)
+			if WindowSetPopable then
+				pcall(WindowSetPopable, bWin, false)
 			end
 		end
-		if MobileHealthBar and MobileHealthBar.Handled[petId] == true then
-			-- Extracted by user from PetWindow: leave floating on screen (MobileHealthBar hides it automatically while mounted/off-screen)
+		if MobileHealthBar and MobileHealthBar.Handled[petId] == true and realExists then
+			-- Extracted by user from PetWindow (real window verified): leave floating on screen
+		elseif PetWindow._UserExtractedPets[petId] and not PetWindow.IsPetVisibleOnScreen(petId, mountedId) then
+			-- User-extracted pet currently mounted/off-screen: do not dock; will restore on dismount
 		elseif #activeDocked < PetWindow.MAX_DOCK_PETS and PetWindow.IsPetVisibleOnScreen(petId, mountedId) then
 			-- Claim from MobilesOnScreen if it happened to be placed there earlier
 			if MobilesOnScreen and MobilesOnScreen.RemoveFromDockLists then
 				MobilesOnScreen.RemoveFromDockLists(petId, false)
 				claimedFromMos = true
 			end
-			if MobileHealthBar and not MobileHealthBar.hasWindow[petId] then
-				MobileHealthBar.Forced = true
-				MobileHealthBar.CreateHealthBar(petId, "docked")
-				MobileHealthBar.Forced = nil
-				PetWindow._ZDirty = true
-			end
-			if MobileHealthBar and MobileHealthBar.hasWindow[petId] then
-				MobileHealthBar.Handled[petId] = false
-				MobileHealthBar.UpdateActionButtonVisual(petId)
-				if MobileHealthBar.RefreshNameColor then
-					MobileHealthBar.RefreshNameColor(petId)
+			local destroyedAt = MobileHealthBar and MobileHealthBar._DestroyedAt and MobileHealthBar._DestroyedAt[petId]
+			local nowT = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+			if destroyedAt and (nowT - destroyedAt) < 0.05 and realExists then
+				-- [BUG-635] Same-frame DestroyWindow pending teardown: defer 1 FastTick to avoid C++ name collision
+				PetWindow._needSync = true
+			else
+				if MobileHealthBar and not MobileHealthBar.HasWindow(petId) then
+					MobileHealthBar.PurgeOrphanState(petId)
+					MobileHealthBar.Forced = true
+					MobileHealthBar.CreateHealthBar(petId, "docked")
+					MobileHealthBar.Forced = nil
+					PetWindow._ZDirty = true
 				end
-				if MobileHealthBar.RefreshTargetHighlight then
-					MobileHealthBar.RefreshTargetHighlight(petId)
+				if MobileHealthBar and MobileHealthBar.HasWindow(petId) then
+					MobileHealthBar.Handled[petId] = false
+					MobileHealthBar.UpdateActionButtonVisual(petId)
+					if MobileHealthBar.RefreshNameColor then
+						MobileHealthBar.RefreshNameColor(petId)
+					end
+					if MobileHealthBar.RefreshTargetHighlight then
+						MobileHealthBar.RefreshTargetHighlight(petId)
+					end
+					if MobileHealthBar.UpdatePetTrainingBar then
+						MobileHealthBar.UpdatePetTrainingBar(petId)
+					end
+					table.insert(activeDocked, petId)
+					activeLookup[petId] = true
 				end
-				if MobileHealthBar.UpdatePetTrainingBar then
-					MobileHealthBar.UpdatePetTrainingBar(petId)
-				end
-				table.insert(activeDocked, petId)
-				activeLookup[petId] = true
 			end
 		else
 			-- Pet is mounted or out of screen range: close docked bar, header still shows [x/5]
@@ -2181,18 +2303,46 @@ function PetWindow.FastTick()
 	if PetWindow.IsShowing() then
 		local needRefresh = (PetWindow._needSync == true) or inTameBurst or inReleaseBurst
 
-		-- Immediate live release check: if any active SortedPet is alive & nearby with MyPet == false, evict right now!
-		-- BUG-592: Exclude non-renameable summons (e.g. A Rising Colossus) whose Packet 0x11 always reports MyPet==false.
+		-- [BUG-633] Hardened live release check: NEVER blacklist on a single-tick MyPet==false blip
+		-- (which occurs during mount/dismount & crowded boss 0x11 packets). Require 4 consecutive ticks (~0.6s)
+		-- plus IsObjectIdPet~=true and independent corroboration (removed from Pets.PetId / explicit release /
+		-- Followers drop / OPL confirmed not bonded or tame).
 		if not needRefresh and #PetWindow.SortedPet > 0 then
+			PetWindow._MyPetFalseStrikes = PetWindow._MyPetFalseStrikes or {}
+			local windowPetSet = {}
+			if WindowData and WindowData.Pets and type(WindowData.Pets.PetId) == "table" then
+				for _, wp in pairs(WindowData.Pets.PetId) do
+					local n = tonumber(wp) or 0
+					if n > 0 then windowPetSet[n] = true end
+				end
+			end
 			for i = 1, #PetWindow.SortedPet do
 				local petId = PetWindow.SortedPet[i]
 				if petId and IsMobile and IsMobile(petId) == true and not IsMobileStatusDead(petId) then
 					local ms = WindowData and WindowData.MobileStatus and WindowData.MobileStatus[petId]
-					if ms and ms.MyPet == false and not IsSummonMobile(petId) then
-						PetWindow.MarkPetReleased(petId, 15.0)
-						needRefresh = true
-						break
+					local stillCppPet = (IsObjectIdPet and IsObjectIdPet(petId) == true)
+					if ms and ms.MyPet == false and not IsSummonMobile(petId) and not stillCppPet then
+						local strikes = (PetWindow._MyPetFalseStrikes[petId] or 0) + 1
+						PetWindow._MyPetFalseStrikes[petId] = strikes
+						if strikes >= 4 then
+							local isExplicitReq = (PetWindow._PendingReleaseTarget ~= nil
+								and PetWindow._PendingReleaseTarget.id == petId
+								and now <= (PetWindow._PendingReleaseTarget.expireAt or 0))
+							local notInWindowPets = (windowPetSet[petId] ~= true)
+							local hasOpl, isBondedOrTame = CheckPetOplBondedOrTameEarly(petId)
+							local oplConfirmedWild = (hasOpl == true and isBondedOrTame == false)
+							if notInWindowPets or isExplicitReq or inReleaseBurst or oplConfirmedWild then
+								PetWindow._MyPetFalseStrikes[petId] = nil
+								PetWindow.MarkPetReleased(petId, 15.0, isExplicitReq)
+								needRefresh = true
+								break
+							end
+						end
+					else
+						PetWindow._MyPetFalseStrikes[petId] = nil
 					end
+				elseif petId then
+					PetWindow._MyPetFalseStrikes[petId] = nil
 				end
 			end
 		end
@@ -2216,10 +2366,13 @@ function PetWindow.FastTick()
 		end
 
 		-- Check existing SortedPet visibility & bar window integrity
+		-- [BUG-635] Only treat a pet as extracted if its real C++ window actually exists (catches hw=true, hd=true, ex=false ghosts!)
 		if not needRefresh and #PetWindow.SortedPet > 0 then
 			for i = 1, #PetWindow.SortedPet do
 				local petId = PetWindow.SortedPet[i]
-				if not MobileHealthBar or MobileHealthBar.Handled[petId] ~= true then
+				local barWin = "MobileHealthBar_" .. tostring(petId)
+				local hasRealExtracted = (MobileHealthBar ~= nil and MobileHealthBar.Handled[petId] == true and DoesWindowNameExist(barWin))
+				if not hasRealExtracted then
 					local inWorld = PetWindow.IsPetVisibleOnScreen(petId, curMounted)
 					local isDocked = (PetWindow.DockedLookup[petId] == true)
 					if inWorld ~= isDocked then
@@ -2227,7 +2380,6 @@ function PetWindow.FastTick()
 						break
 					end
 					if isDocked and not PetWindow.Collapsed then
-						local barWin = "MobileHealthBar_" .. tostring(petId)
 						if not DoesWindowNameExist(barWin) or not WindowGetShowing(barWin) then
 							needRefresh = true
 							break
@@ -2279,8 +2431,10 @@ function PetWindow.FastTick()
 					local candSorted = PetWindow.CollectOwnPetIds()
 					for i = 1, #candSorted do
 						local pid = candSorted[i]
+						local barWin = "MobileHealthBar_" .. tostring(pid)
+						local hasRealExtracted = (MobileHealthBar ~= nil and MobileHealthBar.Handled[pid] == true and DoesWindowNameExist(barWin))
 						if not PetWindow.DockedLookup[pid]
-							and (not MobileHealthBar or MobileHealthBar.Handled[pid] ~= true)
+							and not hasRealExtracted
 							and PetWindow.IsPetVisibleOnScreen(pid, curMounted)
 						then
 							needRefresh = true
@@ -2500,4 +2654,199 @@ function PetWindow.RunBug592SelfTest()
 		table.insert(results.checks, { name = "RUNTIME_ERROR: " .. tostring(runErr), ok = false })
 	end
 	return results
+end
+
+-- [BUG-635] Regression Self-Test:
+--   1. UI.SetButtonText CloseBtn "X" -> "▶" clears isCloseIconBtn, hides Icon, shows Label
+--   2. 5 consecutive mount -> dismount cycles preserve _UserExtractedPets & avoid isNewlyTamed reclaim
+--   3. Ghost desync (hasWindow=true, Handled=true, DoesWindowNameExist=false) self-heals immediately
+function PetWindow.RunMountGhostSelfTest()
+	local failures = {}
+	local function check(cond, msg)
+		if not cond then
+			failures[#failures + 1] = msg
+		end
+	end
+
+	-- Case 1: UI.SetButtonText "X" -> "▶" on CloseBtn
+	local UI = Artemis and Artemis.UI
+	if UI and UI.SetButtonText and UI.Buttons then
+		local mockBtn = "MockBug635CloseBtn"
+		local origDoes = DoesWindowNameExist
+		local origSetShow = WindowSetShowing
+		local origSetText = LabelSetText
+		local origApplyClose = UI.ApplyCloseButtonIcon
+		local origApplyLead  = UI.ApplyButtonLeadSymbol
+		local origMeta = UI.Buttons[mockBtn]
+		local shownMap = {}
+		local lastLabelW = nil
+
+		local ok1, err1 = pcall(function()
+			UI.Buttons[mockBtn] = { width = 20, height = 18, isCloseIconBtn = false, rawText = "▶" }
+			DoesWindowNameExist = function(w)
+				if w == mockBtn or w == (mockBtn .. "Icon") or w == (mockBtn .. "Label") then return true end
+				return origDoes and origDoes(w) or false
+			end
+			WindowSetShowing = function(w, s)
+				shownMap[w] = (s == true)
+			end
+			LabelSetText = function(w, txt)
+				if w == (mockBtn .. "Label") then lastLabelW = txt end
+			end
+			UI.ApplyCloseButtonIcon = function(bName)
+				UI.Buttons[bName].isCloseIconBtn = true
+				shownMap[bName .. "Icon"]  = true
+				shownMap[bName .. "Label"] = false
+				return true
+			end
+			UI.ApplyButtonLeadSymbol = function() return false end
+
+			UI.SetButtonText(mockBtn, "X")
+			check(UI.Buttons[mockBtn].isCloseIconBtn == true and shownMap[mockBtn .. "Icon"] == true and shownMap[mockBtn .. "Label"] == false,
+				"BUG635 Case1a: SetButtonText('X') applies close icon")
+			UI.SetButtonText(mockBtn, "▶")
+			check(UI.Buttons[mockBtn].isCloseIconBtn == false and shownMap[mockBtn .. "Icon"] == false and shownMap[mockBtn .. "Label"] == true,
+				"BUG635 Case1b: SetButtonText('▶') clears isCloseIconBtn, hides Icon & shows Label")
+			check(lastLabelW ~= nil and lastLabelW ~= L"", "BUG635 Case1c: Label text restored to ▶")
+		end)
+		DoesWindowNameExist      = origDoes
+		WindowSetShowing         = origSetShow
+		LabelSetText             = origSetText
+		UI.ApplyCloseButtonIcon  = origApplyClose
+		UI.ApplyButtonLeadSymbol = origApplyLead
+		UI.Buttons[mockBtn]      = origMeta
+		if not ok1 then failures[#failures + 1] = "Case1 runtime error: " .. tostring(err1) end
+	end
+
+	-- Case 2 & Case 3: Mount/dismount 5x + ghost (hw=true, hd=true, ex=false) self-heal
+	local PET_ID = 99963501
+	local origWinData    = WindowData
+	local origIsMobile   = IsMobile
+	local origIsObjPet   = IsObjectIdPet
+	local origIsHbEn     = IsHealthBarEnabled
+	local origGetDist    = GetDistanceFromPlayer
+	local origDoes       = DoesWindowNameExist
+	local origGetShow    = WindowGetShowing
+	local origSetShow    = WindowSetShowing
+	local origSorted     = PetWindow.SortedPet
+	local origRev        = PetWindow.ReversePet
+	local origActive     = PetWindow.IsActivePet
+	local origKnown      = PetWindow.KnownPets
+	local origKnownLkp   = PetWindow.KnownPetLookup
+	local origExtracted  = PetWindow._UserExtractedPets
+	local origExtPos     = PetWindow._ExtractedPetPos
+	local origBL         = PetWindow.ReleasedBlacklist
+	local origRestoreFn  = MobileHealthBar and MobileHealthBar.RestoreExtractedPetBar
+	local origUpdState   = MobileHealthBar and MobileHealthBar.UpdateHealthBarState
+	local origUpdStat    = MobileHealthBar and MobileHealthBar.UpdateStatus
+
+	local ok23, err23 = pcall(function()
+		local barWin = MobileHealthBar.GetWindowName(PET_ID)
+		local winExists = true
+		local winShown  = true
+		local mounted   = false
+		local restoreCount = 0
+
+		WindowData = {
+			PlayerStatus = { PlayerId = 1, Followers = 1, MaxFollowers = 5 },
+			Pets         = { PetId = { [1] = PET_ID } },
+			MobileStatus = { [PET_ID] = { MyPet = true, IsDead = false, CurrentHealth = 500, MaxHealth = 500 } },
+			MountedObjId = 0,
+		}
+		IsMobile           = function(id) return (id == PET_ID) and (not mounted) end
+		IsObjectIdPet      = function(id) return (id == PET_ID) end
+		IsHealthBarEnabled = function(id) return (id == PET_ID) and (not mounted) end
+		GetDistanceFromPlayer = function(id) return (id == PET_ID) and (mounted and 99 or 2) or 99 end
+		DoesWindowNameExist = function(w)
+			if w == barWin then return winExists end
+			return origDoes and origDoes(w) or false
+		end
+		WindowGetShowing = function(w)
+			if w == barWin then return winShown end
+			return origGetShow and origGetShow(w) or false
+		end
+		WindowSetShowing = function(w, s)
+			if w == barWin then winShown = (s == true) end
+		end
+		MobileHealthBar.RestoreExtractedPetBar = function(id)
+			if id == PET_ID then
+				restoreCount = restoreCount + 1
+				winExists = true
+				winShown  = true
+				MobileHealthBar.hasWindow[PET_ID] = true
+				MobileHealthBar.Handled[PET_ID]   = true
+				return true
+			end
+			return false
+		end
+		MobileHealthBar.UpdateHealthBarState = function(id)
+			if id == PET_ID then
+				if mounted then winShown = false else winShown = true end
+			end
+		end
+		MobileHealthBar.UpdateStatus = function() end
+
+		PetWindow.SortedPet          = { PET_ID }
+		PetWindow.ReversePet         = { [PET_ID] = true }
+		PetWindow.IsActivePet        = { [PET_ID] = true }
+		PetWindow.KnownPets          = { PET_ID }
+		PetWindow.KnownPetLookup     = { [PET_ID] = true }
+		PetWindow._UserExtractedPets = { [PET_ID] = true }
+		PetWindow._ExtractedPetPos   = { [PET_ID] = { x = 400, y = 300 } }
+		PetWindow.ReleasedBlacklist  = {}
+		MobileHealthBar.hasWindow[PET_ID] = true
+		MobileHealthBar.Handled[PET_ID]   = true
+
+		-- Case 2: 5 consecutive mount -> dismount cycles (with temporary Pets.PetId dropout while mounted)
+		for cycle = 1, 5 do
+			mounted = true
+			WindowData.MountedObjId = PET_ID
+			WindowData.Pets.PetId   = {}
+			PetWindow.UpdatePet()
+			check(PetWindow._UserExtractedPets[PET_ID] == true, "BUG635 Case2_Mount" .. cycle .. ": _UserExtractedPets preserved")
+			mounted = false
+			WindowData.MountedObjId = 0
+			WindowData.Pets.PetId   = { [1] = PET_ID }
+			PetWindow.UpdatePet()
+			check(MobileHealthBar.Handled[PET_ID] == true and winShown == true,
+				"BUG635 Case2_Dismount" .. cycle .. ": stays extracted (not reclaimed) & re-shown")
+		end
+
+		-- Case 3: Artificial ghost state (hw=true, hd=true, ex=false) -> PetWindow.UpdatePet self-heals immediately
+		winExists = false
+		winShown  = false
+		MobileHealthBar.hasWindow[PET_ID] = true
+		MobileHealthBar.Handled[PET_ID]   = true
+		check(MobileHealthBar.HasWindow(PET_ID) == false, "BUG635 Case3a: HasWindow checks DoesWindowNameExist")
+		PetWindow.UpdatePet()
+		check(restoreCount >= 1 and winExists == true and winShown == true and MobileHealthBar.Handled[PET_ID] == true,
+			"BUG635 Case3b: Ghost state purged & extracted pet bar restored")
+	end)
+
+	WindowData                  = origWinData
+	IsMobile                    = origIsMobile
+	IsObjectIdPet               = origIsObjPet
+	IsHealthBarEnabled          = origIsHbEn
+	GetDistanceFromPlayer       = origGetDist
+	DoesWindowNameExist         = origDoes
+	WindowGetShowing            = origGetShow
+	WindowSetShowing            = origSetShow
+	PetWindow.SortedPet         = origSorted
+	PetWindow.ReversePet        = origRev
+	PetWindow.IsActivePet       = origActive
+	PetWindow.KnownPets         = origKnown
+	PetWindow.KnownPetLookup    = origKnownLkp
+	PetWindow._UserExtractedPets = origExtracted
+	PetWindow._ExtractedPetPos  = origExtPos
+	PetWindow.ReleasedBlacklist = origBL
+	if MobileHealthBar then
+		MobileHealthBar.RestoreExtractedPetBar = origRestoreFn
+		MobileHealthBar.UpdateHealthBarState   = origUpdState
+		MobileHealthBar.UpdateStatus           = origUpdStat
+		MobileHealthBar.hasWindow[PET_ID]      = nil
+		MobileHealthBar.Handled[PET_ID]        = nil
+	end
+	if not ok23 then failures[#failures + 1] = "Case2/3 runtime error: " .. tostring(err23) end
+
+	return (#failures == 0), failures
 end
