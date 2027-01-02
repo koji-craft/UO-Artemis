@@ -2072,9 +2072,10 @@ function MS.IsInternalRunnerMacro(macroIndex, placementsMap)
 		return false
 	end
 
-	-- AttackAll_Auto / ArcaneEquip_Auto / WWA_Auto / NinjaRange_Auto / Fukiya_Auto / ShurikenBelt_Auto: protected ONLY while placed on at least 1 hotbar
+	-- AttackAll_Auto / ArcaneEquip_Auto / WWA_Auto / NinjaRange_Auto / Fukiya_Auto / ShurikenBelt_Auto / BandageSelf_Auto / BandageTarget_Auto: protected ONLY while placed on at least 1 hotbar
 	if trimmed == "AttackAll_Auto" or trimmed == "ArcaneEquip_Auto" or trimmed == "WWA_Auto"
-		or trimmed == "NinjaRange_Auto" or trimmed == "Fukiya_Auto" or trimmed == "ShurikenBelt_Auto" then
+		or trimmed == "NinjaRange_Auto" or trimmed == "Fukiya_Auto" or trimmed == "ShurikenBelt_Auto"
+		or trimmed == "BandageSelf_Auto" or trimmed == "BandageTarget_Auto" then
 		local mId = SafeActId(barId, macroIndex, 0)
 		local pMap = placementsMap or (MS.AuditData and MS.AuditData.placements)
 		if not pMap then
@@ -2159,6 +2160,8 @@ function MS.RunMacroAudit()
 			or (nameTrim == "NinjaRange_Auto" and placedCount == 0)
 			or (nameTrim == "Fukiya_Auto" and placedCount == 0)
 			or (nameTrim == "ShurikenBelt_Auto" and placedCount == 0)
+			or (nameTrim == "BandageSelf_Auto" and placedCount == 0)
+			or (nameTrim == "BandageTarget_Auto" and placedCount == 0)
 			or (nameTrim == "StandbyGate_Auto" and not (Artemis and Artemis.RG))
 			or (nameTrim == "NinjaBelt_Auto" and not (Artemis and Artemis.NinjaBeltCrafter))
 			or (nameTrim == "AttackAll_Shared" and not (Artemis and Artemis.SmartTarget))
@@ -4037,7 +4040,7 @@ function MS.BuildIconCatalogs()
 	end
 
 	-- 5. All MacroPickerIcons + Artemis custom icons (filtered so zero blank cells!)
-	local customMacroIcons = { MS.PT_FOCUS_MACRO_ICON_ID, 890076, 890077, MS.COND_ICON_ID, MS.NINJA_RANGE_MACRO_ICON_ID, 890088, 890085, 890089, 890090, 890091, 890092, 890093, 890095, 890096, 890097, 890098, 890099, 890100 }
+	local customMacroIcons = { MS.PT_FOCUS_MACRO_ICON_ID, 890076, 890077, MS.COND_ICON_ID, MS.NINJA_RANGE_MACRO_ICON_ID, 890088, 890085, 890089, 890090, 890091, 890092, 890093, 890095, 890096, 890097, 890098, 890099, 890100, 890105, 890106 }
 	for i = 1, #customMacroIcons do
 		local cid = customMacroIcons[i]
 		if IsValidIcon(cid) then

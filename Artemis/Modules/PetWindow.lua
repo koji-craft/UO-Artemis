@@ -2389,15 +2389,28 @@ function PetWindow.FastTick()
 			end
 		end
 
-		-- [BUG-088] Track dead -> alive resurrection transitions for SortedPet & KnownPets
+		-- [BUG-088 / BUG-643] Track dead -> alive resurrection transitions for SortedPet & KnownPets
+		-- Never clear _PetDeadState on empty {MaxHealth=0, CurrentHealth=0} placeholder (require explicit alive HP > 0)
 		local function checkResurrectTransition(pid)
 			if not pid or pid <= 0 then return end
 			local ms = WindowData and WindowData.MobileStatus and WindowData.MobileStatus[pid]
 			if not ms then return end
+			local maxH = tonumber(ms.MaxHealth) or 0
+			local curH = tonumber(ms.CurrentHealth) or 0
 			local deadNow = IsMobileStatusDead(pid)
 			local wasDead = PetWindow._PetDeadState[pid]
-			PetWindow._PetDeadState[pid] = deadNow
-			if wasDead == true and not deadNow then
+			if deadNow then
+				PetWindow._PetDeadState[pid] = true
+				if MobileHealthBar and MobileHealthBar._KnownDeadPet then
+					MobileHealthBar._KnownDeadPet[pid] = true
+				end
+			elseif maxH > 0 and curH > 0 and ms.IsDead ~= true then
+				PetWindow._PetDeadState[pid] = false
+				if MobileHealthBar and MobileHealthBar._KnownDeadPet then
+					MobileHealthBar._KnownDeadPet[pid] = nil
+				end
+			end
+			if wasDead == true and PetWindow._PetDeadState[pid] == false then
 				if Artemis and Artemis.DataStore and Artemis.DataStore.KnownMobileMeta
 					and Artemis.DataStore.KnownMobileMeta[pid]
 					and tonumber(Artemis.DataStore.KnownMobileMeta[pid].notoriety) == 7

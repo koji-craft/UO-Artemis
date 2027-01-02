@@ -6078,7 +6078,22 @@ function ContainerWindow.SnapshotPlayerSubBagItems(containerId, allowTempObjInfo
         return
     end
 
-    if not (DoesPlayerHaveItem and DoesPlayerHaveItem(containerId)) then
+    -- [BUG-646 Layer 3] Protect equipped containers (EQPOS_WAIST=12 First Aid Belt / EQPOS_CAPE=17 Quiver)
+    -- even when DoesPlayerHaveItem(containerId) returns false on equipped slots!
+    local isEquippedSubCont = false
+    if WindowData and WindowData.PlayerEquipmentSlot then
+        local waistPos = (EquipmentData and EquipmentData.EQPOS_WAIST) or 12
+        local capePos  = (EquipmentData and EquipmentData.EQPOS_CAPE)  or 17
+        local wSlot = WindowData.PlayerEquipmentSlot[waistPos]
+        local cSlot = WindowData.PlayerEquipmentSlot[capePos]
+        if (wSlot and tonumber(wSlot.objectId) == containerId)
+            or (cSlot and tonumber(cSlot.objectId) == containerId)
+        then
+            isEquippedSubCont = true
+        end
+    end
+
+    if not isEquippedSubCont and not (DoesPlayerHaveItem and DoesPlayerHaveItem(containerId)) then
         if ContainerWindow.KnownPlayerSubBagItems and ContainerWindow.KnownPlayerSubBagItems[containerId] ~= nil then
             ContainerWindow.KnownPlayerSubBagItems[containerId] = nil
             ContainerWindow.PlayerSubBagChangeSeq = (ContainerWindow.PlayerSubBagChangeSeq or 0) + 1
@@ -9491,8 +9506,33 @@ local function ReleaseTempScanOPL(objId, regByUs)
     end
 end
 
-local function InspectContainerOPLForAutoScan(pData)
-    if not pData or not pData.PropertiesTids or #pData.PropertiesTids == 0 then
+local function InspectContainerOPLForAutoScan(pData, objId)
+    local hasTids = (type(pData) == "table" and type(pData.PropertiesTids) == "table" and #pData.PropertiesTids > 0)
+    local hasList = (type(pData) == "table" and type(pData.PropertiesList) == "table" and #pData.PropertiesList > 0)
+    local numObjId = tonumber(objId) or 0
+
+    -- [BUG-646 Layer 1] Resolve WindowData.ObjectInfo[numObjId] even when OPL (pData) is nil/uncached!
+    -- First Aid Belt & Quiver can be safely identified from ObjectInfo alone without waiting for Packet 0xD6.
+    local inf = nil
+    local tmpObjReg = false
+    if numObjId > 0 and WindowData and WindowData.ObjectInfo then
+        inf = WindowData.ObjectInfo[numObjId]
+        if not inf and RegisterWindowData then
+            pcall(RegisterWindowData, WindowData.ObjectInfo.Type, numObjId)
+            inf = WindowData.ObjectInfo[numObjId]
+            tmpObjReg = true
+        end
+    end
+    local function releaseTempObjInfo()
+        if tmpObjReg and numObjId > 0 and UnregisterWindowData and WindowData and WindowData.ObjectInfo then
+            local canUnreg = (not ContainerWindow.CanUnregisterObjectInfo) or ContainerWindow.CanUnregisterObjectInfo(numObjId)
+            if canUnreg then
+                pcall(UnregisterWindowData, WindowData.ObjectInfo.Type, numObjId)
+            end
+        end
+    end
+
+    if not hasTids and not hasList and not inf then
         return false, false, nil
     end
 
@@ -9500,33 +9540,85 @@ local function InspectContainerOPLForAutoScan(pData)
     local isHazardous = false
     local curItems    = nil
 
-    -- 1. Check TIDs directly for container Contents TIDs and Trap/Lock TIDs
-    for i = 1, #pData.PropertiesTids do
-        local tid = tonumber(pData.PropertiesTids[i]) or 0
-        if tid == 1072241 or tid == 1073839 or tid == 1073840 or tid == 1073841 then
-            isContainer = true
-        end
-        if TRAP_OR_LOCK_TIDS[tid] then
-            isHazardous = true
-        end
-        if not isHazardous and tid > 0 and GetStringFromTid then
-            local okW, tw = pcall(GetStringFromTid, tid)
-            if okW and tw and tw ~= L"" then
-                local ts = (Artemis and Artemis.S and Artemis.S(tw)) or ""
-                if ts ~= "" then
-                    local low = string.lower(ts)
-                    if string.find(low, "trapped", 1, true) or string.find(low, "locked", 1, true)
-                        or string.find(ts, "罠", 1, true) or string.find(ts, "ロック", 1, true)
-                        or string.find(ts, "封印", 1, true) then
-                        isHazardous = true
+    -- 1. Check TIDs directly for container Contents TIDs, Quiver TIDs, and Trap/Lock TIDs
+    if hasTids then
+        for i = 1, #pData.PropertiesTids do
+            local tid = tonumber(pData.PropertiesTids[i]) or 0
+            if tid == 1072241 or tid == 1073839 or tid == 1073840 or tid == 1073841
+                or tid == 1075085 or tid == 1075265 or tid == 1075266 or tid == 1075208
+            then
+                isContainer = true
+            end
+            if TRAP_OR_LOCK_TIDS[tid] then
+                isHazardous = true
+            end
+            if not isHazardous and tid > 0 and GetStringFromTid then
+                local okW, tw = pcall(GetStringFromTid, tid)
+                if okW and tw and tw ~= L"" then
+                    local ts = (Artemis and Artemis.S and Artemis.S(tw)) or ""
+                    if ts ~= "" then
+                        local low = string.lower(ts)
+                        if string.find(low, "trapped", 1, true) or string.find(low, "locked", 1, true)
+                            or string.find(ts, "罠", 1, true) or string.find(ts, "ロック", 1, true)
+                            or string.find(ts, "封印", 1, true) then
+                            isHazardous = true
+                        end
                     end
                 end
             end
         end
     end
 
+    -- 1b. [BUG-644 / BUG-646] Recognize First Aid Belt & Quiver from ObjectInfo OR OPL (even when pData == nil)
+    local isSpecialCont = false
+    if ItemProperties then
+        if ItemProperties.IsFirstAidBeltItem then
+            local okB, isB = pcall(ItemProperties.IsFirstAidBeltItem, inf, pData)
+            if okB and isB == true then isSpecialCont = true end
+        end
+        if not isSpecialCont and ItemProperties.IsQuiverItem then
+            local okQ, isQ = pcall(ItemProperties.IsQuiverItem, inf, pData)
+            if okQ and isQ == true then isSpecialCont = true end
+        end
+    end
+    if not isSpecialCont and inf and inf.name and inf.name ~= L"" then
+        local ns = (Artemis and Artemis.S and Artemis.S(inf.name)) or tostring(inf.name)
+        if ns ~= "" then
+            local low = string.lower(ns)
+            if string.find(low, "first aid belt", 1, true)
+                or string.find(ns, "応急処置ベルト", 1, true) -- loc-skip:opl-match
+                or string.find(low, "quiver", 1, true)
+                or string.find(ns, "矢筒", 1, true) -- loc-skip:opl-match
+            then
+                isSpecialCont = true
+            end
+        end
+    end
+    if not isSpecialCont and hasList then
+        for i = 1, #pData.PropertiesList do
+            local pw = pData.PropertiesList[i]
+            if pw and pw ~= L"" then
+                local ps = (Artemis and Artemis.S and Artemis.S(pw)) or ""
+                if ps ~= "" then
+                    local low = string.lower(ps)
+                    if string.find(low, "first aid belt", 1, true)
+                        or string.find(ps, "応急処置ベルト", 1, true) -- loc-skip:opl-match
+                        or string.find(low, "quiver", 1, true)
+                        or string.find(ps, "矢筒", 1, true) -- loc-skip:opl-match
+                    then
+                        isSpecialCont = true
+                        break
+                    end
+                end
+            end
+        end
+    end
+    if isSpecialCont then
+        isContainer = true
+    end
+
     -- 2. Extract current item count (~1_COUNT~) from Contents TID params
-    local params = pData.PropertiesTidsParams
+    local params = type(pData) == "table" and pData.PropertiesTidsParams or nil
     if params then
         for i = 1, #params do
             local p = params[i]
@@ -9544,7 +9636,7 @@ local function InspectContainerOPLForAutoScan(pData)
             end
         end
     end
-    if curItems == nil and isContainer and ItemProperties and ItemProperties.BuildParamsArray then
+    if curItems == nil and isContainer and type(pData) == "table" and ItemProperties and ItemProperties.BuildParamsArray then
         local okM, pMap = pcall(ItemProperties.BuildParamsArray, pData)
         if okM and pMap then
             for _, tid in ipairs({ 1072241, 1073839, 1073840, 1073841 }) do
@@ -9562,9 +9654,16 @@ local function InspectContainerOPLForAutoScan(pData)
             end
         end
     end
+    -- [BUG-644] For First Aid Belt / Quiver, only skip if ResolveSpecialContainerCount explicitly confirms 0 (empty)
+    if curItems == nil and isSpecialCont and type(pData) == "table" and ItemProperties and ItemProperties.ResolveSpecialContainerCount then
+        local okR, resolvedCnt = pcall(ItemProperties.ResolveSpecialContainerCount, numObjId, pData, inf)
+        if okR and resolvedCnt ~= nil then
+            curItems = tonumber(resolvedCnt)
+        end
+    end
 
     -- 3. Also inspect PropertiesList strings if populated for extra trap/lock safety
-    if not isHazardous and pData.PropertiesList then
+    if not isHazardous and hasList then
         for i = 1, #pData.PropertiesList do
             local pw = pData.PropertiesList[i]
             if pw and pw ~= L"" then
@@ -9582,8 +9681,10 @@ local function InspectContainerOPLForAutoScan(pData)
         end
     end
 
+    releaseTempObjInfo()
     return isContainer, isHazardous, curItems
 end
+ContainerWindow._InspectContainerOPLForAutoScan = InspectContainerOPLForAutoScan
 
 function ContainerWindow.GetLoginSubBagScanDepth()
     local raw = nil
@@ -9722,18 +9823,19 @@ function ContainerWindow.StartLoginSubBagScan(depthOverride, isManual)
     scan.oplWaitStart      = 0
     scan.oplWaitRegByUs    = false
 
-    -- 1. Equipped waist container (EQPOS_WAIST = 12, e.g. equipped First Aid Belt / Quiver)
+    -- 1. Equipped waist & cloak containers (EQPOS_WAIST=12 First Aid Belt / EQPOS_CAPE=17 Quiver)
     if WindowData and WindowData.PlayerEquipmentSlot and EquipmentData then
-        local waistPos = EquipmentData.EQPOS_WAIST or 12
-        if not WindowData.PlayerEquipmentSlot[waistPos] and RegisterWindowData then
-            pcall(RegisterWindowData, WindowData.PlayerEquipmentSlot.Type, waistPos)
-        end
-        local wSlot = WindowData.PlayerEquipmentSlot[waistPos]
-        local waistId = (wSlot and tonumber(wSlot.objectId)) or 0
-        if waistId > 0 and waistId ~= bpId and not scan.visited[waistId] then
-            if not (Interface and tonumber(Interface.TrapBoxID) == waistId) then
-                scan.visited[waistId] = true
-                scan.queue[#scan.queue + 1] = { id = waistId, depth = 1 }
+        for _, eqPos in ipairs({ EquipmentData.EQPOS_WAIST or 12, EquipmentData.EQPOS_CAPE or 17 }) do
+            if not WindowData.PlayerEquipmentSlot[eqPos] and RegisterWindowData then
+                pcall(RegisterWindowData, WindowData.PlayerEquipmentSlot.Type, eqPos)
+            end
+            local eqSlot = WindowData.PlayerEquipmentSlot[eqPos]
+            local eqId = (eqSlot and tonumber(eqSlot.objectId)) or 0
+            if eqId > 0 and eqId ~= bpId and not scan.visited[eqId] then
+                if not (Interface and tonumber(Interface.TrapBoxID) == eqId) then
+                    scan.visited[eqId] = true
+                    scan.queue[#scan.queue + 1] = { id = eqId, depth = 1 }
+                end
             end
         end
     end
@@ -9748,7 +9850,98 @@ function ContainerWindow.StartLoginSubBagScan(depthOverride, isManual)
     return true
 end
 
+-- [BUG-644] One-shot silent open fallback for an unloaded First Aid Belt / Quiver
+-- (fires when LoginSubBagScan is OFF and user presses belt bandage hotkey before manually opening the belt)
+ContainerWindow._OneShotSilentId     = ContainerWindow._OneShotSilentId     or 0
+ContainerWindow._OneShotSilentSentAt = ContainerWindow._OneShotSilentSentAt or 0
+ContainerWindow._LastOneShotSilentAt = ContainerWindow._LastOneShotSilentAt or {}
+
+-- [BUG-646 Layer 2] Arm silent capture ONLY (without calling Lua UserActionUseItem) so C++ native
+-- macro Step 2 TYPE_USE_ITEM(beltId) can open the container bypassing [+0x5c2] with zero window flicker.
+function ContainerWindow.ArmSilentSingleSubBagCapture(oid)
+    oid = tonumber(oid) or 0
+    if oid <= 0 then return false end
+    local dNow = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+    ContainerWindow.SilentScanIds = ContainerWindow.SilentScanIds or {}
+    ContainerWindow.SilentScanIds[oid] = {
+        expireAt       = dNow + 3.0,
+        wasAlreadyOpen = (ContainerWindow.OpenContainers and ContainerWindow.OpenContainers[oid] ~= nil),
+        depth          = 1,
+        oneShot        = true,
+    }
+    ContainerWindow._OneShotSilentId     = oid
+    ContainerWindow._OneShotSilentSentAt = dNow
+    return true
+end
+
+function ContainerWindow.RequestSilentSingleSubBagOpen(oid)
+    oid = tonumber(oid) or 0
+    if oid <= 0 then return false end
+    if ContainerWindow.LoginScan and ContainerWindow.LoginScan.active then return false end
+    if ContainerWindow._OneShotSilentId and ContainerWindow._OneShotSilentId > 0 then return false end
+    if IsLoginScanPausedByPlayerState() then return false end
+
+    local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+    local lastAt = ContainerWindow._LastOneShotSilentAt[oid]
+    if lastAt and (now - lastAt) < 3.0 then
+        return false
+    end
+    ContainerWindow._LastOneShotSilentAt[oid] = now
+
+    local function dispatchOneShot()
+        if IsLoginScanPausedByPlayerState() then return false end
+        ContainerWindow.ArmSilentSingleSubBagCapture(oid)
+        if UserActionUseItem then
+            pcall(UserActionUseItem, oid, false)
+        end
+        return true
+    end
+
+    local AG = Artemis and Artemis.ActionGate
+    if AG and AG.Enqueue then
+        local okQ = AG.Enqueue("itemUse", "SingleSilentSubBag_" .. tostring(oid), dispatchOneShot, {
+            label        = "BeltSilentLoad",
+            retryOnFalse = false,
+        })
+        if okQ then return true end
+    end
+    return dispatchOneShot()
+end
+
 function ContainerWindow.StepLoginSubBagScan(now)
+    -- [BUG-644] Complete any active one-shot silent sub-bag load (0.00ms when idle)
+    if ContainerWindow._OneShotSilentId and ContainerWindow._OneShotSilentId > 0 then
+        local cid = ContainerWindow._OneShotSilentId
+        local rec = ContainerWindow.SilentScanIds and ContainerWindow.SilentScanIds[cid]
+        local cData = WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[cid]
+        local hasContents = (cData ~= nil and cData.ContainedItems ~= nil)
+        local arrived = rec and (
+            (rec.contentsArrivedAt and (now - rec.contentsArrivedAt) >= 0.06)
+            or (hasContents and rec.windowOpenedAt and (now - rec.windowOpenedAt) >= 0.10)
+            or (hasContents and (now - (ContainerWindow._OneShotSilentSentAt or now)) >= 0.25)
+        )
+        local timedOut = (now - (ContainerWindow._OneShotSilentSentAt or now)) >= 2.2
+        if arrived or timedOut then
+            if hasContents then
+                ContainerWindow.SnapshotPlayerSubBagItems(cid, true)
+                if HotbarSystem and HotbarSystem.RefreshAllQuantitySlots then
+                    pcall(HotbarSystem.RefreshAllQuantitySlots)
+                end
+            end
+            if rec and not rec.wasAlreadyOpen then
+                local wName = "ContainerWindow_" .. tostring(cid)
+                if DoesWindowNameExist and DoesWindowNameExist(wName) then
+                    pcall(DestroyWindow, wName)
+                end
+            end
+            if ContainerWindow.SilentScanIds then
+                ContainerWindow.SilentScanIds[cid] = nil
+            end
+            ContainerWindow._OneShotSilentId     = 0
+            ContainerWindow._OneShotSilentSentAt = 0
+        end
+    end
+
     local scan = ContainerWindow.LoginScan
     if not scan then return end
 
@@ -9827,7 +10020,7 @@ function ContainerWindow.StepLoginSubBagScan(now)
     local existingCData = WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[oid]
     if existingCData and existingCData.ContainedItems then
         local pDataEx = WindowData and WindowData.ItemProperties and WindowData.ItemProperties[oid]
-        local _, isHazEx = InspectContainerOPLForAutoScan(pDataEx)
+        local _, isHazEx = InspectContainerOPLForAutoScan(pDataEx, oid)
         table.remove(scan.queue, 1)
         if not isHazEx then
             ContainerWindow.SnapshotPlayerSubBagItems(oid, true)
@@ -9839,35 +10032,45 @@ function ContainerWindow.StepLoginSubBagScan(now)
         return
     end
 
-    -- Inspect OPL (register and wait up to 0.50s if not yet populated)
+    -- [BUG-646 Layer 1] Check ObjectInfo-identifiable special containers (First Aid Belt / Quiver) BEFORE
+    -- waiting 0.50s for OPL, because UOSA.exe never sends Packet 0xD6 on unhovered login items!
     local pData = WindowData and WindowData.ItemProperties and WindowData.ItemProperties[oid]
+    local preIsCont, preIsHaz, preCurItems = false, false, nil
     if not (pData and pData.PropertiesTids and #pData.PropertiesTids > 0) then
-        if scan.oplWaitId ~= oid then
-            if scan.oplWaitId and scan.oplWaitId > 0 then
-                ReleaseTempScanOPL(scan.oplWaitId, scan.oplWaitRegByUs)
+        preIsCont, preIsHaz, preCurItems = InspectContainerOPLForAutoScan(pData, oid)
+        if not preIsCont then
+            if scan.oplWaitId ~= oid then
+                if scan.oplWaitId and scan.oplWaitId > 0 then
+                    ReleaseTempScanOPL(scan.oplWaitId, scan.oplWaitRegByUs)
+                end
+                local wasReg = (WindowData and WindowData.ItemProperties and WindowData.ItemProperties[oid] ~= nil)
+                if not wasReg and WindowData and WindowData.ItemProperties and RegisterWindowData then
+                    pcall(RegisterWindowData, WindowData.ItemProperties.Type, oid)
+                end
+                scan.oplWaitId      = oid
+                scan.oplWaitStart   = now
+                scan.oplWaitRegByUs = (not wasReg)
+                return
+            elseif (now - (scan.oplWaitStart or now)) < 0.50 then
+                return
+            else
+                -- OPL timed out -> skip safely (never blind-open unknown item!)
+                ReleaseTempScanOPL(oid, scan.oplWaitRegByUs)
+                scan.oplWaitId      = 0
+                scan.oplWaitRegByUs = false
+                table.remove(scan.queue, 1)
+                return
             end
-            local wasReg = (WindowData and WindowData.ItemProperties and WindowData.ItemProperties[oid] ~= nil)
-            if not wasReg and WindowData and WindowData.ItemProperties and RegisterWindowData then
-                pcall(RegisterWindowData, WindowData.ItemProperties.Type, oid)
-            end
-            scan.oplWaitId      = oid
-            scan.oplWaitStart   = now
-            scan.oplWaitRegByUs = (not wasReg)
-            return
-        elseif (now - (scan.oplWaitStart or now)) < 0.50 then
-            return
-        else
-            -- OPL timed out -> skip safely (never blind-open unknown item!)
-            ReleaseTempScanOPL(oid, scan.oplWaitRegByUs)
-            scan.oplWaitId      = 0
-            scan.oplWaitRegByUs = false
-            table.remove(scan.queue, 1)
-            return
         end
     end
 
-    -- OPL is ready -> evaluate strict container / trap / lock / non-empty rules
-    local isCont, isHaz, curItems = InspectContainerOPLForAutoScan(pData)
+    -- Evaluate strict container / trap / lock / non-empty rules (incl. First Aid Belt & Quiver)
+    local isCont, isHaz, curItems
+    if preIsCont then
+        isCont, isHaz, curItems = preIsCont, preIsHaz, preCurItems
+    else
+        isCont, isHaz, curItems = InspectContainerOPLForAutoScan(pData, oid)
+    end
     if scan.oplWaitId == oid then
         ReleaseTempScanOPL(oid, scan.oplWaitRegByUs)
         scan.oplWaitId      = 0

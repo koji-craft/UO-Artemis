@@ -1397,7 +1397,11 @@ function TargetWindow.ClearPreviousTarget()
 				end
 			end
 			if WindowData and WindowData.MobileStatus and WindowData.MobileStatus[prevId] then
-				pcall(UnregisterWindowData, WindowData.MobileStatus.Type, prevId)
+				-- [BUG-641] Never unregister MobileStatus if still protected by an open bar / pet / on-screen mobile
+				local dsProt = Artemis and Artemis.DataStore and Artemis.DataStore.IsMobileProtected and Artemis.DataStore.IsMobileProtected(prevId)
+				if not dsProt then
+					pcall(UnregisterWindowData, WindowData.MobileStatus.Type, prevId)
+				end
 			end
 		end
 	end
@@ -1690,6 +1694,10 @@ local function UpdateMobileCore()
 		isDead = TF.IsMobileTrulyDead(id, mData)
 	else
 		isDead = (mData and mData.IsDead == true) or false
+	end
+	-- [BUG-643] Protect dead own pets from flashing fake 100% red bar when MobileStatus is 0/0 placeholder
+	if not isDead and rawMaxHp <= 0 and MobileHealthBar and MobileHealthBar.IsKnownDeadPet and MobileHealthBar.IsKnownDeadPet(id) then
+		isDead = true
 	end
 	-- BUG-421: Unreceived HP placeholder (MaxHealth <= 0) while alive -> full 100/100 bar
 	if not isDead and rawMaxHp <= 0 then
@@ -3436,7 +3444,9 @@ function BuffDebuff.SaveStateToSettings()
 	for i = 1, #BuffDebuff.TableOrder do
 		local buffId = tonumber(BuffDebuff.TableOrder[i]) or 0
 		local bData  = buffId > 0 and BuffDebuff.BuffData[buffId]
-		if bData and BuffDebuff.BuffWindowId[buffId] == true then
+		-- [BUG-648] Never persist transient bandage-in-progress buffs (1069 Healing / 1101 Veterinary)
+		-- across /reloadui; HasTimer=false snapshots would zombie-lock bandage macros permanently.
+		if bData and BuffDebuff.BuffWindowId[buffId] == true and buffId ~= 1069 and buffId ~= 1101 then
 			local hasT = (bData.HasTimer == true)
 			local rem  = math.floor(tonumber(BuffDebuff.Timers[buffId]) or 0)
 			local maxT = math.floor(tonumber(BuffDebuff.MaxTimers[buffId]) or rem)
@@ -3624,11 +3634,15 @@ function BuffDebuff.RestoreStateFromSettings()
 
 	BuffDebuff.IsRestoring = true
 	local restoredAny = false
+	local purgedTransientBandage = false
 	for idx = 1, count do
 		local fb = fallbackList and fallbackList[idx]
 		local buffId = (fb and tonumber(fb.id)) or tonumber(DS.LoadNumber("Artemis_Buff_Id_" .. idx, 0)) or 0
 		local iconName = "BuffDebuffIcon" .. tostring(buffId)
-		if buffId > 0 and (BuffDebuff.BuffWindowId[buffId] ~= true or not DoesWindowNameExist(iconName)) then
+		-- [BUG-648] Purge any legacy saved zombie bandage buffs (1069 / 1101) on restore
+		if buffId == 1069 or buffId == 1101 then
+			purgedTransientBandage = true
+		elseif buffId > 0 and (BuffDebuff.BuffWindowId[buffId] ~= true or not DoesWindowNameExist(iconName)) then
 			local savedIcon = (fb and tonumber(fb.iconId)) or tonumber(DS.LoadNumber("Artemis_Buff_Icon_" .. idx, -1)) or -1
 			local hasTimer  = ((fb and tonumber(fb.hasT)) or tonumber(DS.LoadNumber("Artemis_Buff_HasT_" .. idx, 0))) == 1
 			local remSec    = (fb and tonumber(fb.rem)) or tonumber(DS.LoadNumber("Artemis_Buff_Rem_" .. idx, 0)) or 0
@@ -3691,6 +3705,10 @@ function BuffDebuff.RestoreStateFromSettings()
 		end
 	end
 	BuffDebuff.IsRestoring = false
+	if purgedTransientBandage then
+		-- Immediately overwrite saved state so purged zombie 1069/1101 never re-appears on subsequent /reloadui
+		BuffDebuff.SaveStateToSettings()
+	end
 	if restoredAny then
 		AdvancedBuff.ApplyLockButtonTexture(AdvancedBuff.WindowNameGood, AdvancedBuff.GoodLocked)
 		AdvancedBuff.HandleReAnchorBuffGood(1)
@@ -3955,10 +3973,16 @@ function BuffDebuff.CreateNewBuff(targetBuffId, isRestore)
 		end
 		if HotbarSystem and (buffId == 1069 or buffId == 1101) then
 			HotbarSystem.BandageDelayTime = tonumber(BuffDebuff.Timers[buffId]) or 0
+			if not isRestore and HotbarSystem.OnBandageBuffAdded then
+				HotbarSystem.OnBandageBuffAdded(buffId, true, tSec)
+			end
 		end
 	else
 		BuffDebuff.Timers[buffId] = nil
 		BuffDebuff.MaxTimers[buffId] = nil
+		if HotbarSystem and (buffId == 1069 or buffId == 1101) and not isRestore and HotbarSystem.OnBandageBuffAdded then
+			HotbarSystem.OnBandageBuffAdded(buffId, false, 0)
+		end
 	end
 	BuffDebuff.UpdateTimer(0)
 	if not isRestore then
@@ -4017,7 +4041,12 @@ function BuffDebuff.HandleBuffRemoved(buffId)
 
 	if HotbarSystem then
 		if buffId == 1094 then HotbarSystem.EvasionCooldown = 20 end
-		if buffId == 1069 or buffId == 1101 then HotbarSystem.BandageDelayTime = 0 end
+		if buffId == 1069 or buffId == 1101 then
+			HotbarSystem.BandageDelayTime = 0
+			if HotbarSystem.OnBandageBuffRemoved then
+				HotbarSystem.OnBandageBuffRemoved(buffId)
+			end
+		end
 		if buffId == 1021 then HotbarSystem.AttunementCooldown = 120 end
 		if buffId == 1024 then HotbarSystem.EtherealVoyageCooldown = 300 end
 	end
@@ -4463,16 +4492,21 @@ function CombatHUD.FastTick()
 			end
 		end
 		if TargetWindow.TargetType == TargetWindow.MOBILE_TYPE and TargetWindow.TargetId ~= 0 then
-			-- BUG-449: Lightweight O(1) integer-diff HP/state sync (zero string alloc / zero UI call when unchanged)
+			-- BUG-449 / BUG-641: Lightweight O(1) integer-diff HP/state sync + nil re-subscribe + stall recovery
 			local tid = tonumber(TargetWindow.TargetId) or 0
 			if tid ~= 0 then
+				local DS = Artemis and Artemis.DataStore
 				local ms = WindowData and WindowData.MobileStatus and WindowData.MobileStatus[tid]
+				if ms == nil and IsMobile and IsMobile(tid) == true and RegisterWindowData and WindowData and WindowData.MobileStatus then
+					pcall(RegisterWindowData, WindowData.MobileStatus.Type, tid)
+					ms = WindowData.MobileStatus[tid]
+				end
 				local rawCur = (ms and tonumber(ms.CurrentHealth)) or -1
 				local rawMax = (ms and tonumber(ms.MaxHealth)) or -1
 				local rawDead = (ms and ms.IsDead == true) and 1 or 0
 				local rawVis = 0
-				if Artemis and Artemis.DataStore and Artemis.DataStore.GetMobileVisualState then
-					rawVis = Artemis.DataStore.GetMobileVisualState(tid) or 0
+				if DS and DS.GetMobileVisualState then
+					rawVis = DS.GetMobileVisualState(tid) or 0
 				elseif WindowData and WindowData.HealthBarColor and WindowData.HealthBarColor[tid] then
 					rawVis = tonumber(WindowData.HealthBarColor[tid].VisualStateId) or 0
 				end
@@ -4484,6 +4518,43 @@ function CombatHUD.FastTick()
 					or TargetWindow._SyncHpNoto ~= rawNoto
 				then
 					pcall(TargetWindow.UpdateMobile)
+				end
+				-- [BUG-641 / BUG-643] Recover stalled TargetWindow HP (skip dead pets so confirmed 0/25 d1 is never wiped to 0/0)
+				local isKnownDeadPet = (MobileHealthBar and MobileHealthBar.IsKnownDeadPet and MobileHealthBar.IsKnownDeadPet(tid)) == true
+				if rawDead == 0 and not isKnownDeadPet and IsMobile and IsMobile(tid) == true then
+					local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+					if rawMax > 0 then
+						TargetWindow._ZeroMaxId = nil
+						TargetWindow._ZeroMaxSince = nil
+					else
+						if TargetWindow._ZeroMaxId ~= tid then
+							TargetWindow._ZeroMaxId = tid
+							TargetWindow._ZeroMaxSince = now
+						elseif (now - (TargetWindow._ZeroMaxSince or now)) >= 1.5 then
+							TargetWindow._ZeroMaxSince = now
+							if DS and DS.RefreshMobileStatusSubscription then
+								DS.RefreshMobileStatusSubscription(tid, "target_zero_max")
+							end
+						end
+					end
+					if MobileHealthBar and MobileHealthBar._DamageWatch and MobileHealthBar._DamageWatch[tid] then
+						local dw = MobileHealthBar._DamageWatch[tid]
+						local liveCur = (ms and tonumber(ms.CurrentHealth)) or 0
+						local liveMax = (ms and tonumber(ms.MaxHealth)) or 0
+						if liveMax > 0 and liveCur ~= dw.hitCur then
+							MobileHealthBar._DamageWatch[tid] = nil
+						elseif (now - (dw.at or now)) >= 0.6
+							and (liveMax <= 0 or (liveCur == dw.hitCur and liveCur > 0))
+						then
+							MobileHealthBar._DamageWatch[tid] = nil
+							if DS and DS.RefreshMobileStatusSubscription then
+								DS.RefreshMobileStatusSubscription(tid, "target_dmg_stall")
+							end
+						end
+					end
+				else
+					TargetWindow._ZeroMaxId = nil
+					TargetWindow._ZeroMaxSince = nil
 				end
 			end
 			if TargetWindow.PendingOPLNameId == TargetWindow.TargetId and WindowData and WindowData.ItemProperties then

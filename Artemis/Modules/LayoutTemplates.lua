@@ -1893,8 +1893,10 @@ function LT.CountUserMacros()
 		["ArcaneEquip_Auto"] = true,
 		["WWA_Auto"]          = true,
 		["NinjaRange_Auto"]   = true,
-		["Fukiya_Auto"]       = true,
-		["ShurikenBelt_Auto"] = true,
+		["Fukiya_Auto"]        = true,
+		["ShurikenBelt_Auto"]  = true,
+		["BandageSelf_Auto"]   = true,
+		["BandageTarget_Auto"] = true,
 	}
 
 	local userCount = 0

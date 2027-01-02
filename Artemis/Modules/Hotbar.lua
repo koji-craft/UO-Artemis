@@ -178,21 +178,6 @@ function Hotbar.UseSlot(hotbarId, slot)
 				end
 			end
 		end
-		-- BUG-032: Intercept mouse clicks on built-in Bandage Self (86) / Target (87) when bandages are in First Aid Belt
-		if HotbarSystem and HotbarSystem.FindBandageInBackpackOrBelt and UserActionGetType and SystemData and SystemData.UserAction then
-			local bType = UserActionGetType(hotbarId, slot, 0)
-			if bType == SystemData.UserAction.TYPE_BANDAGE_SELF or bType == SystemData.UserAction.TYPE_BANDAGE_SELECTED_TARGET then
-				local bpB, beltB, waistId, waistLoaded = HotbarSystem.FindBandageInBackpackOrBelt()
-				if bpB == 0 and (beltB > 0 or (waistId > 0 and not waistLoaded)) then
-					if bType == SystemData.UserAction.TYPE_BANDAGE_SELF then
-						HotbarSystem.UseBandageSelf()
-					else
-						HotbarSystem.UseBandageTarget()
-					end
-					return
-				end
-			end
-		end
 		if Artemis and Artemis.TreasureHuntNavi and Artemis.TreasureHuntNavi.TryInterceptHotbarDigSlot then
 			local okThn, thnHandled = pcall(Artemis.TreasureHuntNavi.TryInterceptHotbarDigSlot, hotbarId, slot)
 			if okThn and thnHandled then
@@ -2015,6 +2000,8 @@ function Hotbar.ItemLButtonUp(flags)
 								HotbarSystem.EnsureWwaRunnerOnSlot(hotbarId, slot)
 							elseif (actionId == 5766 or actionId == 5767 or actionId == 5768) and HotbarSystem and HotbarSystem.EnsureNinjaRunnerOnSlot then
 								HotbarSystem.EnsureNinjaRunnerOnSlot(hotbarId, slot, actionId)
+							elseif (actionId == 5760 or actionId == 5761) and HotbarSystem and HotbarSystem.EnsureBandageRunnerOnSlot then
+								HotbarSystem.EnsureBandageRunnerOnSlot(hotbarId, slot, actionId)
 							end
 						end
 					end
@@ -2106,6 +2093,9 @@ function Hotbar.ItemMouseOver()
 		elseif HotbarSystem and HotbarSystem.ShowNinjaRunnerTooltip
 			and HotbarSystem.ShowNinjaRunnerTooltip(windowName, this, hotbarId, itemIndex, bindingText) then
 			-- Handled by NinjaRange_Auto / Fukiya_Auto / ShurikenBelt_Auto runner tooltip
+		elseif HotbarSystem and HotbarSystem.ShowBandageRunnerTooltip
+			and HotbarSystem.ShowBandageRunnerTooltip(windowName, this, hotbarId, itemIndex, bindingText) then
+			-- Handled by BandageSelf_Auto / BandageTarget_Auto runner tooltip
 		elseif Artemis and Artemis.ArcaneEquip and Artemis.ArcaneEquip.ShowSlotTooltip
 			and Artemis.ArcaneEquip.ShowSlotTooltip(windowName, this, hotbarId, itemIndex, bindingText) then
 			-- Handled by ArcaneEquip rich tooltip (Plan-C hover panel)
@@ -2218,15 +2208,6 @@ function Hotbar.ItemRButtonUp()
 			and Artemis.SmartTarget.IsFilterableSlot(hotbarId, slot, 0)
 			and Artemis.SmartTarget.AppendSlotContextMenu then
 			Artemis.SmartTarget.AppendSlotContextMenu(param)
-		elseif actionType == SystemData.UserAction.TYPE_BANDAGE_SELF or actionType == SystemData.UserAction.TYPE_BANDAGE_SELECTED_TARGET then
-			local isEn = (Artemis and Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
-			local convLabel = isEn
-				and "★ Convert to First Aid Belt Edition (Hotkey Ready)"
-				or "★ 応急処置ベルト対応版に変換（キーボード対応）"
-			local convCode = (actionType == SystemData.UserAction.TYPE_BANDAGE_SELF)
-				and "artemis_hb_convert_belt_bandage_self"
-				or "artemis_hb_convert_belt_bandage_target"
-			ContextMenu.CreateLuaContextMenuItemWithString(W(convLabel), 0, convCode, param, false)
 		elseif actionType == SystemData.UserAction.TYPE_PLAYER_STATS then
 			ContextMenu.CreateLuaContextMenuItemWithString(
 				W("★ キャラクターメニューを開く (忠誠度・保険・ベンダー検索等)"),
@@ -2247,6 +2228,39 @@ function Hotbar.ItemRButtonUp()
 			ContextMenu.CreateLuaContextMenuItemWithString(
 				W("ターゲット設定: カーソル"),
 				0, "artemis_ninja_tgt_cursor", param, (curNinjaMode == "cursor")
+			)
+		end
+		-- BUG-642: Per-slot 4-mode target setting (Current / Cursor / Stored Target / Self) for Belt Bandage (5761)
+		local bandAid = HotbarSystem and HotbarSystem.GetBandageRunnerActionId and HotbarSystem.GetBandageRunnerActionId(hotbarId, slot, 0) or nil
+		if bandAid == 5761 then
+			local curBMode, curBSid = HotbarSystem.GetBandageRunnerConfig(hotbarId, slot, 0)
+			local isEn = (Artemis and Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
+			local WRaw = (Artemis and Artemis.W_Raw) or W
+			local storedLblW
+			if curBMode == "stored" and curBSid > 0 then
+				local tName = HotbarSystem.ResolveBandageStoredTargetName and HotbarSystem.ResolveBandageStoredTargetName(curBSid) or tostring(curBSid)
+				storedLblW = WRaw(string.format(
+					isEn and "Target Mode: Stored Target (%s)..." or "ターゲット設定: ターゲット登録 (%s)...",
+					tName
+				))
+			else
+				storedLblW = W("ターゲット設定: ターゲット登録 (ペット等を指定)...")
+			end
+			ContextMenu.CreateLuaContextMenuItemWithString(
+				W("ターゲット設定: 現在のターゲット"),
+				0, "artemis_bandage_tgt_current", param, (curBMode == "current")
+			)
+			ContextMenu.CreateLuaContextMenuItemWithString(
+				W("ターゲット設定: カーソル"),
+				0, "artemis_bandage_tgt_cursor", param, (curBMode == "cursor")
+			)
+			ContextMenu.CreateLuaContextMenuItemWithString(
+				storedLblW,
+				0, "artemis_bandage_tgt_stored", param, (curBMode == "stored")
+			)
+			ContextMenu.CreateLuaContextMenuItemWithString(
+				W("ターゲット設定: 自分"),
+				0, "artemis_bandage_tgt_self", param, (curBMode == "self")
 			)
 		end
 	end
@@ -2350,32 +2364,23 @@ function Hotbar.ContextMenuCallback(returnCode, param)
 				HotbarSystem.SetNinjaRunnerTargetMode(hid, param.ItemIndex, targetMode)
 			end
 			return
-		elseif returnCode == "artemis_hb_convert_belt_bandage_self" or returnCode == "artemis_hb_convert_belt_bandage_target" then
-			local slotIdx = param.ItemIndex
-			local targetActId = (returnCode == "artemis_hb_convert_belt_bandage_self") and 5760 or 5761
-			local targetIconId = (targetActId == 5760) and 793 or 794
-			local speechTxt = (targetActId == 5760)
-				and L"script HotbarSystem.UseBandageSelf()"
-				or L"script HotbarSystem.UseBandageTarget()"
-			if slotIdx and UserActionSetAction and SystemData and SystemData.UserAction then
-				pcall(UserActionSetAction, hid, slotIdx, 0, SystemData.UserAction.TYPE_SPEECH_USER_COMMAND, targetActId, targetIconId, 0)
-				if UserActionSetIconId then
-					pcall(UserActionSetIconId, hid, slotIdx, 0, targetIconId)
-				end
-				if UserActionSpeechSetText then
-					pcall(UserActionSpeechSetText, hid, slotIdx, 0, speechTxt)
-				end
-				if Hotbar.ClearHotbarItem and Hotbar.SetHotbarItem then
-					Hotbar.ClearHotbarItem(hid, slotIdx, true)
-					Hotbar.SetHotbarItem(hid, slotIdx)
-				end
-				if WindowUtils and WindowUtils.ChatPrint then
-					local isEn = (Artemis and Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
-					local msg = isEn
-						and "[Artemis] Converted slot to First Aid Belt-compatible bandage action (hotkey preserved)."
-						or "[Artemis] 応急処置ベルト対応版の包帯アクションへ変換しました（キー割り当て維持）。"
-					WindowUtils.ChatPrint(W(msg), SystemData.ChatLogFilters.SYSTEM)
-				end
+		elseif returnCode == "artemis_bandage_tgt_current"
+			or returnCode == "artemis_bandage_tgt_cursor"
+			or returnCode == "artemis_bandage_tgt_self"
+		then
+			local bMode = "current"
+			if returnCode == "artemis_bandage_tgt_cursor" then
+				bMode = "cursor"
+			elseif returnCode == "artemis_bandage_tgt_self" then
+				bMode = "self"
+			end
+			if HotbarSystem and HotbarSystem.SetBandageRunnerTargetMode then
+				HotbarSystem.SetBandageRunnerTargetMode(hid, param.ItemIndex, bMode, 0)
+			end
+			return
+		elseif returnCode == "artemis_bandage_tgt_stored" then
+			if HotbarSystem and HotbarSystem.RequestBandageStoredTarget then
+				HotbarSystem.RequestBandageStoredTarget(param.SlotWindow, hid, param.ItemIndex)
 			end
 			return
 		elseif returnCode == "artemis_hb_open_player_menu" then
@@ -2456,6 +2461,9 @@ function Hotbar.ContextMenuCallback(returnCode, param)
 				end
 				if HotbarSystem and HotbarSystem.CleanupOrphanedNinjaRunnerMacros then
 					pcall(HotbarSystem.CleanupOrphanedNinjaRunnerMacros)
+				end
+				if HotbarSystem and HotbarSystem.CleanupOrphanedBandageRunnerMacros then
+					pcall(HotbarSystem.CleanupOrphanedBandageRunnerMacros)
 				end
 			elseif returnCode == HotbarSystem.ContextReturnCodes.ASSIGN_KEY then
 				WindowClearAnchors("AssignHotkeyInfo")

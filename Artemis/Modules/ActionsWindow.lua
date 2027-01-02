@@ -912,24 +912,24 @@ function ActionsWindow.ApplyArtemisActionEnhancements()
 	EnsureActionInGroup(15, 5791, false)
 	EnsureActionInGroup(15, 5792, false)
 
-	-- BUG-032: First Aid Belt (EQPOS_WAIST) compatible bandage actions (hotkey-safe via TYPE_SPEECH_USER_COMMAND)
-	local iconSelf = (ActionsWindow.ActionData[86] and ActionsWindow.ActionData[86].iconId) or 793
-	local iconTgt  = (ActionsWindow.ActionData[87] and ActionsWindow.ActionData[87].iconId) or 794
+	-- BUG-032 / BUG-642 / BUG-645 / BUG-646: First Aid Belt compatible bandage actions with dedicated icons (890105 / 890106)
+	local iconSelf = 890105
+	local iconTgt  = 890106
 	ActionsWindow.ActionData[5760] = {
 		type           = speechCmdType,
 		inActionWindow = true,
-		iconId         = iconSelf,
+		iconId         = 890105,
 		nameString     = W("自分に包帯を巻く (ベルト対応)"),
-		detailString   = W("バックパックまたは腰装備の応急処置ベルト（First Aid Belt）内の包帯を自分自身に使用します（キーボード操作対応）。"),
+		detailString   = W("バックパックまたは応急処置ベルト（腰装備・バッグ内）の包帯を自分自身に使用します（キーボード対応）。"),
 		callback       = L"script HotbarSystem.UseBandageSelf()",
 		searchKeywords = "bandage self first aid belt heal 包帯 自分 応急処置 ベルト 回復 治療",
 	}
 	ActionsWindow.ActionData[5761] = {
 		type           = speechCmdType,
 		inActionWindow = true,
-		iconId         = iconTgt,
+		iconId         = 890106,
 		nameString     = W("選択ターゲットに包帯 (ベルト対応)"),
-		detailString   = W("バックパックまたは腰装備の応急処置ベルト（First Aid Belt）内の包帯を現在のターゲットに使用します（キーボード操作対応）。"),
+		detailString   = W("バックパックまたは応急処置ベルト（腰装備・バッグ内）の包帯を対象へ使用します（キーボード対応・右クリックで現在タゲ/カーソル/ターゲット登録/自分を切替可）。"),
 		callback       = L"script HotbarSystem.UseBandageTarget()",
 		searchKeywords = "bandage target first aid belt heal pet 包帯 ターゲット 応急処置 ベルト 回復 ペット",
 	}

@@ -2216,6 +2216,71 @@ SM.RegisterSkill({
 	}
 end)
 
+-- BUG-647 (R-01-759): Healing & Veterinary Bandage Re-Apply Guard (Belt-aware Actions 5760 / 5761)
+SM.RegisterSkill({
+	id            = "Skill_Bandage",
+	order         = 70,
+	title         = "治療・獣医学 (包帯)",
+	enTitle       = "Healing & Veterinary",
+	headerTitle   = "治療・獣医学 — 包帯巻き直し防止ガード",
+	enHeaderTitle = "Healing & Veterinary - Bandage Re-Apply Guard",
+	tooltip       = "ベルト対応版包帯アクション（5760/5761）における治療（Buff 1069）・獣医学（Buff 1101）の巻き直し防止ガードを個別にON/OFF設定します。",
+	enTooltip     = "Configure Healing (Buff 1069) and Veterinary (Buff 1101) bandage re-apply prevention guards for belt-aware bandage actions (5760/5761).",
+}, function()
+	return {
+		{
+			key            = "BandageGuardHealing",
+			label          = "治療（Healing）包帯の巻き直し防止ガード",
+			shortDesc      = "治療の包帯巻き中（Buff 1069）の誤連打による巻き直しをブロック",
+			desc           = "治療（Healing）で自分・味方へ包帯を巻いている最中にベルト対応版包帯アクション（5760/5761）を押しても巻き直しをブロックし、回復の中断を防ぎます（既定：ブロックあり）。※公式の通常包帯（86/87）はオリジナル動作のまま影響しません。",
+			type           = "choice",
+			choices        = { "on", "off" },
+			choiceBtnWidth = 136,
+			choiceBtnGap   = 6,
+			getValue       = function()
+				local enabled = (not HotbarSystem or not HotbarSystem.IsBandageGuardEnabled)
+					and true
+					or (HotbarSystem.IsBandageGuardEnabled("healing") == true)
+				return enabled and "on" or "off"
+			end,
+			setValue       = function(val)
+				if HotbarSystem and HotbarSystem.SetBandageGuardEnabled then
+					HotbarSystem.SetBandageGuardEnabled("healing", val == "on")
+				end
+			end,
+			formatChoice   = function(c)
+				if c == "on" then return "ON（ブロックあり）" end
+				return "OFF（巻き直し許可）"
+			end,
+		},
+		{
+			key            = "BandageGuardVeterinary",
+			label          = "獣医学（Veterinary）包帯の巻き直し防止ガード",
+			shortDesc      = "獣医学のペット包帯巻き中（Buff 1101）の誤連打による巻き直しをブロック",
+			desc           = "獣医学（Veterinary）でペットへ包帯を巻いている最中にベルト対応版包帯アクション（5760/5761）を押しても巻き直しをブロックし、ペット回復の中断を防ぎます（既定：ブロックあり）。※公式の通常包帯（86/87）はオリジナル動作のまま影響しません。",
+			type           = "choice",
+			choices        = { "on", "off" },
+			choiceBtnWidth = 136,
+			choiceBtnGap   = 6,
+			getValue       = function()
+				local enabled = (not HotbarSystem or not HotbarSystem.IsBandageGuardEnabled)
+					and true
+					or (HotbarSystem.IsBandageGuardEnabled("veterinary") == true)
+				return enabled and "on" or "off"
+			end,
+			setValue       = function(val)
+				if HotbarSystem and HotbarSystem.SetBandageGuardEnabled then
+					HotbarSystem.SetBandageGuardEnabled("veterinary", val == "on")
+				end
+			end,
+			formatChoice   = function(c)
+				if c == "on" then return "ON（ブロックあり）" end
+				return "OFF（巻き直し許可）"
+			end,
+		},
+	}
+end)
+
 function SM.GetOptionsForCategory(catId)
 	local customProvider = SM.CustomOptionProviders and SM.CustomOptionProviders[catId]
 	if type(customProvider) == "function" then

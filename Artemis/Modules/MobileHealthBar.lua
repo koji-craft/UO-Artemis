@@ -774,6 +774,10 @@ function MobileHealthBar.CreateHealthBar(mobileId, createMode)
 	end
 
 	if not DoesWindowNameExist(windowName) then
+		-- [BUG-648] Always clear stale _StatusCache before creating a new bar window (prevents 100% red bar stick)
+		if MobileHealthBar._StatusCache then
+			MobileHealthBar._StatusCache[mobileId] = nil
+		end
 		local barGen = nil
 		UI.CreateWindow({
 			name      = windowName,
@@ -1145,6 +1149,9 @@ function MobileHealthBar.RegisterHealthBar(windowName, mobileId)
 	MobileHealthBar.hasWindow[mobileId] = true
 	MobileHealthBar._NextWindowGen = (MobileHealthBar._NextWindowGen or 0) + 1
 	MobileHealthBar._WindowGen[mobileId] = MobileHealthBar._NextWindowGen
+	if MobileHealthBar._StatusCache then
+		MobileHealthBar._StatusCache[mobileId] = nil
+	end
 	MobileHealthBar.windowDisabled[mobileId] = false
 	MobileHealthBar.CreateTime[mobileId] = (Interface and Interface.TimeSinceLogin) or 0
 	MobileHealthBar.RegisterTime[mobileId] = MobileHealthBar.CreateTime[mobileId]
@@ -1176,6 +1183,9 @@ function MobileHealthBar.UnregisterHealthBar(windowName, mobileId)
 
 	MobileHealthBar.hasWindow[mobileId] = nil
 	MobileHealthBar._WindowGen[mobileId] = nil
+	if MobileHealthBar._StatusCache then
+		MobileHealthBar._StatusCache[mobileId] = nil
+	end
 	MobileHealthBar.windowDisabled[mobileId] = nil
 	MobileHealthBar.Handled[mobileId] = nil
 	MobileHealthBar.CheckStatus[mobileId] = nil
@@ -1186,10 +1196,17 @@ function MobileHealthBar.UnregisterHealthBar(windowName, mobileId)
 	MobileHealthBar.TrainExpanded[mobileId] = nil
 	MobileHealthBar.TrainFlashing[mobileId] = nil
 	MobileHealthBar.LastTrainSig[mobileId] = nil
+	if MobileHealthBar._ZeroMaxSince then
+		MobileHealthBar._ZeroMaxSince[mobileId] = nil
+	end
+	if MobileHealthBar._DamageWatch then
+		MobileHealthBar._DamageWatch[mobileId] = nil
+	end
 
 	local playerId = (WindowData and WindowData.PlayerStatus and WindowData.PlayerStatus.PlayerId) or 0
 	local targetId = (TargetWindow and TargetWindow.TargetId) or 0
 	local isParty = (PartyHealthBar and PartyHealthBar.HasWindow and PartyHealthBar.HasWindow(mobileId)) or false
+	local isOwnPet = IsOwnPetMobile(mobileId)
 
 	if playerId ~= mobileId and targetId ~= mobileId and not isParty then
 		local needStatus = (OverheadText and OverheadText.NeedsMobileStatus and OverheadText.NeedsMobileStatus(mobileId)) or false
@@ -1200,7 +1217,10 @@ function MobileHealthBar.UnregisterHealthBar(windowName, mobileId)
 			else
 				pcall(UnregisterWindowData, WindowData.MobileStatus.Type, mobileId)
 			end
-			pcall(UnregisterWindowData, WindowData.HealthBarColor.Type, mobileId)
+			-- [BUG-641] Protect HealthBarColor while still needed by own pet / live subscribers
+			if not isOwnPet then
+				pcall(UnregisterWindowData, WindowData.HealthBarColor.Type, mobileId)
+			end
 		end
 		if not needName then
 			if Artemis and Artemis.DataStore and Artemis.DataStore.HandOffMobileNameToGC then
@@ -1211,10 +1231,10 @@ function MobileHealthBar.UnregisterHealthBar(windowName, mobileId)
 		end
 	end
 
-	if SnapUtils and SnapUtils.SnappableWindows then
+	if windowName and windowName ~= "" and SnapUtils and SnapUtils.SnappableWindows then
 		SnapUtils.SnappableWindows[windowName] = nil
 	end
-	if Artemis.UI then
+	if windowName and windowName ~= "" and Artemis.UI then
 		if Artemis.UI.Windows then
 			Artemis.UI.Windows[windowName] = nil
 		end
@@ -1605,12 +1625,64 @@ function MobileHealthBar.ResolveBarColorAndTag(mobileId, curHealth, maxHealth, n
 	return pal.fill, tag
 end
 
+-- [BUG-643] Persistent dead-state memory for own pets (never cleared by {0/0, IsDead=false} placeholders;
+-- cleared ONLY upon explicit alive/resurrected proof: MaxHealth > 0 and CurrentHealth > 0 and IsDead ~= true)
+MobileHealthBar._KnownDeadPet = MobileHealthBar._KnownDeadPet or {}
+
+function MobileHealthBar.IsKnownDeadPet(mobileId)
+	mobileId = tonumber(mobileId) or 0
+	if mobileId <= 0 then return false end
+	if MobileHealthBar._KnownDeadPet[mobileId] == true then return true end
+	if PetWindow and PetWindow._PetDeadState and PetWindow._PetDeadState[mobileId] == true then return true end
+	return false
+end
+
+local function SyncKnownDeadPetState(mobileId, mData, isDead)
+	if not IsOwnPetMobile(mobileId) then return isDead end
+	local maxH = (mData and tonumber(mData.MaxHealth)) or 0
+	local curH = (mData and tonumber(mData.CurrentHealth)) or 0
+	if isDead == true or (maxH > 0 and curH <= 0) then
+		MobileHealthBar._KnownDeadPet[mobileId] = true
+		if PetWindow and PetWindow._PetDeadState then
+			PetWindow._PetDeadState[mobileId] = true
+		end
+		return true
+	elseif maxH > 0 and curH > 0 and (not mData or mData.IsDead ~= true) then
+		MobileHealthBar._KnownDeadPet[mobileId] = nil
+		if PetWindow and PetWindow._PetDeadState then
+			PetWindow._PetDeadState[mobileId] = false
+		end
+		return false
+	elseif maxH <= 0 and MobileHealthBar.IsKnownDeadPet(mobileId) then
+		return true
+	end
+	return isDead
+end
+
+local function IsMobileConfirmedDead(mobileId, mData)
+	if MobileHealthBar.IsKnownDeadPet(mobileId) then
+		return true
+	end
+	local ms = mData or (WindowData and WindowData.MobileStatus and WindowData.MobileStatus[mobileId])
+	if type(ms) == "table" then
+		if ms.IsDead == true then return true end
+		local maxH = tonumber(ms.MaxHealth) or 0
+		local curH = tonumber(ms.CurrentHealth) or 0
+		if maxH > 0 and curH <= 0 then return true end
+	end
+	return false
+end
+
 function MobileHealthBar.UpdateStatus(mobileId)
 	if not MobileHealthBar.hasWindow[mobileId] then return end
 	local windowName = MobileHealthBar.GetWindowName(mobileId)
 	if not DoesWindowNameExist(windowName) then return end
 
-	MobileHealthBar.UpdateHealthBarState(mobileId)
+	if not MobileHealthBar._InUpdateStatus then
+		MobileHealthBar._InUpdateStatus = true
+		MobileHealthBar.UpdateHealthBarState(mobileId)
+		MobileHealthBar._InUpdateStatus = false
+	end
 	if not MobileHealthBar.hasWindow[mobileId] or not DoesWindowNameExist(windowName) then
 		return
 	end
@@ -1625,6 +1697,8 @@ function MobileHealthBar.UpdateStatus(mobileId)
 	else
 		isDead = (mData and mData.IsDead == true) or false
 	end
+	-- [BUG-643] Synchronize persistent dead-pet memory & block 0/0 placeholder from rendering fake 100% red bar
+	isDead = SyncKnownDeadPetState(mobileId, mData, isDead)
 	local notoIdx = MobileHealthBar.GetNotorietyIndex(mobileId)
 	if MobileHealthBar.LastNoto[mobileId] ~= notoIdx then
 		local textCol = MobileHealthBar.ResolveNameTextColor(mobileId, notoIdx)
@@ -1648,18 +1722,21 @@ function MobileHealthBar.UpdateStatus(mobileId)
 		return
 	end
 
-	-- [BUG-092] Dirty-check (curHealth, maxHealth, visState, disabled, isDead, notoIdx) to skip redundant gauge/label writes
+	-- [BUG-092 / BUG-648] Dirty-check (gen, curHealth, maxHealth, visState, disabled, isDead, notoIdx)
+	-- Matching sc.gen == curGen guarantees recreated windows NEVER skip initial draw due to stale cache!
 	local visState = (Artemis and Artemis.DataStore and Artemis.DataStore.GetMobileVisualState and Artemis.DataStore.GetMobileVisualState(mobileId))
 		or (WindowData and WindowData.HealthBarColor and WindowData.HealthBarColor[mobileId] and tonumber(WindowData.HealthBarColor[mobileId].VisualStateId)) or 0
 	local isDis = (MobileHealthBar.windowDisabled[mobileId] == true)
+	local curGen = (MobileHealthBar._WindowGen and MobileHealthBar._WindowGen[mobileId]) or 0
 	MobileHealthBar._StatusCache = MobileHealthBar._StatusCache or {}
 	local sc = MobileHealthBar._StatusCache[mobileId]
-	if sc and sc.cur == curHealth and sc.max == maxHealth and sc.vis == visState
+	if sc and sc.gen == curGen and sc.cur == curHealth and sc.max == maxHealth and sc.vis == visState
 		and sc.dis == isDis and sc.dead == isDead and sc.noto == notoIdx
 	then
 		return
 	end
 	MobileHealthBar._StatusCache[mobileId] = {
+		gen  = curGen,
 		cur  = curHealth,
 		max  = maxHealth,
 		vis  = visState,
@@ -1672,21 +1749,21 @@ function MobileHealthBar.UpdateStatus(mobileId)
 	local isInvul = (not isDis) and (not isDead) and (notoIdx == invulNoto)
 
 	local pct = 100
-	if isInvul then
+	if isDead then
+		pct = 0
+	elseif isInvul then
 		pct = 100
 	elseif maxHealth > 0 then
 		pct = math.max(0, math.min(100, math.floor((curHealth / maxHealth) * 100 + 0.5)))
-	elseif isDead then
-		pct = 0
 	end
 
 	local barPal = MobileHealthBar.ResolveBarPalette(mobileId, curHealth, maxHealth, notoIdx, isDis, isDead)
 	local isSubPctAlive = (not isDis) and (not isDead) and (not isInvul) and (maxHealth > 0) and (curHealth <= 0)
 	local centerText = tostring(pct) .. "%"
-	if isDis then
-		centerText = "--"
-	elseif isDead then
+	if isDead then
 		centerText = "0%"
+	elseif isDis then
+		centerText = "--"
 	elseif isInvul then
 		centerText = "100%"
 	elseif isSubPctAlive then
@@ -1695,8 +1772,8 @@ function MobileHealthBar.UpdateStatus(mobileId)
 
 	local hpGaugeName = windowName .. "HPGauge"
 	local safeMax = math.max(1, maxHealth)
-	local displayCur = isInvul and safeMax or (isSubPctAlive and math.max(0.5, safeMax * 0.025) or curHealth)
-	-- BUG-421: Unreceived HP placeholder (maxHealth <= 0) while alive & enabled -> full 100% bar
+	local displayCur = isDead and 0 or (isInvul and safeMax or (isSubPctAlive and math.max(0.5, safeMax * 0.025) or curHealth))
+	-- BUG-421 / BUG-643: Unreceived HP placeholder (maxHealth <= 0) while alive & enabled -> full 100% bar (NEVER when dead!)
 	if not isDis and not isDead and maxHealth <= 0 then
 		displayCur = 1
 		safeMax = 1
@@ -1819,42 +1896,86 @@ function MobileHealthBar.UpdateHealthBarState(mobileId)
 					end
 				end
 			else
-				MobileHealthBar.SaveExtractedPetPos(mobileId)
-				MobileHealthBar.windowDisabled[mobileId] = true
-				if Artemis and Artemis.MobileArrow and Artemis.MobileArrow.Hide then
-					Artemis.MobileArrow.Hide(mobileId, "mhb", true)
+				-- [BUG-643] Extracted pet bar: hide ONLY when mounted; keep semi-transparent (alpha 0.52) when simply out-of-range!
+				local mountedId = (PetWindow and PetWindow.GetMountedMobileId and PetWindow.GetMountedMobileId())
+					or (WindowData and tonumber(WindowData.MountedObjId)) or 0
+				if mountedId == mobileId then
+					MobileHealthBar.SaveExtractedPetPos(mobileId)
+					MobileHealthBar.windowDisabled[mobileId] = true
+					if Artemis and Artemis.MobileArrow and Artemis.MobileArrow.Hide then
+						Artemis.MobileArrow.Hide(mobileId, "mhb", true)
+					end
+					WindowSetShowing(windowName, false)
+					return
+				else
+					local wasDisabled = (MobileHealthBar.windowDisabled[mobileId] == true)
+					MobileHealthBar.windowDisabled[mobileId] = true
+					if Artemis and Artemis.MobileArrow and Artemis.MobileArrow.Hide then
+						Artemis.MobileArrow.Hide(mobileId, "mhb", true)
+					end
+					WindowSetAlpha(windowName, 0.52)
+					if not WindowGetShowing(windowName) then
+						WindowSetShowing(windowName, true)
+					end
+					if not wasDisabled then
+						if MobileHealthBar._StatusCache then
+							MobileHealthBar._StatusCache[mobileId] = nil
+						end
+						if not MobileHealthBar._InUpdateStatus then
+							MobileHealthBar.UpdateStatus(mobileId)
+						end
+					end
+					MobileHealthBar.UpdateDistance(mobileId)
+					return
 				end
-				WindowSetShowing(windowName, false)
-				return
 			end
 		else
 			if MobileHealthBar._PetInvisibleSince then
 				MobileHealthBar._PetInvisibleSince[mobileId] = nil
 			end
-			if MobileHealthBar.Handled[mobileId] == true and not WindowGetShowing(windowName) then
+			if MobileHealthBar.Handled[mobileId] == true
+				and (not WindowGetShowing(windowName) or MobileHealthBar.windowDisabled[mobileId] == true)
+			then
 				MobileHealthBar.windowDisabled[mobileId] = false
 				WindowSetAlpha(windowName, 1.0)
 				WindowSetShowing(windowName, true)
 				if MobileHealthBar._StatusCache then
 					MobileHealthBar._StatusCache[mobileId] = nil
 				end
-				MobileHealthBar.UpdateStatus(mobileId)
+				-- [BUG-641 Trigger B / BUG-643] Re-subscribe Packet 0x34 ONLY for alive pets (never wipe dead 0/25 d1 to 0/0!)
+				if not IsMobileConfirmedDead(mobileId, nil)
+					and Artemis and Artemis.DataStore and Artemis.DataStore.RefreshMobileStatusSubscription
+				then
+					Artemis.DataStore.RefreshMobileStatusSubscription(mobileId, "mhb_reenable")
+				end
+				if not MobileHealthBar._InUpdateStatus then
+					MobileHealthBar.UpdateStatus(mobileId)
+				end
 				MobileHealthBar.UpdateName(mobileId)
+				return
 			end
 		end
 	end
 
-	-- [BUG-634] Guarantee any hidden extracted bar re-shows when enabled (prevents ghost-hidden state if IsOwnPetMobile flickered)
+	-- [BUG-634 / BUG-641 / BUG-643] Guarantee any hidden extracted bar re-shows when enabled & re-subscribes 0x34 (alive only)
 	if enabled and (MobileHealthBar.windowDisabled[mobileId] == true
 		or (MobileHealthBar.Handled[mobileId] == true and not WindowGetShowing(windowName))) then
+		local wasDisabledOrHidden = (MobileHealthBar.windowDisabled[mobileId] == true) or not WindowGetShowing(windowName)
 		MobileHealthBar.windowDisabled[mobileId] = false
 		WindowSetAlpha(windowName, 1.0)
+		if wasDisabledOrHidden and not IsMobileConfirmedDead(mobileId, nil)
+			and Artemis and Artemis.DataStore and Artemis.DataStore.RefreshMobileStatusSubscription
+		then
+			Artemis.DataStore.RefreshMobileStatusSubscription(mobileId, "mhb_reenable")
+		end
 		if MobileHealthBar.Handled[mobileId] == true and not WindowGetShowing(windowName) then
 			WindowSetShowing(windowName, true)
 			if MobileHealthBar._StatusCache then
 				MobileHealthBar._StatusCache[mobileId] = nil
 			end
-			MobileHealthBar.UpdateStatus(mobileId)
+			if not MobileHealthBar._InUpdateStatus then
+				MobileHealthBar.UpdateStatus(mobileId)
+			end
 			MobileHealthBar.UpdateName(mobileId)
 		end
 	elseif not enabled and MobileHealthBar.windowDisabled[mobileId] == false then
@@ -2519,6 +2640,25 @@ function MobileHealthBar.OnMouseOverEnd()
 	MobileHealthBar.mouseOverId = 0
 end
 
+-- [BUG-641 Trigger C] Record damage-hit timestamp + HP for open healthbars / current target (O(1))
+function MobileHealthBar.OnMobileDamaged(mobileId)
+	mobileId = tonumber(mobileId) or 0
+	if mobileId <= 0 then return end
+	local isTracked = (MobileHealthBar.hasWindow and MobileHealthBar.hasWindow[mobileId] == true)
+		or (TargetWindow and TargetWindow.HasTarget and tonumber(TargetWindow.TargetId) == mobileId)
+	if not isTracked then return end
+	local ms = WindowData and WindowData.MobileStatus and WindowData.MobileStatus[mobileId]
+	local curH = (ms and tonumber(ms.CurrentHealth)) or 0
+	local maxH = (ms and tonumber(ms.MaxHealth)) or 0
+	local now  = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+	MobileHealthBar._DamageWatch = MobileHealthBar._DamageWatch or {}
+	local existing = MobileHealthBar._DamageWatch[mobileId]
+	-- Keep first hit timestamp while HP stays frozen so consecutive hits still trigger 0.6s stall recovery
+	if not existing or existing.hitCur ~= curH or existing.hitMax ~= maxH then
+		MobileHealthBar._DamageWatch[mobileId] = { at = now, hitCur = curH, hitMax = maxH }
+	end
+end
+
 function MobileHealthBar.FastTick()
 	if MobileHealthBar and MobileHealthBar.hasWindow then
 		local curTargetId = MobileHealthBar.GetActiveTargetId()
@@ -2535,6 +2675,93 @@ function MobileHealthBar.FastTick()
 				Artemis.MobileArrow.OnCurrentTargetUpdated()
 			end
 		end
+
+		-- [BUG-641] 20Hz O(1) integer-diff HP sync + nil instant re-subscribe + stall auto-recovery
+		-- Zero string/table alloc & zero UI calls when unchanged; rescues dropped MobileStatus.Event within <=50ms.
+		local DS         = Artemis and Artemis.DataStore
+		local TF         = Artemis and Artemis.TargetFilter
+		local msTbl      = WindowData and WindowData.MobileStatus
+		local hbColTbl   = WindowData and WindowData.HealthBarColor
+		local statusCache = MobileHealthBar._StatusCache
+		local dmgWatch   = MobileHealthBar._DamageWatch
+		local zeroSince  = MobileHealthBar._ZeroMaxSince
+		local now        = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+
+		for mobId, active in pairs(MobileHealthBar.hasWindow) do
+			if active and MobileHealthBar.windowDisabled[mobId] ~= true then
+				local bWin = MobileHealthBar.GetWindowName(mobId)
+				if DoesWindowNameExist(bWin) and WindowGetShowing(bWin) then
+					local ms = msTbl and msTbl[mobId]
+					if ms == nil and IsMobile and IsMobile(mobId) == true and RegisterWindowData and msTbl then
+						pcall(RegisterWindowData, msTbl.Type, mobId)
+						ms = msTbl[mobId]
+					end
+					local curH = (ms and tonumber(ms.CurrentHealth)) or 0
+					local maxH = (ms and tonumber(ms.MaxHealth)) or 0
+					local isDead
+					if TF and TF.IsMobileTrulyDead then
+						isDead = TF.IsMobileTrulyDead(mobId, ms)
+					else
+						isDead = (ms and ms.IsDead == true) or false
+					end
+					-- [BUG-643] Honor persistent dead-pet memory so 0/0 placeholders stay dead & never trigger Trigger A/C 0x34 reset
+					isDead = SyncKnownDeadPetState(mobId, ms, isDead)
+					local vis = (DS and DS.GetMobileVisualState and DS.GetMobileVisualState(mobId))
+						or (hbColTbl and hbColTbl[mobId] and tonumber(hbColTbl[mobId].VisualStateId)) or 0
+					local noto = MobileHealthBar.GetNotorietyIndex(mobId)
+					local curGen = (MobileHealthBar._WindowGen and MobileHealthBar._WindowGen[mobId]) or 0
+					local sc = statusCache and statusCache[mobId]
+					if not sc or sc.gen ~= curGen or sc.cur ~= curH or sc.max ~= maxH or sc.vis ~= vis
+						or sc.dis ~= false or sc.dead ~= isDead or sc.noto ~= noto
+					then
+						MobileHealthBar.UpdateStatus(mobId)
+					end
+
+					-- Stall recovery triggers (only for alive on-screen mobiles within 18 tiles; NEVER for dead pets!)
+					if not isDead and not MobileHealthBar.IsKnownDeadPet(mobId) and IsMobile and IsMobile(mobId) == true then
+						-- Trigger A: MaxHealth == 0 stalled >= 1.5s
+						if maxH > 0 then
+							if zeroSince and zeroSince[mobId] then
+								zeroSince[mobId] = nil
+							end
+						else
+							if not zeroSince then
+								MobileHealthBar._ZeroMaxSince = {}
+								zeroSince = MobileHealthBar._ZeroMaxSince
+							end
+							local firstAt = zeroSince[mobId]
+							if not firstAt then
+								zeroSince[mobId] = now
+							elseif (now - firstAt) >= 1.5 then
+								zeroSince[mobId] = now
+								if DS and DS.RefreshMobileStatusSubscription then
+									DS.RefreshMobileStatusSubscription(mobId, "mhb_zero_max")
+								end
+							end
+						end
+
+						-- Trigger C: Post-damage HP unchanged >= 0.6s
+						local dw = dmgWatch and dmgWatch[mobId]
+						if dw then
+							if maxH > 0 and curH ~= dw.hitCur then
+								dmgWatch[mobId] = nil
+							elseif (now - (dw.at or now)) >= 0.6
+								and (maxH <= 0 or (curH == dw.hitCur and curH > 0))
+							then
+								dmgWatch[mobId] = nil
+								if DS and DS.RefreshMobileStatusSubscription then
+									DS.RefreshMobileStatusSubscription(mobId, "mhb_dmg_stall")
+								end
+							end
+						end
+					else
+						if zeroSince and zeroSince[mobId] then zeroSince[mobId] = nil end
+						if dmgWatch and dmgWatch[mobId] then dmgWatch[mobId] = nil end
+					end
+				end
+			end
+		end
+
 		-- [BUG-092 / BUG-635] Throttle per-bar distance/state polling from 20Hz to 5Hz (0.20s) + self-heal ghost bars
 		MobileHealthBar._DistAccum = (MobileHealthBar._DistAccum or 0) + 1
 		if MobileHealthBar._DistAccum >= 4 then
@@ -2589,6 +2816,8 @@ end
 function MobileHealthBar.Shutdown()
 	MobileHealthBar._PendingDockDrag       = nil
 	MobileHealthBar._ActiveDragExtractedId = nil
+	MobileHealthBar._ZeroMaxSince          = {}
+	MobileHealthBar._DamageWatch           = {}
 	if Artemis and Artemis.Scheduler and Artemis.Scheduler.Unregister then
 		Artemis.Scheduler.Unregister("MobileHealthBarFast")
 		Artemis.Scheduler.Unregister("MobileHealthBarDockDragWatch")
@@ -2759,5 +2988,411 @@ function MobileHealthBar.RunDockUxSelfTest()
 	MobileHealthBar.windowDisabled[MOCK_ID] = nil
 
 	if not ok23 then failures[#failures + 1] = "Case2/3 runtime error: " .. tostring(err23) end
+	return (#failures == 0), failures
+end
+
+-- [BUG-641] 4-Layer Boss/Pet HP Sync Regression Self-Test:
+--   1. RecoverStaleMobileStatusRef never fabricates MobName/Notoriety into {MaxHealth=0} placeholder
+--   2. MobileHealthBar.FastTick rescues dropped MobileStatus.Event (100->45) & re-subscribes nil MobileStatus
+--   3. DS.RefreshMobileStatusSubscription sends Unregister->Register once, preserves KnownMobileMeta & honors 3.0s cooldown
+--   4. DS.WarmOnScreenMobiles restricts pre-warm to combat-critical mobiles (skips unrelated crowd mobs)
+--   5. ForceReleaseMobileStatus protects own pets & live bars and stops at nil (no count+2 over-unregister)
+function MobileHealthBar.RunHpSyncSelfTest()
+	local failures = {}
+	local function check(cond, msg)
+		if not cond then
+			failures[#failures + 1] = msg
+		end
+	end
+	local DS = Artemis and Artemis.DataStore
+	if not DS then
+		return false, { "DataStore unavailable" }
+	end
+
+	local MOCK_BOSS   = 99964101
+	local MOCK_PET    = 99964102
+	local MOCK_CROWD  = 99964103
+	local MOCK_UNPROT = 99964104
+
+	local origReg      = RegisterWindowData
+	local origUnreg    = UnregisterWindowData
+	local origIsMob    = IsMobile
+	local origDist     = GetDistanceFromPlayer
+	local origAllMobs  = GetAllMobileTargets
+	local origDoes     = DoesWindowNameExist
+	local origGetShow  = WindowGetShowing
+	local origUpdStat  = MobileHealthBar.UpdateStatus
+	local origNow      = DS.Now
+	local origTime     = Interface and Interface.TimeSinceLogin
+
+	local regCounts    = {}
+	local unregCounts  = {}
+	local updatedIds   = {}
+	local simNow       = 1000.0
+
+	local ok, err = pcall(function()
+		DS.Now = function() return simNow end
+		if Interface then Interface.TimeSinceLogin = simNow end
+		IsMobile = function(id)
+			if id == MOCK_BOSS or id == MOCK_PET or id == MOCK_CROWD then return true end
+			if id == MOCK_UNPROT then return false end
+			return origIsMob and origIsMob(id) or false
+		end
+		GetDistanceFromPlayer = function(id)
+			if id == MOCK_BOSS or id == MOCK_PET or id == MOCK_CROWD then return 6 end
+			if id == MOCK_UNPROT then return 99 end
+			return origDist and origDist(id) or 99
+		end
+		RegisterWindowData = function(t, id)
+			if WindowData and WindowData.MobileStatus and t == WindowData.MobileStatus.Type then
+				regCounts[id] = (regCounts[id] or 0) + 1
+				WindowData.MobileStatus[id] = WindowData.MobileStatus[id]
+					or { CurrentHealth = 0, MaxHealth = 0, MobName = L"", Notoriety = 0 }
+				return
+			end
+			if origReg then return origReg(t, id) end
+		end
+		UnregisterWindowData = function(t, id)
+			if WindowData and WindowData.MobileStatus and t == WindowData.MobileStatus.Type then
+				unregCounts[id] = (unregCounts[id] or 0) + 1
+				WindowData.MobileStatus[id] = nil
+				return
+			end
+			if origUnreg then return origUnreg(t, id) end
+		end
+		local bossWin = MobileHealthBar.GetWindowName(MOCK_BOSS)
+		DoesWindowNameExist = function(w)
+			if w == bossWin then return true end
+			return origDoes and origDoes(w) or false
+		end
+		WindowGetShowing = function(w)
+			if w == bossWin then return true end
+			return origGetShow and origGetShow(w) or false
+		end
+		MobileHealthBar.UpdateStatus = function(id)
+			if id == MOCK_BOSS then
+				updatedIds[id] = (updatedIds[id] or 0) + 1
+				local ms = WindowData.MobileStatus[id]
+				MobileHealthBar._StatusCache = MobileHealthBar._StatusCache or {}
+				MobileHealthBar._StatusCache[id] = {
+					cur  = ms and tonumber(ms.CurrentHealth) or 0,
+					max  = ms and tonumber(ms.MaxHealth) or 0,
+					vis  = 0,
+					dis  = false,
+					dead = false,
+					noto = 1,
+				}
+				return
+			end
+			if origUpdStat then return origUpdStat(id) end
+		end
+
+		-- Case 1: RecoverStaleMobileStatusRef must NOT fabricate MobName/Notoriety into {MaxHealth=0}
+		WindowData.MobileName = WindowData.MobileName or {}
+		WindowData.MobileName[MOCK_BOSS] = { MobName = L"NL Boss", Notoriety = 6 }
+		WindowData.MobileStatus[MOCK_BOSS] = { CurrentHealth = 0, MaxHealth = 0, MobName = L"", Notoriety = 0 }
+		local entry = { awaitingAsync = true, ownedRef = true, extraRefs = 0, registeredAt = 990 }
+		DS.RecoverStaleMobileStatusRef(MOCK_BOSS, entry)
+		check(WindowData.MobileStatus[MOCK_BOSS].MobName == L"", "BUG641 Case1a: MobName not fabricated")
+		check((tonumber(WindowData.MobileStatus[MOCK_BOSS].Notoriety) or 0) == 0, "BUG641 Case1b: Notoriety not fabricated")
+		check(DS.HasValidMobileHealth(WindowData.MobileStatus[MOCK_BOSS]) == false, "BUG641 Case1c: HasValidMobileHealth==false")
+		check(entry.awaitingAsync == true, "BUG641 Case1d: awaitingAsync stays true")
+
+		-- Case 2: FastTick rescues dropped event (100 -> 45) & nil MobileStatus re-subscribes immediately
+		MobileHealthBar.hasWindow[MOCK_BOSS] = true
+		MobileHealthBar.windowDisabled[MOCK_BOSS] = false
+		MobileHealthBar._StatusCache = MobileHealthBar._StatusCache or {}
+		MobileHealthBar._StatusCache[MOCK_BOSS] = { gen = 0, cur = 100, max = 100, vis = 0, dis = false, dead = false, noto = 1 }
+		WindowData.MobileStatus[MOCK_BOSS] = { CurrentHealth = 45, MaxHealth = 100, MobName = L"NL Boss", Notoriety = 6, IsDead = false }
+		updatedIds[MOCK_BOSS] = 0
+		MobileHealthBar.FastTick()
+		check(updatedIds[MOCK_BOSS] == 1 and MobileHealthBar._StatusCache[MOCK_BOSS].cur == 45,
+			"BUG641 Case2a: FastTick syncs 100->45 without event")
+		WindowData.MobileStatus[MOCK_BOSS] = nil
+		regCounts[MOCK_BOSS] = 0
+		MobileHealthBar.FastTick()
+		check((regCounts[MOCK_BOSS] or 0) >= 1 and WindowData.MobileStatus[MOCK_BOSS] ~= nil,
+			"BUG641 Case2b: FastTick re-subscribes nil MobileStatus")
+
+		-- Case 3: RefreshMobileStatusSubscription 0x34 resend + KnownMobileMeta preservation + 3.0s cooldown + 0.6s dmg stall
+		DS._LastStatusRefreshAt[MOCK_BOSS] = nil
+		DS._StatusRefreshGlobalTimes = {}
+		DS.KnownMobileMeta[MOCK_BOSS] = nil
+		WindowData.MobileStatus[MOCK_BOSS] = { CurrentHealth = 100, MaxHealth = 100, MobName = L"NL Boss", Notoriety = 6, IsDead = false }
+		MobileHealthBar._StatusCache[MOCK_BOSS] = { gen = 0, cur = 100, max = 100, vis = 0, dis = false, dead = false, noto = 1 }
+		regCounts[MOCK_BOSS] = 0
+		unregCounts[MOCK_BOSS] = 0
+		MobileHealthBar.OnMobileDamaged(MOCK_BOSS)
+		simNow = 1000.7
+		if Interface then Interface.TimeSinceLogin = simNow end
+		MobileHealthBar.FastTick()
+		check((unregCounts[MOCK_BOSS] or 0) == 1 and (regCounts[MOCK_BOSS] or 0) == 1,
+			"BUG641 Case3a: 0.6s damage stall fires 1 Unregister->Register")
+		check(DS.KnownMobileMeta[MOCK_BOSS] ~= nil and DS.KnownMobileMeta[MOCK_BOSS].mobName == L"NL Boss",
+			"BUG641 Case3b: KnownMobileMeta preserved before reset")
+		check(DS.RefreshMobileStatusSubscription(MOCK_BOSS, "cooldown_test") == false,
+			"BUG641 Case3c: 3.0s per-mobile cooldown blocks immediate retry")
+
+		-- Case 4: WarmOnScreenMobiles skips unrelated crowd mob, warms own pet
+		WindowData.MobileStatus[MOCK_CROWD] = nil
+		WindowData.MobileStatus[MOCK_PET] = nil
+		DS.Managed.MobileStatus[MOCK_CROWD] = nil
+		DS.Managed.MobileStatus[MOCK_PET] = nil
+		regCounts[MOCK_CROWD] = 0
+		regCounts[MOCK_PET] = 0
+		if PetWindow then
+			PetWindow.KnownPetLookup = PetWindow.KnownPetLookup or {}
+			PetWindow.KnownPetLookup[MOCK_PET] = true
+		end
+		GetAllMobileTargets = function() return { MOCK_CROWD, MOCK_PET } end
+		DS.WarmOnScreenMobiles(2)
+		check((regCounts[MOCK_CROWD] or 0) == 0, "BUG641 Case4a: WarmOnScreenMobiles skips crowd mob")
+		check((regCounts[MOCK_PET] or 0) == 1, "BUG641 Case4b: WarmOnScreenMobiles warms own pet")
+
+		-- Case 5: ForceReleaseMobileStatus protects pet/live bar & stops immediately on nil (no count+2)
+		unregCounts[MOCK_PET] = 0
+		WindowData.MobileStatus[MOCK_PET] = { CurrentHealth = 50, MaxHealth = 100 }
+		check(DS._ForceReleaseMobileStatus(MOCK_PET, 2) == false and (unregCounts[MOCK_PET] or 0) == 0,
+			"BUG641 Case5a: protected pet never released by ForceReleaseMobileStatus")
+		unregCounts[MOCK_UNPROT] = 0
+		WindowData.MobileStatus[MOCK_UNPROT] = { CurrentHealth = 10, MaxHealth = 100 }
+		DS._ForceReleaseMobileStatus(MOCK_UNPROT, 3)
+		check((unregCounts[MOCK_UNPROT] or 0) == 1,
+			"BUG641 Case5b: ForceReleaseMobileStatus stops at nil without count+2 over-unregister")
+	end)
+
+	-- Restore all originals & purge mock state
+	RegisterWindowData         = origReg
+	UnregisterWindowData       = origUnreg
+	IsMobile                   = origIsMob
+	GetDistanceFromPlayer      = origDist
+	GetAllMobileTargets        = origAllMobs
+	DoesWindowNameExist        = origDoes
+	WindowGetShowing           = origGetShow
+	MobileHealthBar.UpdateStatus = origUpdStat
+	DS.Now                     = origNow
+	if Interface then Interface.TimeSinceLogin = origTime end
+
+	for _, mid in ipairs({ MOCK_BOSS, MOCK_PET, MOCK_CROWD, MOCK_UNPROT }) do
+		if WindowData and WindowData.MobileStatus then WindowData.MobileStatus[mid] = nil end
+		if WindowData and WindowData.MobileName then WindowData.MobileName[mid] = nil end
+		if DS.Managed and DS.Managed.MobileStatus then DS.Managed.MobileStatus[mid] = nil end
+		if DS.KnownMobileMeta then DS.KnownMobileMeta[mid] = nil end
+		if DS._LastStatusRefreshAt then DS._LastStatusRefreshAt[mid] = nil end
+		MobileHealthBar.hasWindow[mid] = nil
+		MobileHealthBar.windowDisabled[mid] = nil
+		if MobileHealthBar._StatusCache then MobileHealthBar._StatusCache[mid] = nil end
+		if MobileHealthBar._ZeroMaxSince then MobileHealthBar._ZeroMaxSince[mid] = nil end
+		if MobileHealthBar._DamageWatch then MobileHealthBar._DamageWatch[mid] = nil end
+		if PetWindow and PetWindow.KnownPetLookup then PetWindow.KnownPetLookup[mid] = nil end
+	end
+	DS._StatusRefreshGlobalTimes = {}
+
+	if not ok then failures[#failures + 1] = "BUG641 runtime error: " .. tostring(err) end
+	return (#failures == 0), failures
+end
+
+-- [BUG-643] Dead Bonded Pet 100% Protection & Out-of-Range Extracted Pet Bar Self-Test
+function MobileHealthBar.RunDeadPetAndRangeSelfTest()
+	local failures = {}
+	local function check(cond, msg)
+		if not cond then failures[#failures + 1] = msg end
+	end
+	local DS = Artemis and Artemis.DataStore
+	local MOCK_PET = 99964301
+	local bWin = MobileHealthBar.GetWindowName(MOCK_PET)
+
+	local origDoes       = DoesWindowNameExist
+	local origGetShow    = WindowGetShowing
+	local origSetShow    = WindowSetShowing
+	local origSetAlpha   = WindowSetAlpha
+	local origIsVis      = PetWindow and PetWindow.IsPetVisibleOnScreen
+	local origGetMount   = PetWindow and PetWindow.GetMountedMobileId
+	local origIsInvul    = PetWindow and PetWindow.IsInvulnerablePet
+	local origSavePos    = MobileHealthBar.SaveExtractedPetPos
+	local origRefresh    = DS and DS.RefreshMobileStatusSubscription
+	local origIsHbEn     = IsHealthBarEnabled
+	local origIsMob      = IsMobile
+	local origDist       = GetDistanceFromPlayer
+	local origUpdGauge   = Artemis and Artemis.UI and Artemis.UI.UpdateGauge
+	local origUpdName    = MobileHealthBar.UpdateName
+	local origTfIsOwnPet = Artemis and Artemis.TargetFilter and Artemis.TargetFilter.IsOwnPet
+
+	local winShown   = true
+	local winAlpha   = 1.0
+	local refreshCnt = 0
+	local lastGaugeCur, lastGaugeMax = nil, nil
+	local mockVisible = true
+	local mockMounted = 0
+
+	local ok, err = pcall(function()
+		if Artemis and Artemis.TargetFilter then
+			Artemis.TargetFilter.IsOwnPet = function(id)
+				if id == MOCK_PET then return true end
+				return origTfIsOwnPet and origTfIsOwnPet(id) or false
+			end
+		end
+		DoesWindowNameExist = function(w)
+			if w == bWin or w == (bWin .. "HPGauge") then return true end
+			return origDoes and origDoes(w) or false
+		end
+		WindowGetShowing = function(w)
+			if w == bWin then return winShown end
+			return origGetShow and origGetShow(w) or false
+		end
+		WindowSetShowing = function(w, s)
+			if w == bWin then winShown = (s == true); return end
+			if origSetShow then origSetShow(w, s) end
+		end
+		WindowSetAlpha = function(w, a)
+			if w == bWin then winAlpha = a; return end
+			if origSetAlpha then origSetAlpha(w, a) end
+		end
+		if PetWindow then
+			PetWindow.KnownPetLookup = PetWindow.KnownPetLookup or {}
+			PetWindow.KnownPetLookup[MOCK_PET] = true
+			PetWindow._PetDeadState = PetWindow._PetDeadState or {}
+			PetWindow._PetDeadState[MOCK_PET] = nil
+			PetWindow.IsPetVisibleOnScreen = function(id)
+				if id == MOCK_PET then return mockVisible end
+				return origIsVis and origIsVis(id) or false
+			end
+			PetWindow.GetMountedMobileId = function() return mockMounted end
+			PetWindow.IsInvulnerablePet = function(id)
+				if id == MOCK_PET then return false end
+				return origIsInvul and origIsInvul(id, false) or false
+			end
+		end
+		MobileHealthBar.SaveExtractedPetPos = function() end
+		MobileHealthBar.UpdateName = function() end
+		if DS then
+			DS.RefreshMobileStatusSubscription = function(id)
+				if id == MOCK_PET then refreshCnt = refreshCnt + 1; return true end
+				return origRefresh and origRefresh(id) or false
+			end
+		end
+		IsHealthBarEnabled = function(id)
+			if id == MOCK_PET then return mockVisible end
+			return origIsHbEn and origIsHbEn(id) or false
+		end
+		IsMobile = function(id)
+			if id == MOCK_PET then return mockVisible end
+			return origIsMob and origIsMob(id) or false
+		end
+		GetDistanceFromPlayer = function(id)
+			if id == MOCK_PET then return mockVisible and 5 or 30 end
+			return origDist and origDist(id) or 99
+		end
+		if Artemis and Artemis.UI then
+			Artemis.UI.UpdateGauge = function(name, cur, max)
+				if name == (bWin .. "HPGauge") then
+					lastGaugeCur = cur
+					lastGaugeMax = max
+					return
+				end
+				if origUpdGauge then origUpdGauge(name, cur, max) end
+			end
+		end
+
+		MobileHealthBar.hasWindow[MOCK_PET]      = true
+		MobileHealthBar.Handled[MOCK_PET]        = true
+		MobileHealthBar.windowDisabled[MOCK_PET] = false
+		MobileHealthBar._KnownDeadPet[MOCK_PET]  = nil
+		MobileHealthBar._StatusCache             = MobileHealthBar._StatusCache or {}
+		MobileHealthBar._StatusCache[MOCK_PET]   = nil
+		WindowData = WindowData or {}
+		WindowData.MobileStatus = WindowData.MobileStatus or {}
+
+		-- Case 1: Dead pet (0/25, IsDead=true) goes out-of-range (NOT mounted) -> stays visible at alpha 0.52,
+		-- then returns on-screen -> does NOT call RefreshMobileStatusSubscription and stays 0% DEAD
+		WindowData.MobileStatus[MOCK_PET] = { CurrentHealth = 0, MaxHealth = 25, IsDead = true }
+		MobileHealthBar.UpdateStatus(MOCK_PET)
+		check(MobileHealthBar._KnownDeadPet[MOCK_PET] == true and lastGaugeCur == 0,
+			"BUG643 Case1a: dead pet recorded in _KnownDeadPet & gauge=0")
+
+		mockVisible = false
+		mockMounted = 0
+		MobileHealthBar.UpdateHealthBarState(MOCK_PET)
+		check(winShown == true and math.abs(winAlpha - 0.52) < 0.02 and MobileHealthBar.windowDisabled[MOCK_PET] == true,
+			"BUG643 Case1b: out-of-range extracted pet bar stays visible at alpha=0.52")
+
+		mockVisible = true
+		refreshCnt  = 0
+		MobileHealthBar.UpdateHealthBarState(MOCK_PET)
+		check(winShown == true and math.abs(winAlpha - 1.0) < 0.02 and refreshCnt == 0 and lastGaugeCur == 0,
+			"BUG643 Case1c: dead pet return skips 0x34 reset & keeps 0% DEAD")
+
+		-- Case 2: Dead pet receives {0/0, IsDead=false} placeholder -> MUST stay 0% (not fake 100%),
+		-- then resurrection {10/25, IsDead=false} -> clears _KnownDeadPet & updates to 10/25
+		WindowData.MobileStatus[MOCK_PET] = { CurrentHealth = 0, MaxHealth = 0, IsDead = false }
+		MobileHealthBar._StatusCache[MOCK_PET] = nil
+		MobileHealthBar.UpdateStatus(MOCK_PET)
+		check(MobileHealthBar._KnownDeadPet[MOCK_PET] == true and lastGaugeCur == 0,
+			"BUG643 Case2a: 0/0 placeholder does not clear _KnownDeadPet or flash 100%")
+
+		WindowData.MobileStatus[MOCK_PET] = { CurrentHealth = 10, MaxHealth = 25, IsDead = false }
+		MobileHealthBar._StatusCache[MOCK_PET] = nil
+		MobileHealthBar.UpdateStatus(MOCK_PET)
+		check(MobileHealthBar._KnownDeadPet[MOCK_PET] == nil and lastGaugeCur == 10 and lastGaugeMax == 25,
+			"BUG643 Case2b: resurrection clears _KnownDeadPet & renders 10/25")
+
+		-- Case 3: Mounted extracted pet -> hidden (winShown == false); unmounted out-of-range -> visible (0.52)
+		mockVisible = false
+		mockMounted = MOCK_PET
+		MobileHealthBar.UpdateHealthBarState(MOCK_PET)
+		check(winShown == false and MobileHealthBar.windowDisabled[MOCK_PET] == true,
+			"BUG643 Case3: mounted extracted pet bar is hidden")
+
+		-- [BUG-648] Case 4: Recreated window with stale _StatusCache (old _WindowGen) MUST NOT skip initial 0/25D draw!
+		mockMounted = 0
+		mockVisible = true
+		winShown = true
+		MobileHealthBar.windowDisabled[MOCK_PET] = false
+		MobileHealthBar._WindowGen[MOCK_PET] = 101
+		WindowData.MobileStatus[MOCK_PET] = { CurrentHealth = 0, MaxHealth = 25, IsDead = true }
+		MobileHealthBar._StatusCache[MOCK_PET] = { gen = 100, cur = 0, max = 25, vis = 0, dis = false, dead = true, noto = 1 }
+		lastGaugeCur, lastGaugeMax = 999, 999 -- simulate fresh bar default 100% red gauge
+		MobileHealthBar.UpdateStatus(MOCK_PET)
+		check(lastGaugeCur == 0 and lastGaugeMax == 25 and MobileHealthBar._StatusCache[MOCK_PET].gen == 101,
+			"BUG648 Case4a: _WindowGen mismatch forces fresh 0% DEAD draw instead of skipping")
+
+		-- UnregisterHealthBar must also clear _StatusCache[MOCK_PET] & _WindowGen[MOCK_PET]
+		DoesWindowNameExist = origDoes
+		MobileHealthBar.UnregisterHealthBar(bWin, MOCK_PET)
+		check(MobileHealthBar._StatusCache[MOCK_PET] == nil and MobileHealthBar._WindowGen[MOCK_PET] == nil,
+			"BUG648 Case4b: UnregisterHealthBar clears _StatusCache and _WindowGen")
+	end)
+
+	-- Restore originals & clean mock data
+	if Artemis and Artemis.TargetFilter then
+		Artemis.TargetFilter.IsOwnPet = origTfIsOwnPet
+	end
+	DoesWindowNameExist              = origDoes
+	WindowGetShowing                 = origGetShow
+	WindowSetShowing                 = origSetShow
+	WindowSetAlpha                   = origSetAlpha
+	if PetWindow then
+		PetWindow.IsPetVisibleOnScreen = origIsVis
+		PetWindow.GetMountedMobileId   = origGetMount
+		PetWindow.IsInvulnerablePet    = origIsInvul
+		if PetWindow.KnownPetLookup then PetWindow.KnownPetLookup[MOCK_PET] = nil end
+		if PetWindow._PetDeadState then PetWindow._PetDeadState[MOCK_PET] = nil end
+	end
+	MobileHealthBar.SaveExtractedPetPos = origSavePos
+	MobileHealthBar.UpdateName          = origUpdName
+	if DS then DS.RefreshMobileStatusSubscription = origRefresh end
+	IsHealthBarEnabled = origIsHbEn
+	IsMobile           = origIsMob
+	GetDistanceFromPlayer = origDist
+	if Artemis and Artemis.UI then Artemis.UI.UpdateGauge = origUpdGauge end
+	MobileHealthBar.hasWindow[MOCK_PET]      = nil
+	MobileHealthBar.Handled[MOCK_PET]        = nil
+	MobileHealthBar.windowDisabled[MOCK_PET] = nil
+	MobileHealthBar._KnownDeadPet[MOCK_PET]  = nil
+	if MobileHealthBar._WindowGen then MobileHealthBar._WindowGen[MOCK_PET] = nil end
+	if MobileHealthBar._StatusCache then MobileHealthBar._StatusCache[MOCK_PET] = nil end
+	if WindowData and WindowData.MobileStatus then WindowData.MobileStatus[MOCK_PET] = nil end
+
+	if not ok then failures[#failures + 1] = "BUG643 runtime error: " .. tostring(err) end
 	return (#failures == 0), failures
 end

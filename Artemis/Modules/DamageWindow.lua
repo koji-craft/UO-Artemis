@@ -276,6 +276,11 @@ function DamageWindow.Init()
 	local amount   = tonumber(Damage.damageNumber) or 0
 	local playerId = (WindowData and WindowData.PlayerStatus and WindowData.PlayerStatus.PlayerId) or 0
 
+	-- [BUG-641] Lightweight O(1) damage timestamp notification for HP-stall detection
+	if MobileHealthBar and MobileHealthBar.OnMobileDamaged then
+		MobileHealthBar.OnMobileDamaged(mobileId)
+	end
+
 	if DamageWindow.waitSpecialDamage then
 		DamageWindow.AddText(mobileId, DamageWindow.waitSpecialDamage)
 		DamageWindow.waitSpecialDamage  = nil

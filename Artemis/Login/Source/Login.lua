@@ -618,7 +618,7 @@ function Login.Initialize()
     
     local  verMajor, verMinor, verSub, verBuild = GetBuildVersion()
     if DoesWindowNameExist("LoginBuildArtemisVersion") then
-        LabelSetText("LoginBuildArtemisVersion", L"Artemis v1.0.0 (Build 2027.01.02.0909)")
+        LabelSetText("LoginBuildArtemisVersion", L"Artemis v1.0.0 (Build 2027.01.02.1432)")
         LabelSetTextColor("LoginBuildArtemisVersion", 96, 196, 255)
     end
     LabelSetText("LoginBuildVersion", L"UOSA Client Build: " .. verMajor .. L"." .. verMinor .. L"." .. verSub .. L"." .. verBuild)

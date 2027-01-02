@@ -10499,6 +10499,30 @@ Loc.ExactMap = {
 	["[右クリック] 枠色・名前・1列/2列・優先順位・追加・削除"] = "[Right-Click] Color, Name, 1/2 Cols, Priority, Add & Delete",
 	["[Ctrl+ホイール / 右下ハンドル] ドック＆ペット枠の連動リサイズ"] = "[Ctrl+Wheel / Corner Handle] Resize Dock & Pet Bars",
 	["[バー左ドラッグ] 引き抜き配置（[X]でペットドックへ戻す）"] = "[Left-Drag Bar] Detach & Move ([X] to return to Pet Dock)",
+	-- BUG-642 (R-01-754): First Aid Belt 2-step native Bandage runner & 4-mode target menu
+	["バックパックまたは応急処置ベルト（腰装備・バッグ内）の包帯を自分自身に使用します（キーボード対応）。"] = "Uses bandages from backpack or First Aid Belt (waist or backpack) on yourself via native 2-step runner (hotkey-ready).",
+	["バックパックまたは応急処置ベルト（腰装備・バッグ内）の包帯を対象へ使用します（キーボード対応・右クリックで現在タゲ/カーソル/ターゲット登録/自分を切替可）。"] = "Uses bandages from backpack or First Aid Belt (waist or backpack) on target via native 2-step runner (hotkey-ready; right-click for Current/Cursor/Stored/Self).",
+	["ターゲット設定: ターゲット登録 (ペット等を指定)..."] = "Target Mode: Stored Target (Select Pet/Mobile)...",
+	["ターゲット設定: 自分"] = "Target Mode: Self",
+	["[包帯] バックパック・応急処置ベルト内に包帯が見つかりません。"] = "[Bandage] No bandages found in backpack or First Aid Belt.",
+	["[包帯] 応急処置ベルトを読み込み中です。1秒後にもう一度押すと使用できます。"] = "[Bandage] Loading First Aid Belt contents... Press again in 1s to use.",
+	["対象: 自分"] = "Target: Self",
+	["対象: カーソル"] = "Target: Cursor",
+	["対象: 現在のターゲット"] = "Target: Current Target",
+	-- BUG-647 (R-01-759): Healing & Veterinary Bandage Re-Apply Guard
+	["治療・獣医学 (包帯)"] = "Healing & Veterinary",
+	["治療・獣医学 — 包帯巻き直し防止ガード"] = "Healing & Veterinary - Bandage Re-Apply Guard",
+	["ベルト対応版包帯アクション（5760/5761）における治療（Buff 1069）・獣医学（Buff 1101）の巻き直し防止ガードを個別にON/OFF設定します。"] = "Configure Healing (Buff 1069) and Veterinary (Buff 1101) bandage re-apply prevention guards for belt-aware bandage actions (5760/5761).",
+	["治療（Healing）包帯の巻き直し防止ガード"] = "Healing Bandage Re-Apply Guard",
+	["治療の包帯巻き中（Buff 1069）の誤連打による巻き直しをブロック"] = "Blocks accidental re-apply while Healing bandage (Buff 1069) is active",
+	["治療（Healing）で自分・味方へ包帯を巻いている最中にベルト対応版包帯アクション（5760/5761）を押しても巻き直しをブロックし、回復の中断を防ぎます（既定：ブロックあり）。※公式の通常包帯（86/87）はオリジナル動作のまま影響しません。"] = "Prevents accidental re-apply and heal cancellation when pressing belt-aware bandage actions (5760/5761) while a Healing bandage (Buff 1069) is active (default: ON). Standard bandage actions (86/87) remain completely untouched.",
+	["獣医学（Veterinary）包帯の巻き直し防止ガード"] = "Veterinary Bandage Re-Apply Guard",
+	["獣医学のペット包帯巻き中（Buff 1101）の誤連打による巻き直しをブロック"] = "Blocks accidental re-apply while Veterinary pet bandage (Buff 1101) is active",
+	["獣医学（Veterinary）でペットへ包帯を巻いている最中にベルト対応版包帯アクション（5760/5761）を押しても巻き直しをブロックし、ペット回復の中断を防ぎます（既定：ブロックあり）。※公式の通常包帯（86/87）はオリジナル動作のまま影響しません。"] = "Prevents accidental re-apply and pet heal cancellation when pressing belt-aware bandage actions (5760/5761) while a Veterinary bandage (Buff 1101) is active (default: ON). Standard bandage actions (86/87) remain completely untouched.",
+	["ON（ブロックあり）"] = "ON (Block)",
+	["OFF（巻き直し許可）"] = "OFF (Allow)",
+	["[包帯] 治療の包帯を巻き中です。"] = "[Bandage] Healing bandage already in progress.",
+	["[包帯] 獣医学の包帯を巻き中です。"] = "[Bandage] Veterinary bandage already in progress.",
 }
 
 Loc.PatternRules = {
@@ -10510,6 +10534,14 @@ Loc.PatternRules = {
 	{ "^設定済みの自動ロック目標をすべて解除 %((%d+)件%)$", "Clear All Skill Auto-Lock Targets (%1)" },
 	{ "^自動ロック目標%(素ステ%): (%d+)%s+%[(.+)%]$", "Auto-Lock Target (Base): %1  [%2]" },
 	{ "^設定中の目標%(素ステ%): STR ([^%s]+) / DEX ([^%s]+) / INT ([^%s]+)$", "Targets (Base): STR %1 / DEX %2 / INT %3" },
+	-- BUG-642 (R-01-754): Bandage runner dynamic target/count lines
+	{ "^ターゲット設定: ターゲット登録 %((.+)%)%.%.%.$", "Target Mode: Stored Target (%1)..." },
+	{ "^対象: ターゲット登録 %((.+)%)$", "Target: Stored (%1)" },
+	{ "^残包帯 %(バッグ＋ベルト合計%): (%d+) 枚$", "Bandages (BP + Belt): %1" },
+	{ "^%[包帯%] ターゲットを登録しました: (.+)$", "[Bandage] Stored target registered: %1" },
+	-- BUG-647 (R-01-759): Bandage re-apply guard dynamic countdown notices
+	{ "^%[包帯%] 治療の包帯を巻き中です（残り ([%d%.]+)秒）$", "[Bandage] Healing bandage already in progress (%1s left)." },
+	{ "^%[包帯%] 獣医学の包帯を巻き中です（残り ([%d%.]+)秒）$", "[Bandage] Veterinary bandage already in progress (%1s left)." },
 	{ "^(.+) 自動ロック目標設定（素ステ基準）$", "%1 Auto-Lock Target (Base Stat)" },
 	{ "^現在素ステ: (%d+)%s+/%s+目標値: (%d+)%s+%[(.+)%]$", "Current Base: %1  /  Target: %2  [%3]" },
 	{ "^現在素ステ: (%d+)%s+/%s+目標値: 未設定$", "Current Base: %1  /  Target: None" },

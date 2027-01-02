@@ -688,6 +688,9 @@ function HotbarSystem.Initialize()
 			if HotbarSystem.ScanAndMigrateNinjaSlots then
 				pcall(HotbarSystem.ScanAndMigrateNinjaSlots)
 			end
+			if HotbarSystem.ScanAndMigrateBandageSlots then
+				pcall(HotbarSystem.ScanAndMigrateBandageSlots)
+			end
 		end)
 	end
 
@@ -3169,10 +3172,15 @@ function HotbarSystem.UpdateActionButton(element, actType, actId, iconId, disabl
 		end
 	end
 
+	-- BUG-642: Detect 2-step Bandage runner macros (5760 / 5761) so SpecialActions tracks 7s bandage cooldown
+	local bandRunnerAid = HotbarSystem.GetBandageRunnerActionId and HotbarSystem.GetBandageRunnerActionId(hotbarId, itemIndex, subIndex) or nil
+
 	if isBandageSelf
 		or isBandageTgt
 		or (actId == 5760 and not isLegacyRenderBench5760)
 		or actId == 5761
+		or bandRunnerAid == 5760
+		or bandRunnerAid == 5761
 		or actId == 5117
 		or actId == 5118
 		or actId == 5702
@@ -3194,6 +3202,8 @@ function HotbarSystem.UpdateActionButton(element, actType, actId, iconId, disabl
 			regSpecialId = 86
 		elseif isBandageTgt then
 			regSpecialId = 87
+		elseif bandRunnerAid == 5760 or bandRunnerAid == 5761 then
+			regSpecialId = bandRunnerAid
 		elseif regSpecialId ~= 5702 and Artemis and Artemis.AutoTarget and Artemis.AutoTarget.IsAutoTargetSlot and Artemis.AutoTarget.IsAutoTargetSlot(hotbarId, itemIndex, subIndex) then
 			regSpecialId = 5702
 		elseif regSpecialId ~= 5750 and Artemis and Artemis.TreasureHuntNavi and Artemis.TreasureHuntNavi.IsTreasureHuntSlot and Artemis.TreasureHuntNavi.IsTreasureHuntSlot(hotbarId, itemIndex, subIndex) then
@@ -3474,12 +3484,26 @@ function HotbarSystem.UpdateTargetTypeIndicator(element, hotbarId, itemIndex, su
 	end
 
 	local tintColor = HotbarSystem.TargetTypeTintColors[TT_NONE]
-	-- BUG-617: Show target-type indicator (Red = Current Target / Green = Cursor) on 5767/5768 Ninja runner slots
+	-- BUG-617 / BUG-642: Show target-type indicator on 5767/5768 Ninja runner & 5760/5761 Bandage runner slots
 	local ninjaAid = HotbarSystem.GetNinjaRunnerActionId and HotbarSystem.GetNinjaRunnerActionId(hotbarId, itemIndex, subIndex) or nil
+	local bandAid = (not ninjaAid and HotbarSystem.GetBandageRunnerActionId) and HotbarSystem.GetBandageRunnerActionId(hotbarId, itemIndex, subIndex) or nil
 	if ninjaAid == 5767 or ninjaAid == 5768 then
 		local nMode = (HotbarSystem.GetNinjaRunnerTargetMode and HotbarSystem.GetNinjaRunnerTargetMode(hotbarId, itemIndex, subIndex)) or "current"
 		local nTT = (nMode == "cursor") and TT_CURSOR or TT_CURRENT
 		tintColor = HotbarSystem.TargetTypeTintColors[nTT] or tintColor
+	elseif bandAid == 5760 then
+		tintColor = HotbarSystem.TargetTypeTintColors[TT_SELF] or tintColor
+	elseif bandAid == 5761 then
+		local bMode = (HotbarSystem.GetBandageRunnerConfig and HotbarSystem.GetBandageRunnerConfig(hotbarId, itemIndex, subIndex)) or "current"
+		local bTT = TT_CURRENT
+		if bMode == "cursor" then
+			bTT = TT_CURSOR
+		elseif bMode == "stored" then
+			bTT = TT_OBJECT_ID
+		elseif bMode == "self" then
+			bTT = TT_SELF
+		end
+		tintColor = HotbarSystem.TargetTypeTintColors[bTT] or tintColor
 	elseif HotbarSystem.HasTargetTypeSupport(hotbarId, itemIndex, subIndex)
 		and SystemData.Settings.GameOptions.legacyTargeting == false
 		and not notarget then
@@ -4606,9 +4630,54 @@ function HotbarSystem.OnSkillCooldownSingleLeftClkTarget(objId)
 	end
 end
 
+-- [BUG-648] Instant bandage-guard release on bandage completion / interrupt / failure / resurrection cooldown messages
+local BANDAGE_END_CLILOC_SET = {
+	[500955] = true, [500956] = true, [500957] = true, [500958] = true, [500959] = true,
+	[500960] = true, [500961] = true, [500962] = true, [500963] = true, [500964] = true,
+	[500965] = true, [500966] = true, [500967] = true, [500968] = true, [500969] = true,
+	[1010058] = true,
+	[1049654] = true, [1049655] = true, [1049656] = true,
+	[501041] = true, [501042] = true, [501043] = true,
+}
+
+function HotbarSystem.CheckBandageEndSystemMessage(tid, rawW)
+	local matched = (tid and BANDAGE_END_CLILOC_SET[tid] == true)
+	if (not matched) and rawW and rawW ~= L"" then
+		local txt = (Artemis and Artemis.S and Artemis.S(rawW)) or (WStringToString and WStringToString(rawW)) or ""
+		if txt ~= "" then
+			local low = string.lower(txt)
+			if string.find(txt, "包帯を巻き終わった", 1, true) -- loc-skip:opl-match
+				or string.find(txt, "包帯を巻くのをやめた", 1, true) -- loc-skip:opl-match
+				or string.find(txt, "治療に失敗", 1, true) -- loc-skip:opl-match
+				or string.find(txt, "蘇生に失敗", 1, true) -- loc-skip:opl-match
+				or string.find(txt, "死者を蘇生することができなかった", 1, true) -- loc-skip:opl-match
+				or string.find(txt, "数分待ってから蘇生してください", 1, true) -- loc-skip:opl-match
+				or string.find(txt, "その生物はダメージを受けていません", 1, true) -- loc-skip:opl-match
+				or string.find(txt, "その状態の対象は回復できません", 1, true) -- loc-skip:opl-match
+				or string.find(low, "finish applying the bandages", 1, true)
+				or string.find(low, "did not stay close enough", 1, true)
+				or string.find(low, "been cured of all poisons", 1, true)
+				or string.find(low, "unable to resurrect", 1, true)
+				or string.find(low, "must wait a few moments before", 1, true)
+			then
+				matched = true
+			end
+		end
+	end
+	if matched and HotbarSystem.ClearActiveBandageBuffState then
+		HotbarSystem.ClearActiveBandageBuffState(true)
+		return true
+	end
+	return false
+end
+
 function HotbarSystem.OnSkillCooldownTextArrived()
 	local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
 	local tid = tonumber(SystemData and SystemData.TextID) or 0
+	local rawW = SystemData and SystemData.Text
+
+	-- [BUG-648] Immediately clear bandage guard & any lingering HasTimer==false bandage icon on completion/fail/resurrect-wait
+	HotbarSystem.CheckBandageEndSystemMessage(tid, rawW)
 
 	-- Failure / Cooldown / LOS / Out-of-Range Clilocs (language-independent)
 	-- BUG-298: Include 502376 (You must be closer to disarm...) for Remove Trap out-of-range rollback
@@ -4621,7 +4690,6 @@ function HotbarSystem.OnSkillCooldownTextArrived()
 	end
 
 	-- BUG-298: Remove Trap (skillId=48) server result confirmation (works for hotkey+Current, Cursor, and Macro; no sawCursor required)
-	local rawW = SystemData and SystemData.Text
 	local txt = nil
 	local isRemoveTrapResult = (tid == 502377 or tid == 502372 or tid == 502370 or tid == 502369 or tid == 1005385)
 	if (not isRemoveTrapResult) and rawW and rawW ~= L"" then
@@ -4656,31 +4724,6 @@ function HotbarSystem.OnSkillCooldownTextArrived()
 			HotbarSystem.AdvancePendingSkillTarget(false)
 		end
 	end
-
-	-- BUG-032: Guide user if C++ built-in bandage macro failed while bandages are in First Aid Belt
-	if rawW and rawW ~= L"" and (now - (HotbarSystem._LastBeltBandageHintAt or -999)) >= 30.0 then
-		if txt == nil then
-			txt = (Artemis and Artemis.S and Artemis.S(rawW)) or WStringToString(rawW) or ""
-		end
-		if txt ~= "" then
-			local low = string.lower(txt)
-			if string.find(txt, "包帯を所持してから包帯用のマクロを実行", 1, true)
-				or string.find(low, "must have bandages in your backpack", 1, true)
-				or string.find(low, "bandage macro", 1, true)
-			then
-				local bpB, beltB, waistId = HotbarSystem.FindBandageInBackpackOrBelt()
-				if bpB == 0 and (beltB > 0 or waistId > 0) and WindowUtils and WindowUtils.ChatPrint then
-					HotbarSystem._LastBeltBandageHintAt = now
-					local W = (Artemis and Artemis.W) or towstring
-					local isEn = (Artemis and Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
-					local msg = isEn
-						and "[Artemis] Built-in C++ bandage macros do not scan the First Aid Belt. Right-click your bandage icon -> [Convert to First Aid Belt Edition] to support hotkeys."
-						or "[Artemis] 応急処置ベルト内の包帯は標準包帯マクロでは認識されません。ホットバーの包帯アイコンを右クリック→「応急処置ベルト対応版に変換」するとキー操作でもそのまま使えます。"
-					WindowUtils.ChatPrint(W(msg), SystemData.ChatLogFilters.SYSTEM)
-				end
-			end
-		end
-	end
 end
 
 -- BUG-032: First Aid Belt (EQPOS_WAIST = 12) bandage lookup & auto-target execution
@@ -4694,59 +4737,243 @@ function HotbarSystem.GetEquippedWaistContainerId()
 	return (eq and tonumber(eq.objectId)) or 0
 end
 
-function HotbarSystem.FindBandageInBackpackOrBelt()
-	local BANDAGE_TYPE = 3617 -- 0x0E21 Clean Bandage
-	local bpId = HotbarSystem.GetPlayerBackpackId() or 0
-	local waistId = HotbarSystem.GetEquippedWaistContainerId() or 0
-	local bpBandageId = 0
-	local beltBandageId = 0
-	local waistLoaded = false
+-- BUG-642: Bandage object types (3617 = 0x0E21 Clean Bandage, 3817 = 0x0EE9 alternate) & First Aid Belt detector
+local BANDAGE_TYPE_SET = { [3617] = true, [3817] = true }
 
-	local function findInContainer(cid)
-		if not cid or cid <= 0 or not WindowData or not WindowData.ContainerWindow then return 0 end
-		local cData = WindowData.ContainerWindow[cid]
-		if not cData or not cData.ContainedItems then return 0 end
-		local n = tonumber(cData.numItems) or #cData.ContainedItems
-		for i = 1, n do
-			local it = cData.ContainedItems[i]
-			local oid = it and tonumber(it.objectId) or 0
-			if oid > 0 then
-				local inf = WindowData.ObjectInfo and WindowData.ObjectInfo[oid]
-				local ot = (inf and tonumber(inf.objectType)) or tonumber(it.objectType) or 0
-				if ot == BANDAGE_TYPE then
+local function IsFirstAidBeltObject(objId)
+	objId = tonumber(objId) or 0
+	if objId <= 0 then return false end
+	local inf   = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[objId]
+	local props = WindowData and WindowData.ItemProperties and WindowData.ItemProperties[objId]
+	if ItemProperties and ItemProperties.IsFirstAidBeltItem then
+		local okF, isBelt = pcall(ItemProperties.IsFirstAidBeltItem, inf, props)
+		if okF and isBelt == true then
+			return true
+		end
+	end
+	if inf and inf.name and inf.name ~= L"" then
+		local s = (Artemis and Artemis.S and Artemis.S(inf.name)) or tostring(inf.name)
+		local low = string.lower(s)
+		if string.find(low, "first aid belt", 1, true) or string.find(s, "応急処置ベルト", 1, true) then -- loc-skip:opl-match
+			return true
+		end
+	end
+	return false
+end
+
+local function GetSubBagItemList(cid)
+	if not cid or cid <= 0 or not ContainerWindow then return nil end
+	local list = ContainerWindow.KnownPlayerSubBagItems and ContainerWindow.KnownPlayerSubBagItems[cid]
+	if type(list) == "table" then return list end
+	list = ContainerWindow.KnownSubBagItems and ContainerWindow.KnownSubBagItems[cid]
+	if type(list) == "table" then return list end
+	return nil
+end
+
+function HotbarSystem.FindBandageInBackpackOrBelt()
+	local bpId    = HotbarSystem.GetPlayerBackpackId() or 0
+	local waistId = HotbarSystem.GetEquippedWaistContainerId() or 0
+	local bpBandageId   = 0
+	local beltBandageId = 0
+	local waistLoaded   = false
+	local hasUnloadedBelt = false
+	local unloadedBeltId  = 0
+	local metaTbl = (ContainerWindow and ContainerWindow.KnownSubBagItemMeta) or nil
+
+	local function resolveObjType(oid, rawIt)
+		local inf = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[oid]
+		local ot = inf and tonumber(inf.objectType) or 0
+		if ot <= 0 and metaTbl and metaTbl[oid] then
+			ot = tonumber(metaTbl[oid].objectType) or 0
+		end
+		if ot <= 0 and type(rawIt) == "table" then
+			ot = tonumber(rawIt.objectType) or 0
+		end
+		return ot
+	end
+
+	local function isContainerLoaded(cid)
+		if not cid or cid <= 0 then return false end
+		if WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[cid] then
+			return true
+		end
+		return GetSubBagItemList(cid) ~= nil
+	end
+
+	local function findInContainer(cid, requireOwnershipCheck)
+		if not cid or cid <= 0 then return 0 end
+		local cData = WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[cid]
+		if cData and type(cData.ContainedItems) == "table" then
+			local n = tonumber(cData.numItems) or #cData.ContainedItems
+			for i = 1, n do
+				local it = cData.ContainedItems[i]
+				local oid = it and tonumber(it.objectId) or 0
+				if oid > 0 and BANDAGE_TYPE_SET[resolveObjType(oid, it)] then
 					return oid
+				end
+			end
+		end
+		local cachedList = GetSubBagItemList(cid)
+		if cachedList then
+			for i = 1, #cachedList do
+				local oid = tonumber(cachedList[i]) or 0
+				if oid > 0 and BANDAGE_TYPE_SET[resolveObjType(oid, nil)] then
+					if (not requireOwnershipCheck) or (not DoesPlayerHaveItem) or DoesPlayerHaveItem(oid) then
+						return oid
+					end
 				end
 			end
 		end
 		return 0
 	end
 
-	-- 1. Backpack & sub-bags
+	-- 1. Main backpack directly
 	if bpId > 0 then
-		bpBandageId = findInContainer(bpId)
+		bpBandageId = findInContainer(bpId, false)
+
+		-- 2. All sub-containers & unequipped First Aid Belts in backpack hierarchy (live + KnownPlayerSubBagItems cache)
 		if bpBandageId == 0 and WindowData and WindowData.ContainerWindow then
 			for cid, _ in pairs(WindowData.ContainerWindow) do
 				if type(cid) == "number" and cid > 0 and cid ~= bpId and cid ~= waistId then
 					local inBp = (ContainerWindow and ContainerWindow.IsInPlayerBackpackHierarchy
 						and ContainerWindow.IsInPlayerBackpackHierarchy(cid)) == true
 					if inBp then
-						bpBandageId = findInContainer(cid)
+						bpBandageId = findInContainer(cid, false)
 						if bpBandageId > 0 then break end
+					end
+				end
+			end
+		end
+		if bpBandageId == 0 and ContainerWindow then
+			local seenSub = {}
+			local function scanSubMap(subMap)
+				if type(subMap) ~= "table" then return end
+				for cid, _ in pairs(subMap) do
+					if type(cid) == "number" and cid > 0 and cid ~= bpId and cid ~= waistId and not seenSub[cid] then
+						seenSub[cid] = true
+						local owned = (not DoesPlayerHaveItem) or DoesPlayerHaveItem(cid)
+						if owned then
+							local found = findInContainer(cid, true)
+							if found > 0 then
+								bpBandageId = found
+								return
+							end
+						end
+					end
+				end
+			end
+			scanSubMap(ContainerWindow.KnownPlayerSubBagItems)
+			if bpBandageId == 0 then
+				scanSubMap(ContainerWindow.KnownSubBagItems)
+			end
+		end
+
+		-- Check if an unequipped First Aid Belt sits inside backpack with unloaded contents
+		if bpBandageId == 0 then
+			local bpData = WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[bpId]
+			if bpData and type(bpData.ContainedItems) == "table" then
+				local n = tonumber(bpData.numItems) or #bpData.ContainedItems
+				for i = 1, n do
+					local oid = bpData.ContainedItems[i] and tonumber(bpData.ContainedItems[i].objectId) or 0
+					if oid > 0 and not isContainerLoaded(oid) and IsFirstAidBeltObject(oid) then
+						hasUnloadedBelt = true
+						unloadedBeltId  = oid
+						break
 					end
 				end
 			end
 		end
 	end
 
-	-- 2. Equipped Waist container (First Aid Belt)
-	if waistId > 0 and WindowData and WindowData.ContainerWindow then
-		if WindowData.ContainerWindow[waistId] then
+	-- 3. Equipped Waist container (First Aid Belt only — never misclassify normal waist gear like Crimson Cincture!)
+	if waistId > 0 then
+		if isContainerLoaded(waistId) then
 			waistLoaded = true
-			beltBandageId = findInContainer(waistId)
+			beltBandageId = findInContainer(waistId, false)
+		elseif IsFirstAidBeltObject(waistId) then
+			hasUnloadedBelt = true
+			if unloadedBeltId == 0 then unloadedBeltId = waistId end
 		end
 	end
 
-	return bpBandageId, beltBandageId, waistId, waistLoaded
+	return bpBandageId, beltBandageId, waistId, waistLoaded, hasUnloadedBelt, unloadedBeltId
+end
+
+-- [BUG-642] Total bandage count across backpack, sub-bags (incl. unequipped First Aid Belt) & equipped waist First Aid Belt
+function HotbarSystem.CountBandagesInBackpackOrBelt()
+	local bpId    = HotbarSystem.GetPlayerBackpackId() or 0
+	local waistId = HotbarSystem.GetEquippedWaistContainerId() or 0
+	local metaTbl = (ContainerWindow and ContainerWindow.KnownSubBagItemMeta) or nil
+	local seenOid = {}
+	local total   = 0
+
+	local function addFromContainer(cid, requireOwnership)
+		if not cid or cid <= 0 then return end
+		local cData = WindowData and WindowData.ContainerWindow and WindowData.ContainerWindow[cid]
+		if cData and type(cData.ContainedItems) == "table" then
+			local n = tonumber(cData.numItems) or #cData.ContainedItems
+			for i = 1, n do
+				local it = cData.ContainedItems[i]
+				local oid = it and tonumber(it.objectId) or 0
+				if oid > 0 and not seenOid[oid] then
+					local inf = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[oid]
+					local ot = (inf and tonumber(inf.objectType)) or (metaTbl and metaTbl[oid] and tonumber(metaTbl[oid].objectType)) or tonumber(it.objectType) or 0
+					if BANDAGE_TYPE_SET[ot] then
+						seenOid[oid] = true
+						local qty = (inf and tonumber(inf.quantity)) or (metaTbl and metaTbl[oid] and tonumber(metaTbl[oid].quantity)) or 1
+						total = total + math.max(1, qty)
+					end
+				end
+			end
+		end
+		local cachedList = GetSubBagItemList(cid)
+		if cachedList then
+			for i = 1, #cachedList do
+				local oid = tonumber(cachedList[i]) or 0
+				if oid > 0 and not seenOid[oid] then
+					if (not requireOwnership) or (not DoesPlayerHaveItem) or DoesPlayerHaveItem(oid) then
+						local inf = WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[oid]
+						local ot = (inf and tonumber(inf.objectType)) or (metaTbl and metaTbl[oid] and tonumber(metaTbl[oid].objectType)) or 0
+						if BANDAGE_TYPE_SET[ot] then
+							seenOid[oid] = true
+							local qty = (inf and tonumber(inf.quantity)) or (metaTbl and metaTbl[oid] and tonumber(metaTbl[oid].quantity)) or 1
+							total = total + math.max(1, qty)
+						end
+					end
+				end
+			end
+		end
+	end
+
+	if bpId > 0 then
+		addFromContainer(bpId, false)
+		if WindowData and WindowData.ContainerWindow then
+			for cid, _ in pairs(WindowData.ContainerWindow) do
+				if type(cid) == "number" and cid > 0 and cid ~= bpId and cid ~= waistId then
+					local inBp = (ContainerWindow and ContainerWindow.IsInPlayerBackpackHierarchy
+						and ContainerWindow.IsInPlayerBackpackHierarchy(cid)) == true
+					if inBp then addFromContainer(cid, false) end
+				end
+			end
+		end
+		if ContainerWindow then
+			for _, subMap in ipairs({ ContainerWindow.KnownPlayerSubBagItems, ContainerWindow.KnownSubBagItems }) do
+				if type(subMap) == "table" then
+					for cid, _ in pairs(subMap) do
+						if type(cid) == "number" and cid > 0 and cid ~= bpId and cid ~= waistId then
+							if (not DoesPlayerHaveItem) or DoesPlayerHaveItem(cid) then
+								addFromContainer(cid, true)
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+	if waistId > 0 then
+		addFromContainer(waistId, false)
+	end
+	return total
 end
 
 function HotbarSystem.TryConsumePendingBandageTarget()
@@ -4768,17 +4995,192 @@ function HotbarSystem.TryConsumePendingBandageTarget()
 	return false
 end
 
-function HotbarSystem.UseBandageWithTarget(mode)
+-- [BUG-647] Bandage Re-Apply Guard (Healing Buff 1069 / Veterinary Buff 1101)
+-- Default ON for both Healing and Veterinary; configurable independently in Settings -> Skills -> Healing & Veterinary.
+local BANDAGE_GUARD_KEYS = {
+	healing    = "BandageGuardHealing",
+	veterinary = "BandageGuardVeterinary",
+}
+
+function HotbarSystem.IsBandageGuardEnabled(kind)
+	local key = BANDAGE_GUARD_KEYS[kind]
+	if not key then return false end
+	HotbarSystem._BandageGuardCache = HotbarSystem._BandageGuardCache or {}
+	if HotbarSystem._BandageGuardCache[key] ~= nil then
+		return HotbarSystem._BandageGuardCache[key] == true
+	end
+	local val = true
+	if Artemis and Artemis.Settings and Artemis.Settings[key] ~= nil then
+		val = (Artemis.Settings[key] == true)
+	elseif Artemis and Artemis.DataStore and Artemis.DataStore.LoadBoolean then
+		val = (Artemis.DataStore.LoadBoolean(key, true) == true)
+	end
+	HotbarSystem._BandageGuardCache[key] = val
+	if Artemis then
+		Artemis.Settings = Artemis.Settings or {}
+		Artemis.Settings[key] = val
+	end
+	return val
+end
+
+function HotbarSystem.SetBandageGuardEnabled(kind, enabled)
+	local key = BANDAGE_GUARD_KEYS[kind]
+	if not key then return false end
+	local b = (enabled == true)
+	HotbarSystem._BandageGuardCache = HotbarSystem._BandageGuardCache or {}
+	HotbarSystem._BandageGuardCache[key] = b
+	if Artemis then
+		Artemis.Settings = Artemis.Settings or {}
+		Artemis.Settings[key] = b
+		if Artemis.DataStore and Artemis.DataStore.SaveBoolean then
+			Artemis.DataStore.SaveBoolean(key, b)
+		end
+	end
+	return b
+end
+
+-- [BUG-648] Live bandage-in-progress buff session tracker (prevents zombie HasTimer==false permanent locks)
+HotbarSystem._BandageBuffState = HotbarSystem._BandageBuffState or {}
+
+function HotbarSystem.OnBandageBuffAdded(buffId, hasTimer, tSec)
+	buffId = tonumber(buffId) or 0
+	if buffId ~= 1069 and buffId ~= 1101 then return end
+	local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+	local sec = tonumber(tSec) or 0
+	local expireAt = (hasTimer == true and sec > 0) and (now + sec + 0.5) or (now + 12.0)
+	HotbarSystem._BandageBuffState = HotbarSystem._BandageBuffState or {}
+	HotbarSystem._BandageBuffState[buffId] = {
+		startedAt = now,
+		expireAt  = expireAt,
+		hasTimer  = (hasTimer == true),
+	}
+end
+
+function HotbarSystem.OnBandageBuffRemoved(buffId)
+	buffId = tonumber(buffId) or 0
+	if HotbarSystem._BandageBuffState then
+		HotbarSystem._BandageBuffState[buffId] = nil
+	end
+end
+
+function HotbarSystem.ClearActiveBandageBuffState(purgeNoTimerBuffIcon)
+	if HotbarSystem._BandageBuffState then
+		HotbarSystem._BandageBuffState[1069] = nil
+		HotbarSystem._BandageBuffState[1101] = nil
+	end
+	HotbarSystem.BandageDelayTime = 0
+	if purgeNoTimerBuffIcon == true and BuffDebuff and BuffDebuff.BuffData and BuffDebuff.HandleBuffRemoved then
+		for _, bid in ipairs({ 1069, 1101 }) do
+			local bd = BuffDebuff.BuffData[bid]
+			if bd and bd.HasTimer ~= true then
+				pcall(BuffDebuff.HandleBuffRemoved, bid)
+			end
+		end
+	end
+end
+
+local function IsBandageBuffActiveNow(buffId)
+	local bd = BuffDebuff and BuffDebuff.BuffData and BuffDebuff.BuffData[buffId]
+	if not bd then
+		if HotbarSystem._BandageBuffState then
+			HotbarSystem._BandageBuffState[buffId] = nil
+		end
+		return false, 0
+	end
+	if bd.HasTimer == true then
+		local rem = tonumber(BuffDebuff.Timers and BuffDebuff.Timers[buffId]) or 0
+		if rem <= 0 then
+			if HotbarSystem._BandageBuffState then
+				HotbarSystem._BandageBuffState[buffId] = nil
+			end
+			return false, 0 -- Safety guard against permanent lock if expired buff lingers
+		end
+		return true, rem
+	end
+	-- [BUG-648] HasTimer ~= true (e.g. Veterinary [1101] without timer or legacy restored zombie):
+	-- Require live-received session record AND enforce 12s max cap; otherwise purge zombie immediately!
+	local st = HotbarSystem._BandageBuffState and HotbarSystem._BandageBuffState[buffId]
+	local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+	if (not st) or (now >= (tonumber(st.expireAt) or 0)) then
+		if HotbarSystem._BandageBuffState then
+			HotbarSystem._BandageBuffState[buffId] = nil
+		end
+		if BuffDebuff and BuffDebuff.HandleBuffRemoved then
+			pcall(BuffDebuff.HandleBuffRemoved, buffId)
+		end
+		return false, 0
+	end
+	return true, math.max(0.1, st.expireAt - now)
+end
+
+function HotbarSystem.GetActiveBandageBlockInfo()
+	if HotbarSystem.IsBandageGuardEnabled("healing") then
+		local active, rem = IsBandageBuffActiveNow(1069)
+		if active then
+			return true, "healing", rem
+		end
+	end
+	if HotbarSystem.IsBandageGuardEnabled("veterinary") then
+		local active, rem = IsBandageBuffActiveNow(1101)
+		if active then
+			return true, "veterinary", rem
+		end
+	end
+	return false, nil, 0
+end
+
+local function NotifyBandageGuardBlocked(kind, rem)
+	if not (WindowUtils and WindowUtils.ChatPrint) then return end
+	local nowT = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+	local lastAt = tonumber(HotbarSystem._LastBandageGuardMsgAt) or -999
+	if (nowT - lastAt) < 1.5 then return end
+	HotbarSystem._LastBandageGuardMsgAt = nowT
+
 	local W = (Artemis and Artemis.W) or towstring
 	local isEn = (Artemis and Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
-	local bpB, beltB, waistId, waistLoaded = HotbarSystem.FindBandageInBackpackOrBelt()
+	local msg
+	if kind == "veterinary" then
+		if rem and rem > 0 then
+			msg = isEn
+				and string.format("[Bandage] Veterinary bandage already in progress (%.1fs left).", rem)
+				or  string.format("[包帯] 獣医学の包帯を巻き中です（残り %.1f秒）", rem)
+		else
+			msg = isEn
+				and "[Bandage] Veterinary bandage already in progress."
+				or  "[包帯] 獣医学の包帯を巻き中です。"
+		end
+	else
+		if rem and rem > 0 then
+			msg = isEn
+				and string.format("[Bandage] Healing bandage already in progress (%.1fs left).", rem)
+				or  string.format("[包帯] 治療の包帯を巻き中です（残り %.1f秒）", rem)
+		else
+			msg = isEn
+				and "[Bandage] Healing bandage already in progress."
+				or  "[包帯] 治療の包帯を巻き中です。"
+		end
+	end
+	WindowUtils.ChatPrint(W(msg), SystemData.ChatLogFilters.SYSTEM)
+end
 
-	-- Priority 1: Backpack has bandages -> use native fast path if available
-	if bpB > 0 then
+function HotbarSystem.UseBandageWithTarget(mode, storedTargetId)
+	-- [BUG-647] Bandage Re-Apply Guard (Healing Buff 1069 / Veterinary Buff 1101)
+	local blocked, blockKind, blockRem = HotbarSystem.GetActiveBandageBlockInfo()
+	if blocked then
+		NotifyBandageGuardBlocked(blockKind, blockRem)
+		return false
+	end
+
+	local W = (Artemis and Artemis.W) or towstring
+	local isEn = (Artemis and Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
+	local bpB, beltB, waistId, waistLoaded, hasUnloadedBelt, unloadedBeltId = HotbarSystem.FindBandageInBackpackOrBelt()
+
+	-- Priority 1: Backpack has bandages -> use native fast path for self / current target
+	if bpB > 0 and (mode == "self" or mode == "target" or mode == "current") then
 		if mode == "self" and UserActionBandageSelf then
 			pcall(UserActionBandageSelf)
 			return true
-		elseif mode == "target" and UserActionBandageSelectedTarget then
+		elseif (mode == "target" or mode == "current") and UserActionBandageSelectedTarget then
 			pcall(UserActionBandageSelectedTarget)
 			return true
 		end
@@ -4789,7 +5191,9 @@ function HotbarSystem.UseBandageWithTarget(mode)
 		local tgtId = 0
 		if mode == "self" then
 			tgtId = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
-		elseif mode == "target" then
+		elseif mode == "stored" then
+			tgtId = tonumber(storedTargetId) or 0
+		elseif mode == "target" or mode == "current" then
 			tgtId = (WindowData and WindowData.CurrentTarget and tonumber(WindowData.CurrentTarget.TargetId)) or 0
 		end
 		local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
@@ -4808,7 +5212,11 @@ function HotbarSystem.UseBandageWithTarget(mode)
 		return true
 	end
 
-	if waistId > 0 and not waistLoaded then
+	if hasUnloadedBelt then
+		-- [BUG-644] One-shot silent auto-load fallback so next press works immediately even if LoginSubBagScan is OFF
+		if unloadedBeltId and unloadedBeltId > 0 and ContainerWindow and ContainerWindow.RequestSilentSingleSubBagOpen then
+			pcall(ContainerWindow.RequestSilentSingleSubBagOpen, unloadedBeltId)
+		end
 		if WindowUtils and WindowUtils.ChatPrint then
 			local msg = isEn
 				and "[Bandage] First Aid Belt contents are not loaded yet. Open the belt once to enable belt bandage macros."
@@ -6143,6 +6551,1164 @@ function HotbarSystem.ShowNinjaRunnerTooltip(windowName, slotWin, hotbarId, item
 	return false
 end
 
+----------------------------------------------------------------
+-- [BUG-642] Standalone 2-step native Runner Macros for Actions 5760 / 5761
+-- ("BandageSelf_Auto" / "BandageTarget_Auto")
+-- Bypasses UOSA.exe UserActionUseItem (0x00541a30) C++ input guard [+0x5c2] != 0
+-- so keyboard hotkeys (e.g. Left Control+R) reliably use bandages from backpack
+-- OR First Aid Belt (waist or backpack) with native Self / Current / Cursor / Stored Target!
+----------------------------------------------------------------
+HotbarSystem.BANDAGE_RUNNER_DEFS = {
+	[5760] = {
+		actionId    = 5760,
+		iconId      = 890105,
+		runnerName  = L"BandageSelf_Auto",
+		defaultMode = "self",
+		titleJa     = "自分に包帯を巻く (ベルト対応)",
+		bodyJa      = "バックパックまたは応急処置ベルト（腰装備・バッグ内）の包帯を自分自身に使用します（キーボード対応）。",
+	},
+	[5761] = {
+		actionId    = 5761,
+		iconId      = 890106,
+		runnerName  = L"BandageTarget_Auto",
+		defaultMode = "current",
+		titleJa     = "選択ターゲットに包帯 (ベルト対応)",
+		bodyJa      = "バックパックまたは応急処置ベルト（腰装備・バッグ内）の包帯を対象へ使用します（キーボード対応・右クリックで現在タゲ/カーソル/ターゲット登録/自分を切替可）。",
+	},
+}
+
+local function NormalizeBandageMode(actionId, mode, storedTargetId)
+	if tonumber(actionId) == 5760 then
+		return "self", 0
+	end
+	local sid = tonumber(storedTargetId) or 0
+	if mode == "cursor" then
+		return "cursor", 0
+	elseif mode == "self" then
+		return "self", 0
+	elseif mode == "stored" and sid > 0 then
+		return "stored", sid
+	end
+	return "current", 0
+end
+
+function HotbarSystem.ParseBandageRunnerStep1(step1)
+	if type(step1) ~= "string" or step1 == "" then
+		return nil, "current", 0
+	end
+	local mAid, rest = string.match(step1, "HotbarSystem%.PrepareBandageRunner%(%s*%d+%s*,%s*(%d+)(.-)%)")
+	local aid = mAid and tonumber(mAid) or nil
+	if not aid or not HotbarSystem.BANDAGE_RUNNER_DEFS[aid] then
+		return nil, "current", 0
+	end
+	local rawMode = rest and string.match(rest, '["\'](%a+)["\']') or nil
+	local rawSid  = rest and string.match(rest, ",%s*(%d+)%s*$") or nil
+	local mode, sid = NormalizeBandageMode(aid, rawMode, rawSid)
+	return aid, mode, sid
+end
+
+function HotbarSystem.FormatBandageRunnerStep1(macroId, actionId, mode, storedTargetId)
+	macroId  = tonumber(macroId) or 0
+	actionId = tonumber(actionId) or 5761
+	local normMode, normSid = NormalizeBandageMode(actionId, mode, storedTargetId)
+	return string.format('script HotbarSystem.PrepareBandageRunner(%d,%d,"%s",%d)', macroId, actionId, normMode, normSid)
+end
+
+function HotbarSystem.GetBandageRunnerActionIdByMacroIndex(macroIndex)
+	macroIndex = tonumber(macroIndex) or 0
+	if macroIndex <= 0 then return nil end
+	local barId = (SystemData and SystemData.MacroSystem and SystemData.MacroSystem.STATIC_MACRO_ID) or 1000
+	local step1 = ReadWwaSpeechStr(barId, macroIndex, 1)
+	if step1 ~= "" then
+		local aid = HotbarSystem.ParseBandageRunnerStep1(step1)
+		if aid then return aid end
+	end
+	local nameW = UserActionMacroGetName and UserActionMacroGetName(barId, macroIndex)
+	if nameW and nameW ~= L"" then
+		for aid, def in pairs(HotbarSystem.BANDAGE_RUNNER_DEFS) do
+			if nameW == def.runnerName then
+				return aid
+			end
+		end
+	end
+	return nil
+end
+
+function HotbarSystem.GetBandageRunnerConfigByMacroIndex(macroIndex)
+	macroIndex = tonumber(macroIndex) or 0
+	if macroIndex <= 0 then return "current", 0 end
+	local barId = (SystemData and SystemData.MacroSystem and SystemData.MacroSystem.STATIC_MACRO_ID) or 1000
+	local step1 = ReadWwaSpeechStr(barId, macroIndex, 1)
+	local aid, mode, sid = HotbarSystem.ParseBandageRunnerStep1(step1)
+	if aid then
+		return mode, sid
+	end
+	local nameW = UserActionMacroGetName and UserActionMacroGetName(barId, macroIndex)
+	if nameW == L"BandageSelf_Auto" then
+		return "self", 0
+	end
+	return "current", 0
+end
+
+function HotbarSystem.IsBandageRunnerMacroIndex(macroIndex)
+	return HotbarSystem.GetBandageRunnerActionIdByMacroIndex(macroIndex) ~= nil
+end
+
+function HotbarSystem.GetBandageRunnerActionId(hotbarId, itemIndex, subIndex)
+	hotbarId  = tonumber(hotbarId) or 0
+	itemIndex = tonumber(itemIndex) or 0
+	subIndex  = tonumber(subIndex) or 0
+	if hotbarId <= 0 or itemIndex <= 0 then return nil end
+	local staticMacroId = (SystemData and SystemData.MacroSystem and SystemData.MacroSystem.STATIC_MACRO_ID) or 1000
+	if hotbarId == staticMacroId and subIndex == 0 then
+		return HotbarSystem.GetBandageRunnerActionIdByMacroIndex(itemIndex)
+	end
+	if not SystemData or not SystemData.UserAction or not UserActionGetType or not UserActionGetId then
+		return nil
+	end
+	local okT, aType = pcall(UserActionGetType, hotbarId, itemIndex, subIndex)
+	if okT and aType == SystemData.UserAction.TYPE_MACRO_REFERENCE then
+		local okI, mId = pcall(UserActionGetId, hotbarId, itemIndex, subIndex)
+		mId = okI and tonumber(mId) or 0
+		if mId > 0 and MacroSystemGetMacroIndexById then
+			local mIdx = tonumber(MacroSystemGetMacroIndexById(mId)) or 0
+			return HotbarSystem.GetBandageRunnerActionIdByMacroIndex(mIdx)
+		end
+	end
+	return nil
+end
+
+function HotbarSystem.GetBandageRunnerConfig(hotbarId, itemIndex, subIndex)
+	hotbarId  = tonumber(hotbarId) or 0
+	itemIndex = tonumber(itemIndex) or 0
+	subIndex  = tonumber(subIndex) or 0
+	if hotbarId <= 0 or itemIndex <= 0 then return "current", 0 end
+	local staticMacroId = (SystemData and SystemData.MacroSystem and SystemData.MacroSystem.STATIC_MACRO_ID) or 1000
+	if hotbarId == staticMacroId and subIndex == 0 then
+		return HotbarSystem.GetBandageRunnerConfigByMacroIndex(itemIndex)
+	end
+	if not SystemData or not SystemData.UserAction or not UserActionGetType or not UserActionGetId then
+		return "current", 0
+	end
+	local okT, aType = pcall(UserActionGetType, hotbarId, itemIndex, subIndex)
+	if okT and aType == SystemData.UserAction.TYPE_MACRO_REFERENCE then
+		local okI, mId = pcall(UserActionGetId, hotbarId, itemIndex, subIndex)
+		mId = okI and tonumber(mId) or 0
+		if mId > 0 and MacroSystemGetMacroIndexById then
+			local mIdx = tonumber(MacroSystemGetMacroIndexById(mId)) or 0
+			return HotbarSystem.GetBandageRunnerConfigByMacroIndex(mIdx)
+		end
+	end
+	return "current", 0
+end
+
+function HotbarSystem.IsBandageRunnerSlot(hotbarId, itemIndex, subIndex)
+	return HotbarSystem.GetBandageRunnerActionId(hotbarId, itemIndex, subIndex) ~= nil
+end
+
+function HotbarSystem.PrepareBandageRunner(macroId, actionId, mode, storedTargetId)
+	macroId  = tonumber(macroId) or 0
+	actionId = tonumber(actionId) or 5761
+	local def = HotbarSystem.BANDAGE_RUNNER_DEFS[actionId]
+	if macroId <= 0 or not def or not MacroSystemGetMacroIndexById or not SystemData or not SystemData.UserAction then
+		return false
+	end
+	local mIdx = tonumber(MacroSystemGetMacroIndexById(macroId)) or 0
+	if mIdx <= 0 or not HotbarSystem.IsBandageRunnerMacroIndex(mIdx) then
+		return false
+	end
+	local barId = (SystemData.MacroSystem and SystemData.MacroSystem.STATIC_MACRO_ID) or 1000
+	local normMode, normSid = NormalizeBandageMode(actionId, mode, storedTargetId)
+
+	HotbarSystem.IsPopulatingBandageMacro = true
+	local numActs = (UserActionMacroGetNumActions and tonumber(UserActionMacroGetNumActions(barId, mIdx))) or 0
+	if UserActionMacroRemoveAction and numActs >= 2 then
+		for s = numActs, 2, -1 do
+			pcall(UserActionMacroRemoveAction, barId, mIdx, s)
+		end
+	end
+
+	local bpB, beltB, _, _, hasUnloadedBelt, unloadedBeltId = HotbarSystem.FindBandageInBackpackOrBelt()
+	local useId = (bpB > 0) and bpB or beltB
+	if useId > 0 and UserActionMacroAddNewAction then
+		-- [BUG-647 / BUG-648] Bandage Re-Apply Guard (evaluated only when actually using a bandage;
+		-- never blocks silent unloaded First Aid Belt auto-load below!)
+		local blocked, blockKind, blockRem = HotbarSystem.GetActiveBandageBlockInfo()
+		if blocked then
+			HotbarSystem.PendingBandageAutoTarget = nil
+			pcall(UserActionMacroAddNewAction, barId, mIdx, SystemData.UserAction.TYPE_DELAY, 0, 0)
+			if UserActionDelaySetDelay then
+				pcall(UserActionDelaySetDelay, barId, mIdx, 2, 0.0)
+			end
+			HotbarSystem.IsPopulatingBandageMacro = false
+			NotifyBandageGuardBlocked(blockKind, blockRem)
+			return false
+		end
+
+		local now = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+		-- Cancel any stale pre-existing target cursor so bandage never consumes an unrelated cursor
+		if WindowData and WindowData.Cursor and WindowData.Cursor.target == true and HandleSingleLeftClkTarget then
+			pcall(HandleSingleLeftClkTarget, 0)
+		end
+
+		pcall(UserActionMacroAddNewAction, barId, mIdx, SystemData.UserAction.TYPE_USE_ITEM, useId, 0)
+		local actualSlot = (UserActionMacroGetNumActions and tonumber(UserActionMacroGetNumActions(barId, mIdx))) or 2
+		if not actualSlot or actualSlot <= 0 then actualSlot = 2 end
+		if def.iconId and def.iconId > 0 and UserActionSetIconId then
+			pcall(UserActionSetIconId, barId, mIdx, actualSlot, def.iconId)
+		end
+
+		local TT = SystemData.Hotbar and SystemData.Hotbar.TargetType
+		local legacyTgt = (SystemData.Settings and SystemData.Settings.GameOptions and SystemData.Settings.GameOptions.legacyTargeting == true)
+		local okHT, hasTT = false, false
+		if UserActionHasTargetType then
+			okHT, hasTT = pcall(UserActionHasTargetType, barId, mIdx, actualSlot)
+		end
+
+		if okHT and hasTT == true and not legacyTgt and TT and UserActionSetTargetType then
+			HotbarSystem.PendingBandageAutoTarget = nil
+			if normMode == "self" then
+				pcall(UserActionSetTargetType, barId, mIdx, actualSlot, TT.TARGETTYPE_SELF)
+			elseif normMode == "cursor" then
+				pcall(UserActionSetTargetType, barId, mIdx, actualSlot, TT.TARGETTYPE_CURSOR)
+			elseif normMode == "stored" and normSid > 0 then
+				if UserActionSetTargetId then
+					pcall(UserActionSetTargetId, barId, mIdx, actualSlot, normSid)
+				end
+				pcall(UserActionSetTargetType, barId, mIdx, actualSlot, TT.TARGETTYPE_OBJECT_ID)
+			else
+				pcall(UserActionSetTargetType, barId, mIdx, actualSlot, TT.TARGETTYPE_CURRENT)
+			end
+		else
+			-- Legacy targeting fallback
+			local fbTgt = 0
+			if normMode == "self" then
+				fbTgt = (WindowData and WindowData.PlayerStatus and tonumber(WindowData.PlayerStatus.PlayerId)) or 0
+			elseif normMode == "stored" and normSid > 0 then
+				fbTgt = normSid
+			elseif normMode == "current" then
+				fbTgt = (WindowData and WindowData.CurrentTarget and tonumber(WindowData.CurrentTarget.TargetId)) or 0
+			end
+			if fbTgt > 0 then
+				HotbarSystem.PendingBandageAutoTarget = { targetId = fbTgt, expireAt = now + 2.0 }
+			else
+				HotbarSystem.PendingBandageAutoTarget = nil
+			end
+		end
+		HotbarSystem.IsPopulatingBandageMacro = false
+		return true
+	end
+
+	-- [BUG-646 Layer 2] If an unloaded First Aid Belt was detected, emit C++ native TYPE_USE_ITEM(unloadedBeltId)
+	-- into Step 2 (bypassing UOSA.exe [+0x5c2] hotkey input guard!) while ContainerManager silently captures & closes it!
+	HotbarSystem.PendingBandageAutoTarget = nil
+	local emittedNativeBeltLoad = false
+	if hasUnloadedBelt and unloadedBeltId and unloadedBeltId > 0 and UserActionMacroAddNewAction then
+		local nowT = (Interface and tonumber(Interface.TimeSinceLogin)) or 0
+		HotbarSystem._LastBeltNativeOpenAt = HotbarSystem._LastBeltNativeOpenAt or {}
+		local lastAt = HotbarSystem._LastBeltNativeOpenAt[unloadedBeltId]
+		if not lastAt or (nowT - lastAt) >= 2.0 then
+			HotbarSystem._LastBeltNativeOpenAt[unloadedBeltId] = nowT
+			if ContainerWindow and ContainerWindow.ArmSilentSingleSubBagCapture then
+				pcall(ContainerWindow.ArmSilentSingleSubBagCapture, unloadedBeltId)
+			end
+			pcall(UserActionMacroAddNewAction, barId, mIdx, SystemData.UserAction.TYPE_USE_ITEM, unloadedBeltId, 0)
+			local actualSlot = (UserActionMacroGetNumActions and tonumber(UserActionMacroGetNumActions(barId, mIdx))) or 2
+			if not actualSlot or actualSlot <= 0 then actualSlot = 2 end
+			if def.iconId and def.iconId > 0 and UserActionSetIconId then
+				pcall(UserActionSetIconId, barId, mIdx, actualSlot, def.iconId)
+			end
+			emittedNativeBeltLoad = true
+		end
+	end
+
+	if not emittedNativeBeltLoad and UserActionMacroAddNewAction then
+		pcall(UserActionMacroAddNewAction, barId, mIdx, SystemData.UserAction.TYPE_DELAY, 0, 0)
+		if UserActionDelaySetDelay then
+			pcall(UserActionDelaySetDelay, barId, mIdx, 2, 0.0)
+		end
+	end
+	HotbarSystem.IsPopulatingBandageMacro = false
+
+	if WindowUtils and WindowUtils.ChatPrint then
+		local W = (Artemis and Artemis.W) or towstring
+		local isEn = (Artemis and Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
+		local msg
+		if hasUnloadedBelt then
+			msg = isEn
+				and "[Bandage] Loading First Aid Belt contents... Press again in 1s to use."
+				or "[包帯] 応急処置ベルトを読み込み中です。1秒後にもう一度押すと使用できます。"
+		else
+			msg = isEn
+				and "[Bandage] No bandages found in backpack or First Aid Belt."
+				or "[包帯] バックパック・応急処置ベルト内に包帯が見つかりません。"
+		end
+		WindowUtils.ChatPrint(W(msg), SystemData.ChatLogFilters.SYSTEM)
+	end
+	return false
+end
+
+function HotbarSystem.PopulateBandageRunnerMacro(macroIndex, actionId, mode, storedTargetId)
+	macroIndex = tonumber(macroIndex) or 0
+	actionId   = tonumber(actionId) or 5761
+	local def  = HotbarSystem.BANDAGE_RUNNER_DEFS[actionId]
+	if macroIndex <= 0 or not def or not SystemData or not SystemData.UserAction or not UserActionMacroAddNewAction then
+		return 0
+	end
+	local barId = (SystemData.MacroSystem and SystemData.MacroSystem.STATIC_MACRO_ID) or 1000
+	local okId, rawId = pcall(UserActionGetId, barId, macroIndex, 0)
+	local macroId = okId and tonumber(rawId) or 0
+	if macroId <= 0 then return 0 end
+
+	HotbarSystem.IsPopulatingBandageMacro = true
+	local numActs = (UserActionMacroGetNumActions and tonumber(UserActionMacroGetNumActions(barId, macroIndex))) or 0
+	if UserActionMacroRemoveAction and numActs >= 1 then
+		for s = numActs, 1, -1 do
+			pcall(UserActionMacroRemoveAction, barId, macroIndex, s)
+		end
+	end
+
+	-- Step 1: Resolve backpack/belt bandage synchronously & rewrite Step 2 before C++ executes it
+	pcall(UserActionMacroAddNewAction, barId, macroIndex, SystemData.UserAction.TYPE_SPEECH_USER_COMMAND, actionId, 0)
+	if UserActionSpeechSetText then
+		pcall(UserActionSpeechSetText, barId, macroIndex, 1, StringToWString(HotbarSystem.FormatBandageRunnerStep1(macroId, actionId, mode, storedTargetId)))
+	end
+	-- Step 2: Safe placeholder so C++ always sees numActions >= 2
+	pcall(UserActionMacroAddNewAction, barId, macroIndex, SystemData.UserAction.TYPE_DELAY, 0, 0)
+	if UserActionDelaySetDelay then
+		pcall(UserActionDelaySetDelay, barId, macroIndex, 2, 0.0)
+	end
+
+	if UserActionMacroSetName then
+		pcall(UserActionMacroSetName, barId, macroIndex, def.runnerName)
+	end
+	if UserActionMacroSetRepeatEnabled then
+		pcall(UserActionMacroSetRepeatEnabled, barId, macroIndex, false)
+	end
+	if UserActionSetIconId then
+		pcall(UserActionSetIconId, barId, macroIndex, 0, def.iconId)
+	end
+
+	HotbarSystem.IsPopulatingBandageMacro = false
+	return macroId
+end
+
+function HotbarSystem.CleanupOrphanedBandageRunnerMacros()
+	if HotbarSystem.IsPopulatingBandageMacro or not MacroSystemGetNumMacros or not MacroSystemDeleteMacroItem or not SystemData or not SystemData.UserAction then
+		return
+	end
+	local referenced = {}
+	if HotbarHasItem and UserActionGetType and UserActionGetId then
+		for _, hbId in ipairs(CollectActiveHotbarIdsForWwa()) do
+			for slot = 1, 12 do
+				if HotbarHasItem(hbId, slot) then
+					local okT, aType = pcall(UserActionGetType, hbId, slot, 0)
+					if okT and aType == SystemData.UserAction.TYPE_MACRO_REFERENCE then
+						local okI, mId = pcall(UserActionGetId, hbId, slot, 0)
+						mId = okI and tonumber(mId) or 0
+						if mId > 0 then referenced[mId] = true end
+					end
+				end
+			end
+		end
+	end
+
+	local barId = (SystemData.MacroSystem and SystemData.MacroSystem.STATIC_MACRO_ID) or 1000
+	local numMacros = tonumber(MacroSystemGetNumMacros()) or 0
+	local deletedAny = false
+	for mIdx = numMacros, 1, -1 do
+		if HotbarSystem.IsBandageRunnerMacroIndex(mIdx) then
+			local okI, mId = pcall(UserActionGetId, barId, mIdx, 0)
+			mId = okI and tonumber(mId) or 0
+			if mId <= 0 or not referenced[mId] then
+				pcall(MacroSystemDeleteMacroItem, mIdx)
+				deletedAny = true
+			end
+		end
+	end
+	if deletedAny and MacroWindow and MacroWindow.DisplayMacroList and DoesWindowNameExist and DoesWindowNameExist("MacroWindow") and WindowGetShowing("MacroWindow") then
+		pcall(MacroWindow.DisplayMacroList)
+	end
+end
+
+function HotbarSystem.EnsureBandageRunnerOnSlot(hotbarId, itemIndex, actionId, modeOverride, storedTargetIdOverride)
+	hotbarId  = tonumber(hotbarId) or 0
+	itemIndex = tonumber(itemIndex) or 0
+	actionId  = tonumber(actionId) or 5761
+	local def = HotbarSystem.BANDAGE_RUNNER_DEFS[actionId]
+	if hotbarId <= 0 or itemIndex <= 0 or not def or not SystemData or not SystemData.UserAction or not MacroSystemAddMacroItem or not HotbarCreateNewAction then
+		return false
+	end
+
+	-- Preserve existing hotkey binding (e.g. Left Control+R) across slot migration
+	local savedKeyW   = nil
+	local savedShortW = nil
+	if SystemData.Hotbar and SystemData.Hotbar[hotbarId] then
+		local hb = SystemData.Hotbar[hotbarId]
+		if hb.Bindings and hb.Bindings[itemIndex] and hb.Bindings[itemIndex] ~= L"" then
+			savedKeyW = hb.Bindings[itemIndex]
+		end
+		if hb.BindingDisplayStrings and hb.BindingDisplayStrings[itemIndex] and hb.BindingDisplayStrings[itemIndex] ~= L"" then
+			savedShortW = hb.BindingDisplayStrings[itemIndex]
+		end
+	end
+
+	local barId = (SystemData.MacroSystem and SystemData.MacroSystem.STATIC_MACRO_ID) or 1000
+	local reuseIdx = 0
+	local preservedMode = def.defaultMode
+	local preservedSid  = 0
+	if UserActionGetType and UserActionGetId then
+		local okT, curType = pcall(UserActionGetType, hotbarId, itemIndex, 0)
+		local okI, curId   = pcall(UserActionGetId, hotbarId, itemIndex, 0)
+		curId = okI and tonumber(curId) or 0
+		if okT and curType == SystemData.UserAction.TYPE_MACRO_REFERENCE and curId > 0 and MacroSystemGetMacroIndexById then
+			local candIdx = tonumber(MacroSystemGetMacroIndexById(curId)) or 0
+			if candIdx > 0 and HotbarSystem.GetBandageRunnerActionIdByMacroIndex(candIdx) == actionId then
+				preservedMode, preservedSid = HotbarSystem.GetBandageRunnerConfigByMacroIndex(candIdx)
+				local shared = false
+				if HotbarHasItem then
+					for _, hbId in ipairs(CollectActiveHotbarIdsForWwa()) do
+						for s = 1, 12 do
+							if not (hbId == hotbarId and s == itemIndex) and HotbarHasItem(hbId, s) then
+								local ok2, t2 = pcall(UserActionGetType, hbId, s, 0)
+								local ok3, i2 = pcall(UserActionGetId, hbId, s, 0)
+								if ok2 and t2 == SystemData.UserAction.TYPE_MACRO_REFERENCE and ok3 and (tonumber(i2) or 0) == curId then
+									shared = true
+									break
+								end
+							end
+						end
+						if shared then break end
+					end
+				end
+				if not shared then
+					reuseIdx = candIdx
+				end
+			end
+		end
+	end
+
+	local effMode, effSid = NormalizeBandageMode(
+		actionId,
+		modeOverride or preservedMode,
+		(storedTargetIdOverride ~= nil) and storedTargetIdOverride or preservedSid
+	)
+
+	local mIdx = reuseIdx
+	if mIdx <= 0 then
+		mIdx = tonumber(MacroSystemAddMacroItem()) or 0
+		if mIdx <= 0 then return false end
+		if UserActionMacroSetName then
+			pcall(UserActionMacroSetName, barId, mIdx, def.runnerName)
+		end
+	end
+
+	local macroId = HotbarSystem.PopulateBandageRunnerMacro(mIdx, actionId, effMode, effSid)
+	if not macroId or macroId <= 0 then return false end
+
+	if reuseIdx <= 0 then
+		pcall(HotbarCreateNewAction, SystemData.UserAction.TYPE_MACRO_REFERENCE, macroId, def.iconId, hotbarId, itemIndex)
+	end
+
+	-- Restore hotkey binding if HotbarCreateNewAction cleared it
+	if savedKeyW and savedKeyW ~= L"" and SystemData.Hotbar and SystemData.Hotbar[hotbarId] then
+		local hb = SystemData.Hotbar[hotbarId]
+		local curKeyW = (hb.Bindings and hb.Bindings[itemIndex]) or L""
+		if curKeyW ~= savedKeyW and HotbarSystem.BindKey and SystemData.BindType then
+			pcall(HotbarSystem.BindKey, hotbarId, itemIndex, SystemData.BindType.BINDTYPE_HOTBAR, savedKeyW, savedShortW or savedKeyW)
+		end
+	end
+
+	local element = "Hotbar" .. tostring(hotbarId) .. "Button" .. tostring(itemIndex)
+	if DoesWindowNameExist and DoesWindowNameExist(element) then
+		if Hotbar and Hotbar.SetHotbarItem then
+			pcall(Hotbar.SetHotbarItem, hotbarId, itemIndex)
+		elseif HotbarSystem.RegisterAction then
+			pcall(HotbarSystem.RegisterAction, element, hotbarId, itemIndex, 0)
+		end
+		if HotbarSystem.SetHotbarIcon then
+			pcall(HotbarSystem.SetHotbarIcon, element, def.iconId)
+		end
+		if HotbarSystem.UpdateTargetTypeIndicator then
+			pcall(HotbarSystem.UpdateTargetTypeIndicator, element, hotbarId, itemIndex, 0)
+		end
+	end
+
+	HotbarSystem.CleanupOrphanedBandageRunnerMacros()
+	return true
+end
+
+function HotbarSystem.SetBandageRunnerTargetMode(hotbarId, itemIndex, mode, storedTargetId)
+	hotbarId  = tonumber(hotbarId) or 0
+	itemIndex = tonumber(itemIndex) or 0
+	if hotbarId <= 0 or itemIndex <= 0 then return false end
+	local aid = HotbarSystem.GetBandageRunnerActionId(hotbarId, itemIndex, 0)
+	if aid ~= 5761 then
+		return false
+	end
+	local normMode, normSid = NormalizeBandageMode(aid, mode, storedTargetId)
+	local barId = (SystemData and SystemData.MacroSystem and SystemData.MacroSystem.STATIC_MACRO_ID) or 1000
+	local isShared = false
+	local curMacroId = 0
+	local curMacroIdx = 0
+	if UserActionGetType and UserActionGetId and MacroSystemGetMacroIndexById and SystemData and SystemData.UserAction then
+		local okT, aType = pcall(UserActionGetType, hotbarId, itemIndex, 0)
+		local okI, mId   = pcall(UserActionGetId, hotbarId, itemIndex, 0)
+		curMacroId = (okT and aType == SystemData.UserAction.TYPE_MACRO_REFERENCE and okI) and (tonumber(mId) or 0) or 0
+		if curMacroId > 0 then
+			curMacroIdx = tonumber(MacroSystemGetMacroIndexById(curMacroId)) or 0
+			if HotbarHasItem then
+				for _, hbId in ipairs(CollectActiveHotbarIdsForWwa()) do
+					for s = 1, 12 do
+						if not (hbId == hotbarId and s == itemIndex) and HotbarHasItem(hbId, s) then
+							local ok2, t2 = pcall(UserActionGetType, hbId, s, 0)
+							local ok3, i2 = pcall(UserActionGetId, hbId, s, 0)
+							if ok2 and t2 == SystemData.UserAction.TYPE_MACRO_REFERENCE and ok3 and (tonumber(i2) or 0) == curMacroId then
+								isShared = true
+								break
+							end
+						end
+					end
+					if isShared then break end
+				end
+			end
+		end
+	end
+
+	if isShared or curMacroIdx <= 0 or curMacroId <= 0 then
+		if not HotbarSystem.EnsureBandageRunnerOnSlot(hotbarId, itemIndex, aid, normMode, normSid) then
+			return false
+		end
+	elseif UserActionSpeechSetText then
+		HotbarSystem.IsPopulatingBandageMacro = true
+		pcall(UserActionSpeechSetText, barId, curMacroIdx, 1, StringToWString(HotbarSystem.FormatBandageRunnerStep1(curMacroId, aid, normMode, normSid)))
+		HotbarSystem.IsPopulatingBandageMacro = false
+	end
+
+	local element = "Hotbar" .. tostring(hotbarId) .. "Button" .. tostring(itemIndex)
+	if HotbarSystem.UpdateTargetTypeIndicator and DoesWindowNameExist and DoesWindowNameExist(element) then
+		pcall(HotbarSystem.UpdateTargetTypeIndicator, element, hotbarId, itemIndex, 0)
+	end
+	return true
+end
+
+function HotbarSystem.ResolveBandageStoredTargetName(targetId)
+	targetId = tonumber(targetId) or 0
+	if targetId <= 0 then return "" end
+	local nameW = nil
+	if WindowData and WindowData.MobileName and WindowData.MobileName[targetId] and WindowData.MobileName[targetId].MobName then
+		nameW = WindowData.MobileName[targetId].MobName
+	elseif WindowData and WindowData.MobileStatus and WindowData.MobileStatus[targetId] and WindowData.MobileStatus[targetId].MobName then
+		nameW = WindowData.MobileStatus[targetId].MobName
+	elseif Artemis and Artemis.DataStore and Artemis.DataStore.KnownMobileMeta and Artemis.DataStore.KnownMobileMeta[targetId] then
+		nameW = Artemis.DataStore.KnownMobileMeta[targetId].mobName
+	elseif WindowData and WindowData.ObjectInfo and WindowData.ObjectInfo[targetId] and WindowData.ObjectInfo[targetId].name then
+		nameW = WindowData.ObjectInfo[targetId].name
+	end
+	if nameW and nameW ~= L"" then
+		local s = (Artemis and Artemis.S and Artemis.S(nameW)) or tostring(nameW)
+		s = string.gsub(s, "^%s*(.-)%s*$", "%1")
+		if s ~= "" then return s end
+	end
+	return string.format("ID:0x%X", targetId)
+end
+
+function HotbarSystem.RequestBandageStoredTarget(windowName, hotbarId, itemIndex)
+	HotbarSystem.CurRequestInfoItem = {
+		windowName      = windowName,
+		hotbarId        = hotbarId,
+		itemIndex       = itemIndex,
+		subIndex        = 0,
+		isBandageRunner = true,
+	}
+	if RequestTargetInfo then
+		pcall(RequestTargetInfo)
+	end
+	if DoesWindowNameExist and DoesWindowNameExist("RequestTargetIdInfo") then
+		WindowClearAnchors("RequestTargetIdInfo")
+		if windowName and DoesWindowNameExist(windowName) then
+			WindowAddAnchor("RequestTargetIdInfo", "topright", windowName, "bottomleft", 0, -6)
+		end
+		WindowSetShowing("RequestTargetIdInfo", true)
+		WindowRegisterEventHandler("RequestTargetIdInfo", SystemData.Events.TARGET_SEND_ID_CLIENT, "HotbarSystem.RequestTargetInfoReceived")
+	end
+end
+
+function HotbarSystem.ScanAndMigrateBandageSlots()
+	if HotbarSystem.IsPopulatingBandageMacro or not SystemData or not SystemData.UserAction then
+		return
+	end
+	local barId = (SystemData.MacroSystem and SystemData.MacroSystem.STATIC_MACRO_ID) or 1000
+	if HotbarHasItem and UserActionGetType and UserActionGetId then
+		for _, hbId in ipairs(CollectActiveHotbarIdsForWwa()) do
+			for slot = 1, 12 do
+				if HotbarHasItem(hbId, slot) then
+					local okT, aType = pcall(UserActionGetType, hbId, slot, 0)
+					local okI, aId   = pcall(UserActionGetId, hbId, slot, 0)
+					aId = okI and tonumber(aId) or 0
+					if okT and aType == SystemData.UserAction.TYPE_MACRO_REFERENCE then
+						-- [BUG-645 / BUG-646] Auto-upgrade legacy/collided icons (0 / 793 / 794 / 890101 / 890102) on existing 5760/5761 runners
+						-- to dedicated icons (890105 / 890106) without touching hotkey bindings or target settings.
+						local bandAid = HotbarSystem.GetBandageRunnerActionId(hbId, slot, 0)
+						local def = bandAid and HotbarSystem.BANDAGE_RUNNER_DEFS[bandAid]
+						if def and def.iconId and aId > 0 and MacroSystemGetMacroIndexById then
+							local mIdx = tonumber(MacroSystemGetMacroIndexById(aId)) or 0
+							if mIdx > 0 then
+								local okMI, mIcon = pcall(UserActionGetIconId, barId, mIdx, 0)
+								local okSI, sIcon = pcall(UserActionGetIconId, hbId, slot, 0)
+								local mIconN = (okMI and tonumber(mIcon)) or 0
+								local sIconN = (okSI and tonumber(sIcon)) or 0
+								local isLegacyMacroIcon = (mIconN == 0 or mIconN == 793 or mIconN == 794 or mIconN == 890101 or mIconN == 890102)
+								local isLegacySlotIcon  = (sIconN == 0 or sIconN == 793 or sIconN == 794 or sIconN == 890101 or sIconN == 890102)
+								if isLegacyMacroIcon or isLegacySlotIcon then
+									HotbarSystem.IsPopulatingBandageMacro = true
+									if isLegacyMacroIcon and UserActionSetIconId then
+										pcall(UserActionSetIconId, barId, mIdx, 0, def.iconId)
+									end
+									if isLegacySlotIcon and UserActionSetIconId then
+										pcall(UserActionSetIconId, hbId, slot, 0, def.iconId)
+									end
+									HotbarSystem.IsPopulatingBandageMacro = false
+									local element = "Hotbar" .. tostring(hbId) .. "Button" .. tostring(slot)
+									if HotbarSystem.SetHotbarIcon and DoesWindowNameExist and DoesWindowNameExist(element) then
+										pcall(HotbarSystem.SetHotbarIcon, element, def.iconId)
+									end
+								end
+							end
+						end
+					elseif okT and aType ~= SystemData.UserAction.TYPE_MACRO_REFERENCE then
+						local migrateAid = nil
+						local sp = ReadWwaSpeechStr(hbId, slot, 0)
+						local isLegacyRenderBench = (aId == 5760 and sp ~= "" and string.find(sp, "RenderBench", 1, true) ~= nil)
+						if not isLegacyRenderBench then
+							if aId == 5760 or aId == 5761 then
+								migrateAid = aId
+							elseif sp ~= "" then
+								if string.find(sp, "HotbarSystem.UseBandageSelf", 1, true) ~= nil then
+									migrateAid = 5760
+								elseif string.find(sp, "HotbarSystem.UseBandageTarget", 1, true) ~= nil then
+									migrateAid = 5761
+								end
+							end
+						end
+						if migrateAid then
+							HotbarSystem.EnsureBandageRunnerOnSlot(hbId, slot, migrateAid)
+						end
+					end
+				end
+			end
+		end
+	end
+	HotbarSystem.CleanupOrphanedBandageRunnerMacros()
+end
+HotbarSystem.EnsureBandageRunnersOnAllHotbars = HotbarSystem.ScanAndMigrateBandageSlots
+
+function HotbarSystem.ShowBandageRunnerTooltip(windowName, slotWin, hotbarId, itemIndex, bindingText)
+	local aid = HotbarSystem.GetBandageRunnerActionId(hotbarId, itemIndex, 0)
+	local def = aid and HotbarSystem.BANDAGE_RUNNER_DEFS[aid]
+	if not def then
+		return false
+	end
+	local W = (Artemis and Artemis.W) or StringToWString
+	local WRaw = (Artemis and Artemis.W_Raw) or W
+	local isEn = (Artemis and Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
+	local mode, sid = HotbarSystem.GetBandageRunnerConfig(hotbarId, itemIndex, 0)
+	local modeLabel
+	if aid == 5760 or mode == "self" then
+		modeLabel = isEn and "Target: Self" or "対象: 自分"
+	elseif mode == "cursor" then
+		modeLabel = isEn and "Target: Cursor" or "対象: カーソル"
+	elseif mode == "stored" and sid > 0 then
+		local tName = HotbarSystem.ResolveBandageStoredTargetName(sid)
+		modeLabel = string.format(isEn and "Target: Stored (%s)" or "対象: ターゲット登録 (%s)", tName)
+	else
+		modeLabel = isEn and "Target: Current Target" or "対象: 現在のターゲット"
+	end
+	local qty = HotbarSystem.CountBandagesInBackpackOrBelt()
+	local qtyLine = string.format(isEn and "Bandages (BP + Belt): %d" or "残包帯 (バッグ＋ベルト合計): %d 枚", qty)
+	local bodyW = W(def.bodyJa) .. L"\n" .. WRaw(modeLabel .. "\n" .. qtyLine)
+	if ItemProperties and ItemProperties.SetActiveItem then
+		ItemProperties.SetActiveItem({
+			windowName = windowName or slotWin or "ActionsWindow",
+			itemId     = aid,
+			detail     = ItemProperties.DETAIL_LONG,
+			itemType   = WindowData.ItemProperties.TYPE_WSTRINGDATA,
+			binding    = bindingText or L"",
+			title      = W(def.titleJa),
+			body       = bodyW,
+		})
+		return true
+	end
+	return false
+end
+
+-- [BUG-642] Bandage 2-Step Native Runner & First Aid Belt Regression Self-Test (4 Cases)
+function HotbarSystem.RunBandageRunnerSelfTest()
+	local failures = {}
+	local function check(cond, msg)
+		if not cond then failures[#failures + 1] = msg end
+	end
+
+	local MOCK_BP     = 99964201
+	local MOCK_BELT   = 99964202
+	local MOCK_WAIST  = 99964203
+	local MOCK_BAND1  = 99964211
+	local MOCK_BAND2  = 99964212
+	local MOCK_BAND3  = 99964213
+	local MOCK_MACRO  = 99964250
+	local MOCK_MIDX   = 999
+
+	local origGetBp      = HotbarSystem.GetPlayerBackpackId
+	local origGetWaist   = HotbarSystem.GetEquippedWaistContainerId
+	local origHave       = DoesPlayerHaveItem
+	local origIsBelt     = ItemProperties and ItemProperties.IsFirstAidBeltItem
+	local origGetMIdx    = MacroSystemGetMacroIndexById
+	local origIsBandM    = HotbarSystem.IsBandageRunnerMacroIndex
+	local origNumAct     = UserActionMacroGetNumActions
+	local origRemAct     = UserActionMacroRemoveAction
+	local origAddAct     = UserActionMacroAddNewAction
+	local origHasTT      = UserActionHasTargetType
+	local origSetTT      = UserActionSetTargetType
+	local origSetTid     = UserActionSetTargetId
+	local origSetIcon    = UserActionSetIconId
+	local origDelDelay   = UserActionDelaySetDelay
+	local origLegacy     = SystemData and SystemData.Settings and SystemData.Settings.GameOptions and SystemData.Settings.GameOptions.legacyTargeting
+	local origKnownPlSub   = ContainerWindow and ContainerWindow.KnownPlayerSubBagItems
+	local origKnownSub     = ContainerWindow and ContainerWindow.KnownSubBagItems
+	local origKnownMeta    = ContainerWindow and ContainerWindow.KnownSubBagItemMeta
+	local origInBpHier     = ContainerWindow and ContainerWindow.IsInPlayerBackpackHierarchy
+	local origSubBagSeq    = ContainerWindow and ContainerWindow.PlayerSubBagChangeSeq
+	local origChatPrint    = WindowUtils and WindowUtils.ChatPrint
+	local origBuff1069     = BuffDebuff and BuffDebuff.BuffData and BuffDebuff.BuffData[1069]
+	local origBuff1101     = BuffDebuff and BuffDebuff.BuffData and BuffDebuff.BuffData[1101]
+	local origTimer1069    = BuffDebuff and BuffDebuff.Timers and BuffDebuff.Timers[1069]
+	local origTimer1101    = BuffDebuff and BuffDebuff.Timers and BuffDebuff.Timers[1101]
+	local origGuardHeal    = HotbarSystem.IsBandageGuardEnabled("healing")
+	local origGuardVet     = HotbarSystem.IsBandageGuardEnabled("veterinary")
+	local origGuardMsgAt   = HotbarSystem._LastBandageGuardMsgAt
+	local origState1069    = HotbarSystem._BandageBuffState and HotbarSystem._BandageBuffState[1069]
+	local origState1101    = HotbarSystem._BandageBuffState and HotbarSystem._BandageBuffState[1101]
+
+	local emittedType, emittedId, emittedTT, emittedTid = nil, nil, nil, nil
+
+	local ok, err = pcall(function()
+		WindowData = WindowData or {}
+		WindowData.ContainerWindow = WindowData.ContainerWindow or {}
+		WindowData.ObjectInfo      = WindowData.ObjectInfo      or {}
+		-- Isolate live player sub-bag caches, hierarchy checks & active bandage buffs so live state never interferes
+		if HotbarSystem._BandageBuffState then
+			HotbarSystem._BandageBuffState[1069] = nil
+			HotbarSystem._BandageBuffState[1101] = nil
+		end
+		if BuffDebuff then
+			BuffDebuff.BuffData = BuffDebuff.BuffData or {}
+			BuffDebuff.Timers   = BuffDebuff.Timers   or {}
+			BuffDebuff.BuffData[1069] = nil
+			BuffDebuff.BuffData[1101] = nil
+			BuffDebuff.Timers[1069]   = nil
+			BuffDebuff.Timers[1101]   = nil
+		end
+		if ContainerWindow then
+			ContainerWindow.KnownPlayerSubBagItems      = {}
+			ContainerWindow.KnownSubBagItems            = {}
+			ContainerWindow.KnownSubBagItemMeta         = {}
+			ContainerWindow.IsInPlayerBackpackHierarchy = function(cid) return cid == MOCK_BELT end
+		end
+		if WindowUtils then
+			WindowUtils.ChatPrint = function() end
+		end
+
+		HotbarSystem.GetPlayerBackpackId = function() return MOCK_BP end
+		HotbarSystem.GetEquippedWaistContainerId = function() return MOCK_WAIST end
+		DoesPlayerHaveItem = function(id)
+			return (id == MOCK_BELT or id == MOCK_BAND1 or id == MOCK_BAND2 or id == MOCK_BAND3)
+		end
+		if ItemProperties then
+			ItemProperties.IsFirstAidBeltItem = function(inf)
+				if inf and inf._mockFirstAidBelt == true then return true end
+				return false
+			end
+		end
+
+		-- Case 1a: Backpack direct bandage (3817)
+		WindowData.ContainerWindow[MOCK_BP] = { numItems = 1, ContainedItems = { { objectId = MOCK_BAND1 } } }
+		WindowData.ObjectInfo[MOCK_BAND1]   = { objectType = 3817, quantity = 50 }
+		WindowData.ObjectInfo[MOCK_WAIST]   = { objectType = 5435, name = L"Crimson Cincture" } -- normal non-container waist
+		local bp1, belt1, _, _, unl1 = HotbarSystem.FindBandageInBackpackOrBelt()
+		check(bp1 == MOCK_BAND1 and belt1 == 0 and unl1 == false, "BUG642 Case1a: BP 3817 found & Crimson not misclassified")
+
+		-- Case 1b: Unequipped backpack First Aid Belt via KnownPlayerSubBagItems (without ObjectInfo!)
+		WindowData.ContainerWindow[MOCK_BP] = { numItems = 1, ContainedItems = { { objectId = MOCK_BELT } } }
+		WindowData.ObjectInfo[MOCK_BAND2]   = nil
+		if ContainerWindow then
+			ContainerWindow.KnownPlayerSubBagItems[MOCK_BELT] = { MOCK_BAND2 }
+			ContainerWindow.KnownSubBagItemMeta[MOCK_BAND2]   = { objectType = 3617, hueId = 0, quantity = 315 }
+		end
+		local bp2, belt2, _, _, unl2 = HotbarSystem.FindBandageInBackpackOrBelt()
+		check(bp2 == MOCK_BAND2 and unl2 == false, "BUG642 Case1b: cached sub-bag First Aid Belt bandage found")
+
+		-- Case 1c: Equipped waist First Aid Belt
+		if ContainerWindow then ContainerWindow.KnownPlayerSubBagItems[MOCK_BELT] = nil end
+		WindowData.ContainerWindow[MOCK_BP]    = { numItems = 0, ContainedItems = {} }
+		WindowData.ContainerWindow[MOCK_WAIST] = { numItems = 1, ContainedItems = { { objectId = MOCK_BAND3 } } }
+		WindowData.ObjectInfo[MOCK_BAND3]      = { objectType = 3617, quantity = 100 }
+		local bp3, belt3, _, wLoad3, unl3 = HotbarSystem.FindBandageInBackpackOrBelt()
+		check(bp3 == 0 and belt3 == MOCK_BAND3 and wLoad3 == true and unl3 == false, "BUG642 Case1c: equipped waist belt found")
+
+		-- Case 1d: Unloaded Crimson Cincture waist -> hasUnloadedBelt MUST be false; unloaded First Aid Belt -> true
+		WindowData.ContainerWindow[MOCK_WAIST] = nil
+		WindowData.ObjectInfo[MOCK_WAIST] = { objectType = 5435, name = L"Crimson Cincture" }
+		local _, _, _, _, unl4a = HotbarSystem.FindBandageInBackpackOrBelt()
+		check(unl4a == false, "BUG642 Case1d1: normal waist gear never triggers unloaded belt warning")
+		WindowData.ObjectInfo[MOCK_WAIST] = { objectType = 41403, name = L"First Aid Belt", _mockFirstAidBelt = true }
+		local _, _, _, _, unl4b = HotbarSystem.FindBandageInBackpackOrBelt()
+		check(unl4b == true, "BUG642 Case1d2: real unloaded First Aid Belt sets hasUnloadedBelt==true")
+
+		-- Case 2: PrepareBandageRunner Step 2 native TYPE_USE_ITEM + TargetType / TargetId across all 4 modes
+		WindowData.ContainerWindow[MOCK_WAIST] = { numItems = 1, ContainedItems = { { objectId = MOCK_BAND3 } } }
+		MacroSystemGetMacroIndexById = function(mid) return (mid == MOCK_MACRO) and MOCK_MIDX or 0 end
+		HotbarSystem.IsBandageRunnerMacroIndex = function(idx) return idx == MOCK_MIDX end
+		UserActionMacroGetNumActions = function() return 2 end
+		UserActionMacroRemoveAction  = function() end
+		UserActionMacroAddNewAction  = function(_, _, t, id) emittedType, emittedId = t, id end
+		UserActionHasTargetType      = function() return true end
+		UserActionSetTargetType      = function(_, _, _, tt) emittedTT = tt end
+		UserActionSetTargetId        = function(_, _, _, tid) emittedTid = tid end
+		UserActionSetIconId          = function() end
+		UserActionDelaySetDelay      = function() end
+		if SystemData and SystemData.Settings and SystemData.Settings.GameOptions then
+			SystemData.Settings.GameOptions.legacyTargeting = false
+		end
+
+		local TT = SystemData.Hotbar.TargetType
+		emittedType, emittedId, emittedTT, emittedTid = nil, nil, nil, nil
+		HotbarSystem.PrepareBandageRunner(MOCK_MACRO, 5760, "self", 0)
+		check(emittedType == SystemData.UserAction.TYPE_USE_ITEM and emittedId == MOCK_BAND3 and emittedTT == TT.TARGETTYPE_SELF,
+			"BUG642 Case2a: 5760 emits native USE_ITEM + TARGETTYPE_SELF")
+
+		emittedType, emittedId, emittedTT, emittedTid = nil, nil, nil, nil
+		HotbarSystem.PrepareBandageRunner(MOCK_MACRO, 5761, "current", 0)
+		check(emittedType == SystemData.UserAction.TYPE_USE_ITEM and emittedId == MOCK_BAND3 and emittedTT == TT.TARGETTYPE_CURRENT,
+			"BUG642 Case2b: 5761 current emits TARGETTYPE_CURRENT")
+
+		emittedType, emittedId, emittedTT, emittedTid = nil, nil, nil, nil
+		HotbarSystem.PrepareBandageRunner(MOCK_MACRO, 5761, "cursor", 0)
+		check(emittedType == SystemData.UserAction.TYPE_USE_ITEM and emittedId == MOCK_BAND3 and emittedTT == TT.TARGETTYPE_CURSOR,
+			"BUG642 Case2c: 5761 cursor emits TARGETTYPE_CURSOR")
+
+		emittedType, emittedId, emittedTT, emittedTid = nil, nil, nil, nil
+		HotbarSystem.PrepareBandageRunner(MOCK_MACRO, 5761, "stored", 123456)
+		check(emittedType == SystemData.UserAction.TYPE_USE_ITEM and emittedId == MOCK_BAND3
+			and emittedTT == TT.TARGETTYPE_OBJECT_ID and emittedTid == 123456,
+			"BUG642 Case2d: 5761 stored emits TARGETTYPE_OBJECT_ID + TargetId=123456")
+
+		-- Case 3: Format & Parse Step 1 roundtrip
+		local s1 = HotbarSystem.FormatBandageRunnerStep1(MOCK_MACRO, 5761, "stored", 123456)
+		local pAid, pMode, pSid = HotbarSystem.ParseBandageRunnerStep1(s1)
+		check(pAid == 5761 and pMode == "stored" and pSid == 123456, "BUG642 Case3: Step1 format/parse roundtrip")
+
+		-- [BUG-644] Case 4: InspectContainerOPLForAutoScan First Aid Belt & Quiver + SnapshotPlayerSubBagItems handoff
+		if ContainerWindow and ContainerWindow._InspectContainerOPLForAutoScan then
+			local WRaw = (Artemis and Artemis.W_Raw) or (Artemis and Artemis.W) or towstring
+			local beltProps = {
+				PropertiesTids = { 1072210, 1072789 },
+				PropertiesList = {
+					WRaw("応急処置ベルト"), -- loc-skip:opl-match
+					WRaw("重量軽減 50%"), -- loc-skip:opl-match
+					WRaw("重量: 16 ストーン"), -- loc-skip:opl-match
+				},
+			}
+			local bCont, bHaz = ContainerWindow._InspectContainerOPLForAutoScan(beltProps, 0)
+			check(bCont == true and bHaz == false, "BUG644 Case4a: First Aid Belt without Contents TID recognized as container")
+
+			local quiverProps = {
+				PropertiesTids = { 1075265 },
+				PropertiesList = { WRaw("Elven Quiver"), WRaw("Ammo: 100/500") },
+			}
+			local qCont, qHaz = ContainerWindow._InspectContainerOPLForAutoScan(quiverProps, 0)
+			check(qCont == true and qHaz == false, "BUG644 Case4b: Quiver with 1075265 recognized as container")
+
+			if ContainerWindow.SnapshotPlayerSubBagItems then
+				WindowData.ContainerWindow[MOCK_BELT] = { numItems = 1, ContainedItems = { { objectId = MOCK_BAND2 } } }
+				WindowData.ObjectInfo[MOCK_BAND2] = { objectType = 3617, hueId = 0, quantity = 315 }
+				ContainerWindow.SnapshotPlayerSubBagItems(MOCK_BELT, false)
+				WindowData.ContainerWindow[MOCK_BELT] = nil
+				WindowData.ContainerWindow[MOCK_WAIST] = nil
+				WindowData.ContainerWindow[MOCK_BP] = { numItems = 1, ContainedItems = { { objectId = MOCK_BELT } } }
+				WindowData.ObjectInfo[MOCK_BAND2] = nil
+				local snapBp = HotbarSystem.FindBandageInBackpackOrBelt()
+				check(snapBp == MOCK_BAND2, "BUG644 Case4c: SnapshotPlayerSubBagItems -> FindBandageInBackpackOrBelt finds bandage after close")
+			end
+
+			-- [BUG-646] Case 5a: pData == nil with ObjectInfo-only First Aid Belt & Quiver -> true
+			WindowData.ObjectInfo[MOCK_BELT] = { objectType = 41403, name = WRaw("First Aid Belt"), _mockFirstAidBelt = true }
+			local oiCont, oiHaz = ContainerWindow._InspectContainerOPLForAutoScan(nil, MOCK_BELT)
+			check(oiCont == true and oiHaz == false, "BUG646 Case5a: ObjectInfo-only First Aid Belt (pData=nil) recognized as container")
+		end
+
+		-- [BUG-646] Case 5b: Unloaded First Aid Belt emits native Step 2 TYPE_USE_ITEM(unloadedBeltId) & arms silent capture
+		WindowData.ContainerWindow[MOCK_BP]    = { numItems = 0, ContainedItems = {} }
+		WindowData.ContainerWindow[MOCK_WAIST] = nil
+		if ContainerWindow and ContainerWindow.KnownPlayerSubBagItems then
+			ContainerWindow.KnownPlayerSubBagItems[MOCK_BELT]  = nil
+			ContainerWindow.KnownPlayerSubBagItems[MOCK_WAIST] = nil
+		end
+		WindowData.ObjectInfo[MOCK_WAIST] = { objectType = 41403, name = L"First Aid Belt", _mockFirstAidBelt = true }
+		if HotbarSystem._LastBeltNativeOpenAt then
+			HotbarSystem._LastBeltNativeOpenAt[MOCK_WAIST] = nil
+		end
+		local armedBeltId = 0
+		local origArm = ContainerWindow and ContainerWindow.ArmSilentSingleSubBagCapture
+		if ContainerWindow then
+			ContainerWindow.ArmSilentSingleSubBagCapture = function(cid)
+				armedBeltId = cid
+				return true
+			end
+		end
+		emittedType, emittedId = nil, nil
+		HotbarSystem.PrepareBandageRunner(MOCK_MACRO, 5761, "current", 0)
+		if ContainerWindow then ContainerWindow.ArmSilentSingleSubBagCapture = origArm end
+		check(emittedType == SystemData.UserAction.TYPE_USE_ITEM and emittedId == MOCK_WAIST and armedBeltId == MOCK_WAIST,
+			"BUG646 Case5b: unloaded belt emits native Step 2 TYPE_USE_ITEM(beltId) & arms silent capture")
+
+		-- [BUG-646] Case 5c: BANDAGE_RUNNER_DEFS uses non-colliding icons 890105 / 890106
+		check(HotbarSystem.BANDAGE_RUNNER_DEFS[5760].iconId == 890105 and HotbarSystem.BANDAGE_RUNNER_DEFS[5761].iconId == 890106,
+			"BUG646 Case5c: 5760/5761 use 890105/890106 (no Pro CombatAssist 890101-890104 collision)")
+
+		-- [BUG-647] Case 6: Bandage Re-Apply Guard (Healing Buff 1069 / Veterinary Buff 1101 / expired timer safety)
+		if BuffDebuff and BuffDebuff.BuffData and BuffDebuff.Timers then
+			WindowData.ContainerWindow[MOCK_BP]    = { numItems = 0, ContainedItems = {} }
+			WindowData.ContainerWindow[MOCK_WAIST] = { numItems = 1, ContainedItems = { { objectId = MOCK_BAND3 } } }
+			WindowData.ObjectInfo[MOCK_BAND3]      = { objectType = 3617, quantity = 100 }
+
+			-- Case 6a: Healing Buff 1069 active -> Healing guard ON blocks (TYPE_DELAY), Healing guard OFF allows (even with Vet ON)
+			BuffDebuff.BuffData[1069] = { HasTimer = true }
+			BuffDebuff.Timers[1069]   = 4.5
+			BuffDebuff.BuffData[1101] = nil
+			BuffDebuff.Timers[1101]   = nil
+			HotbarSystem.SetBandageGuardEnabled("healing", true)
+			HotbarSystem.SetBandageGuardEnabled("veterinary", true)
+			emittedType, emittedId = nil, nil
+			local r6a1 = HotbarSystem.PrepareBandageRunner(MOCK_MACRO, 5760, "self", 0)
+			check(r6a1 == false and emittedType == SystemData.UserAction.TYPE_DELAY,
+				"BUG647 Case6a1: Healing buff 1069 + guard ON blocks with TYPE_DELAY")
+
+			HotbarSystem.SetBandageGuardEnabled("healing", false)
+			emittedType, emittedId = nil, nil
+			local r6a2 = HotbarSystem.PrepareBandageRunner(MOCK_MACRO, 5760, "self", 0)
+			check(r6a2 == true and emittedType == SystemData.UserAction.TYPE_USE_ITEM and emittedId == MOCK_BAND3,
+				"BUG647 Case6a2: Healing buff 1069 + Healing guard OFF allows TYPE_USE_ITEM")
+
+			-- Case 6b: Veterinary Buff 1101 active -> Vet guard ON blocks, Vet guard OFF allows (even with Healing ON)
+			BuffDebuff.BuffData[1069] = nil
+			BuffDebuff.Timers[1069]   = nil
+			BuffDebuff.BuffData[1101] = { HasTimer = true }
+			BuffDebuff.Timers[1101]   = 2.0
+			HotbarSystem.SetBandageGuardEnabled("healing", true)
+			HotbarSystem.SetBandageGuardEnabled("veterinary", true)
+			emittedType, emittedId = nil, nil
+			local r6b1 = HotbarSystem.PrepareBandageRunner(MOCK_MACRO, 5761, "current", 0)
+			check(r6b1 == false and emittedType == SystemData.UserAction.TYPE_DELAY,
+				"BUG647 Case6b1: Veterinary buff 1101 + guard ON blocks with TYPE_DELAY")
+
+			HotbarSystem.SetBandageGuardEnabled("veterinary", false)
+			emittedType, emittedId = nil, nil
+			local r6b2 = HotbarSystem.PrepareBandageRunner(MOCK_MACRO, 5761, "current", 0)
+			check(r6b2 == true and emittedType == SystemData.UserAction.TYPE_USE_ITEM and emittedId == MOCK_BAND3,
+				"BUG647 Case6b2: Veterinary buff 1101 + Vet guard OFF allows TYPE_USE_ITEM")
+
+			-- Case 6c: Expired timer (HasTimer==true, Timers[1069]==0) -> never permanently locks
+			BuffDebuff.BuffData[1069] = { HasTimer = true }
+			BuffDebuff.Timers[1069]   = 0
+			BuffDebuff.BuffData[1101] = nil
+			BuffDebuff.Timers[1101]   = nil
+			HotbarSystem.SetBandageGuardEnabled("healing", true)
+			emittedType, emittedId = nil, nil
+			local r6c = HotbarSystem.PrepareBandageRunner(MOCK_MACRO, 5760, "self", 0)
+			check(r6c == true and emittedType == SystemData.UserAction.TYPE_USE_ITEM and emittedId == MOCK_BAND3,
+				"BUG647 Case6c: expired timer (rem==0) never locks bandage guard")
+
+			-- [BUG-648] Case 7a: Restored zombie Buff 1101 (HasTimer=false, no live _BandageBuffState) -> NEVER blocks & purges zombie
+			local WRaw = (Artemis and Artemis.W_Raw) or (Artemis and Artemis.W) or towstring
+			BuffDebuff.BuffData[1069] = nil
+			BuffDebuff.Timers[1069]   = nil
+			BuffDebuff.BuffData[1101] = { HasTimer = false }
+			BuffDebuff.Timers[1101]   = nil
+			HotbarSystem._BandageBuffState[1101] = nil
+			HotbarSystem.SetBandageGuardEnabled("veterinary", true)
+			emittedType, emittedId = nil, nil
+			local r7a = HotbarSystem.PrepareBandageRunner(MOCK_MACRO, 5761, "current", 0)
+			check(r7a == true and emittedType == SystemData.UserAction.TYPE_USE_ITEM and emittedId == MOCK_BAND3
+				and BuffDebuff.BuffData[1101] == nil,
+				"BUG648 Case7a: zombie HasTimer=false Buff 1101 never blocks and auto-purges")
+
+			-- [BUG-648] Case 7b: Live HasTimer=false Buff 1101 blocks while within 12s cap, auto-expires after 12s
+			BuffDebuff.BuffData[1101] = { HasTimer = false }
+			BuffDebuff.Timers[1101]   = nil
+			HotbarSystem.OnBandageBuffAdded(1101, false, 0)
+			local blk7b1, kind7b1, rem7b1 = HotbarSystem.GetActiveBandageBlockInfo()
+			check(blk7b1 == true and kind7b1 == "veterinary" and rem7b1 > 0,
+				"BUG648 Case7b1: live HasTimer=false Buff 1101 blocks with positive countdown")
+			HotbarSystem._BandageBuffState[1101].expireAt = ((Interface and tonumber(Interface.TimeSinceLogin)) or 0) - 0.5
+			local blk7b2 = HotbarSystem.GetActiveBandageBlockInfo()
+			check(blk7b2 == false and BuffDebuff.BuffData[1101] == nil,
+				"BUG648 Case7b2: live HasTimer=false Buff 1101 auto-unblocks & purges after 12s cap")
+
+			-- [BUG-648] Case 7c: Chat completion / resurrect-wait messages immediately clear live HasTimer=false Buff 1101
+			BuffDebuff.BuffData[1101] = { HasTimer = false }
+			HotbarSystem.OnBandageBuffAdded(1101, false, 0)
+			local clearedRes = HotbarSystem.CheckBandageEndSystemMessage(0, WRaw("数分待ってから蘇生してください")) -- loc-skip:opl-match
+			check(clearedRes == true and HotbarSystem._BandageBuffState[1101] == nil and BuffDebuff.BuffData[1101] == nil,
+				"BUG648 Case7c1: resurrect-wait chat immediately clears HasTimer=false Buff 1101")
+
+			BuffDebuff.BuffData[1069] = { HasTimer = false }
+			HotbarSystem.OnBandageBuffAdded(1069, false, 0)
+			local clearedDone = HotbarSystem.CheckBandageEndSystemMessage(0, WRaw("包帯を巻き終わった")) -- loc-skip:opl-match
+			check(clearedDone == true and HotbarSystem._BandageBuffState[1069] == nil and BuffDebuff.BuffData[1069] == nil,
+				"BUG648 Case7c2: bandage finish chat immediately clears HasTimer=false Buff 1069")
+
+			-- [BUG-648] Case 7d: Unloaded First Aid Belt silent auto-load proceeds even while bandage buff is active
+			WindowData.ContainerWindow[MOCK_BP]    = { numItems = 0, ContainedItems = {} }
+			WindowData.ContainerWindow[MOCK_WAIST] = nil
+			WindowData.ObjectInfo[MOCK_WAIST]      = { objectType = 41403, name = L"First Aid Belt", _mockFirstAidBelt = true }
+			if HotbarSystem._LastBeltNativeOpenAt then HotbarSystem._LastBeltNativeOpenAt[MOCK_WAIST] = nil end
+			BuffDebuff.BuffData[1069] = { HasTimer = true }
+			BuffDebuff.Timers[1069]   = 5.0
+			HotbarSystem.SetBandageGuardEnabled("healing", true)
+			local armed7d = 0
+			local origArm7d = ContainerWindow and ContainerWindow.ArmSilentSingleSubBagCapture
+			if ContainerWindow then
+				ContainerWindow.ArmSilentSingleSubBagCapture = function(cid) armed7d = cid; return true end
+			end
+			emittedType, emittedId = nil, nil
+			HotbarSystem.PrepareBandageRunner(MOCK_MACRO, 5761, "current", 0)
+			if ContainerWindow then ContainerWindow.ArmSilentSingleSubBagCapture = origArm7d end
+			check(emittedType == SystemData.UserAction.TYPE_USE_ITEM and emittedId == MOCK_WAIST and armed7d == MOCK_WAIST,
+				"BUG648 Case7d: unloaded belt silent auto-load is not blocked by active bandage buff")
+
+			-- [BUG-648] Case 7e: BuffDebuff.SaveStateToSettings & RestoreStateFromSettings NEVER persist/restore 1069/1101
+			if BuffDebuff.SaveStateToSettings and BuffDebuff.RestoreStateFromSettings and Artemis and Artemis.DataStore then
+				local savedNums = {}
+				local savedBools = {}
+				local origDS = Artemis.DataStore
+				local origOrder = BuffDebuff.TableOrder
+				local origWinId = BuffDebuff.BuffWindowId
+				local origWriteFile = BuffDebuff.WriteFallbackFile
+				local origReadFile  = BuffDebuff.ReadFallbackFile
+				local origCwByPlayer = (ChatWindow and type(ChatWindow.Settings) == "table") and ChatWindow.Settings.ArtemisBuffsByPlayer or nil
+				local origPid = (WindowData and WindowData.PlayerStatus and WindowData.PlayerStatus.PlayerId) or 0
+				local mockPid = (tonumber(origPid) and tonumber(origPid) > 0) and tonumber(origPid) or 999648
+				local mockDS = {
+					SaveNumber  = function(k, v) savedNums[k] = v end,
+					LoadNumber  = function(k, d) return (savedNums[k] ~= nil) and savedNums[k] or d end,
+					SaveBoolean = function(k, v) savedBools[k] = (v == true) end,
+					LoadBoolean = function(k, d) if savedBools[k] ~= nil then return savedBools[k] end; return d == true end,
+					SaveWString = function() end,
+					LoadWString = function(_, d) return d or L"" end,
+				}
+				local ok7e = pcall(function()
+					Artemis.DataStore = mockDS
+					if ChatWindow and type(ChatWindow.Settings) == "table" then
+						ChatWindow.Settings.ArtemisBuffsByPlayer = {}
+					end
+					BuffDebuff.WriteFallbackFile = function() end
+					BuffDebuff.ReadFallbackFile  = function() return nil end
+					BuffDebuff.TableOrder        = { 1069, 1101 }
+					BuffDebuff.BuffWindowId      = { [1069] = true, [1101] = true }
+					BuffDebuff.BuffData[1069]    = { HasTimer = true, good = true }
+					BuffDebuff.Timers[1069]      = 5
+					BuffDebuff.BuffData[1101]    = { HasTimer = false, good = true }
+					BuffDebuff.Timers[1101]      = nil
+					BuffDebuff.SaveStateToSettings()
+					check((tonumber(savedNums["Artemis_Buff_Count"]) or -1) == 0,
+						"BUG648 Case7e1: SaveStateToSettings never saves transient buffs 1069/1101")
+
+					-- Now simulate legacy saved zombie 1101 & 1069 -> RestoreStateFromSettings MUST skip & purge them
+					savedBools["Artemis_Buff_AllowRestore"] = true
+					savedNums["Artemis_Buff_PlayerId"] = mockPid
+					savedNums["Artemis_Buff_Count"]    = 2
+					savedNums["Artemis_Buff_Id_1"]     = 1069
+					savedNums["Artemis_Buff_HasT_1"]   = 0
+					savedNums["Artemis_Buff_Id_2"]     = 1101
+					savedNums["Artemis_Buff_HasT_2"]   = 0
+					BuffDebuff.BuffData[1069]          = nil
+					BuffDebuff.BuffData[1101]          = nil
+					BuffDebuff.BuffWindowId            = {}
+					BuffDebuff.TableOrder              = {}
+					BuffDebuff.RestoreStateFromSettings()
+					check(BuffDebuff.BuffData[1069] == nil and BuffDebuff.BuffData[1101] == nil
+						and (tonumber(savedNums["Artemis_Buff_Count"]) or -1) == 0,
+						"BUG648 Case7e2: RestoreStateFromSettings skips & purges legacy zombie 1069/1101")
+				end)
+				Artemis.DataStore            = origDS
+				if ChatWindow and type(ChatWindow.Settings) == "table" then
+					ChatWindow.Settings.ArtemisBuffsByPlayer = origCwByPlayer
+				end
+				BuffDebuff.TableOrder        = origOrder
+				BuffDebuff.BuffWindowId      = origWinId
+				BuffDebuff.WriteFallbackFile = origWriteFile
+				BuffDebuff.ReadFallbackFile  = origReadFile
+				check(ok7e == true, "BUG648 Case7e: Save/Restore transient buff check ran cleanly")
+			end
+		end
+	end)
+
+	-- Restore originals & purge mock entries
+	HotbarSystem.SetBandageGuardEnabled("healing", origGuardHeal)
+	HotbarSystem.SetBandageGuardEnabled("veterinary", origGuardVet)
+	HotbarSystem._LastBandageGuardMsgAt      = origGuardMsgAt
+	if HotbarSystem._BandageBuffState then
+		HotbarSystem._BandageBuffState[1069] = origState1069
+		HotbarSystem._BandageBuffState[1101] = origState1101
+	end
+	if BuffDebuff then
+		if BuffDebuff.BuffData then
+			BuffDebuff.BuffData[1069] = origBuff1069
+			BuffDebuff.BuffData[1101] = origBuff1101
+		end
+		if BuffDebuff.Timers then
+			BuffDebuff.Timers[1069] = origTimer1069
+			BuffDebuff.Timers[1101] = origTimer1101
+		end
+	end
+	HotbarSystem.GetPlayerBackpackId         = origGetBp
+	HotbarSystem.GetEquippedWaistContainerId = origGetWaist
+	DoesPlayerHaveItem                       = origHave
+	if ItemProperties then ItemProperties.IsFirstAidBeltItem = origIsBelt end
+	MacroSystemGetMacroIndexById             = origGetMIdx
+	HotbarSystem.IsBandageRunnerMacroIndex   = origIsBandM
+	UserActionMacroGetNumActions             = origNumAct
+	UserActionMacroRemoveAction              = origRemAct
+	UserActionMacroAddNewAction              = origAddAct
+	UserActionHasTargetType                  = origHasTT
+	UserActionSetTargetType                  = origSetTT
+	UserActionSetTargetId                    = origSetTid
+	UserActionSetIconId                      = origSetIcon
+	UserActionDelaySetDelay                  = origDelDelay
+	if SystemData and SystemData.Settings and SystemData.Settings.GameOptions then
+		SystemData.Settings.GameOptions.legacyTargeting = origLegacy
+	end
+	if ContainerWindow then
+		ContainerWindow.KnownPlayerSubBagItems      = origKnownPlSub
+		ContainerWindow.KnownSubBagItems            = origKnownSub
+		ContainerWindow.KnownSubBagItemMeta         = origKnownMeta
+		ContainerWindow.IsInPlayerBackpackHierarchy = origInBpHier
+		ContainerWindow.PlayerSubBagChangeSeq       = origSubBagSeq
+	end
+	if WindowUtils then
+		WindowUtils.ChatPrint = origChatPrint
+	end
+	for _, cid in ipairs({ MOCK_BP, MOCK_BELT, MOCK_WAIST }) do
+		if WindowData and WindowData.ContainerWindow then WindowData.ContainerWindow[cid] = nil end
+	end
+	for _, oid in ipairs({ MOCK_BAND1, MOCK_BAND2, MOCK_BAND3, MOCK_WAIST, MOCK_BELT }) do
+		if WindowData and WindowData.ObjectInfo then WindowData.ObjectInfo[oid] = nil end
+	end
+
+	if not ok then failures[#failures + 1] = "BUG642 runtime error: " .. tostring(err) end
+	return (#failures == 0), failures
+end
+
 function HotbarSystem.InitializeSkillCooldownListener()
 	local win = HotbarSystem.SKILL_CD_EVENT_WIN
 	if not DoesWindowNameExist(win) then
@@ -6926,7 +8492,8 @@ function HotbarSystem.CreateUserActionContextMenuOptions(hotbarId, itemIndex, su
 	local isArcaneRunner = (Artemis and Artemis.ArcaneEquip and Artemis.ArcaneEquip.IsRunnerSlot and Artemis.ArcaneEquip.IsRunnerSlot(hotbarId, itemIndex, subIndex)) or false
 	local isWwaRunner = (HotbarSystem.IsWwaRunnerSlot and HotbarSystem.IsWwaRunnerSlot(hotbarId, itemIndex, subIndex)) or false
 	local isNinjaRunner = (HotbarSystem.IsNinjaRunnerSlot and HotbarSystem.IsNinjaRunnerSlot(hotbarId, itemIndex, subIndex)) or false
-	local isManagedRunner = isSmartRunner or isArcaneRunner or isWwaRunner or isNinjaRunner
+	local isBandageRunner = (HotbarSystem.IsBandageRunnerSlot and HotbarSystem.IsBandageRunnerSlot(hotbarId, itemIndex, subIndex)) or false
+	local isManagedRunner = isSmartRunner or isArcaneRunner or isWwaRunner or isNinjaRunner or isBandageRunner
 	local editParam = { HotbarId = hotbarId, ItemIndex = itemIndex, SubIndex = subIndex, SlotWindow = slotWindow, ActionType = actionType }
 	if actionType == SystemData.UserAction.TYPE_MACRO_REFERENCE then
 		local macroId = UserActionGetId(hotbarId, itemIndex, 0)
@@ -7100,11 +8667,24 @@ end
 
 function HotbarSystem.RequestTargetInfoReceived()
 	local objectId = SystemData and SystemData.RequestInfo and SystemData.RequestInfo.ObjectId
-	if objectId and objectId ~= 0 and HotbarSystem.CurRequestInfoItem ~= nil then
-		HotbarSystem.SetEffectiveTargetId(HotbarSystem.CurRequestInfoItem.hotbarId, HotbarSystem.CurRequestInfoItem.itemIndex, HotbarSystem.CurRequestInfoItem.subIndex, objectId)
-		HotbarSystem.SetEffectiveTargetType(HotbarSystem.CurRequestInfoItem.hotbarId, HotbarSystem.CurRequestInfoItem.itemIndex, HotbarSystem.CurRequestInfoItem.subIndex, SystemData.Hotbar.TargetType.TARGETTYPE_OBJECT_ID)
-		HotbarSystem.UpdateTargetTypeIndicator(HotbarSystem.CurRequestInfoItem.windowName, HotbarSystem.CurRequestInfoItem.hotbarId, HotbarSystem.CurRequestInfoItem.itemIndex, HotbarSystem.CurRequestInfoItem.subIndex)
+	local req = HotbarSystem.CurRequestInfoItem
+	if objectId and objectId ~= 0 and req ~= nil then
+		if req.isBandageRunner and HotbarSystem.SetBandageRunnerTargetMode then
+			HotbarSystem.SetBandageRunnerTargetMode(req.hotbarId, req.itemIndex, "stored", objectId)
+			if WindowUtils and WindowUtils.ChatPrint then
+				local WRaw = (Artemis and Artemis.W_Raw) or (Artemis and Artemis.W) or StringToWString
+				local isEn = (Artemis and Artemis.Locale and Artemis.Locale.IsEnglish and Artemis.Locale.IsEnglish()) == true
+				local tName = HotbarSystem.ResolveBandageStoredTargetName and HotbarSystem.ResolveBandageStoredTargetName(objectId) or tostring(objectId)
+				local msg = string.format(isEn and "[Bandage] Stored target registered: %s" or "[包帯] ターゲットを登録しました: %s", tName)
+				WindowUtils.ChatPrint(WRaw(msg), SystemData.ChatLogFilters.SYSTEM)
+			end
+		else
+			HotbarSystem.SetEffectiveTargetId(req.hotbarId, req.itemIndex, req.subIndex, objectId)
+			HotbarSystem.SetEffectiveTargetType(req.hotbarId, req.itemIndex, req.subIndex, SystemData.Hotbar.TargetType.TARGETTYPE_OBJECT_ID)
+			HotbarSystem.UpdateTargetTypeIndicator(req.windowName, req.hotbarId, req.itemIndex, req.subIndex)
+		end
 	end
+	HotbarSystem.CurRequestInfoItem = nil
 	if DoesWindowNameExist("RequestTargetIdInfo") then
 		WindowSetShowing("RequestTargetIdInfo", false)
 		WindowUnregisterEventHandler("RequestTargetIdInfo", SystemData.Events.TARGET_SEND_ID_CLIENT)

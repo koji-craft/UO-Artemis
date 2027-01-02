@@ -1459,5 +1459,7 @@
     <Icon id="890098" texture="Icons/TestUI/testui_98_objhandle_filter.dds" name="Artemis Switch Object Handle Filter" />
     <Icon id="890099" texture="Icons/TestUI/testui_99_boat_autopilot.dds" name="Artemis Boat Autopilot to Map Pin" />
     <Icon id="890100" texture="Icons/TestUI/testui_100_hover_target.dds" name="Artemis Toggle Mouse Hover Target" />
+    <Icon id="890105" texture="Icons/TestUI/testui_101_belt_bandage_self.dds" name="Artemis First Aid Belt Bandage Self" />
+    <Icon id="890106" texture="Icons/TestUI/testui_102_belt_bandage_target.dds" name="Artemis First Aid Belt Bandage Target" />
 	</Assets>
 </Interface>

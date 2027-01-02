@@ -109,6 +109,7 @@ function MacroWindow.IsInternalRunnerMacro(macroIndex)
 	if not nameW or nameW == L"" then return false end
 	if nameW == L"AttackAll_Auto" or nameW == L"ArcaneEquip_Auto" or nameW == L"WWA_Auto"
 		or nameW == L"NinjaRange_Auto" or nameW == L"Fukiya_Auto" or nameW == L"ShurikenBelt_Auto"
+		or nameW == L"BandageSelf_Auto" or nameW == L"BandageTarget_Auto"
 		or wstring.find(nameW, L"^__Artemis") or wstring.find(nameW, L"^SmartTarget_") then
 		return true
 	end
@@ -260,7 +261,7 @@ MacroPickerWindow.MacroIcons = {
 	857408, 857409, 857410, 857411, 857412, 857413, 857414, 857415,
 	857416, 857417, 857418, 857419, 857420, 857421, 857422, 857423,
 	857424, 857425, 857426, 857427, 857428, 857429,
-	890085, 890087, 890088, 890089, 890090, 890091, 890092, 890093, 890095, 890096, 890097, 890098, 890099, 890100,
+	890085, 890087, 890088, 890089, 890090, 890091, 890092, 890093, 890095, 890096, 890097, 890098, 890099, 890100, 890105, 890106,
 }
 
 ----------------------------------------------------------------

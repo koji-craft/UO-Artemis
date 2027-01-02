@@ -377,6 +377,10 @@ end
 -- * MobileStatus::OnUnregister (0x0057AFE0 -> 0x0050ADA0 + 0x00635D80) DESTROYS StatusComponent (MobName + Notoriety)
 --   and sends Packet 0xBF Sub 0x0C (CloseStatusGump)!
 -- Therefore NEVER treat a raw non-nil table as populated without checking DS.IsMobileStatusPopulated(st).
+function DS.HasValidMobileHealth(st)
+	return type(st) == "table" and (tonumber(st.MaxHealth) or 0) > 0
+end
+
 function DS.IsMobileStatusPopulated(st)
 	if type(st) ~= "table" then
 		return false
@@ -398,53 +402,151 @@ function DS.RecoverStaleMobileStatusRef(mobileId, entry)
 	if mobileId <= 0 or not WindowData or not WindowData.MobileStatus or not RegisterWindowData then
 		return nil
 	end
-	-- CRITICAL: Never call UnregisterWindowData(MobileStatus) while the mobile is on screen!
-	-- In UOSA.exe, MobileStatus::OnLastUnregister (0x0057AFE0 -> 0x0050ADA0 + 0x00635D80)
-	-- destroys C++ StatusComponent (MobName + Notoriety) and sends Packet 0xBF 0x0C (CloseStatusGump).
+	-- [BUG-641] NEVER fabricate MobName/Notoriety into an empty MobileStatus placeholder
+	-- ({ CurrentHealth=0, MaxHealth=0 }), because doing so marks the stale placeholder as
+	-- populated and permanently prevents Packet 0x34 retry while leaving HP stuck at fake 100%.
+	-- Name/notoriety fallbacks already come from DS.KnownMobileMeta and WindowData.MobileName.
 	local didReg = false
 	if WindowData.MobileStatus[mobileId] == nil then
 		pcall(RegisterWindowData, WindowData.MobileStatus.Type, mobileId)
 		didReg = true
 	end
 	local st = WindowData.MobileStatus[mobileId]
-	if type(st) == "table" and not DS.IsMobileStatusPopulated(st) then
-		local nData = WindowData.MobileName and WindowData.MobileName[mobileId]
-		local known = DS.KnownMobileMeta and DS.KnownMobileMeta[mobileId]
-		local fallbackName = (nData and nData.MobName and nData.MobName ~= L"" and nData.MobName ~= "" and nData.MobName)
-			or (known and known.mobName and known.mobName ~= L"" and known.mobName ~= "" and known.mobName)
-			or nil
-		local fallbackNoto = (nData and tonumber(nData.Notoriety) and tonumber(nData.Notoriety) > 0 and tonumber(nData.Notoriety))
-			or (known and tonumber(known.notoriety) and tonumber(known.notoriety) > 0 and tonumber(known.notoriety))
-			or 0
-		if not fallbackName and ItemProperties and ItemProperties.GetObjectProperties then
-			local okP, pName = pcall(ItemProperties.GetObjectProperties, mobileId, 1, "DataStoreStatusBackfill")
-			if okP and pName then
-				if type(pName) == "table" then pName = pName[1] end
-				if pName and pName ~= L"" and pName ~= "" and type(pName) ~= "table" then
-					fallbackName = (type(pName) == "wstring") and pName or (Artemis.W and Artemis.W(tostring(pName)))
-				end
-			end
-		end
-		if fallbackName and (not st.MobName or st.MobName == L"" or st.MobName == "") then
-			st.MobName = fallbackName
-		end
-		if fallbackNoto > 0 and (tonumber(st.Notoriety) or 0) <= 0 then
-			st.Notoriety = fallbackNoto
-		end
-	end
-	local populated = DS.IsMobileStatusPopulated(st)
-	if populated then
+	if DS.IsMobileStatusPopulated(st) then
 		DS.RecordMobileMeta(mobileId, st)
 	end
+	local hasHealth = DS.HasValidMobileHealth(st)
 	if type(entry) == "table" then
 		if didReg and not entry.ownedRef then
 			entry.ownedRef = true
 		end
-		entry.awaitingAsync = not populated
+		entry.awaitingAsync = not hasHealth
 		entry.registeredAt  = DS.Now()
 		entry.recoverCount  = (tonumber(entry.recoverCount) or 0) + 1
 	end
 	return st
+end
+
+-- [BUG-641] Rate-limited Packet 0x34 (GetMobileStatus) re-subscription helper.
+-- Forces C++ MobileStatus refCount 0 -> 1 cleanly when a visible mobile's HP stream stalls
+-- (MaxHealth == 0, post-damage freeze, or re-entry after out-of-range/mount) while preserving
+-- KnownMobileMeta to avoid name/notoriety flicker and capping rate (3.0s/mobile, max 2/s global).
+DS._LastStatusRefreshAt      = DS._LastStatusRefreshAt      or {}
+DS._StatusRefreshGlobalTimes = DS._StatusRefreshGlobalTimes or {}
+
+function DS.RefreshMobileStatusSubscription(mobileId, reason)
+	if DS.IsShuttingDown or (Interface and Interface.IsShuttingDown) then
+		return false
+	end
+	mobileId = tonumber(mobileId) or 0
+	local playerId = DS.GetPlayerId()
+	if mobileId <= 0 or mobileId == playerId then
+		return false
+	end
+	if not WindowData or not WindowData.MobileStatus or not RegisterWindowData then
+		return false
+	end
+	if IsMobile and not IsMobile(mobileId) then
+		return false
+	end
+	if GetDistanceFromPlayer then
+		local dist = tonumber(GetDistanceFromPlayer(mobileId))
+		if not dist or dist < 0 or dist >= 18 then
+			return false
+		end
+	end
+
+	local now = DS.Now()
+	local lastMobAt = DS._LastStatusRefreshAt[mobileId]
+	if lastMobAt and (now - lastMobAt) < 3.0 then
+		return false
+	end
+
+	-- Global cap: max 2 re-subscriptions per 1.0s window across all mobiles
+	local gTimes = DS._StatusRefreshGlobalTimes
+	local writeIdx = 1
+	for i = 1, #gTimes do
+		if (now - gTimes[i]) < 1.0 then
+			gTimes[writeIdx] = gTimes[i]
+			writeIdx = writeIdx + 1
+		end
+	end
+	for i = writeIdx, #gTimes do
+		gTimes[i] = nil
+	end
+	if #gTimes >= 2 then
+		return false
+	end
+
+	-- Preserve name/notoriety metadata before resetting C++ MobileStatus refCount
+	local curSt = WindowData.MobileStatus[mobileId]
+	if type(curSt) == "table" then
+		DS.RecordMobileMeta(mobileId, curSt)
+	end
+	local curNm = WindowData.MobileName and WindowData.MobileName[mobileId]
+	if type(curNm) == "table" then
+		DS.RecordMobileMeta(mobileId, curNm)
+	end
+
+	DS._LastStatusRefreshAt[mobileId] = now
+	gTimes[#gTimes + 1] = now
+	-- Keep _LastStatusRefreshAt bounded
+	local mapCount = 0
+	for _ in pairs(DS._LastStatusRefreshAt) do mapCount = mapCount + 1 end
+	if mapCount > 256 then
+		for k, ts in pairs(DS._LastStatusRefreshAt) do
+			if (now - ts) > 15.0 then
+				DS._LastStatusRefreshAt[k] = nil
+			end
+		end
+	end
+
+	-- Drop C++ refCount cleanly to 0 (stops immediately once WindowData.MobileStatus[mobileId] == nil)
+	if UnregisterWindowData and WindowData.MobileStatus.Type then
+		for _ = 1, 6 do
+			if WindowData.MobileStatus[mobileId] == nil then
+				break
+			end
+			pcall(UnregisterWindowData, WindowData.MobileStatus.Type, mobileId)
+		end
+	end
+
+	-- Re-register immediately: C++ 0 -> 1 transition dispatches Packet 0x34 (GetMobileStatus)
+	pcall(RegisterWindowData, WindowData.MobileStatus.Type, mobileId)
+
+	local hasExternalSub = (MobileHealthBar and MobileHealthBar.hasWindow and MobileHealthBar.hasWindow[mobileId] == true)
+		or (TargetWindow and TargetWindow.HasTarget and tonumber(TargetWindow.TargetId) == mobileId)
+		or (PartyHealthBar and ((PartyHealthBar.hasWindow and PartyHealthBar.hasWindow[mobileId]) or (PartyHealthBar.HasWindow and PartyHealthBar.HasWindow(mobileId))))
+		or (OverheadText and OverheadText.RegisteredStatusIds and OverheadText.RegisteredStatusIds[mobileId] ~= nil)
+
+	local newSt = WindowData.MobileStatus[mobileId]
+	local entry = DS.Managed.MobileStatus[mobileId]
+	if entry then
+		entry.lastUsed      = now
+		entry.ownedRef      = not hasExternalSub
+		entry.extraRefs     = 0
+		entry.awaitingAsync = not DS.HasValidMobileHealth(newSt)
+		entry.registeredAt  = now
+	else
+		DS.Managed.MobileStatus[mobileId] = {
+			lastUsed      = now,
+			pinned        = false,
+			ownedRef      = not hasExternalSub,
+			extraRefs     = 0,
+			awaitingAsync = not DS.HasValidMobileHealth(newSt),
+			registeredAt  = now,
+			recoveredOnce = false,
+			recoverCount  = 0,
+		}
+	end
+
+	if MobileHealthBar and MobileHealthBar._StatusCache then
+		MobileHealthBar._StatusCache[mobileId] = nil
+	end
+	if TargetWindow and tonumber(TargetWindow.TargetId) == mobileId then
+		TargetWindow._SyncHpCur = nil
+	end
+	return true
 end
 
 function DS.EnsureMobileStatusPopulated(mobileId)
@@ -480,13 +582,13 @@ function DS.GetMobileStatus(mobileId, pin)
 	local entry = DS.Managed.MobileStatus[mobileId]
 	if not entry then
 		local st, didReg = DS.EnsureMobileStatusPopulated(mobileId)
-		local populated = DS.IsMobileStatusPopulated(st)
+		local hasHealth = DS.HasValidMobileHealth(st)
 		entry = {
 			lastUsed      = now,
 			pinned        = (pin == true),
 			ownedRef      = (didReg == true),
 			extraRefs     = 0,
-			awaitingAsync = not populated,
+			awaitingAsync = not hasHealth,
 			registeredAt  = now,
 			recoveredOnce = false,
 			recoverCount  = 0,
@@ -496,16 +598,19 @@ function DS.GetMobileStatus(mobileId, pin)
 		entry.lastUsed = now
 		if pin ~= nil then entry.pinned = (pin == true) end
 		local st = WindowData.MobileStatus[mobileId]
-		if DS.IsMobileStatusPopulated(st) then
+		if DS.HasValidMobileHealth(st) then
 			entry.awaitingAsync = false
 			DS.RecordMobileMeta(mobileId, st)
 		else
+			if DS.IsMobileStatusPopulated(st) then
+				DS.RecordMobileMeta(mobileId, st)
+			end
 			local retryInterval = 1.2 + (mobileId % 7) * 0.25
 			if st == nil and not entry.ownedRef and (tonumber(entry.extraRefs) or 0) <= 0 then
 				local newSt, didReg = DS.EnsureMobileStatusPopulated(mobileId)
 				if didReg then
 					entry.ownedRef      = true
-					entry.awaitingAsync = not DS.IsMobileStatusPopulated(newSt)
+					entry.awaitingAsync = not DS.HasValidMobileHealth(newSt)
 					entry.registeredAt  = now
 				end
 			elseif not entry.awaitingAsync then
@@ -847,9 +952,30 @@ function DS.ResolveMobileNameAndNoto(mobileId, statusData)
 	return mobNameW, rawNoto, isAsyncPending
 end
 
--- Lightweight background pre-warmer: requests MobileStatus (Packet 0x34 -> 0x11) for up to `budget`
--- (capped to 2 per frame/tick to avoid OSI server Packet 0x34 burst-dropping) nearby on-screen mobiles
--- whose MobileStatus is still unpopulated or in the 0x0057ACAE empty placeholder state.
+-- [BUG-641] Combat-critical-only MobileStatus pre-warmer.
+-- Never floods OSI server Packet 0x34 rate limits by pre-registering unrelated crowd mobiles
+-- (which also created empty {MaxHealth=0} placeholders before healthbars opened).
+-- Only pre-warms: own pets, current target, open MobileHealthBar windows, and party members.
+function DS.IsCombatCriticalMobile(mobId, curTargetId)
+	if not mobId or mobId <= 0 then return false end
+	if curTargetId and curTargetId > 0 and mobId == curTargetId then return true end
+	if MobileHealthBar and MobileHealthBar.hasWindow and MobileHealthBar.hasWindow[mobId] then return true end
+	if PetWindow and ((PetWindow.ReversePet and PetWindow.ReversePet[mobId])
+		or (PetWindow.KnownPetLookup and PetWindow.KnownPetLookup[mobId])
+		or (PetWindow._UserExtractedPets and PetWindow._UserExtractedPets[mobId]))
+	then
+		return true
+	end
+	if MobilesOnScreen and MobilesOnScreen.IsPet and MobilesOnScreen.IsPet(mobId) then return true end
+	if PartyWindow and PartyWindow.MobileSlotIdx and PartyWindow.MobileSlotIdx[mobId] then return true end
+	if PartyHealthBar and ((PartyHealthBar.hasWindow and PartyHealthBar.hasWindow[mobId])
+		or (PartyHealthBar.HasWindow and PartyHealthBar.HasWindow(mobId)))
+	then
+		return true
+	end
+	return false
+end
+
 function DS.WarmOnScreenMobiles(budget)
 	if type(GetAllMobileTargets) ~= "function" or not WindowData or not WindowData.MobileStatus then
 		return
@@ -861,12 +987,17 @@ function DS.WarmOnScreenMobiles(budget)
 	local maxNew = math.min(2, math.max(1, tonumber(budget) or 2))
 	local sent   = 0
 	local playerId = DS.GetPlayerId()
+	local curTargetId = (TargetWindow and TargetWindow.HasTarget and tonumber(TargetWindow.TargetId))
+		or (WindowData and WindowData.CurrentTarget and WindowData.CurrentTarget.HasTarget and tonumber(WindowData.CurrentTarget.TargetId))
+		or 0
 	for i = 1, #list do
 		if sent >= maxNew then break end
 		local mobId = tonumber(list[i]) or 0
-		if mobId > 0 and mobId ~= playerId and DS.IsMobileOnScreen(mobId) then
+		if mobId > 0 and mobId ~= playerId and DS.IsMobileOnScreen(mobId)
+			and DS.IsCombatCriticalMobile(mobId, curTargetId)
+		then
 			local st = WindowData.MobileStatus[mobId]
-			if not DS.IsMobileStatusPopulated(st) then
+			if not DS.HasValidMobileHealth(st) then
 				local entry = DS.Managed.MobileStatus[mobId]
 				local beforeAt = entry and entry.registeredAt or 0
 				DS.GetMobileStatus(mobId, false)
@@ -1025,6 +1156,14 @@ function DS.IsMobileProtected(id)
 		or 0
 	if id == curTargetId then return true end
 	if MobileHealthBar and MobileHealthBar.hasWindow and MobileHealthBar.hasWindow[id] then return true end
+	-- [BUG-641] Protect live healthbar windows and all own/extracted pet tables unconditionally
+	if DoesWindowNameExist and DoesWindowNameExist("MobileHealthBar_" .. tostring(id)) then return true end
+	if PetWindow and ((PetWindow.ReversePet and PetWindow.ReversePet[id])
+		or (PetWindow.KnownPetLookup and PetWindow.KnownPetLookup[id])
+		or (PetWindow._UserExtractedPets and PetWindow._UserExtractedPets[id]))
+	then
+		return true
+	end
 	if PartyHealthBar and ((PartyHealthBar.hasWindow and PartyHealthBar.hasWindow[id]) or (PartyHealthBar.HasWindow and PartyHealthBar.HasWindow(id))) then return true end
 	if OverheadText and OverheadText.ActiveIdList and OverheadText.ActiveIdList[id] then return true end
 	if MobilesOnScreen and MobilesOnScreen.IsPet and MobilesOnScreen.IsPet(id) then return true end
@@ -1032,21 +1171,28 @@ function DS.IsMobileProtected(id)
 end
 
 local function ForceReleaseMobileStatus(id, totalRefs)
-	if not WindowData or not WindowData.MobileStatus then return end
+	if not WindowData or not WindowData.MobileStatus then return false end
+	-- [BUG-641] Absolute protection guard + abolish count+2 over-unregister (prevents dropping
+	-- another live window's C++ refCount to 0 and sending Packet 0xBF 0x0C CloseStatusGump)
+	if DS.IsMobileProtected(id) then return false end
 	local count = math.max(1, tonumber(totalRefs) or 1)
 	if UnregisterWindowData and WindowData.MobileStatus.Type then
-		for _ = 1, count + 2 do
+		for _ = 1, count do
+			if WindowData.MobileStatus[id] == nil then
+				break
+			end
 			pcall(UnregisterWindowData, WindowData.MobileStatus.Type, id)
 		end
 	end
-	WindowData.MobileStatus[id] = nil
-	if WindowData.HealthBarColor then
+	if WindowData.MobileStatus[id] == nil and WindowData.HealthBarColor then
 		if UnregisterWindowData and WindowData.HealthBarColor.Type then
 			pcall(UnregisterWindowData, WindowData.HealthBarColor.Type, id)
 		end
 		WindowData.HealthBarColor[id] = nil
 	end
+	return true
 end
+DS._ForceReleaseMobileStatus = ForceReleaseMobileStatus
 
 local function ForceReleaseMobileName(id, totalRefs)
 	if not WindowData or not WindowData.MobileName then return end
